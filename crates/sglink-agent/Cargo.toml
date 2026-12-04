@@ -1,0 +1,14 @@
+﻿[package]
+name = "sglink-agent"
+description = "SgLink 被控端能力：屏幕采集、输入注入、文件、剪贴板"
+license.workspace = true
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+authors.workspace = true
+repository.workspace = true
+
+[dependencies]
+
+[lints]
+workspace = true

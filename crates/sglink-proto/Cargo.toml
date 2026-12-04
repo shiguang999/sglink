@@ -1,0 +1,27 @@
+[package]
+name = "sglink-proto"
+description = "SgLink wire protocol: framing, envelope, message types, capabilities and remote-control tickets"
+license.workspace = true
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+authors.workspace = true
+repository.workspace = true
+
+[dependencies]
+nectarlink-protocol.workspace = true
+ciborium.workspace = true
+data-encoding.workspace = true
+ed25519-dalek.workspace = true
+serde.workspace = true
+serde_bytes.workspace = true
+serde_json.workspace = true
+thiserror.workspace = true
+tokio = { workspace = true, features = ["io-util"] }
+url.workspace = true
+
+[dev-dependencies]
+tokio = { workspace = true, features = ["rt", "macros"] }
+
+[lints]
+workspace = true
