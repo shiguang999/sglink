@@ -21,6 +21,21 @@ importers:
         specifier: ^2.1.8
         version: 2.1.9(@types/node@22.20.7)
 
+  packages/agent:
+    dependencies:
+      '@noble/hashes':
+        specifier: ^1.8.0
+        version: 1.8.0
+      '@sglink/protocol':
+        specifier: workspace:*
+        version: link:../protocol
+      '@sglink/session':
+        specifier: workspace:*
+        version: link:../session
+      '@sglink/transport':
+        specifier: workspace:*
+        version: link:../transport
+
   packages/protocol:
     dependencies:
       '@noble/ciphers':
