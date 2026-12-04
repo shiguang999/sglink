@@ -16,9 +16,8 @@
  * 这样测试可以注入明文通道，生产用真加密。
  */
 
-import { EventEmitter } from 'node:events';
-
 import {
+  Emitter,
   Envelope,
   ErrorCode,
   MsgType,
@@ -101,7 +100,7 @@ interface PendingRequest {
 /**
  * 一条会话。
  */
-export class Session extends EventEmitter<SessionEvents> {
+export class Session extends Emitter<SessionEvents> {
   private transport: Transport;
   private readonly localId: string;
   private readonly peerId: string;

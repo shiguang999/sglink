@@ -13,7 +13,7 @@
  * 了"更优路径晚到时的升级"，这是 PRD FR-2.2 与 AC-3 的关键。
  */
 
-import { EventEmitter } from 'node:events';
+import { Emitter } from '@sglink/protocol';
 
 import {
   PATH_PRIORITY,
@@ -56,7 +56,7 @@ export interface PathManagerOptions {
 }
 
 /** 路径管理器。 */
-export class PathManager extends EventEmitter<PathManagerEvents> {
+export class PathManager extends Emitter<PathManagerEvents> {
   private readonly candidates: PathCandidate[];
   private readonly allowUpgrade: boolean;
   private readonly upgradeTimeoutMs: number;

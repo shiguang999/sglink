@@ -11,6 +11,9 @@ importers:
       '@types/node':
         specifier: ^22.10.2
         version: 22.20.7
+      esbuild:
+        specifier: ^0.28.2
+        version: 0.28.2
       tsx:
         specifier: ^4.19.2
         version: 4.23.15
@@ -84,6 +87,25 @@ importers:
       '@sglink/protocol':
         specifier: workspace:*
         version: link:../protocol
+      ws:
+        specifier: ^8.18.0
+        version: 8.23.1
+    devDependencies:
+      '@types/ws':
+        specifier: ^8.5.13
+        version: 8.18.2
+
+  packages/web:
+    dependencies:
+      '@sglink/protocol':
+        specifier: workspace:*
+        version: link:../protocol
+      '@sglink/session':
+        specifier: workspace:*
+        version: link:../session
+      '@sglink/transport':
+        specifier: workspace:*
+        version: link:../transport
       ws:
         specifier: ^8.18.0
         version: 8.23.1

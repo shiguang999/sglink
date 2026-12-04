@@ -13,7 +13,7 @@
  * 3. `relay`  —— 中继转发，兜底。
  */
 
-import { EventEmitter } from 'node:events';
+import { Emitter } from '@sglink/protocol';
 
 /** 连接路径类型（PRD FR-2.1 / FR-8.1）。 */
 export type PathKind = 'lan' | 'direct' | 'relay';
@@ -62,7 +62,7 @@ export interface TransportEvents {
  * 实现者只需保证：`send()` 写入的字节，对端会按顺序以 `data` 事件交付。
  * 分帧、加密、多路复用都在上层完成，传输层保持"哑管道"语义。
  */
-export interface Transport extends EventEmitter<TransportEvents> {
+export interface Transport extends Emitter<TransportEvents> {
   /** 该通道的路径类型。 */
   readonly path: PathKind;
   /** 对端标识（设备 id 十六进制，或中继分配的 room）。 */
@@ -105,7 +105,7 @@ export const CONNECT_TIMEOUT_MS = 8_000;
  * {@link shutdown}，其余（状态机、统计、事件顺序）在这里统一。
  */
 export abstract class BaseTransport
-  extends EventEmitter<TransportEvents>
+  extends Emitter<TransportEvents>
   implements Transport
 {
   abstract readonly path: PathKind;

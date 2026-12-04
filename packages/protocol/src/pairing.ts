@@ -14,6 +14,7 @@
 import { hmac } from '@noble/hashes/hmac';
 import { sha256 } from '@noble/hashes/sha256';
 
+import { fromBase64Url, toBase64Url } from './encoding.js';
 import { DeviceId } from './identity.js';
 
 /** 一次性配对密钥长度（128 位）。 */
@@ -56,11 +57,11 @@ export class PairingUriError extends Error {
 }
 
 function base64urlEncode(bytes: Uint8Array): string {
-  return Buffer.from(bytes).toString('base64url');
+  return toBase64Url(bytes);
 }
 
 function base64urlDecode(text: string): Uint8Array {
-  return new Uint8Array(Buffer.from(text, 'base64url'));
+  return fromBase64Url(text);
 }
 
 /**
@@ -226,4 +227,39 @@ export function constantTimeEqual(a: Uint8Array, b: Uint8Array): boolean {
   let diff = 0;
   for (let i = 0; i < a.length; i++) diff |= a[i]! ^ b[i]!;
   return diff === 0;
+}
+
+const REGISTER_LABEL = new TextEncoder().encode('sglink-register-v0');
+
+/**
+ * 信令注册的签名载荷：
+ * `"sglink-register-v0" ‖ id(16) ‖ publicKey(32) ‖ ts(u64BE) ‖ nonce(16)`
+ *
+ * 时间戳用 8 字节大端，避免不同实现的大小端歧义。服务端用这个载荷
+ * 验签，从而确认"声称某设备 id 的一方确实持有对应私钥"。
+ */
+export function registerPayload(
+  id: DeviceId,
+  publicKey: Uint8Array,
+  ts: number,
+  nonce: Uint8Array,
+): Uint8Array {
+  const out = new Uint8Array(
+    REGISTER_LABEL.length + id.length + publicKey.length + 8 + nonce.length,
+  );
+  let offset = 0;
+  out.set(REGISTER_LABEL, offset);
+  offset += REGISTER_LABEL.length;
+  out.set(id, offset);
+  offset += id.length;
+  out.set(publicKey, offset);
+  offset += publicKey.length;
+  let remaining = BigInt(Math.trunc(ts));
+  for (let i = 7; i >= 0; i--) {
+    out[offset + i] = Number(remaining & 0xffn);
+    remaining >>= 8n;
+  }
+  offset += 8;
+  out.set(nonce, offset);
+  return out;
 }

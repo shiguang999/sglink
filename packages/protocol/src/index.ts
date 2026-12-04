@@ -6,6 +6,8 @@
  * 主进程、Electron 渲染进程与浏览器里跑同一份代码。
  */
 
+export * from './encoding.js';
+export * from './emitter.js';
 export * from './errors.js';
 export * from './frame.js';
 export * from './envelope.js';

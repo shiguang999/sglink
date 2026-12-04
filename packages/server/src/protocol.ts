@@ -110,35 +110,12 @@ export interface PeerOnlineBody {
   addrs: string[];
 }
 
-/** 服务端错误。 */
+/** 信令错误体。 */
 export interface SignalErrorBody {
   code: number;
   msg: string;
 }
 
-/** 注册签名载荷：`"sglink-register-v0" || id || publicKey || ts(u64BE) || nonce`。 */
-export function registerPayload(
-  id: Uint8Array,
-  publicKey: Uint8Array,
-  ts: number,
-  nonce: Uint8Array,
-): Uint8Array {
-  const label = new TextEncoder().encode('sglink-register-v0');
-  const out = new Uint8Array(label.length + id.length + publicKey.length + 8 + nonce.length);
-  let offset = 0;
-  out.set(label, offset);
-  offset += label.length;
-  out.set(id, offset);
-  offset += id.length;
-  out.set(publicKey, offset);
-  offset += publicKey.length;
-  // 时间戳用 8 字节大端，避免不同实现的大小端歧义。
-  let remaining = BigInt(ts);
-  for (let i = 7; i >= 0; i--) {
-    out[offset + i] = Number(remaining & 0xffn);
-    remaining >>= 8n;
-  }
-  offset += 8;
-  out.set(nonce, offset);
-  return out;
-}
+// 注册签名载荷的规范定义在协议包里（客户端与服务端必须用同一份），
+// 这里重新导出，方便服务端内部引用。
+export { registerPayload } from '@sglink/protocol';

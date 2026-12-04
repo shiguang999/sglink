@@ -37,6 +37,7 @@ import { hkdf } from '@noble/hashes/hkdf';
 import { sha256 } from '@noble/hashes/sha256';
 
 import { ProtocolError } from './errors.js';
+import { toHex } from './encoding.js';
 import { Identity, verifySignature } from './identity.js';
 
 const HS_LABEL = new TextEncoder().encode('sglink-hs-v0');
@@ -239,7 +240,7 @@ function deriveSessionKeys(
   return {
     initiatorToResponder: okm.subarray(0, 32),
     responderToInitiator: okm.subarray(32, 64),
-    sessionId: Buffer.from(sha256(concat(salt, shared)).subarray(0, 8)).toString('hex'),
+    sessionId: toHex(sha256(concat(salt, shared)).subarray(0, 8)),
   };
 }
 

@@ -1,0 +1,21 @@
+{
+  "name": "@sglink/web",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "description": "SgLink 浏览器控制端：免安装，打开即用。",
+  "scripts": {
+    "dev": "node --experimental-strip-types src/dev-server.ts",
+    "build": "node scripts/bundle.mjs",
+    "typecheck": "tsc -p tsconfig.json --noEmit"
+  },
+  "dependencies": {
+    "@sglink/protocol": "workspace:*",
+    "@sglink/session": "workspace:*",
+    "@sglink/transport": "workspace:*",
+    "ws": "^8.18.0"
+  },
+  "devDependencies": {
+    "@types/ws": "^8.5.13"
+  }
+}

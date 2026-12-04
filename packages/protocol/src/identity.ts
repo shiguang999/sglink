@@ -10,7 +10,9 @@
  */
 
 import { ed25519 } from '@noble/curves/ed25519';
-import { blake3 } from '@noble/hashes/blake3';
+import { blake3 } from '@noble/hashes/blake3.js';
+
+import { fromHex, toHex } from './encoding.js';
 
 /** 设备标识：16 字节，由公钥哈希得到。 */
 export type DeviceId = Uint8Array;
@@ -24,7 +26,7 @@ export function deviceIdFromPublicKey(publicKey: Uint8Array): DeviceId {
 
 /** 设备标识的十六进制形式（日志与存储用）。 */
 export function deviceIdToHex(id: DeviceId): string {
-  return Buffer.from(id).toString('hex');
+  return toHex(id);
 }
 
 /** 从十六进制解析设备标识。 */
@@ -32,9 +34,9 @@ export function deviceIdFromHex(hex: string): DeviceId {
   if (hex.length !== DEVICE_ID_LEN * 2) {
     throw new Error(`device id must be ${DEVICE_ID_LEN * 2} hex chars`);
   }
-  const bytes = Buffer.from(hex, 'hex');
+  const bytes = fromHex(hex);
   if (bytes.length !== DEVICE_ID_LEN) throw new Error('invalid device id hex');
-  return new Uint8Array(bytes);
+  return bytes;
 }
 
 const BASE32_ALPHABET = 'abcdefghijklmnopqrstuvwxyz234567';
@@ -116,6 +118,52 @@ export function noCapabilities(): Capabilities {
     audio: false,
     displays: 0,
   };
+}
+
+/**
+ * 某类设备的典型能力集。
+ *
+ * 注意这只是"能做什么"的技术声明，不代表"已允许做什么"——授权是
+ * 另一层（配对记录里的 `allowRemote` 等，见 PRD FR-6.6）。
+ */
+export function capabilityDefaults(kind: DeviceKind): Capabilities {
+  switch (kind) {
+    case 'pc':
+      return {
+        capture: true,
+        injectInput: true,
+        receiveFiles: true,
+        sendFiles: true,
+        clipboard: true,
+        notifications: true,
+        audio: true,
+        displays: 1,
+      };
+    case 'phone':
+    case 'tablet':
+      return {
+        capture: true,
+        injectInput: false,
+        receiveFiles: true,
+        sendFiles: true,
+        clipboard: true,
+        notifications: true,
+        audio: true,
+        displays: 1,
+      };
+    case 'browser':
+      // 浏览器只能当主控端：不能抓系统屏、不能注入系统输入
+      return {
+        capture: false,
+        injectInput: false,
+        receiveFiles: true,
+        sendFiles: true,
+        clipboard: false,
+        notifications: false,
+        audio: true,
+        displays: 0,
+      };
+  }
 }
 
 /** 一台设备的公开信息（可安全交换给对端）。 */

@@ -1,0 +1,80 @@
+<!doctype html>
+<html lang="zh-CN">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no" />
+    <title>SgLink 远程控制</title>
+    <link rel="stylesheet" href="./style.css" />
+  </head>
+  <body>
+    <!-- 连接面板 -->
+    <section id="connect-panel" class="panel">
+      <header>
+        <h1>SgLink</h1>
+        <p class="subtitle">任意两台设备，任意网络，任意方向</p>
+      </header>
+
+      <div class="card">
+        <h2>本机身份</h2>
+        <div class="identity">
+          <code id="self-id">…</code>
+          <button id="copy-id" class="ghost" title="复制设备标识">复制</button>
+        </div>
+        <p class="hint">把这串标识给对方，或在对方的配对页里确认。</p>
+      </div>
+
+      <div class="card">
+        <h2>连接到设备</h2>
+        <label class="field">
+          <span>对方设备标识</span>
+          <input id="peer-id" type="text" placeholder="26 位设备标识" autocomplete="off" spellcheck="false" />
+        </label>
+        <label class="field">
+          <span>对方公钥（配对时记录）</span>
+          <input id="peer-key" type="text" placeholder="base64url 公钥" autocomplete="off" spellcheck="false" />
+        </label>
+        <label class="field">
+          <span>信令服务器</span>
+          <input id="signal-url" type="text" value="ws://127.0.0.1:8443" />
+        </label>
+        <label class="checkbox">
+          <input id="allow-control" type="checkbox" checked />
+          <span>允许操作对方键鼠（取消则只看）</span>
+        </label>
+        <label class="field">
+          <span>画质</span>
+          <select id="quality">
+            <option value="smooth">流畅（低带宽）</option>
+            <option value="balanced" selected>均衡</option>
+            <option value="sharp">清晰（高带宽）</option>
+          </select>
+        </label>
+        <button id="connect" class="primary">连接</button>
+        <p id="connect-error" class="error" hidden></p>
+      </div>
+    </section>
+
+    <!-- 会话视图 -->
+    <section id="session-panel" class="panel" hidden>
+      <div id="toolbar">
+        <span id="peer-name" class="peer">—</span>
+        <span class="badge" id="path-badge">—</span>
+        <span class="stat"><label>延迟</label><b id="stat-rtt">—</b></span>
+        <span class="stat"><label>帧率</label><b id="stat-fps">—</b></span>
+        <span class="stat"><label>流量</label><b id="stat-bytes">—</b></span>
+        <span class="spacer"></span>
+        <button id="toggle-fullscreen" class="ghost">全屏</button>
+        <button id="disconnect" class="danger">断开</button>
+      </div>
+      <div id="screen-wrap">
+        <canvas id="screen" tabindex="0"></canvas>
+        <div id="overlay" class="overlay">等待画面…</div>
+      </div>
+      <div id="status-bar">
+        <span id="status-text">—</span>
+      </div>
+    </section>
+
+    <script type="module" src="./app.js"></script>
+  </body>
+</html>
