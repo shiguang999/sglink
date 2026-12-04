@@ -1,0 +1,27 @@
+{
+  "name": "sglink",
+  "version": "0.1.0",
+  "private": true,
+  "description": "SgLink —— 任意两台设备，任意网络，任意方向。互联模式 + 远程模式共用一套连接基础设施。",
+  "license": "Apache-2.0",
+  "type": "module",
+  "packageManager": "pnpm@11.28.5",
+  "engines": {
+    "node": ">=22.6"
+  },
+  "scripts": {
+    "build": "pnpm -r --filter './packages/**' run build",
+    "typecheck": "pnpm -r --filter './packages/**' run typecheck",
+    "test": "vitest run",
+    "test:watch": "vitest",
+    "test:e2e": "node --experimental-strip-types scripts/e2e.ts",
+    "clean": "node scripts/clean.mjs",
+    "lint": "pnpm -r --filter './packages/**' run typecheck"
+  },
+  "devDependencies": {
+    "@types/node": "^22.10.2",
+    "tsx": "^4.19.2",
+    "typescript": "^5.7.2",
+    "vitest": "^2.1.8"
+  }
+}

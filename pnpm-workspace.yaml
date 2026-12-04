@@ -1,0 +1,7 @@
+packages:
+  - 'packages/*'
+
+# Electron 与 esbuild 等带二进制的依赖不参与提升，避免打包时互相污染。
+onlyBuiltDependencies:
+  - electron
+  - esbuild

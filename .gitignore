@@ -1,0 +1,39 @@
+# 依赖
+node_modules/
+.pnpm-store/
+
+# 构建产物
+dist/
+build/
+out/
+*.tsbuildinfo
+
+# 运行时数据
+data/
+*.log
+logs/
+
+# 本地密钥与配对记录（绝不提交）
+*.key
+*.pem
+secrets/
+.sglink/
+
+# 编辑器
+.vscode/
+.idea/
+*.swp
+
+# 系统
+.DS_Store
+Thumbs.db
+desktop.ini
+
+# 测试与覆盖
+coverage/
+.nyc_output/
+
+# 临时
+tmp/
+temp/
+*.tmp

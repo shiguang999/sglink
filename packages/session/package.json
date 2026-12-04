@@ -1,0 +1,20 @@
+{
+  "name": "@sglink/session",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "description": "SgLink 会话层：流多路复用、请求/响应、心跳、质量统计、断线续传。",
+  "main": "./src/index.ts",
+  "types": "./src/index.ts",
+  "exports": {
+    ".": "./src/index.ts"
+  },
+  "scripts": {
+    "build": "tsc -p tsconfig.json",
+    "typecheck": "tsc -p tsconfig.json --noEmit"
+  },
+  "dependencies": {
+    "@sglink/protocol": "workspace:*",
+    "@sglink/transport": "workspace:*"
+  }
+}
