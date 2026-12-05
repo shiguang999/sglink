@@ -1,0 +1,239 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+package app.nectarlink.android.notifications
+
+import android.app.AppOpsManager
+import android.content.ComponentName
+import android.content.Context
+import android.content.Intent
+import android.os.Build
+import android.os.Process
+import android.provider.Settings
+import android.service.notification.NotificationListenerService
+import android.service.notification.StatusBarNotification
+import androidx.core.app.NotificationManagerCompat
+import app.nectarlink.android.NectarlinkApplication
+import app.nectarlink.android.calls.CallDnd
+import app.nectarlink.android.ui.Preferences
+
+/**
+ * Hands this phone's notifications to the core, which mirrors them to the
+ * PCs the user allows (docs/protocol/notifications.md), and carries out
+ * what a PC asks for: dismissing, replying, running actions.
+ *
+ * Runs only while the user has granted notification access; Android binds
+ * it (and keeps the process alive) for as long as that lasts.
+ */
+class NotificationListener : NotificationListenerService() {
+    private val core get() = (application as NectarlinkApplication).core
+    private val reader by lazy { NotificationReader(this) }
+    private val limiter = LiveRateLimiter { notification -> core.notificationPosted(notification) }
+    private val worker = java.util.concurrent.Executors.newSingleThreadExecutor { r ->
+        Thread(r, "nectarlink-notif-reader").apply { isDaemon = true }
+    }
+
+    /** Keys already sent, so an update that shouldn't alert again doesn't. */
+    private val sent = java.util.Collections.synchronizedSet(mutableSetOf<String>())
+    @Volatile private var lastAppliedHint: Int? = null
+
+    override fun onListenerConnected() {
+        if (Preferences.isAppQuit(this)) {
+            requestUnbind()
+            return
+        }
+        instance = this
+        lastAppliedHint = null
+        if (isPcActive()) applyHostHints(true)
+        work {
+            val snapshot = runCatching { activeNotifications?.toList().orEmpty() }.getOrDefault(emptyList())
+            val ranking = runCatching { currentRanking }.getOrNull()
+            limiter.clear()
+            sent.clear()
+            val (calls, others) = snapshot.partition { core.appCalls.isAppCall(it) }
+            calls.forEach { reportCall(it, ranking) }
+            val items = others.mapNotNull { reader.read(it, ranking, update = false) }
+            sent.addAll(items.map { it.key })
+            core.notificationAccessChanged(true, items)
+        }
+    }
+
+    override fun onListenerDisconnected() {
+        if (instance === this) instance = null
+        lastAppliedHint = null
+        work {
+            limiter.clear()
+            sent.clear()
+            core.notificationAccessChanged(false, emptyList())
+        }
+        // Still allowed: the system let go of it (a vendor killed the app, say).
+        // Without asking to be bound again, PCs get no notifications until the
+        // app is opened.
+        if (androidx.core.app.NotificationManagerCompat.getEnabledListenerPackages(this).contains(packageName)) {
+            requestRebind(component(this))
+        }
+    }
+
+    override fun onNotificationPosted(sbn: StatusBarNotification, rankingMap: RankingMap?) {
+        val key = sbn.key
+        work {
+            // A call in another app goes to PCs as a call, not a notification (#434).
+            if (core.appCalls.isAppCall(sbn)) {
+                reportCall(sbn, rankingMap)
+                if (sent.remove(key)) core.notificationRemoved(key)
+                return@work
+            }
+            // A call's notification that stopped being one ("Call ended") ends it.
+            core.appCalls.removed(sbn)
+            val notification = reader.read(sbn, rankingMap, update = key in sent)
+            if (notification == null) {
+                // Something we mirrored may have turned into something we don't
+                // (e.g. it became ongoing); take it away on the PC.
+                limiter.cancel(key)
+                if (sent.remove(key)) core.notificationRemoved(key)
+                return@work
+            }
+            sent.add(key)
+            limiter.onPosted(notification)
+        }
+    }
+
+    override fun onNotificationRemoved(sbn: StatusBarNotification) {
+        val key = sbn.key
+        work {
+            core.appCalls.removed(sbn)
+            limiter.cancel(key)
+            if (sent.remove(key)) core.notificationRemoved(key)
+        }
+    }
+
+    private fun reportCall(sbn: StatusBarNotification, rankingMap: RankingMap?) {
+        // Do Not Disturb's own answer for this notification (#1058).
+        val matches = rankingMap?.let { map ->
+            val ranking = Ranking()
+            ranking.takeIf { map.getRanking(sbn.key, it) }?.matchesInterruptionFilter()
+        }
+        val quiet = CallDnd.quietByRanking(currentInterruptionFilter, matches)
+        val app = reader.appName(sbn.packageName)
+        core.appCalls.posted(sbn, reader.callerName(sbn), { reader.callerPhoto(sbn) }, app, quiet)
+    }
+
+    override fun onDestroy() {
+        if (instance === this) instance = null
+        // Android's onDestroy calls onListenerDisconnected, which still needs
+        // the worker; shut it down after (queued work still runs).
+        super.onDestroy()
+        worker.shutdown()
+    }
+
+    /**
+     * Runs [task] on the worker. Android can still deliver a callback after
+     * onDestroy (one queued just before it); that one is dropped, since the
+     * disconnect already told the core notification access is gone.
+     */
+    private fun work(task: () -> Unit) {
+        try {
+            worker.execute { if (!Preferences.isAppQuit(this)) task() }
+        } catch (_: java.util.concurrent.RejectedExecutionException) {
+        }
+    }
+
+    internal fun applyHostHints(pcActive: Boolean) {
+        val quiet = pcActive && app.nectarlink.android.ui.Preferences.isQuietWhileUsingPc(this)
+        val hint = desiredHostHint(quiet)
+        if (!shouldApplyHostHint(hint, lastAppliedHint)) return
+        runCatching {
+            requestListenerHints(hint)
+            lastAppliedHint = hint
+        }
+    }
+
+    /** Re-reads active notifications after Elevated grants sensitive notification access. */
+    internal fun refreshActive() {
+        work {
+            val items = runCatching {
+                val ranking = currentRanking
+                activeNotifications.orEmpty().mapNotNull { reader.read(it, ranking, update = true) }
+            }.getOrDefault(emptyList())
+            sent.addAll(items.map { it.key })
+            core.notificationsRefreshed(items)
+        }
+    }
+
+    /** What a PC asks for, on the listener that's connected now. */
+    internal fun dismiss(key: String) = cancelNotification(key)
+
+    /** What's in the shade now, for what a PC asks about a conversation. */
+    internal fun active(): List<StatusBarNotification> =
+        runCatching { activeNotifications?.toList().orEmpty() }.getOrDefault(emptyList())
+
+    internal fun find(key: String): StatusBarNotification? =
+        runCatching { getActiveNotifications(arrayOf(key)) }.getOrNull()?.firstOrNull()
+
+    companion object {
+        /** The connected listener, if notification access is granted. */
+        @Volatile
+        internal var instance: NotificationListener? = null
+            private set
+
+        @Volatile
+        private var pcActive: Boolean = false
+
+        fun isPcActive(): Boolean = pcActive
+
+        internal fun desiredHostHint(quiet: Boolean): Int =
+            if (quiet) HINT_HOST_DISABLE_NOTIFICATION_EFFECTS else 0
+
+        internal fun shouldApplyHostHint(desired: Int, lastApplied: Int?): Boolean =
+            desired != lastApplied
+
+        /**
+         * Updates whether the user is actively using a paired PC (`pc_active`
+         * toggle). When active and the user turned on "Quiet while you use the
+         * PC", Android's `HINT_HOST_DISABLE_NOTIFICATION_EFFECTS` silences the
+         * phone's own notification sound and vibration; notifications still
+         * reach the PC either way. Cleared automatically when all PCs disconnect.
+         */
+        fun setPcActive(active: Boolean) {
+            pcActive = active
+            instance?.applyHostHints(active)
+        }
+
+        /** Applies the quiet setting again after it changed. */
+        fun refreshHostHints() {
+            instance?.applyHostHints(isPcActive())
+        }
+
+        /** Whether the user granted notification access to this app. */
+        fun hasAccess(context: Context): Boolean =
+            NotificationManagerCompat.getEnabledListenerPackages(context).contains(context.packageName)
+
+        /**
+         * Whether this listener may read notifications Android 15+ marks
+         * sensitive (such as one-time verification codes). Before Android 15
+         * listeners aren't redacted by this app-op.
+         */
+        fun canReadSensitive(context: Context): Boolean {
+            if (Build.VERSION.SDK_INT < Build.VERSION_CODES.VANILLA_ICE_CREAM) return true
+            val ops = context.getSystemService(AppOpsManager::class.java) ?: return false
+            return runCatching {
+                // Deprecated on 37 for attribution-aware checks; this one is only the app's own.
+                @Suppress("DEPRECATION")
+                ops.unsafeCheckOpNoThrow(OP_SENSITIVE, Process.myUid(), context.packageName) == AppOpsManager.MODE_ALLOWED
+            }.getOrDefault(false)
+        }
+
+        private const val OP_SENSITIVE = "android:receive_sensitive_notifications"
+
+        fun component(context: Context) = ComponentName(context, NotificationListener::class.java)
+
+        /** Android's notification access screen, on NectarLink's own switch where possible. */
+        fun settingsIntent(context: Context): Intent =
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
+                Intent(Settings.ACTION_NOTIFICATION_LISTENER_DETAIL_SETTINGS).putExtra(
+                    Settings.EXTRA_NOTIFICATION_LISTENER_COMPONENT_NAME,
+                    component(context).flattenToString(),
+                )
+            } else {
+                Intent(Settings.ACTION_NOTIFICATION_LISTENER_SETTINGS)
+            }.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+    }
+}

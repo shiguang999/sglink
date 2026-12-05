@@ -80,3 +80,28 @@ temp/
 # 参考项目（本地克隆，不入库）
 # ---------------------------------------------------------------------------
 /demo/
+
+# ---------------------------------------------------------------------------
+# 复制自上游的工程构建产物（client = CrossDesk 客户端工程）
+# ---------------------------------------------------------------------------
+client/.xmake/
+client/.xmake-toolchain-cache/
+client/build/
+client/apps/ios/Vendor/
+client/apps/ios/DerivedData*/
+client/apps/ios/.xmake/
+client/**/xcuserdata/
+client/**/*.xcuserstate
+client/.vscode/
+client/node_modules/
+client/deps/submodules/minirtc/.xmake/
+client/deps/submodules/minirtc/build/
+services/server/.xmake/
+services/server/build/
+apps/web/node_modules/
+apps/web/.cache/
+third_party/nectarlink/core/target/
+third_party/nectarlink/android/.gradle/
+third_party/nectarlink/android/build/
+third_party/nectarlink/android/app/build/
+third_party/rustdesk/**/target/

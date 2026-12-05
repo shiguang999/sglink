@@ -1,0 +1,292 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+package app.nectarlink.android.files
+
+import android.Manifest
+import android.app.DownloadManager
+import android.app.NotificationChannel
+import android.app.NotificationManager
+import android.app.PendingIntent
+import android.content.BroadcastReceiver
+import android.content.Context
+import android.content.Intent
+import android.content.pm.PackageManager
+import androidx.core.app.NotificationCompat
+import androidx.core.app.NotificationManagerCompat
+import androidx.core.content.ContextCompat
+import androidx.core.content.edit
+import app.nectarlink.android.BuildConfig
+import app.nectarlink.android.NectarlinkApplication
+import app.nectarlink.android.R
+import app.nectarlink.core.Transfer
+import app.nectarlink.core.TransferDirection
+import app.nectarlink.core.TransferStatus
+
+/**
+ * Transfers in the notification shade: progress with Cancel while one
+ * runs, and "Received" (tap to open) when files from a PC are saved.
+ */
+internal object TransferNotifications {
+    internal const val APK_MIME = "application/vnd.android.package-archive"
+
+    private const val CHANNEL_PROGRESS = "transfers"
+    private const val PREFS = "transfers"
+    private const val OPEN_SHARED_FILES = "open_shared_files"
+
+    /** Off, as `open_shared_files` is on the PC. */
+    internal const val OPEN_SHARED_FILES_DEFAULT = false
+    private const val CHANNEL_RECEIVED = "received"
+    private const val SENT_TIMEOUT_MS = 8_000L
+    const val ACTION_CANCEL = "app.nectarlink.action.CANCEL_TRANSFER"
+    const val EXTRA_ID = "transfer"
+
+    fun createChannels(context: Context) {
+        val manager = context.getSystemService(NotificationManager::class.java)
+        manager.createNotificationChannel(
+            NotificationChannel(CHANNEL_PROGRESS, context.getString(R.string.channel_transfers), NotificationManager.IMPORTANCE_LOW),
+        )
+        manager.createNotificationChannel(
+            NotificationChannel(CHANNEL_RECEIVED, context.getString(R.string.channel_received), NotificationManager.IMPORTANCE_DEFAULT),
+        )
+    }
+
+    /**
+     * Whether a document the PC hands off opens as soon as it arrives. Off by
+     * default, like on the PC: the notification's Open button opens it then.
+     */
+    fun openSharedFiles(context: Context): Boolean =
+        context.getSharedPreferences(PREFS, Context.MODE_PRIVATE).getBoolean(OPEN_SHARED_FILES, OPEN_SHARED_FILES_DEFAULT)
+
+    fun setOpenSharedFiles(context: Context, on: Boolean) {
+        context.getSharedPreferences(PREFS, Context.MODE_PRIVATE).edit { putBoolean(OPEN_SHARED_FILES, on) }
+    }
+
+    /**
+     * A handed-off document: the PC asked for it to open, it came alone, and
+     * its type can't run anything ([app.nectarlink.core.isSafeHandoffDocument]).
+     */
+    internal fun isHandoffDocument(openOnArrival: Boolean, published: Int, sent: Int, safe: Boolean): Boolean =
+        openOnArrival && published == 1 && sent == 1 && safe
+
+    /** What tapping a "files received" notification opens. */
+    internal enum class Tap {
+        /** Android's installer: an app sent from the PC's Apps page (#442). */
+        INSTALL,
+
+        /** The first file, in an app the user picks. */
+        OPEN_FILE,
+
+        /** Android's Downloads list. */
+        DOWNLOADS,
+    }
+
+    /**
+     * What a tap opens, for [published] files saved whose first is of [firstMime],
+     * [allNamed] when every file sent has its name in the transfer (no folder came).
+     * The Play build doesn't install apps, and Android's installer would only fail
+     * there, so an app opens the Downloads list, where it was saved.
+     */
+    internal fun tapFor(play: Boolean, published: Int, firstMime: String, allNamed: Boolean): Tap = when {
+        firstMime == APK_MIME && play -> Tap.DOWNLOADS
+        firstMime == APK_MIME && published == 1 -> Tap.INSTALL
+        allNamed -> Tap.OPEN_FILE
+        else -> Tap.DOWNLOADS
+    }
+
+    private val lastPosted = java.util.concurrent.ConcurrentHashMap<String, Pair<Long, Int>>()
+
+    private fun idOf(transfer: Transfer) = transfer.id.hashCode()
+
+    private fun title(context: Context, transfer: Transfer): String = transferTitle(context.resources, transfer)
+
+    /** Shows or updates a running transfer, or removes it once it ended. */
+    fun update(context: Context, transfer: Transfer, pcName: String) {
+        if (!allowed(context)) return
+        val manager = NotificationManagerCompat.from(context)
+        val status = transfer.status
+        if (status !is TransferStatus.Running && status !is TransferStatus.Waiting && status !is TransferStatus.Paused) {
+            lastPosted.remove(transfer.id)
+            manager.cancel(idOf(transfer))
+            if (status is TransferStatus.Failed) failed(context, transfer, pcName)
+            if (status is TransferStatus.Done && transfer.direction == TransferDirection.OUTGOING && !transfer.recording) {
+                sent(context, transfer, pcName)
+            }
+            return
+        }
+        val percent = if (transfer.total == 0uL) {
+            if (status is TransferStatus.Paused) 0 else 100
+        } else {
+            (transfer.done.toDouble() / transfer.total.toDouble() * 100).toInt().coerceIn(0, 100)
+        }
+        val now = android.os.SystemClock.elapsedRealtime()
+        if (status is TransferStatus.Running) {
+            val prev = lastPosted[transfer.id]
+            if (prev != null && (now - prev.first) < 250L && (percent == prev.second || (now - prev.first) < 180L)) {
+                return
+            }
+            lastPosted[transfer.id] = now to percent
+        } else {
+            lastPosted.remove(transfer.id)
+        }
+        val incoming = transfer.direction == TransferDirection.INCOMING
+        val sizeProgress = if (transfer.total > 0uL) {
+            "${android.text.format.Formatter.formatShortFileSize(context, transfer.done.toLong())} / ${android.text.format.Formatter.formatShortFileSize(context, transfer.total.toLong())}"
+        } else {
+            ""
+        }
+        val text = when {
+            status is TransferStatus.Paused -> context.getString(
+                R.string.transfer_paused_progress,
+                android.text.format.Formatter.formatShortFileSize(context, transfer.done.toLong()),
+                android.text.format.Formatter.formatShortFileSize(context, transfer.total.toLong()),
+            )
+            status is TransferStatus.Waiting -> context.getString(R.string.transfer_waiting, pcName)
+            incoming -> listOf(context.getString(R.string.transfer_receiving, pcName), sizeProgress).filter { it.isNotEmpty() }.joinToString(" · ")
+            else -> listOf(context.getString(R.string.transfer_sending, pcName), sizeProgress).filter { it.isNotEmpty() }.joinToString(" · ")
+        }
+        val openApp = PendingIntent.getActivity(
+            context,
+            idOf(transfer),
+            Intent(context, app.nectarlink.android.ui.MainActivity::class.java),
+            PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT,
+        )
+        val cancel = PendingIntent.getBroadcast(
+            context,
+            idOf(transfer),
+            Intent(context, CancelReceiver::class.java).setAction(ACTION_CANCEL).putExtra(EXTRA_ID, transfer.id),
+            PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT,
+        )
+        val builder = NotificationCompat.Builder(context, CHANNEL_PROGRESS)
+            .setSmallIcon(R.drawable.ic_notification)
+            .setContentTitle(title(context, transfer))
+            .setContentText(text)
+            .setSubText(if (status is TransferStatus.Running && transfer.total > 0uL) "$percent%" else pcName)
+            .setProgress(100, percent, status is TransferStatus.Waiting)
+            .setContentIntent(openApp)
+            .setOngoing(status !is TransferStatus.Paused)
+            .setOnlyAlertOnce(true)
+            .setSilent(true)
+            .setCategory(NotificationCompat.CATEGORY_PROGRESS)
+            .setRequestPromotedOngoing(status is TransferStatus.Running)
+            .addAction(0, context.getString(R.string.action_cancel), cancel)
+        if (status is TransferStatus.Running && transfer.total > 0uL) {
+            builder.setShortCriticalText("$percent%")
+        }
+        post(context, idOf(transfer), builder.build())
+    }
+
+    /**
+     * Files from a PC are saved: tap to open the first one, or the
+     * Downloads list when a folder came. A single safe document the PC handed
+     * off (`openOnArrival`) opens by itself only with [openSharedFiles] on;
+     * otherwise its notification has an Open button.
+     */
+    fun received(context: Context, transfer: Transfer, files: List<ReceivedFiles.Published>, pcName: String) {
+        if (files.isEmpty()) return
+        val first = files[0]
+        val isHandoffDoc = isHandoffDocument(
+            openOnArrival = transfer.openOnArrival,
+            published = files.size,
+            sent = transfer.files.toInt(),
+            safe = app.nectarlink.core.isSafeHandoffDocument(first.name),
+        )
+        // The user's choice, made before anything opens or is shown.
+        if (isHandoffDoc && openSharedFiles(context)) {
+            val directView = Intent(Intent.ACTION_VIEW)
+                .setDataAndType(first.uri, first.mime)
+                .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_GRANT_READ_URI_PERMISSION)
+            runCatching { context.startActivity(directView) }
+        }
+        if (!allowed(context)) return
+        // An app sent from the PC's Apps page (#442): straight to Android's installer,
+        // except in the Play build (tapFor).
+        val tapTo = tapFor(BuildConfig.PLAY, files.size, first.mime, allNamed = transfer.files.toInt() == transfer.names.size)
+        val isApp = tapTo == Tap.INSTALL
+        val open = when (tapTo) {
+            Tap.INSTALL ->
+                Intent(Intent.ACTION_VIEW).setDataAndType(first.uri, first.mime).addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
+            Tap.OPEN_FILE -> Intent.createChooser(
+                Intent(Intent.ACTION_VIEW).setDataAndType(first.uri, first.mime).addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION),
+                null,
+            )
+            Tap.DOWNLOADS -> Intent(DownloadManager.ACTION_VIEW_DOWNLOADS)
+        }
+        val tap = PendingIntent.getActivity(
+            context, idOf(transfer), open.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK),
+            PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT,
+        )
+        val from = pcName.ifEmpty { context.getString(R.string.your_pc) }
+        val text = if (isApp) {
+            context.getString(R.string.transfer_app_received_from, from)
+        } else if (isHandoffDoc) {
+            context.getString(R.string.handoff_doc_received_from, from)
+        } else {
+            context.getString(R.string.transfer_received_from, from)
+        }
+        val builder = NotificationCompat.Builder(context, CHANNEL_RECEIVED)
+            .setSmallIcon(R.drawable.ic_notification)
+            .setContentTitle(title(context, transfer))
+            .setContentText(text)
+            .setContentIntent(tap)
+            .setAutoCancel(true)
+        if (isHandoffDoc) {
+            builder.addAction(0, context.getString(R.string.clip_action_open), tap)
+        }
+        if (isApp) {
+            builder.addAction(0, context.getString(R.string.transfer_install), tap)
+        }
+        post(context, idOf(transfer), builder.build())
+    }
+
+    /** A send from the phone arrived: a quiet confirmation that clears itself. */
+    private fun sent(context: Context, transfer: Transfer, pcName: String) {
+        val to = pcName.ifEmpty { context.getString(R.string.your_pc) }
+        val notification = NotificationCompat.Builder(context, CHANNEL_PROGRESS)
+            .setSmallIcon(R.drawable.ic_notification)
+            .setContentTitle(title(context, transfer))
+            .setContentText(context.getString(R.string.transfer_sent_to, to))
+            .setSilent(true)
+            .setAutoCancel(true)
+            .setTimeoutAfter(SENT_TIMEOUT_MS)
+            .build()
+        post(context, idOf(transfer), notification)
+    }
+
+    private fun failed(context: Context, transfer: Transfer, pcName: String) {
+        val reason = (transfer.status as? TransferStatus.Failed)?.reason
+        val text = when (reason) {
+            "denied" -> context.getString(R.string.transfer_denied, pcName)
+            "unreachable" -> context.getString(R.string.transfer_unreachable, pcName)
+            "noSpace" -> context.getString(R.string.transfer_no_space)
+            "integrity" -> context.getString(R.string.transfer_failed_integrity)
+            else -> context.getString(R.string.transfer_failed)
+        }
+        val notification = NotificationCompat.Builder(context, CHANNEL_RECEIVED)
+            .setSmallIcon(R.drawable.ic_notification)
+            .setContentTitle(title(context, transfer))
+            .setContentText(text)
+            .setAutoCancel(true)
+            .build()
+        post(context, idOf(transfer), notification)
+    }
+
+    private fun allowed(context: Context) =
+        android.os.Build.VERSION.SDK_INT < 33 ||
+            ContextCompat.checkSelfPermission(context, Manifest.permission.POST_NOTIFICATIONS) == PackageManager.PERMISSION_GRANTED
+
+    private fun post(context: Context, id: Int, notification: android.app.Notification) {
+        if (android.os.Build.VERSION.SDK_INT >= 33 &&
+            ContextCompat.checkSelfPermission(context, Manifest.permission.POST_NOTIFICATIONS) != PackageManager.PERMISSION_GRANTED
+        ) {
+            return
+        }
+        NotificationManagerCompat.from(context).notify(id, notification)
+    }
+
+    /** "Cancel" on a progress notification. */
+    class CancelReceiver : BroadcastReceiver() {
+        override fun onReceive(context: Context, intent: Intent) {
+            val id = intent.getStringExtra(EXTRA_ID) ?: return
+            (context.applicationContext as NectarlinkApplication).core.cancelTransfer(id)
+        }
+    }
+}

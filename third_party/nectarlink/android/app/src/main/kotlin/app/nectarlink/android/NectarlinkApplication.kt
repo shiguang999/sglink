@@ -1,0 +1,199 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+package app.nectarlink.android
+
+import android.app.Application
+import android.app.NotificationManager
+import android.content.ComponentName
+import android.content.Context
+import android.content.Intent
+import android.content.SharedPreferences
+import android.service.notification.NotificationListenerService
+import androidx.lifecycle.DefaultLifecycleObserver
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.LifecycleOwner
+import androidx.lifecycle.ProcessLifecycleOwner
+import app.nectarlink.android.banking.BankingPause
+import app.nectarlink.android.core.Core
+import app.nectarlink.android.elevated.Elevated
+import app.nectarlink.android.notifications.NotificationListener
+import app.nectarlink.android.service.ConnectionService
+import app.nectarlink.android.ui.Preferences
+import app.nectarlink.android.update.AppUpdater
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.launch
+
+/** Starts the core with the process and keeps it for the app's lifetime. */
+class NectarlinkApplication : Application(), DefaultLifecycleObserver {
+    private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Default)
+
+    @Volatile private var initializedCore: Core? = null
+
+    val core: Core by lazy { Core(this, scope).also { initializedCore = it } }
+
+    /** Returns [core] if already initialized without triggering lazy startup on callers. */
+    fun coreIfInitialized(): Core? = initializedCore
+
+    /** Updates from GitHub releases (release builds only). */
+    val updater: AppUpdater by lazy { AppUpdater(this) }
+
+    private var pendingStopJob: Job? = null
+
+    private val prefListener =
+        SharedPreferences.OnSharedPreferenceChangeListener { _, key ->
+            if (key == Preferences.BACKGROUND_SERVICE_ENABLED) {
+                if (Preferences.isBackgroundServiceEnabled(this)) {
+                    pendingStopJob?.cancel()
+                    pendingStopJob = null
+                } else {
+                    if (!isInForeground()) {
+                        scheduleStop()
+                    }
+                }
+            }
+        }
+
+    override fun onCreate() {
+        super<Application>.onCreate()
+        // First, so a crash anywhere after is kept.
+        app.nectarlink.android.diag.Crashes.install(this)
+        // Before the core starts: its network code reads the phone's DNS servers.
+        app.nectarlink.android.core.AndroidContext.install(this)
+        // Before Elevated: it waits while paused for a banking app.
+        BankingPause.init(this)
+        BankingPause.restoreIfStranded(this)
+        // The media volume, if the app stopped while the phone's sound played on the PC.
+        app.nectarlink.android.mirror.PhoneQuiet.end(this)
+        // The call volume, if it stopped while a call's sound was on a PC (#133).
+        app.nectarlink.android.calls.CallEarpiece.end(this)
+        Elevated.init(this)
+        // Hide the phone's on-screen keyboard while a PC types on it (#921).
+        app.nectarlink.android.mirror.SoftKeyboardHider.init(this)
+        // Assist only while a PC uses the phone, if the user chose that (#400).
+        app.nectarlink.android.banking.AssistOnDemand.init(this)
+        // Assist's service hidden from other apps while it's off (#931); after
+        // the two above, which may turn it back on.
+        app.nectarlink.android.mirror.AssistListing.init(this)
+        // What the phone offers PCs follows Elevated starting and stopping.
+        Elevated.onChange = {
+            core.refreshNotificationAccess()
+            app.nectarlink.android.banking.AssistOnDemand.reconcile(this)
+        }
+        Elevated.onClipboardChanged = { text, html -> core.onElevatedClipboardChanged(text, html) }
+        Elevated.onSensitiveCopied = { text -> core.onElevatedSensitiveCopied(text) }
+        Elevated.onInputBlocked = { core.onElevatedInputBlocked() }
+
+        // A build the phone sees in a feed is passed on to its PCs.
+        updater.onFeedSeen = { channel, version -> core.announceUpdate(channel, version) }
+
+        // After Quit, opening NectarLink in any way starts it again.
+        registerActivityLifecycleCallbacks(ResumeOnOpen(::resumeAfterQuit))
+        ProcessLifecycleOwner.get().lifecycle.addObserver(this)
+        getSharedPreferences("appearance", Context.MODE_PRIVATE)
+            .registerOnSharedPreferenceChangeListener(prefListener)
+
+        if (Preferences.isBackgroundServiceEnabled(this)) {
+            android.view.Choreographer.getInstance().postFrameCallback {
+                scope.launch { core.start() }
+            }
+            scope.launch {
+                delay(120)
+                core.start()
+            }
+        }
+    }
+
+    override fun onStart(owner: LifecycleOwner) {
+        pendingStopJob?.cancel()
+        pendingStopJob = null
+        core.start()
+    }
+
+    override fun onStop(owner: LifecycleOwner) {
+        // Android may end the app without warning from here on.
+        runCatching { app.nectarlink.core.flushHealth() }
+        if (!Preferences.isBackgroundServiceEnabled(this) || Preferences.isUsbOnlyEnabled(this)) {
+            scheduleStop()
+        }
+    }
+
+    fun onBackgroundServiceDisabled() {
+        if (!isInForeground()) {
+            scheduleStop()
+        }
+    }
+
+    fun quitApp(): Job {
+        Preferences.setAppQuit(this, true)
+        app.nectarlink.android.mirror.SoftKeyboardHider.onReset()
+        pendingStopJob?.cancel()
+        pendingStopJob = null
+        NotificationListener.setPcActive(false)
+        NotificationListener.instance?.requestUnbind()
+        ConnectionService.stop(this)
+        listOf(
+            app.nectarlink.android.mirror.MirrorService::class.java,
+            app.nectarlink.android.recorder.RecorderService::class.java,
+            app.nectarlink.android.mic.MicService::class.java,
+            app.nectarlink.android.webcam.WebcamService::class.java,
+            app.nectarlink.android.calls.CallAudioService::class.java,
+        ).forEach { stopService(Intent(this, it)) }
+        val stopped = core.stop()
+        return scope.launch {
+            stopped.join()
+            Elevated.stop()
+            getSystemService(NotificationManager::class.java).cancelAll()
+        }
+    }
+
+    fun resumeAfterQuit() {
+        if (!Preferences.isAppQuit(this)) return
+        Preferences.setAppQuit(this, false)
+        if (NotificationListener.hasAccess(this)) {
+            NotificationListenerService.requestRebind(ComponentName(this, NotificationListener::class.java))
+        }
+        core.start()
+    }
+
+    private fun isInForeground(): Boolean =
+        ProcessLifecycleOwner.get().lifecycle.currentState.isAtLeast(Lifecycle.State.STARTED)
+
+    private fun isStopEligible(): Boolean =
+        !isInForeground() && (!Preferences.isBackgroundServiceEnabled(this) || isUsbOnlyIdle())
+
+    /** USB only with no PC on the cable: nothing to keep running; the PC starts it again. */
+    private fun isUsbOnlyIdle(): Boolean =
+        Preferences.isUsbOnlyEnabled(this) && core.state.value.devices.none { it.online }
+
+    /** The connection service ended because USB only has no PC to serve. */
+    fun onUsbIdle() {
+        if (!isInForeground()) scheduleStop()
+    }
+
+    private fun scheduleStop() {
+        pendingStopJob?.cancel()
+        pendingStopJob = scope.launch(Dispatchers.IO) {
+            delay(STOP_DELAY_MS)
+            if (!isStopEligible()) return@launch
+
+            while (core.busy.value) {
+                core.busy.first { !it }
+                delay(STOP_IDLE_DEBOUNCE_MS)
+                if (!isStopEligible()) return@launch
+            }
+
+            if (isStopEligible()) {
+                core.stop()
+            }
+        }
+    }
+
+    companion object {
+        const val STOP_DELAY_MS = 5_000L
+        const val STOP_IDLE_DEBOUNCE_MS = 2_000L
+    }
+}

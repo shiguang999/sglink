@@ -1,0 +1,37 @@
+{
+  "name": "SgLink Web Client",
+  "short_name": "SgLink",
+  "description": "SgLink 的浏览器远程桌面客户端，支持通过 WebRTC 连接远程桌面并进行鼠标键盘控制。",
+  "start_url": "/",
+  "display": "standalone",
+  "background_color": "#edf4fc",
+  "theme_color": "#edf4fc",
+  "orientation": "any",
+  "icons": [
+    {
+      "src": "favicon.ico",
+      "sizes": "32x32",
+      "type": "image/x-icon"
+    },
+    {
+      "src": "icons/crossdesk-120-square.png",
+      "sizes": "120x120",
+      "type": "image/png"
+    },
+    {
+      "src": "icons/crossdesk-152-square.png",
+      "sizes": "152x152",
+      "type": "image/png"
+    },
+    {
+      "src": "icons/crossdesk-167-square.png",
+      "sizes": "167x167",
+      "type": "image/png"
+    },
+    {
+      "src": "icons/crossdesk-180-square.png",
+      "sizes": "180x180",
+      "type": "image/png"
+    }
+  ]
+}

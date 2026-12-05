@@ -1,0 +1,453 @@
+// SPDX-License-Identifier: MPL-2.0
+//! Phone as touchpad, keyboard and presentation remote (`docs/protocol/remote.md`).
+
+use std::{
+    collections::{HashMap, HashSet},
+    sync::Arc,
+    time::{Duration, Instant},
+};
+
+use bytes::Bytes;
+use iroh::endpoint::{RecvStream, SendStream};
+pub use nectarlink_protocol::messages::{
+    ButtonAction, KeyMod, MouseButton, PadState, RemoteInput, SlideAction, TouchGesture, remote_keys,
+};
+use nectarlink_protocol::{
+    DeviceId, Envelope, ErrorCode,
+    messages::{StreamHeader, remote, types},
+    read_frame, write_frame,
+};
+
+use crate::{Error, NodeEvent, Result, node::Shared, session::Session};
+
+/// Capability ID announced by a desktop that can inject mouse, keyboard and
+/// presentation input (`docs/protocol/remote.md` §1).
+pub const INPUT_INJECT: &str = "input.inject";
+
+/// Capability ID announced by a desktop that can also plug in a game
+/// controller for a phone (`docs/protocol/remote.md` §3.1). Offered with
+/// [`INPUT_INJECT`], under the same per-device toggle.
+pub const INPUT_GAMEPAD: &str = "input.gamepad";
+/// A PC that does touchpad gestures (three and four fingers, pinch) the
+/// way its own touchpad would.
+pub const INPUT_GESTURES: &str = "input.gestures";
+
+/// What a PC's platform answers (and the PC sends back as `unsupported`)
+/// when it can't plug in a controller yet: on Windows, the driver for it
+/// isn't installed.
+pub const PAD_DRIVER_MISSING: &str = "gamepad driver missing";
+
+fn is_pad(event: &RemoteInput) -> bool {
+    matches!(event, RemoteInput::Pad { .. } | RemoteInput::PadOff)
+}
+
+/// Per-device toggle name on the PC (off by default).
+pub(crate) const TOGGLE: &str = "remote_input";
+
+const TIMEOUT: Duration = Duration::from_secs(5);
+
+/// What a PC answers when a phone sends input faster than [`CONTROL_RATE_PER_SEC`].
+const RATE_LIMITED: &str = "rate limit exceeded";
+/// How long a phone keeps resending an input the PC turned away as too fast
+/// (older PCs allowed only 30 at once, then 60 a second), and how long it
+/// waits between tries. Inputs go one at a time, so their order is kept.
+const RATE_LIMIT_RETRY_FOR: Duration = Duration::from_secs(3);
+const RATE_LIMIT_RETRY_AFTER: Duration = Duration::from_millis(25);
+
+/// Maximum rate of incoming datagrams (`move`, `scroll`, `laser`) per peer.
+const DATAGRAM_RATE_PER_SEC: f64 = 240.0;
+const DATAGRAM_BURST: f64 = 60.0;
+
+/// Maximum rate of incoming control-stream `remote.input` requests per peer.
+/// Typing sends one request per key: when voice typing rewrites a sentence,
+/// the phone sends a backspace for each character it replaces, one after the
+/// other as each is answered (several hundred a second over USB). The limit
+/// only stops a runaway flood.
+const CONTROL_RATE_PER_SEC: f64 = 500.0;
+const CONTROL_BURST: f64 = 500.0;
+
+/// Simple token bucket for per-peer input rate limiting.
+#[derive(Debug, Clone)]
+pub(crate) struct TokenBucket {
+    tokens: f64,
+    capacity: f64,
+    rate_per_sec: f64,
+    last: Instant,
+}
+
+impl TokenBucket {
+    pub fn new(capacity: f64, rate_per_sec: f64, now: Instant) -> Self {
+        Self { tokens: capacity, capacity, rate_per_sec, last: now }
+    }
+
+    pub fn take(&mut self, now: Instant) -> bool {
+        let elapsed = now.saturating_duration_since(self.last).as_secs_f64();
+        self.last = now;
+        self.tokens = (self.tokens + elapsed * self.rate_per_sec).min(self.capacity);
+        if self.tokens >= 1.0 {
+            self.tokens -= 1.0;
+            true
+        } else {
+            false
+        }
+    }
+}
+
+#[derive(Debug)]
+struct PeerLimiter {
+    datagram: TokenBucket,
+    control: TokenBucket,
+}
+
+impl PeerLimiter {
+    fn new(now: Instant) -> Self {
+        Self {
+            datagram: TokenBucket::new(DATAGRAM_BURST, DATAGRAM_RATE_PER_SEC, now),
+            control: TokenBucket::new(CONTROL_BURST, CONTROL_RATE_PER_SEC, now),
+        }
+    }
+}
+
+/// Per-node state for remote input: rate limiters and one-time prompt tracking.
+#[derive(Debug, Default)]
+pub(crate) struct RemoteState {
+    peers: HashMap<DeviceId, PeerLimiter>,
+    /// Peers that already triggered the one-time prompt while `remote_input`
+    /// was off.
+    prompted: HashSet<DeviceId>,
+}
+
+impl RemoteState {
+    pub fn allow_datagram(&mut self, peer: DeviceId, now: Instant) -> bool {
+        self.peers.entry(peer).or_insert_with(|| PeerLimiter::new(now)).datagram.take(now)
+    }
+
+    pub fn allow_control(&mut self, peer: DeviceId, now: Instant) -> bool {
+        self.peers.entry(peer).or_insert_with(|| PeerLimiter::new(now)).control.take(now)
+    }
+
+    /// Records that `peer` asked for remote input while the toggle was off.
+    /// Returns `true` the first time for that peer.
+    pub fn mark_prompted(&mut self, peer: DeviceId) -> bool {
+        self.prompted.insert(peer)
+    }
+
+    pub fn remove_peer(&mut self, peer: &DeviceId) {
+        self.peers.remove(peer);
+        self.prompted.remove(peer);
+    }
+}
+
+fn peer_offers(shared: &Shared, peer: &DeviceId, cap: &str) -> Result<bool> {
+    shared.store.peer_has_cap(peer, cap)
+}
+
+fn check_allowed_with(
+    shared: &Shared,
+    peer: &DeviceId,
+    allow_deck: bool,
+) -> std::result::Result<(), (ErrorCode, &'static str)> {
+    let supported =
+        shared.we_offer(INPUT_INJECT) || (allow_deck && shared.we_offer(crate::deck::DECK_ACTIONS));
+    if !supported {
+        return Err((ErrorCode::Unsupported, "remote input is not supported here"));
+    }
+    if !shared.toggle_on(peer, TOGGLE) {
+        let first_time = shared.remote.lock().unwrap_or_else(|e| e.into_inner()).mark_prompted(*peer);
+        if first_time {
+            shared.emit(NodeEvent::RemoteInputRequested { device: *peer });
+        }
+        return Err((ErrorCode::Denied, "remote input is turned off for this device"));
+    }
+    Ok(())
+}
+
+pub(crate) fn check_allowed(
+    shared: &Shared,
+    peer: &DeviceId,
+) -> std::result::Result<(), (ErrorCode, &'static str)> {
+    check_allowed_with(shared, peer, false)
+}
+
+/// Whether this PC takes `event`: a controller only where it offers one.
+fn takes(shared: &Shared, event: &RemoteInput) -> bool {
+    (!is_pad(event) || shared.we_offer(INPUT_GAMEPAD))
+        && (!matches!(event, RemoteInput::Gesture { .. }) || shared.we_offer(INPUT_GESTURES))
+}
+
+/// Hands `event` to the platform; `wait` for a reliable request.
+fn inject(
+    shared: &Shared,
+    peer: &DeviceId,
+    event: RemoteInput,
+    wait: bool,
+) -> std::result::Result<(), String> {
+    match event {
+        RemoteInput::Pad { pad } => shared.platform.remote_pad(peer, Some(pad), wait),
+        RemoteInput::PadOff => shared.platform.remote_pad(peer, None, wait),
+        event => shared.platform.remote_input(peer, event),
+    }
+}
+
+/// Checks whether `peer` (a PC) currently accepts remote input from this phone.
+pub(crate) async fn check(shared: &Arc<Shared>, session: &Arc<Session>) -> Result<()> {
+    if !peer_offers(shared, &session.peer, INPUT_INJECT)?
+        && !peer_offers(shared, &session.peer, crate::deck::DECK_ACTIONS)?
+    {
+        return Err(Error::Unsupported);
+    }
+    session.request(Envelope::empty(types::REMOTE_CHECK), TIMEOUT).await?.expect(types::OK)?;
+    Ok(())
+}
+
+/// Sends a remote input event to `peer` (a PC).
+///
+/// Discrete actions travel on the control stream. If `input` is
+/// [`RemoteInput::Move`], permission is checked first and the motion itself is
+/// sent as a QUIC datagram, never on the control stream.
+pub(crate) async fn input(shared: &Arc<Shared>, session: &Arc<Session>, event: RemoteInput) -> Result<()> {
+    if !event.is_valid() {
+        return Err(Error::Protocol("invalid remote input".into()));
+    }
+    let peer = shared.store.peer(&session.peer)?;
+    let offers = |cap: &str| peer.as_ref().is_some_and(|peer| peer.caps.contains(cap));
+    if !offers(INPUT_INJECT)
+        || (is_pad(&event) && !offers(INPUT_GAMEPAD))
+        || (matches!(event, RemoteInput::Gesture { .. }) && !offers(INPUT_GESTURES))
+    {
+        return Err(Error::Unsupported);
+    }
+    if let RemoteInput::Move { dx, dy } = event {
+        check(shared, session).await?;
+        return move_pointer(shared, session, dx, dy).await;
+    }
+    let give_up = Instant::now() + RATE_LIMIT_RETRY_FOR;
+    loop {
+        let env = Envelope::new(types::REMOTE_INPUT, &event)?;
+        let reply = session.request(env, TIMEOUT).await?;
+        match reply.expect(types::OK) {
+            Err(nectarlink_protocol::ProtocolError::Remote { code: ErrorCode::Denied, msg })
+                if msg == RATE_LIMITED && Instant::now() < give_up =>
+            {
+                tokio::time::sleep(RATE_LIMIT_RETRY_AFTER).await;
+            }
+            done => return Ok(done?),
+        }
+    }
+}
+
+/// Sends relative pointer motion `(dx, dy)` in a QUIC datagram (or a dedicated
+/// `remote/motion` stream if datagrams are unavailable), never on the control
+/// stream.
+pub(crate) async fn move_pointer(
+    shared: &Arc<Shared>,
+    session: &Arc<Session>,
+    dx: f32,
+    dy: f32,
+) -> Result<()> {
+    let event = RemoteInput::Move { dx, dy };
+    if !event.is_valid() {
+        return Err(Error::Protocol("pointer motion out of bounds".into()));
+    }
+    send_datagram(shared, session, &event).await
+}
+
+/// Sends smooth scroll `(dx, dy)` in a QUIC datagram.
+pub(crate) async fn scroll_fast(
+    shared: &Arc<Shared>,
+    session: &Arc<Session>,
+    dx: f32,
+    dy: f32,
+) -> Result<()> {
+    let event = RemoteInput::Scroll { dx, dy };
+    if !event.is_valid() {
+        return Err(Error::Protocol("scroll delta out of bounds".into()));
+    }
+    send_datagram(shared, session, &event).await
+}
+
+/// Sends the phone's controller as it is now in a QUIC datagram. The phone
+/// repeats it while the controller is open; [`input`] with the same state
+/// sends it reliably and tells whether the PC could plug a controller in.
+pub(crate) async fn pad(shared: &Arc<Shared>, session: &Arc<Session>, pad: PadState) -> Result<()> {
+    let event = RemoteInput::Pad { pad };
+    if !event.is_valid() {
+        return Err(Error::Protocol("invalid controller state".into()));
+    }
+    // One look at the PC for both: this runs for every controller packet.
+    let offers = shared
+        .store
+        .peer(&session.peer)?
+        .is_some_and(|peer| peer.caps.contains(INPUT_GAMEPAD) && peer.caps.contains(INPUT_INJECT));
+    if !offers {
+        return Err(Error::Unsupported);
+    }
+    send_offered_datagram(session, &event).await
+}
+
+/// Sends a laser pointer update. While `on` is `true`, positions travel in
+/// QUIC datagrams; when `on` is `false`, a datagram and a control-stream
+/// `remote.input` are both sent so the dot reliably hides.
+pub(crate) async fn laser(
+    shared: &Arc<Shared>,
+    session: &Arc<Session>,
+    on: bool,
+    x: f32,
+    y: f32,
+) -> Result<()> {
+    let event = RemoteInput::Laser { on, x, y };
+    if !event.is_valid() {
+        return Err(Error::Protocol("laser coordinates out of bounds".into()));
+    }
+    if on {
+        send_datagram(shared, session, &event).await
+    } else {
+        let _ = send_datagram(shared, session, &event).await;
+        input(shared, session, event).await
+    }
+}
+
+async fn send_datagram(shared: &Arc<Shared>, session: &Arc<Session>, event: &RemoteInput) -> Result<()> {
+    if !peer_offers(shared, &session.peer, INPUT_INJECT)? {
+        return Err(Error::Unsupported);
+    }
+    send_offered_datagram(session, event).await
+}
+
+/// [`send_datagram`] once the PC is known to offer `INPUT_INJECT`.
+async fn send_offered_datagram(session: &Arc<Session>, event: &RemoteInput) -> Result<()> {
+    let bytes = Bytes::from(event.to_datagram());
+    if session.send_datagram(bytes).is_ok() {
+        return Ok(());
+    }
+    // Fallback if QUIC datagrams are disabled on this transport: open a
+    // dedicated stream (still never the control stream).
+    let (mut send, _recv) = session.open_bi().await?;
+    let header =
+        StreamHeader { svc: remote::SERVICE.into(), op: remote::OP_MOTION.into(), v: remote::VERSION };
+    let header = Envelope::new(types::STREAM, &header)?;
+    write_frame(&mut send, &header.to_cbor()).await?;
+    let frame = Envelope::new(types::REMOTE_INPUT, event)?;
+    write_frame(&mut send, &frame.to_cbor()).await?;
+    let _ = send.finish();
+    Ok(())
+}
+
+/// Handles incoming `remote.*` requests on the control stream.
+pub(crate) async fn handle(shared: &Arc<Shared>, session: &Arc<Session>, env: &Envelope) -> Result<bool> {
+    let reply = match env.t.as_str() {
+        types::REMOTE_CHECK => match check_allowed_with(shared, &session.peer, true) {
+            Ok(()) => Envelope::empty(types::OK),
+            Err((code, msg)) => Envelope::error(code, msg),
+        },
+        types::REMOTE_INPUT => match check_allowed(shared, &session.peer) {
+            Err((code, msg)) => Envelope::error(code, msg),
+            Ok(()) => match env.body::<RemoteInput>() {
+                Ok(event) if !takes(shared, &event) => {
+                    Envelope::error(ErrorCode::Unsupported, "no game controller here")
+                }
+                Ok(event) if event.is_control_allowed() && event.is_valid() => {
+                    let allowed = shared
+                        .remote
+                        .lock()
+                        .unwrap_or_else(|e| e.into_inner())
+                        .allow_control(session.peer, Instant::now());
+                    if !allowed {
+                        Envelope::error(ErrorCode::Denied, RATE_LIMITED)
+                    } else {
+                        let shared = shared.clone();
+                        let peer = session.peer;
+                        match tokio::task::spawn_blocking(move || inject(&shared, &peer, event, true)).await {
+                            Ok(Ok(())) => Envelope::empty(types::OK),
+                            Ok(Err(e)) if e == PAD_DRIVER_MISSING => {
+                                Envelope::error(ErrorCode::Unsupported, e)
+                            }
+                            Ok(Err(e)) => Envelope::error(ErrorCode::Internal, e),
+                            Err(_) => Envelope::error(ErrorCode::Internal, "input task failed"),
+                        }
+                    }
+                }
+                _ => Envelope::error(ErrorCode::BadMessage, "invalid remote input"),
+            },
+        },
+        _ => return Ok(false),
+    };
+    session.send(reply.reply_to(env.id)).await?;
+    Ok(true)
+}
+
+/// Handles an incoming QUIC datagram from `peer`.
+pub(crate) fn handle_datagram(shared: &Arc<Shared>, peer: DeviceId, bytes: &[u8]) {
+    if check_allowed(shared, &peer).is_err() {
+        return;
+    }
+    let Ok(event) = RemoteInput::from_datagram(bytes) else {
+        return;
+    };
+    if !takes(shared, &event) {
+        return;
+    }
+    let allowed =
+        shared.remote.lock().unwrap_or_else(|e| e.into_inner()).allow_datagram(peer, Instant::now());
+    if !allowed {
+        return;
+    }
+    let _ = inject(shared, &peer, event, false);
+}
+
+/// Handles a fallback `remote/motion` stream when QUIC datagrams aren't used.
+pub(crate) async fn receive_motion(
+    shared: Arc<Shared>,
+    peer: DeviceId,
+    mut send: SendStream,
+    mut recv: RecvStream,
+) {
+    while let Ok(Some(bytes)) = read_frame(&mut recv).await {
+        if check_allowed(&shared, &peer).is_err() {
+            break;
+        }
+        let Ok(env) = Envelope::from_cbor(&bytes) else { break };
+        let Ok(event) = env.expect_body::<RemoteInput>(types::REMOTE_INPUT) else { break };
+        if !event.is_datagram_allowed() || !event.is_valid() || !takes(&shared, &event) {
+            break;
+        }
+        let allowed =
+            shared.remote.lock().unwrap_or_else(|e| e.into_inner()).allow_datagram(peer, Instant::now());
+        if allowed {
+            let _ = inject(&shared, &peer, event, false);
+        }
+    }
+    let _ = send.finish();
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn token_bucket_enforces_burst_and_refills() {
+        let start = Instant::now();
+        let mut b = TokenBucket::new(3.0, 10.0, start);
+        assert!(b.take(start));
+        assert!(b.take(start));
+        assert!(b.take(start));
+        assert!(!b.take(start), "burst exhausted");
+
+        // 100 ms later at 10/s refills 1 token.
+        let later = start + Duration::from_millis(100);
+        assert!(b.take(later));
+        assert!(!b.take(later));
+    }
+
+    #[test]
+    fn prompt_is_emitted_once_per_peer() {
+        let mut state = RemoteState::default();
+        let a = DeviceId([1; 32]);
+        let b = DeviceId([2; 32]);
+        assert!(state.mark_prompted(a));
+        assert!(!state.mark_prompted(a), "second ask from same peer does not re-prompt");
+        assert!(state.mark_prompted(b));
+        state.remove_peer(&a);
+        assert!(state.mark_prompted(a), "unpairing resets prompt state");
+    }
+}
