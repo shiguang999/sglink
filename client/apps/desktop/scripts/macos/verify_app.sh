@@ -9,7 +9,7 @@ fi
 APP_BUNDLE="$1"
 EXPECTED_ARCH="$2"
 EXPECTED_SDK_VERSION="${3:-}"
-APP_EXECUTABLE="$APP_BUNDLE/Contents/MacOS/CrossDesk"
+APP_EXECUTABLE="$APP_BUNDLE/Contents/MacOS/SgLink"
 FRAMEWORKS_DIR="$APP_BUNDLE/Contents/Frameworks"
 INFO_PLIST="$APP_BUNDLE/Contents/Info.plist"
 
@@ -74,7 +74,7 @@ MICROPHONE_PACKAGE="$APP_BUNDLE/Contents/Resources/CrossDeskMicrophone.pkg"
 if ! pkgutil --payload-files "$MICROPHONE_PACKAGE" | awk '
     /CrossDeskMicrophone[.]driver\/Contents\/MacOS\/CrossDeskMicrophone$/ { found = 1 }
     END { exit(found ? 0 : 1) }'; then
-    echo "The built-in CrossDesk Microphone is missing from the application" >&2
+    echo "The built-in SgLink Microphone is missing from the application" >&2
     exit 1
 fi
 

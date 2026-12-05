@@ -225,7 +225,7 @@ int RunTests(ITaskFolder* folder) {
   const auto temporary = std::filesystem::temp_directory_path() /
                          (name + L" \u81ea\u542f & spaces");
   std::filesystem::create_directories(temporary);
-  const auto alternate = temporary / L"CrossDesk \u6d4b\u8bd5.exe";
+  const auto alternate = temporary / L"SgLink \u6d4b\u8bd5.exe";
   // Registration never executes this file. Exercise XML/path handling without
   // leaving another runnable test program in the login path.
   std::ofstream(alternate) << "autostart registration test";

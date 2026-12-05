@@ -30,17 +30,17 @@ export default function crossdesk(pi: ExtensionAPI) {
     description: "Open a human-only remote desktop view (Ctrl+] for commands)",
     handler: async (args, ctx) => {
       if (ctx.mode !== "tui" || !ctx.hasUI || !process.stdin.isTTY || !process.stdout.isTTY) {
-        ctx.ui.notify("CrossDesk embedded view requires Pi interactive TUI. Run crossdesk-cli <device-id> in a terminal.", "warning");
+        ctx.ui.notify("SgLink embedded view requires Pi interactive TUI. Run crossdesk-cli <device-id> in a terminal.", "warning");
         return;
       }
-      if (stop) { ctx.ui.notify("A CrossDesk view is already open", "warning"); return; }
+      if (stop) { ctx.ui.notify("A SgLink view is already open", "warning"); return; }
       const configuredAspect = process.env.CROSSDESK_CELL_ASPECT?.trim();
       const manualAspect = !configuredAspect || configuredAspect === "auto" ? undefined : Number(configuredAspect);
       if (manualAspect !== undefined && !validAspect(manualAspect)) {
         ctx.ui.notify("CROSSDESK_CELL_ASPECT must be auto or a width/height ratio from 0.2 to 2", "warning");
         return;
       }
-      const device = (args.trim() || await ctx.ui.input("CrossDesk device ID", "9 digits"))?.trim();
+      const device = (args.trim() || await ctx.ui.input("SgLink device ID", "9 digits"))?.trim();
       if (!device) return;
       if (!/^\d{9}$/.test(device)) { ctx.ui.notify("Expected a 9-digit device ID", "error"); return; }
       // A custom masked prompt keeps credentials out of the editor, history,
@@ -230,7 +230,7 @@ export default function crossdesk(pi: ExtensionAPI) {
                 : commandMode ? "Esc/Ctrl+C return | c toggle | q quit | +/- zoom | f full | arrows/ijkl pan"
                 : control ? "Keys -> remote | Ctrl+] then c release, q quit"
                 : "c control | q quit | +/- zoom | f full | arrows/ijkl pan | ? commands";
-              return [truncateToWidth(`CrossDesk ${device} | ${status} ${native ? "detail" : "zoom"} x${zoom} | Ctrl+] commands`, width),
+              return [truncateToWidth(`SgLink ${device} | ${status} ${native ? "detail" : "zoom"} x${zoom} | Ctrl+] commands`, width),
                 ...lines.slice(0, h).map(line => truncateToWidth(line, width)),
                 truncateToWidth(`${hint}${error ? " | " + error : lines.length ? "" : " | Waiting for remote video…"}`, width)];
             },

@@ -19,7 +19,7 @@
 
 namespace crossdesk {
 namespace {
-constexpr wchar_t kIsolationEvent[] = L"Local\\CrossDesk.PrivacyIsolatedOutput";
+constexpr wchar_t kIsolationEvent[] = L"Local\\SgLink.PrivacyIsolatedOutput";
 
 struct Layout {
   std::vector<DISPLAYCONFIG_PATH_INFO> paths;
@@ -86,7 +86,7 @@ int RunWindowsPrivacyDisplayGuard(int argc, char** argv) {
   HANDLE ready = ParseHandle(argv[4]);
   if (!ready || WaitForMultipleObjects(2, watched, FALSE, 0) != WAIT_TIMEOUT)
     return ERROR_INVALID_HANDLE;
-  Handle owner{CreateMutexW(nullptr, TRUE, L"Local\\CrossDesk.PrivacyDisplayOff")};
+  Handle owner{CreateMutexW(nullptr, TRUE, L"Local\\SgLink.PrivacyDisplayOff")};
   if (!owner.value || GetLastError() == ERROR_ALREADY_EXISTS) return ERROR_BUSY;
   Layout original;
   if (!original.Read()) return ERROR_BAD_CONFIGURATION;

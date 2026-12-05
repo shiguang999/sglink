@@ -51,7 +51,7 @@ def archive_path(component, cache):
             if digest(data) == source["sha256"]:
                 target.write_bytes(data)
                 return target
-    request = urllib.request.Request(source["url"], headers={"User-Agent": "CrossDesk-license-collector"})
+    request = urllib.request.Request(source["url"], headers={"User-Agent": "SgLink-license-collector"})
     with urllib.request.urlopen(request, timeout=90) as response:
         data = checked(response.read(), source["sha256"], component["id"])
     target.write_bytes(data)

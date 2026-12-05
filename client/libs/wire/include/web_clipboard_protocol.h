@@ -16,7 +16,7 @@
 
 namespace crossdesk::web_clipboard {
 
-// CrossDesk application protocol, carried as opaque data by the RTC transport.
+// SgLink application protocol, carried as opaque data by the RTC transport.
 inline constexpr uint32_t kVersion = 1;
 inline constexpr char kStream[] = "web-clipboard";
 inline constexpr size_t kMaxTextBytes = 128 * 1024;

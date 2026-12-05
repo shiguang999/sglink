@@ -42,12 +42,12 @@ bool ServiceAutostartMatches(bool enabled) {
       return false;
     // The flag can already be off after a partially failed disable. Only skip
     // the retry after checking the same registrations that cleanup removes.
-    return platform::IsInstalledAutostartAbsent("CrossDesk");
+    return platform::IsInstalledAutostartAbsent("SgLink");
   }
   return SharedHostArmed() &&
          QueryCrossDeskServiceRegistration(ServiceExecutable(), nullptr, &start_type) ==
              ServiceRegistrationState::current &&
-         start_type == SERVICE_AUTO_START && platform::IsAutostartEnabled("CrossDesk");
+         start_type == SERVICE_AUTO_START && platform::IsAutostartEnabled("SgLink");
 }
 
 }  // namespace crossdesk

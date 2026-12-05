@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Inspect and update CrossDesk component versions without building or publishing."""
+"""Inspect and update SgLink component versions without building or publishing."""
 
 import argparse
 import difflib

@@ -217,7 +217,7 @@ function flushRemoteIceCandidates(peer) {
         if (peer !== pc) return;
         session.rejectedCandidates++;
         peer.crossdeskIceDiagnostics.event("candidate_error", { name: err.name });
-        console.warn("[CrossDesk] Could not add ICE candidate", err.name);
+        console.warn("[SgLink] Could not add ICE candidate", err.name);
       } finally {
         peer.crossdeskPendingCandidateAdds--;
       }
@@ -739,7 +739,7 @@ function sendSignaling(payload, options = {}) {
 
   if (!isSignalingOpen()) {
     if (!suppressWarning) {
-      console.warn(`[CrossDesk] Skip signaling send (${label}): socket not open`);
+      console.warn(`[SgLink] Skip signaling send (${label}): socket not open`);
     }
     if (typeof onFailure === "function") {
       try {
@@ -756,7 +756,7 @@ function sendSignaling(payload, options = {}) {
     );
     return true;
   } catch (err) {
-    console.error(`[CrossDesk] Failed signaling send (${label})`, err);
+    console.error(`[SgLink] Failed signaling send (${label})`, err);
     if (typeof onFailure === "function") {
       try {
         onFailure("send_error", err);
@@ -793,13 +793,13 @@ function getIceServers() {
 function applyDynamicTurnCredentials(message) {
   if (!Object.prototype.hasOwnProperty.call(message, "turn")) return false;
   if (!turnCredentials?.parseTurnCredentials) {
-    console.error("[CrossDesk] TURN credential helper is unavailable");
+    console.error("[SgLink] TURN credential helper is unavailable");
     return false;
   }
 
   const parsed = turnCredentials.parseTurnCredentials(message.turn);
   if (!parsed) {
-    console.warn("[CrossDesk] Ignore malformed or expired dynamic TURN credentials");
+    console.warn("[SgLink] Ignore malformed or expired dynamic TURN credentials");
     return false;
   }
 
@@ -811,7 +811,7 @@ function applyDynamicTurnCredentials(message) {
     try {
       pc.setConfiguration({ iceServers: getIceServers() });
     } catch (err) {
-      console.warn("[CrossDesk] Failed to update active peer TURN configuration", err);
+      console.warn("[SgLink] Failed to update active peer TURN configuration", err);
     }
   }
 
@@ -1224,7 +1224,7 @@ function handleSignalingMessage(message) {
     case "turn_credentials":
       if (message.status !== "success") {
         console.warn(
-          "[CrossDesk] Failed to refresh dynamic TURN credentials:",
+          "[SgLink] Failed to refresh dynamic TURN credentials:",
           message.reason || "Unknown error"
         );
       }
@@ -1733,7 +1733,7 @@ function disconnect() {
   window.CrossDeskSessionControls?.stop();
 
   if (!sendLeaveRequest()) {
-    console.warn("[CrossDesk] Skip leave_transmission: signaling unavailable during disconnect");
+    console.warn("[SgLink] Skip leave_transmission: signaling unavailable during disconnect");
   }
   teardownPeerConnection();
   connectionSession = null;

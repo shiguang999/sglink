@@ -125,7 +125,7 @@ std::wstring QuoteWindowsArgument(const std::wstring& value) {
 void InitializeServiceLogger() {
   static std::once_flag once_flag;
   std::call_once(once_flag, []() {
-    PathManager path_manager("CrossDesk");
+    PathManager path_manager("SgLink");
     std::filesystem::path log_path = path_manager.GetLogPath() / "service";
     if (!log_path.empty() && path_manager.CreateDirectories(log_path)) {
       InitLogger(log_path.string());
@@ -1103,7 +1103,7 @@ int CrossDeskServiceHost::InitializeRuntime() {
     client_process_monitor_thread_ =
         std::thread(&CrossDeskServiceHost::ClientProcessMonitorLoop, this);
   }
-  LOG_INFO("CrossDesk service runtime initialized, session_id={}",
+  LOG_INFO("SgLink service runtime initialized, session_id={}",
            active_session_id_);
   return 0;
 }
@@ -1237,7 +1237,7 @@ bool CrossDeskServiceHost::LaunchUnattendedHost(DWORD session_id) {
   }
   const auto executable =
       std::filesystem::path(GetCurrentExecutablePathW()).parent_path() /
-      L"CrossDesk.exe";
+      L"SgLink.exe";
   GUID nonce{};
   wchar_t guid[40]{};
   if (FAILED(CoCreateGuid(&nonce)) || !StringFromGUID2(nonce, guid, 40))
@@ -1370,7 +1370,7 @@ int CrossDeskServiceHost::RunServiceLoop(bool as_service) {
 
   if (console_mode_) {
     SetConsoleCtrlHandler(&CrossDeskServiceHost::ConsoleControlHandler, TRUE);
-    std::cout << "CrossDesk service running in console mode. Press "
+    std::cout << "SgLink service running in console mode. Press "
                  "Ctrl+C to stop."
               << std::endl;
   }

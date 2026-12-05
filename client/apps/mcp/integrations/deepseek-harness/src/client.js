@@ -2,7 +2,7 @@ export const inject = ["uiSession", "sidebarRight", "sidebarRightTabs"];
 
 export function apply(ctx) {
   // Desktop's isolated webview supports loopback video. A Web iframe cannot
-  // embed CrossDesk's protected page; do not weaken its framing policy.
+  // embed SgLink's protected page; do not weaken its framing policy.
   if (globalThis.dshDesktop?.protocolVersion !== 1 || !globalThis.dshDesktop.browser) return;
   ctx.effect(() => {
     const lifetime = new AbortController();
@@ -18,7 +18,7 @@ export function apply(ctx) {
         body: JSON.stringify({ action, session_id: session, client_id: client, id }),
         signal: AbortSignal.any([lifetime.signal, AbortSignal.timeout(4000)]),
       });
-      if (!response.ok) throw new Error("CrossDesk sidebar bridge unavailable");
+      if (!response.ok) throw new Error("SgLink sidebar bridge unavailable");
       return response.json();
     };
     const tick = async () => {
@@ -45,7 +45,7 @@ export function apply(ctx) {
           const replaceTab = tabs.some(tab => tab.sessionId === session && tab.tabId === previous) ? previous : undefined;
           ctx.sidebarRight.openTab("browser", { params: { url: panel.url }, ...(replaceTab ? { replaceTab } : {}), revealIfOpened: false });
           const active = ctx.sidebarRight.active();
-          if (active?.kind !== "browser") throw new Error("CrossDesk sidebar did not open");
+          if (active?.kind !== "browser") throw new Error("SgLink sidebar did not open");
           views.set(key, active.id);
           opened.set(panel.id, panel.expires_at);
         }

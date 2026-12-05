@@ -967,7 +967,7 @@ int ScreenCapturerWin::Start(bool show_cursor) {
   last_capture_progress_tick_.store(0, std::memory_order_relaxed);
 
   // Refresh physical monitor identities before every session. HMONITOR and
-  // DXGI output handles may change after an HDMI hotplug while CrossDesk stays
+  // DXGI output handles may change after an HDMI hotplug while SgLink stays
   // open; logical stream IDs must remain stable.
   const int requested_monitor =
       monitor_index_.load(std::memory_order_relaxed);

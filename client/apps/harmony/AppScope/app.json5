@@ -1,7 +1,7 @@
 {
   "app": {
     "bundleName": "com.sglink.client",
-    "vendor": "CrossDesk",
+    "vendor": "SgLink",
     "versionCode": 10003,
     "versionName": "1.7.8",
     "icon": "$media:app_icon",

@@ -2,7 +2,7 @@
 <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
 <plist version="1.0"><dict>
     <key>CFBundleIdentifier</key><string>cn.crossdesk.microphone.driver</string>
-    <key>CFBundleName</key><string>CrossDesk Microphone</string>
+    <key>CFBundleName</key><string>SgLink Microphone</string>
     <key>CFBundleExecutable</key><string>CrossDeskMicrophone</string>
     <key>CFBundlePackageType</key><string>BNDL</string>
     <key>CFBundleInfoDictionaryVersion</key><string>6.0</string>

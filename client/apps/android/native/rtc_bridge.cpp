@@ -223,7 +223,7 @@ void Data(const char* data, size_t size, const char*, size_t,
   if (name == kFileFeedbackStream) { ctx->owner->files.Ack(data, size); return; }
   if (name == kControlStream) {
     if (auto proof = ctx->owner->trust->ChallengeResponse(std::string_view(data, size),
-            ctx->owner->controller_login.substr(2), "CrossDesk Android")) {
+            ctx->owner->controller_login.substr(2), "SgLink Android")) {
       ctx->owner->Send(kControlStream, *proof);
       return;
     }
@@ -343,7 +343,7 @@ extern "C" JNIEXPORT jstring JNICALL JNI_METHOD(nTrustInfo)(
     // Clean the temporary JNI copy even when key validation fails.
     struct Clean { std::string& value; ~Clean() { mobile_controller::DeviceTrustIdentity::ClearSecret(value); } } clean{seed};
     mobile_controller::DeviceTrustIdentity trust(seed);
-    const auto info = json{{"pairing", trust.PairingInfo(String(env, device_id), "CrossDesk Android")},
+    const auto info = json{{"pairing", trust.PairingInfo(String(env, device_id), "SgLink Android")},
                            {"fingerprint", trust.Fingerprint()}}.dump();
     return env->NewStringUTF(info.c_str());
   } catch (const std::exception&) { return nullptr; }
@@ -445,7 +445,7 @@ extern "C" JNIEXPORT jboolean JNICALL JNI_METHOD(nConnect)(
 }
 extern "C" JNIEXPORT void JNICALL JNI_METHOD(nReady)(JNIEnv* env, jclass, jlong handle, jbyteArray preferences) {
   auto* s = From(handle); if (!s || !s->controller) return;
-  auto action = MakeHostInformation("CrossDesk Android", {}, true, "1.6.0", HostPlatform::Android);
+  auto action = MakeHostInformation("SgLink Android", {}, true, "1.6.0", HostPlatform::Android);
   action.i.supports_video_codec_status = true;
   if (preferences && env->GetArrayLength(preferences) <= 65536) {
     std::string bytes(env->GetArrayLength(preferences), '\0');

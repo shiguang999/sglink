@@ -56,11 +56,11 @@ struct VirtualMicrophone::PulseCable {
   pa_stream* stream = nullptr;
   Device sink{"crossdesk_mic_feed", "module-null-sink",
               "sink_name=crossdesk_mic_feed rate=48000 channels=1 channel_map=mono "
-              "sink_properties='device.description=CrossDesk-Microphone-Feed "
+              "sink_properties='device.description=SgLink-Microphone-Feed "
               "device.class=abstract priority.session=-1'"};
   Device source{"crossdesk_microphone", "module-remap-source",
                 "master=crossdesk_mic_feed.monitor source_name=crossdesk_microphone "
-                "source_properties='device.description=CrossDesk-Microphone priority.session=-1' "
+                "source_properties='device.description=SgLink-Microphone priority.session=-1' "
                 "channels=1 channel_map=mono"};
   Clock::time_point deadline = Clock::now() + 2s;
 
@@ -135,7 +135,7 @@ struct VirtualMicrophone::PulseCable {
 
   bool Open() {
     if (!loop) return false;
-    context = pa_context_new(pa_mainloop_get_api(loop), "CrossDesk microphone");
+    context = pa_context_new(pa_mainloop_get_api(loop), "SgLink microphone");
     if (!context || pa_context_connect(context, nullptr, PA_CONTEXT_NOAUTOSPAWN, nullptr) < 0 ||
         !WaitFor([&] { return pa_context_get_state(context) == PA_CONTEXT_READY; })) return false;
 

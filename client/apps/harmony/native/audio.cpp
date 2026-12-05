@@ -26,12 +26,12 @@ bool AudioPlayer::Start() {
       output[i] = self->queue_.front(); self->queue_.pop_front();
     }
     if (count && !self->rendered_bytes_)
-      OH_LOG_Print(LOG_APP, LOG_INFO, 0, "CrossDesk", "Audio playback received PCM: %{public}zu bytes at 48000 Hz mono", count);
+      OH_LOG_Print(LOG_APP, LOG_INFO, 0, "SgLink", "Audio playback received PCM: %{public}zu bytes at 48000 Hz mono", count);
     self->rendered_bytes_ += count;
     return 0;
   };
   callbacks.OH_AudioRenderer_OnError = [](OH_AudioRenderer*, void*, OH_AudioStream_Result error) {
-    OH_LOG_Print(LOG_APP, LOG_ERROR, 0, "CrossDesk", "Audio playback error: %{public}d", int(error));
+    OH_LOG_Print(LOG_APP, LOG_ERROR, 0, "SgLink", "Audio playback error: %{public}d", int(error));
     return 0;
   };
   OH_AudioStreamBuilder_SetRendererCallback(builder, callbacks, this);
@@ -45,7 +45,7 @@ bool AudioPlayer::Start() {
 void AudioPlayer::Stop() {
   if (renderer_) { OH_AudioRenderer_Stop(renderer_); OH_AudioRenderer_Release(renderer_); renderer_ = nullptr; }
   std::lock_guard lock(mutex_);
-  if (rendered_bytes_) OH_LOG_Print(LOG_APP, LOG_INFO, 0, "CrossDesk", "Audio playback stopped after %{public}llu PCM bytes", (unsigned long long)rendered_bytes_);
+  if (rendered_bytes_) OH_LOG_Print(LOG_APP, LOG_INFO, 0, "SgLink", "Audio playback stopped after %{public}llu PCM bytes", (unsigned long long)rendered_bytes_);
   queue_.clear(); rendered_bytes_ = 0;
 }
 void AudioPlayer::Push(const char* data, size_t size) {

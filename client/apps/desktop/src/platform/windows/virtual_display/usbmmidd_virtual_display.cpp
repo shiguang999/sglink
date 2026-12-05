@@ -130,11 +130,11 @@ bool WaitUntil(DWORD timeout_ms, Predicate predicate) {
   }
 }
 
-// The uninstaller removes the driver only when CrossDesk installed it, so a
+// The uninstaller removes the driver only when SgLink installed it, so a
 // driver the user set up for other software is left alone. The helper runs as
 // SYSTEM and the in-process path is elevated, so HKLM is writable here; a
 // failure only costs a stale device node after uninstall.
-void MarkUsbmmiddDriverInstalledByCrossDesk() {
+void MarkUsbmmiddDriverInstalledBySgLink() {
   HKEY key = nullptr;
   const LONG open = RegCreateKeyExW(HKEY_LOCAL_MACHINE, kUsbmmiddInstallMarkerKey,
                                     0, nullptr, 0, KEY_SET_VALUE, nullptr, &key,
@@ -461,7 +461,7 @@ UsbmmiddPackage LocateUsbmmiddPackage() {
   UsbmmiddPackage package;
   const std::filesystem::path base = CurrentExecutableDirectory();
   if (base.empty()) return package;
-  // A 32-bit CrossDesk process can run on a 64-bit Windows installation.
+  // A 32-bit SgLink process can run on a 64-bit Windows installation.
   SYSTEM_INFO system{};
   GetNativeSystemInfo(&system);
   const auto installer_name = system.wProcessorArchitecture == PROCESSOR_ARCHITECTURE_INTEL
@@ -577,7 +577,7 @@ bool InstallUsbmmiddDriver(const UsbmmiddPackage& package, std::string* error) {
     SetError(error, "usbmmidd_driver_not_present_after_install");
     return false;
   }
-  MarkUsbmmiddDriverInstalledByCrossDesk();
+  MarkUsbmmiddDriverInstalledBySgLink();
   return true;
 }
 

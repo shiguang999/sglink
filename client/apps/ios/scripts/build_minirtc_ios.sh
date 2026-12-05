@@ -50,7 +50,7 @@ if [[ "${ARCH_NAME}" == "undefined_arch" ]]; then
   ARCH_NAME="arm64"
 fi
 if [[ "${ARCH_NAME}" != "arm64" ]]; then
-  print -u2 "CrossDesk Mobile supports arm64 devices and Apple Silicon simulators."
+  print -u2 "SgLink Mobile supports arm64 devices and Apple Silicon simulators."
   exit 64
 fi
 
@@ -227,13 +227,13 @@ fi
 
 (
   cd "${WIRE_WORK_DIR}"
-  print "Building CrossDesk wire for ${SDK_NAME} (${MODE})"
+  print "Building SgLink wire for ${SDK_NAME} (${MODE})"
   run_xmake b -P "${WIRE_WORK_DIR}" "${XMAKE_LOG_FLAGS[@]}" crossdesk_wire
   run_xmake b -P "${WIRE_WORK_DIR}" "${XMAKE_LOG_FLAGS[@]}" crossdesk_mobile_trust
 )
 
 if [[ ! -f "${WIRE_LIBRARY}" ]]; then
-  print -u2 "CrossDesk wire archive was not produced at ${WIRE_LIBRARY}."
+  print -u2 "SgLink wire archive was not produced at ${WIRE_LIBRARY}."
   exit 66
 fi
 

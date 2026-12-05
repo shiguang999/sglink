@@ -1,4 +1,4 @@
-// Wire format: CrossDesk libs/wire/include/web_clipboard_protocol.h.
+// Wire format: SgLink libs/wire/include/web_clipboard_protocol.h.
 (function () {
   "use strict";
   const HEADER = 16, CHUNK = 16 * 1024, LIMIT = 128 * 1024;

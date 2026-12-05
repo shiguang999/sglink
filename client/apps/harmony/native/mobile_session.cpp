@@ -159,7 +159,7 @@ class MobileSession {
       if (status == MiniRtcConnectionConnected && !s->connected_) {
         s->connecting_ = false;
         s->connected_ = true;
-        auto info = MakeHostInformation("CrossDesk HarmonyOS Mobile", {}, true, s->version_, HostPlatform::HarmonyOS);
+        auto info = MakeHostInformation("SgLink HarmonyOS Mobile", {}, true, s->version_, HostPlatform::HarmonyOS);
         info.i.supports_video_codec_status = true;
         info.preferred_display_resolutions = s->preferred_display_resolutions_;
         const auto message = mobile_controller::DeviceTrustIdentity::Advertise(info.to_json());
@@ -207,7 +207,7 @@ class MobileSession {
       else if (name == kControlStream) {
         if (s->trust_) {
           if (auto proof = s->trust_->ChallengeResponse(bytes, s->login_.substr(0, s->login_.find('@')),
-                  "CrossDesk HarmonyOS Mobile")) {
+                  "SgLink HarmonyOS Mobile")) {
             if (!proof->empty()) MiniRtcSendReliableDataFrame(s->controller_, proof->data(), proof->size(), kControlStream);
             return;
           }
@@ -536,7 +536,7 @@ std::string MobileDirectEndpoint(const std::string& input, bool domain_only) {
 }
 std::string MobileTrustInfo(const std::string& seed, const std::string& device_id) {
   mobile_controller::DeviceTrustIdentity trust(seed);
-  return json{{"pairing", trust.PairingInfo(device_id.substr(0, device_id.find('@')), "CrossDesk HarmonyOS Mobile")},
+  return json{{"pairing", trust.PairingInfo(device_id.substr(0, device_id.find('@')), "SgLink HarmonyOS Mobile")},
               {"fingerprint", trust.Fingerprint()}}.dump();
 }
 }

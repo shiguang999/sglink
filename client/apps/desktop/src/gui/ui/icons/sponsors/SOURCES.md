@@ -1,7 +1,7 @@
 # Sponsorship platform icons
 
 These platform marks identify external sponsorship links. They remain the
-property of their respective owners and are not covered by CrossDesk's own
+property of their respective owners and are not covered by SgLink's own
 artwork license. Retrieved on 2026-10-19.
 
 - `afdian.png`: [AFDIAN](https://afdian.com/) navigation logo, downloaded from

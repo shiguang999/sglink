@@ -110,7 +110,7 @@ std::shared_ptr<spdlog::logger> get_logger() {
     spdlog::register_logger(logger);
     logger->info("Logger initialized");
     const auto& identity = GetBuildIdentity();
-    logger->info("Build identity: CrossDesk={} ({}) MiniRTC={} ({})",
+    logger->info("Build identity: SgLink={} ({}) MiniRTC={} ({})",
                  identity.crossdesk_revision, identity.crossdesk_state,
                  identity.minirtc_revision, identity.minirtc_state);
     SPDLOG_LOGGER_DEBUG(logger, "Log file: {}", file_sink->filename());

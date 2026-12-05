@@ -30,7 +30,7 @@ if [[ -n "${CROSSDESK_MACOS_KEYCHAIN:-}" ]]; then
     SIGN_ARGS+=(--keychain "$CROSSDESK_MACOS_KEYCHAIN")
 fi
 
-for executable in CrossDesk crossdesk_updater; do
+for executable in SgLink crossdesk_updater; do
     if [[ ! -x "$APP_BUNDLE/Contents/MacOS/$executable" ]]; then
         echo "Missing app executable: $APP_BUNDLE/Contents/MacOS/$executable" >&2
         exit 1

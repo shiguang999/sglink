@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 set -euo pipefail
 
-# Build for the native architecture of coreaudiod, including when CrossDesk
+# Build for the native architecture of coreaudiod, including when SgLink
 # itself runs under Rosetta. The same component ships in the app and installer.
 script_dir="$(cd "$(dirname "$0")" && pwd)"
 desktop_dir="$(cd "$script_dir/../.." && pwd)"

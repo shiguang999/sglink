@@ -5,11 +5,11 @@
     <parameter name="arch" default-value="x64" />
   </parameters>
   <pe-file path="crossdesk-win-${arch}-${version}.exe"
-           product-name="CrossDesk"
+           product-name="SgLink"
            product-version="${version}"
            file-version="${version}"
-           company-name="CrossDesk"
-           copyright="Copyright (C) CrossDesk contributors"
+           company-name="SgLink"
+           copyright="Copyright (C) SgLink contributors"
            original-filename="crossdesk-win-${arch}-${version}.exe">
     <authenticode-sign />
   </pe-file>

@@ -237,7 +237,7 @@ void ControllerSession::Tick() {
       WriteControllerDiagnostic("Connection status: " + std::to_string(e.code) + " (session " + state_ + ")");
       if (e.code == MiniRtcConnectionConnected && !Connected()) {
         state_ = "connected";
-        auto hello = MakeHostInformation("CrossDesk CLI", {}, false);
+        auto hello = MakeHostInformation("SgLink CLI", {}, false);
         Send(kControlStream, hello.to_json());
         FreeRemoteAction(hello);
         RemoteAction mute{};

@@ -87,7 +87,7 @@ bool DirectConnection::Start(MiniRtcPeerPtr* peer, const std::string& endpoint,
     };
     hooks.error = [](const auto&) {};
     hooks.diagnostic = [](const std::string& line) {
-      std::fprintf(stderr, "CrossDesk LAN dial %s\n", line.c_str());
+      std::fprintf(stderr, "SgLink LAN dial %s\n", line.c_str());
     };
     auto manager = std::make_unique<lan::SessionManager>(peer, std::move(hooks));
     auto session =

@@ -31,7 +31,7 @@ namespace crossdesk {
 class WinTrayIconHost {
  public:
   static constexpr wchar_t kWindowClassName[] =
-      L"CrossDesk.TrayMessageWindow";
+      L"SgLink.TrayMessageWindow";
   static constexpr ULONGLONG kRetryIntervalMs = 1000;
 
   using MessageHandler = std::function<void(MSG*)>;

@@ -3,7 +3,7 @@
   "version": "0.2.0",
   "private": true,
   "type": "module",
-  "description": "Local CrossDesk MCP tools and remote desktop panels",
+  "description": "Local SgLink MCP tools and remote desktop panels",
   "license": "GPL-3.0-only",
   "author": "DI JUNKUN",
   "repository": {

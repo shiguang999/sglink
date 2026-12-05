@@ -15,6 +15,18 @@
 ### Changed
 - 技术决策确认：AGPL-3.0 开源、个人多设备优先、Android 被控进首版、先自签名、开源优先/最新稳定版
 
+## [Unreleased] — 品牌化 sg / SgLink（2026-12-05）
+
+### Added
+- `assets/brand/`：sg 品牌图标母版（SVG、16–1024 PNG、ICO、ICNS、自适应图标前景、托盘单色图标）
+- `scripts/gen-icons.py`：图标生成器（可重复生成各尺寸/格式）
+- `scripts/apply-branding.py`：图标套用 + 各端用户可见文案替换
+- `docs/品牌与图标.md`：品牌规范与各端落点
+
+### Changed
+- 各端应用图标替换为 sg 图标：macOS icns、Windows ico、Linux png、Android 自适应图标、iOS AppIcon、鸿蒙 app_icon/mobile_brand、Web favicon/manifest 全套
+- 157 个文件的用户可见 "CrossDesk" 文案替换为 "SgLink"（不触碰代码标识符与上游许可声明）
+
 ## [Unreleased] — 融合架构 v2 落地（2026-12-05）
 
 ### Added

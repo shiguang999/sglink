@@ -24,7 +24,7 @@ const icon = (name: keyof typeof icons) => `<svg class="icon icon-${name}" viewB
 const root = document.querySelector<HTMLDivElement>("#app")!;
 root.innerHTML = `
 <header class="app-header">
-  <div class="brand"><img class="brand-logo" src="${CROSSDESK_LOGO}" alt="" width="24" height="24"><h1>CrossDesk</h1><span class="brand-context">Agent 会话</span></div>
+  <div class="brand"><img class="brand-logo" src="${CROSSDESK_LOGO}" alt="" width="24" height="24"><h1>SgLink</h1><span class="brand-context">Agent 会话</span></div>
   <div class="header-right"><button id="details-toggle" class="quiet" aria-expanded="false" aria-controls="sidebar">${icon("info")}<span id="details-label">会话详情</span></button><span class="connection" id="connection" role="status"><span id="connection-label">等待连接</span></span></div>
 </header>
 <div id="error" role="alert" hidden></div>
@@ -825,7 +825,7 @@ async function ready(next: Data) {
 async function start() {
   if (CROSSDESK_APPS) {
     const { App } = await import("@modelcontextprotocol/ext-apps");
-    app = new App({ name: "CrossDesk MCP", version: "0.1.0" }, {});
+    app = new App({ name: "SgLink MCP", version: "0.1.0" }, {});
     const names: Record<string, string> = {
       ready: "crossdesk_ui_ready",
       devices: "crossdesk_ui_list_devices",
@@ -879,7 +879,7 @@ async function start() {
             method: body ? "POST" : "GET",
             credentials: "same-origin",
             headers: body
-              ? { "Content-Type": "application/json", "X-CrossDesk-CSRF": csrf }
+              ? { "Content-Type": "application/json", "X-SgLink-CSRF": csrf }
               : {},
             body: body ? JSON.stringify(body) : undefined,
             cache: "no-store",

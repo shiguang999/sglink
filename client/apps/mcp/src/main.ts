@@ -55,7 +55,7 @@ async function setup(store: DeviceStore, view?: string) {
   try {
     const config = await store.config();
     process.stdout.write(
-      "CrossDesk MCP · 本地设备配置\n密码只保存到系统凭据库，不写入设备配置。\n",
+      "SgLink MCP · 本地设备配置\n密码只保存到系统凭据库，不写入设备配置。\n",
     );
     const name = await question("设备别名：");
     const previous = config.devices.find((d) => d.alias === name);

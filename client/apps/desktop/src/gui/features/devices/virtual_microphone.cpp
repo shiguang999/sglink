@@ -18,7 +18,7 @@ constexpr int kMaxQueueBytes = kSampleRate * sizeof(std::int16_t) / 4;
 
 bool IsVirtualCable(std::string_view name) {
 #if defined(__APPLE__)
-  return name == "CrossDesk Microphone";
+  return name == "SgLink Microphone";
 #elif defined(_WIN32)
   return name == "CABLE Input (VB-Audio Virtual Cable)" || name == "CABLE Input";
 #else
@@ -59,7 +59,7 @@ bool VirtualMicrophone::Open() {
   const auto device = FindVirtualCable();
   if (!device) {
 #ifdef __APPLE__
-    LOG_WARN("Core Audio did not publish the bundled CrossDesk Microphone");
+    LOG_WARN("Core Audio did not publish the bundled SgLink Microphone");
 #else
     LOG_WARN("Microphone forwarding requires a virtual audio cable on the host");
 #endif

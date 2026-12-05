@@ -162,12 +162,12 @@ export component AboutPanel inherits SettingsDialog {
                         Text {
                             text: GalleryStrings.texts[138];
                             color: WorkbenchStyle.muted; font-size: 13px; wrap: word-wrap;
-                            font-family: "CrossDesk Message Spacing";
+                            font-family: "SgLink Message Spacing";
                         }
                         Text {
                             text: "(c) Copyright 2009 - 2012 INRIA - All rights reserved";
                             color: WorkbenchStyle.muted; font-size: 11px; wrap: word-wrap;
-                            font-family: "CrossDesk Message Spacing";
+                            font-family: "SgLink Message Spacing";
                         }
                         if root.openfec-index >= 0: AboutNavigationRow {
                             title: GalleryStrings.texts[139];
@@ -228,7 +228,7 @@ export component AboutPanel inherits SettingsDialog {
             text: root.selected.documents[root.document-index].text;
             read-only: true; wrap: word-wrap; font-size: 14px;
             // Use the same 1.5em line spacing as other long-form reading views.
-            font-family: "CrossDesk Message Spacing";
+            font-family: "SgLink Message Spacing";
             vertical-stretch: 1;
             key-pressed(event) => {
                 if event.text == Key.Escape { root.back(); return accept; }

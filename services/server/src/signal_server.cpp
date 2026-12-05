@@ -130,7 +130,7 @@ SignalServer::SignalServer(uint16_t port, std::string certs_dir,
       announcement_interval_ms_(
           EnvMillis("CROSSDESK_ANNOUNCEMENT_INTERVAL_MS", 250, 10, 60000)) {
   LOG_INFO(
-      "Starting CrossDesk Signaling Server on port {}, certs_dir: {}, "
+      "Starting SgLink Signaling Server on port {}, certs_dir: {}, "
       "db_path: {}",
       port_, certs_dir_, db_path);
 
@@ -994,7 +994,7 @@ void SignalServer::OnHttp(websocketpp::connection_hdl hdl) {
   AdminHttpRequest request{con->get_request().get_method(), resource,
                            con->get_request_body(),
                            con->get_request_header("Cookie"),
-                           con->get_request_header("X-CrossDesk-CSRF"),
+                           con->get_request_header("X-SgLink-CSRF"),
                            con->get_request_header("Content-Type"),
                            it->second->source_address, {}};
   if (admin) {

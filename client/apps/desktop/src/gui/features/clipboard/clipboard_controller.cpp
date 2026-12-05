@@ -275,7 +275,7 @@ int ClipboardController::SendToController(const std::string& remote_id,
     return 0;
   }
   if (!session->ready.load(std::memory_order_acquire)) return 0;
-  // Framing belongs to CrossDesk. Keep each complete packet within 16 KiB.
+  // Framing belongs to SgLink. Keep each complete packet within 16 KiB.
   return web_clipboard::SendText(text, 0, 16 * 1024,
       [this, &remote_id, &session](const std::string& frame) {
         return WebSessionActive(remote_id, session) &&

@@ -1,4 +1,4 @@
-// CrossDesk's packed little-endian FileChunkHeader / FileTransferAck protocol.
+// SgLink's packed little-endian FileChunkHeader / FileTransferAck protocol.
 // Keep wire constants aligned with libs/wire/include/file_transfer_format.h.
 (function () {
   "use strict";

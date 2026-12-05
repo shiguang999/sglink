@@ -114,7 +114,7 @@ bool PrivacyBandGuard::Start(const PrivacyScreenText& text,
       !StringFromGUID2(guid, guid_text, 40))
     return Failed("Resolve high-band broker paths", error);
   broker_directory_ = std::filesystem::path(temporary) /
-                      (std::wstring(L"CrossDesk-privacy-") + guid_text);
+                      (std::wstring(L"SgLink-privacy-") + guid_text);
   if (!CreateDirectoryW(broker_directory_.c_str(), nullptr))
     return Failed("Create private broker directory", error);
   broker_path_ = broker_directory_ / L"RuntimeBroker_crossdesk.exe";

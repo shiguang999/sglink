@@ -16,7 +16,7 @@ EXTRA_RECOMMENDATION="${4:-}"
 
 PKG_NAME="crossdesk"
 VIRTUAL_PACKAGE_NAME="crossdesk-virtual-desktop-xfce"
-APP_NAME="CrossDesk"
+APP_NAME="SgLink"
 MAINTAINER="Junkun Di <junkun.di@hotmail.com>"
 DESCRIPTION="A simple cross-platform remote desktop client."
 ALSA_RUNTIME_DEP="libasound2 | libasound2t64"
@@ -88,7 +88,7 @@ install -m 0755 "$(dirname "$BUILD_BINARY")/crossdesk_updater" "$PRIVATE_DIR/cro
 # runtime while using the host runtime on newer Ubuntu releases.
 if readelf -d "$BUILD_BINARY" \
     | grep -qE 'Shared library: \[libpipewire-0\.3\.so'; then
-    echo "CrossDesk must not link directly to the optional PipeWire runtime" >&2
+    echo "SgLink must not link directly to the optional PipeWire runtime" >&2
     exit 1
 fi
 
@@ -96,12 +96,12 @@ fi
 # A direct link would force one ABI even when the other is already installed.
 if readelf -d "$BUILD_BINARY" \
     | grep -E 'Shared library: \[libfuse' >/dev/null; then
-    echo "CrossDesk must load FUSE 2 or 3 dynamically, not link to one ABI" >&2
+    echo "SgLink must load FUSE 2 or 3 dynamically, not link to one ABI" >&2
     exit 1
 fi
 
 # Slint is intentionally built as a shared library. Keep that runtime private
-# to CrossDesk instead of relying on a non-existent distribution package.
+# to SgLink instead of relying on a non-existent distribution package.
 SLINT_NEEDED="$(readelf -d "$BUILD_BINARY" | sed -n \
     's/.*Shared library: \[\(libslint_cpp[^]]*\)\].*/\1/p' | head -n 1)"
 if [[ -n "$SLINT_NEEDED" ]]; then
@@ -181,12 +181,12 @@ EOF
 # Give shells a desktop entry for the remote window's separate app id. Without
 # it, some shells fall back to the process's main launcher and merge the groups;
 # Wayland also uses this entry to resolve the icon. Hide it from app menus: a
-# fresh launch can open CrossDesk, but cannot recreate a live remote session.
+# fresh launch can open SgLink, but cannot recreate a live remote session.
 cat > "$DESKTOP_DIR/$PKG_NAME-remote-control.desktop" <<EOF
 [Desktop Entry]
 Version=1.0
 Name=$APP_NAME Remote Control
-Comment=Active CrossDesk remote control sessions
+Comment=Active SgLink remote control sessions
 Exec=/usr/bin/$PKG_NAME
 Icon=$PKG_NAME
 StartupWMClass=$PKG_NAME-remote-control
@@ -203,7 +203,7 @@ for package_name in "$PKG_NAME" "$VIRTUAL_PACKAGE_NAME"; do
     other_package="$VIRTUAL_PACKAGE_NAME"
     if [[ "$package_name" == "$VIRTUAL_PACKAGE_NAME" ]]; then
         extra_depends=", $HEADLESS_RUNTIME_DEPS"
-        description="CrossDesk with Xfce and Xvfb for independent virtual desktops."
+        description="SgLink with Xfce and Xvfb for independent virtual desktops."
         other_package="$PKG_NAME"
     fi
     cat > "$DEBIAN_DIR/control" <<EOF

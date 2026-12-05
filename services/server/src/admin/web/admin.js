@@ -107,7 +107,7 @@
       'Overview': '运行概览',
       'Data management': '数据管理',
       'About': '关于',
-      'Device registration, client presence and remote session services for CrossDesk.': '为 CrossDesk 提供设备注册、在线状态和远程会话服务。',
+      'Device registration, client presence and remote session services for SgLink.': '为 SgLink 提供设备注册、在线状态和远程会话服务。',
       'Server version': '服务端版本',
       'License': '开源许可证',
       'Project resources': '项目资源',
@@ -365,7 +365,7 @@
 
     function updateDocumentTitle() {
       const title = loginView.classList.contains('hidden') ? pageLabels[currentPage] : 'Admin Login';
-      document.title = `${t(title)} · CrossDesk`;
+      document.title = `${t(title)} · SgLink`;
     }
 
     const state = {
@@ -1182,7 +1182,7 @@
         if (serial !== resourceRefreshSerial) return;
         const response = await fetch('/api/admin/capacity', {
           method: 'POST', credentials: 'same-origin', signal: AbortSignal.timeout(12000),
-          headers: {'Content-Type': 'application/json', 'X-CrossDesk-CSRF': csrf_token},
+          headers: {'Content-Type': 'application/json', 'X-SgLink-CSRF': csrf_token},
           body: JSON.stringify({max_connections: limit})
         });
         if (response.status === 401) { showLogin(''); return; }
@@ -1622,7 +1622,7 @@
       if (serial !== dataSerial) return null;
       const response = await fetch(`/api/admin/device-data/${action}`, {
         method: 'POST', credentials: 'same-origin', cache: 'no-store',
-        headers: {'Content-Type': 'application/json', 'X-CrossDesk-CSRF': dataCsrf},
+        headers: {'Content-Type': 'application/json', 'X-SgLink-CSRF': dataCsrf},
         body: JSON.stringify(body)
       });
       if (serial !== dataSerial) return null;
@@ -1787,7 +1787,7 @@
         if (session.status === 401) showLogin('');
         if (!session.ok) throw new Error('unauthorized');
         const {csrf_token} = await session.json();
-        const result = await announcementRequest({method: 'POST', headers: {'Content-Type': 'application/json', 'X-CrossDesk-CSRF': csrf_token}, body: JSON.stringify(body)});
+        const result = await announcementRequest({method: 'POST', headers: {'Content-Type': 'application/json', 'X-SgLink-CSRF': csrf_token}, body: JSON.stringify(body)});
         if (body.action === 'delete') {
           editAnnouncement();
           setMessage('announcement-status', 'Announcement deleted.');
@@ -1920,7 +1920,7 @@
       renderRisk(); setMessage('risk-error', ''); setMessage('risk-status', '');
       try {
         const session = await riskRequest('/api/admin/data-session');
-        await riskRequest('/api/admin/risk', {method: 'POST', headers: {'Content-Type': 'application/json', 'X-CrossDesk-CSRF': session.csrf_token}, body: JSON.stringify(body)});
+        await riskRequest('/api/admin/risk', {method: 'POST', headers: {'Content-Type': 'application/json', 'X-SgLink-CSRF': session.csrf_token}, body: JSON.stringify(body)});
         if (!loginView.classList.contains('hidden')) return;
         if (body.action === 'restrict') { riskElement('target').value = ''; riskElement('reason').value = ''; riskOffset = 0; }
         setMessage('risk-status', body.action === 'restrict' ? 'Restriction saved.' : 'Restriction cleared. New failures can trigger limits again.');

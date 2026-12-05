@@ -567,7 +567,7 @@ export class MobileController {
   }
   sas(): void {
     if (this.state.viewOnly || this.state.platform !== 'windows') return;
-    if (!this.serviceAvailable) { this.toast(tr("请在远端启用 CrossDesk 系统服务后重试")); return; }
+    if (!this.serviceAvailable) { this.toast(tr("请在远端启用 SgLink 系统服务后重试")); return; }
     this.send({ op: 'sas' });
   }
   async chooseFile(): Promise<void> {

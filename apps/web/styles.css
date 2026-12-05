@@ -91,7 +91,7 @@ body {
 }
 
 .connection-layout::before {
-  content: "CrossDesk" / "";
+  content: "SgLink" / "";
   position: absolute;
   bottom: 0;
   left: 50%;

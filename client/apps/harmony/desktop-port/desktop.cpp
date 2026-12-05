@@ -324,7 +324,7 @@ napi_value Start(napi_env env, napi_callback_info info) {
       slint::platform::set_platform(std::make_unique<DesktopPlatform>());
       // GuiRuntime constructs worker controllers before Run(). They may log
       // immediately, so select an app-writable directory before construction.
-      crossdesk::InitLogger(crossdesk::platform::GetLogPath("CrossDesk").string());
+      crossdesk::InitLogger(crossdesk::platform::GetLogPath("SgLink").string());
       crossdesk::GuiApplication app;
       app.Run(Environment().value("loginLaunch", false));
       Emit({{"op", "exit"}});

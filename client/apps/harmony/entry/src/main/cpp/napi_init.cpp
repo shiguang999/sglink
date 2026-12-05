@@ -97,4 +97,4 @@ napi_value Init(napi_env env, napi_value exports) {
 }
 napi_module module = {1, 0, nullptr, Init, "crossdesk", nullptr, {0}};
 }
-extern "C" __attribute__((constructor)) void RegisterCrossDesk() { napi_module_register(&module); }
+extern "C" __attribute__((constructor)) void RegisterSgLink() { napi_module_register(&module); }
