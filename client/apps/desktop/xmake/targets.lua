@@ -897,6 +897,8 @@ function setup_targets()
                 path.join(os.projectdir(), "apps/desktop/resources/macos/microphone_usage.plist"), {force = true})
         elseif is_os("linux") then
             add_files("apps/desktop/src/platform/linux/headless/headless_session.cpp")
+            -- SgLink: glib 静态链接需要 pcre2/ffi 在其后解析（xmake 包排序在此镜像下不正确）
+            add_syslinks("pcre2-8", "pcre2-posix", "ffi")
         end
         add_rules("crossdesk.slint_runtime")
         if is_os("macosx") then

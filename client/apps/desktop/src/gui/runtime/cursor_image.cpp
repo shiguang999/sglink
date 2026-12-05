@@ -7,6 +7,7 @@
 
 #include "thumbnail/stb_image.h"
 #include "thumbnail/stb_image_write.h"
+#include "../../common/compat_cxx20.h"  // SgLink: gcc10 compat
 
 namespace crossdesk {
 namespace {
@@ -90,7 +91,7 @@ std::shared_ptr<const CapturedCursorImage> DecodeCursorImage(const CursorImage& 
       image.width > kMaxCursorImageEdge || image.height > kMaxCursorImageEdge ||
       !std::isfinite(image.scale_factor) || image.scale_factor <= 0)
     return {};
-  const size_t padding = data.ends_with("==") ? 2 : data.ends_with("=") ? 1 : 0;
+  const size_t padding = compat::ends_with(data, "==") ? 2 : compat::ends_with(data, "=") ? 1 : 0;
   const auto alphabet = [](unsigned char c) {
     return (c >= 'A' && c <= 'Z') || (c >= 'a' && c <= 'z') ||
            (c >= '0' && c <= '9') || c == '+' || c == '/';

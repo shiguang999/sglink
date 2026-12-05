@@ -20,6 +20,7 @@ extern unsigned int fa_solid_900_ttf_len;
 #include <windows.h>
 #else
 #include <SDL3/SDL.h>
+#include "../../../common/compat_cxx20.h"  // SgLink: gcc10 compat
 #endif
 
 namespace crossdesk {
@@ -34,7 +35,7 @@ std::string Size(uint64_t bytes) {
 }
 bool IsWindowsPath(const std::string& path) {
   return (path.size() > 1 && std::isalpha(static_cast<unsigned char>(path[0])) &&
-          path[1] == ':') || path.starts_with("\\\\");
+          path[1] == ':') || compat::starts_with(path, "\\\\");
 }
 std::string Join(const std::string& parent, const std::string& name) {
   const bool windows = IsWindowsPath(parent);
@@ -335,7 +336,7 @@ void FileBrowserWindow::UpdatePane(bool remote) {
   rows.reserve(pane.entries.size());
   for (const auto& item : pane.entries) {
     auto entry = item.row;
-    if (!pane.show_hidden && std::string(entry.name).starts_with('.')) continue;
+    if (!pane.show_hidden && compat::starts_with(std::string(entry.name), '.')) continue;
     if (!Matches(std::string(entry.name), pane.filter)) continue;
     entry.selected = pane.selected.count(std::string(entry.path));
     if (!entry.link) ++selectable;
@@ -380,7 +381,7 @@ void FileBrowserWindow::UpdateTree(bool remote) {
       const auto it = pane.directories.find(path);
       if (it != pane.directories.end())
         for (const auto& entry : it->second)
-          if (entry.directory && !entry.link && (pane.show_hidden || !std::string(entry.name).starts_with('.')))
+          if (entry.directory && !entry.link && (pane.show_hidden || !compat::starts_with(std::string(entry.name), '.')))
             self(self, std::string(entry.path), std::string(entry.name), depth + 1);
     }
   };

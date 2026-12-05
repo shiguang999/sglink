@@ -5,7 +5,7 @@
 
 | # | 组件 | 上游 | 版本 / 基线 commit | 许可证 | 本仓库路径 | 用途 | 修改记录 |
 |---|---|---|---|---|---|---|---|
-| 1 | CrossDesk 客户端 | [kunkundi/crossdesk](https://github.com/kunkundi/crossdesk) | v1.7.8 / `9e598c31` | **GPL-3.0-only**（见 `client/LICENSE`） | `client/` | 桌面(Slint)/Android/鸿蒙/iOS 壳，采集/编码/注入/文件/剪贴板 | Android `applicationId/namespace` → `com.sglink.client`；鸿蒙 `bundleName` → `com.sglink.client`；iOS bundle id 同步；Android 应用名 → SgLink |
+| 1 | CrossDesk 客户端 | [kunkundi/crossdesk](https://github.com/kunkundi/crossdesk) | v1.7.8 / `9e598c31` | **GPL-3.0-only**（见 `client/LICENSE`） | `client/` | 桌面(Slint)/Android/鸿蒙/iOS 壳，采集/编码/注入/文件/剪贴板 | Android `applicationId/namespace` → `com.sglink.client`；鸿蒙 `bundleName` → `com.sglink.client`；iOS bundle id 同步；Android 应用名 → SgLink；用户可见文案 157 文件/950 处 → SgLink；新增 `apps/desktop/src/common/compat_cxx20.h` 并替换 8 个文件的 C++20 `starts_with/ends_with` 调用（GCC10 兼容）；`apps/desktop/xmake/targets.lua` Linux 目标追加 `add_syslinks("pcre2-8","pcre2-posix","ffi")`（glib 静态链接顺序） |
 | 2 | MiniRTC | [kunkundi/minirtc](https://github.com/kunkundi/minirtc) | `967a55b`（源码内置） | **LGPL-3.0**（见 `client/deps/submodules/minirtc/LICENSE`） | `client/deps/submodules/minirtc/` | WebRTC 媒体栈（ICE/SRTP/RTP/TURN） | 未修改 |
 | 3 | CrossDesk Server | [kunkundi/crossdesk-server](https://github.com/kunkundi/crossdesk-server) | `5662923` | **LGPL-3.0**（见 `services/server/LICENSE`） | `services/server/` | WSS 信令、设备认证、在线状态、临时 TURN 凭证、SQLite、Web 管理后台 | 未修改（后续扩展时登记） |
 | 4 | CrossDesk Web Client | [kunkundi/crossdesk-web-client](https://github.com/kunkundi/crossdesk-web-client) | `645a81c` | **LGPL-3.0**（见 `apps/web/LICENSE`） | `apps/web/` | 浏览器主控端（WebRTC） | `manifest.json`/`index.html` 品牌文案 → SgLink |

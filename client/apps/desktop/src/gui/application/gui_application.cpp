@@ -119,6 +119,7 @@
 #endif
 #include "window_geometry.h"
 #include "window_presentation.h"
+#include "../../common/compat_cxx20.h"  // SgLink: gcc10 compat
 
 namespace crossdesk {
 namespace {
@@ -2588,7 +2589,7 @@ void GuiApplication::BindMainCallbacks(bool gallery_window) {
   about::Populate(ui_->Window(gallery_window));
   main->on_open_about_link([this](slint::SharedString url) {
     const std::string link(url);
-    if (link.starts_with("https://")) OpenUrl(link);
+    if (compat::starts_with(link, "https://")) OpenUrl(link);
   });
   main->on_open_website([this] { OpenUrl("https://crossdesk.cn"); });
   main->on_open_vb_cable_website([this] { OpenUrl("https://vb-audio.com/Cable/"); });

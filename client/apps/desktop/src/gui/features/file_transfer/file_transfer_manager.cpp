@@ -9,6 +9,7 @@
 #include "drop_directory.h"
 #include "rd_log.h"
 #include "runtime/gui_runtime.h"
+#include "../../../common/compat_cxx20.h"  // SgLink: gcc10 compat
 
 namespace crossdesk {
 
@@ -580,7 +581,7 @@ std::string FileTransferManager::BeginBatch(const std::string& remote,
   task.batch.emplace();
   if (!paths.empty()) {
     const auto& path = paths.front();
-    const bool windows = path.starts_with("\\\\") || (path.size() > 1 && path[1] == ':');
+    const bool windows = compat::starts_with(path, "\\\\") || (path.size() > 1 && path[1] == ':');
     const auto slash = path.find_last_of(windows ? "/\\" : "/");
     task.file_name = path.substr(slash == std::string::npos ? 0 : slash + 1);
     if (paths.size() > 1) task.file_name += " +" + std::to_string(paths.size() - 1);

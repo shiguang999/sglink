@@ -23,6 +23,7 @@
 #include "gallery_stream_settings.h"
 #include "network/lan/lan_identity.h"
 #include "thumbnail.h"
+#include "../../../common/compat_cxx20.h"  // SgLink: gcc10 compat
 
 namespace crossdesk::gallery {
 struct Member {
@@ -218,13 +219,13 @@ struct Workspace {
         "\u205f", "\u3000"});
     while (!input.empty()) {
       const auto space = std::find_if(spaces.begin(), spaces.end(),
-          [&](auto s) { return input.starts_with(s); });
+          [&](auto s) { return compat::starts_with(input, s); });
       if (space == spaces.end()) break;
       input.remove_prefix(space->size());
     }
     while (!input.empty()) {
       const auto space = std::find_if(spaces.begin(), spaces.end(),
-          [&](auto s) { return input.ends_with(s); });
+          [&](auto s) { return compat::ends_with(input, s); });
       if (space == spaces.end()) break;
       input.remove_suffix(space->size());
     }

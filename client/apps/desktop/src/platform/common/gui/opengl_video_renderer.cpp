@@ -30,6 +30,7 @@
 #include "rd_log.h"
 #include "platform/common/gui/cuda_opengl_interop.h"
 #include "platform/common/gui/native_video_frame_ref.h"
+#include "../../../common/compat_cxx20.h"  // SgLink: gcc10 compat
 #if defined(USE_CUDA) && USE_CUDA &&                                      \
     (defined(_WIN32) ||                                                  \
      (defined(__linux__) && (defined(__x86_64__) || defined(__amd64__))))
@@ -1005,9 +1006,9 @@ void main() {
   // AMD systems report black frames even when WGL texture sharing succeeds (#423).
   // Select NV12 readback before the decoder submits the first D3D11 frame.
   const std::string_view gl_vendor = vendor ? vendor : "";
-  if (gl_vendor.starts_with("ATI Technologies") ||
-      gl_vendor.starts_with("AMD") ||
-      gl_vendor.starts_with("Advanced Micro Devices")) {
+  if (compat::starts_with(gl_vendor, "ATI Technologies") ||
+      compat::starts_with(gl_vendor, "AMD") ||
+      compat::starts_with(gl_vendor, "Advanced Micro Devices")) {
     impl_->d3d_cpu_fallback.store(true, std::memory_order_release);
     LOG_INFO("Using NV12 readback for D3D11 frames on AMD OpenGL ({})",
              renderer ? renderer : "unknown");

@@ -15,6 +15,7 @@
 #include <vector>
 
 #include "about_resources.h"
+#include "../../../common/compat_cxx20.h"  // SgLink: gcc10 compat
 
 namespace crossdesk::about {
 namespace {
@@ -50,12 +51,12 @@ slint::SharedString DocumentText(const nlohmann::json& document) {
   auto append_paragraph = [&] {
     if (paragraph.empty()) return;
     if (!formatted.empty()) formatted += "\n\n";
-    const bool preserve_lines = paragraph.front().starts_with("GNU ") ||
-                                paragraph.front().starts_with("<");
+    const bool preserve_lines = compat::starts_with(paragraph.front(), "GNU ") ||
+                                compat::starts_with(paragraph.front(), "<");
     for (size_t index = 0; index < paragraph.size(); ++index) {
       if (index > 0) {
         const bool after_copyright =
-            paragraph[index - 1].starts_with("Copyright (C)");
+            compat::starts_with(paragraph[index - 1], "Copyright (C)");
         formatted += preserve_lines || after_copyright ? '\n' : ' ';
       }
       formatted += paragraph[index];

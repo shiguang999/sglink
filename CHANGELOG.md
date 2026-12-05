@@ -15,6 +15,19 @@
 ### Changed
 - 技术决策确认：AGPL-3.0 开源、个人多设备优先、Android 被控进首版、先自签名、开源优先/最新稳定版
 
+## [Unreleased] — M0 端到端互通验证（2026-12-05）
+
+### Added
+- Linux 桌面被控端 `crossdesk` 构建成功（51MB，Slint UI），在 Xvfb + xfce 下无头运行
+- 端到端验证通过：服务端 `/stats` 显示设备在线；主机 `Login successful`；CLI 主控 P2P 观看 1280x800、动态画面 P2P 带宽最高 755 kbps
+- `docs/images/e2e-host-xvfb.png`：主机桌面截图（Device ID / 密码 / Connected to server）
+- Web 客户端信令地址支持注入：`globalThis.SGLINK_SIGNALING_URL` + `apps/web/config.local.js`（默认仍为上游地址）
+
+### Fixed
+- GCC10/C++17 兼容：新增 `compat_cxx20.h` 替换 C++20 `starts_with/ends_with`
+- glib 静态链接 pcre2/ffi 顺序问题（Linux 目标追加 syslinks）
+- Docker 构建脚本拆分为 `scripts/build-linux-docker.sh` + `scripts/linux/build-in-container.sh`，补齐 fuse3/fribidi 等系统依赖
+
 ## [Unreleased] — 品牌化 sg / SgLink（2026-12-05）
 
 ### Added
