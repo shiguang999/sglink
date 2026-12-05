@@ -1,0 +1,14 @@
+<!doctype html><html lang="zh-CN"><head><meta charset="utf-8"><title>连接请求</title><link rel="stylesheet" href="style.css"></head>
+<body><div class="app" style="grid-template-rows:40px 1fr"><div class="tb"><img src="icon.png" alt=""><span class="name">连接请求</span><span class="sp"></span><div class="wc"><button class="x" onclick="answer(false)"><svg viewBox="0 0 10 10"><path d="M0 0l10 10M10 0L0 10"/></svg></button></div></div>
+<div class="pg ap"><div class="aph"><span class="apic"><svg viewBox="0 0 24 24"><rect x="3" y="4" width="18" height="12" rx="2"/><path d="M8 20h8M12 16v4"/></svg></span><div><h2 id="t">请求远程控制本机</h2><div class="who" id="who"></div></div></div>
+<label class="ck" id="arow" style="display:none;margin-top:14px" onclick="aud=!aud;draw()"><span class="sw" id="asw"></span><span>允许对方听到本机声音</span></label>
+<div class="cnt" id="cnt"></div>
+<div class="pgfoot"><span class="sp"></span><button class="btn sb" style="height:38px;padding:0 22px" onclick="answer(false)">拒绝</button><button class="btn pri sb" style="flex:none;height:38px;padding:0 28px" id="acc" onclick="answer(true)">接受</button></div></div></div>
+<script src="common.js"></script><script>
+let st=null,aud=false,touched=false,done=false;
+function draw(){if(!st)return;$('t').textContent=st.title;$('who').innerHTML=esc(st.who).replace(/\n/g,'<br>');$('cnt').textContent=st.count;$('arow').style.display=st.hasAudio?'':'none';$('asw').className='sw'+(aud?' on':'')}
+function answer(ok){if(done)return;done=true;C('Approve',ok,aud).then(()=>C('ClosePage','approve'))}
+async function poll(){const s=await C('ApproveState');if(!s)return;if(!s.open){if(!done){done=true;C('ClosePage','approve')}return}st=s;if(!touched){aud=s.audio;touched=true}draw()}
+document.addEventListener('keydown',e=>{if(e.key==='Enter')answer(true);if(e.key==='Escape')answer(false)});
+boot(()=>{poll();setInterval(poll,500);$('acc').focus()},()=>{st={title:'请求远程控制本机',who:'ID 715 204 388 · OFFICE-PC\nP2P 103.24.xx.xx',count:'27 秒内不接受将自动拒绝',hasAudio:true,audio:true};aud=true;draw()});
+</script></body></html>

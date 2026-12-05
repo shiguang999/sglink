@@ -1,0 +1,64 @@
+<!doctype html>
+<html lang="zh-CN"><head><meta charset="utf-8"><title>设置</title>
+<link rel="stylesheet" href="style.css"><script type="module" src="/wails/runtime.js"></script></head>
+<body><div class="app" style="grid-template-rows:40px 1fr">
+<div class="tb"><img src="icon.png" alt=""><span class="name">设置</span><span class="sp"></span>
+ <div class="wc">
+  <button data-wml-window="Minimise"><svg viewBox="0 0 10 10"><path d="M0 5h10"/></svg></button>
+  <button class="x" onclick="cancel()"><svg viewBox="0 0 10 10"><path d="M0 0l10 10M10 0L0 10"/></svg></button>
+ </div></div>
+<div class="set">
+ <aside id="side"></aside>
+ <main><div class="pane" id="pane"><div class="loading">正在读取设置…</div></div>
+  <div class="serr" id="err"></div>
+  <div class="sfoot"><span class="cfg" id="cfg"></span><button class="btn" onclick="cancel()">取消</button><button class="btn pri" id="save" onclick="save()">保存</button></div>
+ </main>
+</div></div>
+<script>
+const SVC='mxpyrd/internal/wailsui.Svc.';
+let rt=null,form=null,cur=0;
+const $=id=>document.getElementById(id);
+const ICONS={'通用':'<circle cx="12" cy="12" r="3"/><path d="M12 2v3M12 19v3M2 12h3M19 12h3M4.9 4.9l2.1 2.1M17 17l2.1 2.1M4.9 19.1L7 17M17 7l2.1-2.1"/>','安全':'<path d="M12 3l8 3v6c0 5-3.5 8-8 9-4.5-1-8-4-8-9V6z"/>','网络':'<circle cx="12" cy="12" r="9"/><path d="M3 12h18M12 3c3 3 3 15 0 18M12 3c-3 3-3 15 0 18"/>','音视频':'<rect x="3" y="5" width="18" height="14" rx="2"/><path d="M10 9l5 3-5 3z"/>'};
+function C(m,...a){if(!rt)return Promise.resolve(null);return rt.Call.ByName(SVC+m,...a).catch(e=>{$('err').textContent=String(e&&e.message||e);return null})}
+function esc(s){return String(s??'').replace(/[&<>"]/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;'}[c]))}
+function side(){ $('side').innerHTML=form.pages.map((p,i)=>`<a class="${i===cur?'on':''}" data-i="${i}"><svg viewBox="0 0 24 24">${ICONS[p.title]||ICONS['通用']}</svg>${esc(p.title)}</a>`).join('');
+ $('side').querySelectorAll('a').forEach(a=>a.onclick=()=>{cur=+a.dataset.i;draw()})}
+function item(it){const dis=it.enabled?'':' dis';const tip=it.tip?` title="${esc(it.tip)}"`:'';
+ switch(it.kind){
+ case 'label':return `<span class="lb${dis}"${tip}>${esc(it.text.replace(/：$/,''))}</span>`;
+ case 'check':return `<label class="ck${dis}"${tip} data-id="${it.id}" data-v="${it.checked}"><span class="sw ${it.checked?'on':''}"></span><span>${esc(it.text)}</span></label>`;
+ case 'combo':return `<span class="sel2${dis}"${tip}><select data-id="${it.id}">${(it.items||[]).map((o,i)=>`<option value="${i}" ${i===it.index?'selected':''}>${esc(o)}</option>`).join('')}</select></span>`;
+ case 'edit':return `<input class="ed${it.narrow?' narrow':''}${dis}"${tip} data-id="${it.id}" type="${it.password?'password':'text'}" value="${esc(it.text)}" placeholder="${esc(it.cue)}" spellcheck="false">`;
+ case 'button':if(!it.text&&/密码/.test(it.tip||'')){const sl=/隐藏/.test(it.tip);// eye button (an icon on the walk side)
+  return `<button class="btn sb eye${dis}"${tip} data-id="${it.id}" style="min-width:34px;padding:0 8px"><svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" style="vertical-align:middle"><path d="M2 12s4-7 10-7 10 7 10 7-4 7-10 7S2 12 2 12z"/><circle cx="12" cy="12" r="3"/>${sl?'<path d="M4 4l16 16"/>':''}</svg></button>`}
+  return `<button class="btn sb${dis}"${tip} data-id="${it.id}">${esc(it.text)}</button>`;
+ }return ''}
+function draw(){
+ side();const p=form.pages[cur];let h='',open=false;
+ const close=()=>{if(open){h+='</div>';open=false}};
+ for(const r of p.rows){
+  if(r.items.length===1&&r.items[0].kind==='section'){close();h+=`<div class="sec2">${esc(r.items[0].text)}</div>`;continue}
+  if(!open){h+='<div class="grp">';open=true}
+  const inl=r.items.some(i=>i.narrow);
+  h+='<div class="srow">'+r.items.map(i=>{let s=item(i);if(inl&&i.kind==='label')s=s.replace('class="lb','class="lb inl');return s}).join('')+'</div>';
+ }
+ close();
+ const pane=$('pane'),top=pane.scrollTop;pane.innerHTML=`<h1 style="font-size:18px;font-weight:600;margin-bottom:14px">${esc(p.title)}</h1>`+h;pane.scrollTop=top;
+ $('err').textContent=form.err||'';$('cfg').textContent=form.cfgPath?('配置文件：'+form.cfgPath):'';$('cfg').title=form.cfgPath||'';
+ pane.querySelectorAll('.ck').forEach(el=>el.onclick=()=>set(+el.dataset.id,el.dataset.v==='true'?'false':'true'));
+ pane.querySelectorAll('select').forEach(el=>el.onchange=()=>set(+el.dataset.id,el.value));
+ pane.querySelectorAll('input.ed').forEach(el=>el.onchange=()=>set(+el.dataset.id,el.value));
+ pane.querySelectorAll('button.sb').forEach(el=>el.onclick=async()=>{await flushEdits();const f=await C('SettingsClick',+el.dataset.id);if(f){form=f;draw()}});
+}
+async function flushEdits(){for(const el of $('pane').querySelectorAll('input.ed')){if(el.value!==el.defaultValue){const f=await C('SettingsSet',+el.dataset.id,el.value);if(f)form=f}}}
+async function set(id,v){const f=await C('SettingsSet',id,v);if(f){form=f;draw()}}
+async function save(){await flushEdits();const b=$('save');b.disabled=true;const msg=await C('SettingsSave');b.disabled=false;if(msg){$('err').textContent=msg}}
+function cancel(){C('SettingsCancel')}
+document.addEventListener('keydown',e=>{if(e.key==='Escape')cancel()});
+document.addEventListener('contextmenu',e=>{if(!e.target.closest('input'))e.preventDefault()});
+import('/wails/runtime.js').then(async m=>{rt=m;m.WML.Reload();const f=await C('SettingsLoad');if(f){form=f;draw()}}).catch(()=>{
+ form={cfgPath:'C:\\mxpy_rd\\mxpy_rd_config.ini',err:'',pages:[{title:'通用',rows:[{items:[{id:1,kind:'check',text:'打开程序即可被连接',checked:true,enabled:true}]},{items:[{id:2,kind:'label',text:'系统服务：',enabled:true},{id:3,kind:'button',text:'管理…',enabled:true},{id:4,kind:'label',text:'未安装（临时服务未开启）',enabled:true}]},{items:[{id:5,kind:'label',text:'日志：保留',enabled:true},{id:6,kind:'edit',text:'14',narrow:true,enabled:true},{id:7,kind:'label',text:'天，目录最多',enabled:true},{id:8,kind:'edit',text:'200',narrow:true,enabled:true},{id:9,kind:'label',text:'MB（启动时清理）',enabled:true},{id:10,kind:'button',text:'打开目录',enabled:true}]}]},
+ {title:'安全',rows:[{items:[{kind:'section',text:'本机被控'}]},{items:[{id:11,kind:'label',text:'访问密码：',enabled:true},{id:12,kind:'combo',items:['每次启动随机生成','固定密码'],index:0,enabled:true}]},{items:[{id:13,kind:'label',text:'固定密码：',enabled:false},{id:14,kind:'edit',text:'',cue:'至少 6 位',password:true,enabled:false}]},{items:[{id:15,kind:'check',text:'允许对方控制鼠标和键盘',checked:true,enabled:true},{id:16,kind:'check',text:'允许同步剪贴板（文本）',checked:true,enabled:true}]},{items:[{id:17,kind:'check',text:'每次连接需本机点击接受（30 秒不接受自动拒绝）',checked:false,enabled:true},{id:18,kind:'check',text:'允许对方开启隐私屏（本机黑屏）',checked:true,enabled:true}]}]},
+ {title:'网络',rows:[]},{title:'音视频',rows:[{items:[{id:30,kind:'label',text:'抓屏方式：',enabled:true},{id:31,kind:'combo',items:['自动（推荐，Win8+ 用 DXGI，过慢回退 GDI）'],index:0,enabled:true}]},{items:[{id:32,kind:'label',text:'画面编码：',enabled:true},{id:33,kind:'combo',items:['自动（推荐，双方支持时用 AV1，否则 H.264）'],index:0,enabled:true}]},{items:[{id:34,kind:'check',text:'控制别人时用显卡解码和绘制（硬件加速）',checked:true,enabled:true},{id:35,kind:'check',text:'允许对方听到本机声音',checked:true,enabled:true}]}]}]};
+ cur=+(new URLSearchParams(location.search).get('p')||0);draw()});
+</script></body></html>

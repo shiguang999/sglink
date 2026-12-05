@@ -1,0 +1,17 @@
+<!doctype html><html lang="zh-CN"><head><meta charset="utf-8"><title>运行日志</title><link rel="stylesheet" href="style.css"></head>
+<body><div class="app" style="grid-template-rows:40px 1fr" id="app"></div><div class="toast" id="toast"></div>
+<script src="common.js"></script><script>
+$('app').insertAdjacentHTML('afterbegin',TB('运行日志',"C('ClosePage','log')"));
+$('app').insertAdjacentHTML('beforeend',`<div class="pg"><div class="logbox txtsel" id="box"></div>
+<div class="pgfoot"><button class="btn sb" onclick="C('OpenLogDir')">打开日志目录</button><button class="btn sb" onclick="copyAll()">复制全部</button><label class="ck2"><input type="checkbox" id="follow" checked> 自动滚到最新</label><span class="sp"></span><span class="path" id="path"></span></div></div>`);
+let seq=0,lines=[];
+function line(t){const d=document.createElement('div');d.className='ll'+(/失败|错误|异常|警告|断开/.test(t)?' bad':(/成功|已连接|已启动|可被连接/.test(t)?' good':''));d.textContent=t;return d}
+function add(arr,reset){const box=$('box');if(reset){box.innerHTML='';lines=[]}
+ const atEnd=box.scrollHeight-box.scrollTop-box.clientHeight<40;const f=document.createDocumentFragment();arr.forEach(t=>{lines.push(t);f.appendChild(line(t))});box.appendChild(f);
+ while(box.childNodes.length>3000){box.removeChild(box.firstChild);lines.shift()}
+ if($('follow').checked&&(atEnd||reset))box.scrollTop=box.scrollHeight}
+async function poll(){const r=await C('LogSince',seq);if(r){seq=r.seq;$('path').textContent=r.path||'';$('path').title=r.path||'';if(r.lines&&r.lines.length||r.reset)add(r.lines||[],r.reset)}}
+function copyAll(){C('CopyText',lines.join('\r\n'));toast('已复制全部日志')}
+document.addEventListener('keydown',e=>{if(e.key==='Escape')C('ClosePage','log')});
+boot(()=>{poll();setInterval(poll,800)},()=>{add(['11:47:02  墨雪飘影远程 v2.0.0-test1 已启动','11:47:02  本机地址：192.168.1.23','11:47:03  被控端已启动，可被连接','11:47:15  连接 715 204 388 成功（P2P）','11:52:40  对方已断开'],true);$('path').textContent='C:\\mxpy_rd\\logs\\mxpy_rd_20261202.log'});
+</script></body></html>

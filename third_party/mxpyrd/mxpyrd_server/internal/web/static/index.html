@@ -1,0 +1,146 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>墨雪飘影远程 · 网页控制</title>
+<link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Crect width='32' height='32' rx='7' fill='%231f6feb'/%3E%3Crect x='7' y='9' width='18' height='12' rx='2' fill='none' stroke='white' stroke-width='2.4'/%3E%3Cpath d='M12 25h8' stroke='white' stroke-width='2.4' stroke-linecap='round'/%3E%3C/svg%3E">
+<style>
+  :root { --bg:#0f1218; --card:#171b23; --line:#2a303b; --text:#e6e9ef; --dim:#8b93a3; --acc:#2f7bf5; --err:#f06a6a; }
+  * { box-sizing:border-box; }
+  html,body { margin:0; height:100%; background:var(--bg); color:var(--text);
+    font:14px/1.5 -apple-system,"Segoe UI","PingFang SC","Microsoft YaHei",sans-serif; }
+  #connect { min-height:100%; display:flex; align-items:center; justify-content:center; padding:24px; }
+  .card { width:100%; max-width:380px; background:var(--card); border:1px solid var(--line); border-radius:14px; padding:28px 26px 22px; }
+  h1 { font-size:19px; margin:0 0 4px; font-weight:600; }
+  .sub { color:var(--dim); margin:0 0 22px; font-size:13px; }
+  label { display:block; font-size:12px; color:var(--dim); margin:14px 0 6px; }
+  .field { position:relative; }
+  input, select { width:100%; height:40px; border-radius:8px; border:1px solid var(--line); background:#0f1218; color:var(--text);
+    padding:0 12px; font-size:15px; outline:none; }
+  input:focus, select:focus { border-color:var(--acc); }
+  .field input { padding-right:42px; }
+  .eye { position:absolute; right:4px; top:4px; width:32px; height:32px; border:0; background:none; cursor:pointer; color:var(--dim); border-radius:6px; }
+  .eye:hover { color:var(--text); }
+  .eye svg { width:18px; height:18px; }
+  .eye .slash { display:block; } .eye.on .slash { display:none; }
+  .hint { font-size:12px; color:var(--dim); margin-top:4px; }
+  button.primary { width:100%; height:42px; margin-top:22px; border:0; border-radius:8px; background:var(--acc); color:white; font-size:15px; cursor:pointer; }
+  button.primary:disabled { opacity:.6; cursor:default; }
+  .link { background:none; border:0; color:var(--dim); font-size:12px; padding:0; margin-top:12px; cursor:pointer; }
+  .msg { min-height:20px; margin-top:14px; font-size:13px; color:var(--dim); }
+  .msg.err { color:var(--err); }
+  .foot { margin-top:16px; font-size:11px; color:#5d6575; display:flex; justify-content:space-between; }
+  .foot a { color:#5d6575; }
+  #view { position:fixed; inset:0; display:flex; flex-direction:column; background:#000; }
+  #bar { display:flex; gap:6px; align-items:center; padding:6px 8px; background:#151922; border-bottom:1px solid var(--line); flex-wrap:wrap; }
+  #bar button, #bar select { height:30px; width:auto; border-radius:6px; border:1px solid var(--line); background:#1d222c; color:var(--text); font-size:13px; padding:0 10px; cursor:pointer; }
+  #bar button:hover { border-color:#3b4352; }
+  #bar #bye { color:#ffb4b4; }
+  #stat { margin-left:auto; color:var(--dim); font-size:12px; white-space:nowrap; overflow:hidden; text-overflow:ellipsis; }
+  #stage { flex:1; min-height:0; display:flex; }
+  #screen { width:100%; height:100%; object-fit:contain; outline:none; touch-action:none; image-rendering:auto; }
+  #toast { position:fixed; left:50%; bottom:28px; transform:translateX(-50%); background:rgba(20,24,32,.92); border:1px solid var(--line);
+    padding:8px 14px; border-radius:8px; font-size:13px; z-index:9; }
+  body.live:fullscreen #bar, :fullscreen #bar { opacity:.15; transition:opacity .2s; }
+  :fullscreen #bar:hover { opacity:1; }
+  [hidden] { display:none !important; }
+  .dd { position:relative; }
+  .dd[hidden] { display:none !important; }
+  .dd-native { position:absolute !important; opacity:0; pointer-events:none; width:1px !important; height:1px !important; }
+  .dd-btn { width:100%; height:40px; display:flex; align-items:center; justify-content:space-between; gap:8px; border-radius:8px; border:1px solid var(--line);
+    background:#0f1218; color:var(--text); padding:0 12px; font-size:15px; cursor:pointer; text-align:left; }
+  .dd-btn:hover, .dd.open .dd-btn, .dd-btn:focus-visible { border-color:var(--acc); outline:none; }
+  .dd-btn i { width:8px; height:8px; border-right:2px solid var(--dim); border-bottom:2px solid var(--dim); transform:translateY(-2px) rotate(45deg); transition:transform .15s; flex:none; }
+  .dd.open .dd-btn i { transform:translateY(2px) rotate(225deg); }
+  .dd-list { position:absolute; left:0; right:0; top:calc(100% + 4px); z-index:20; background:#151922; border:1px solid var(--line); border-radius:10px;
+    padding:4px; box-shadow:0 10px 30px rgba(0,0,0,.45); max-height:260px; overflow:auto; min-width:100%; }
+  .dd.up .dd-list { top:auto; bottom:calc(100% + 4px); }
+  .dd-item { padding:8px 10px; border-radius:6px; font-size:14px; cursor:pointer; white-space:nowrap; }
+  .dd-item:hover { background:#232a36; }
+  .dd-item.on { color:var(--acc); }
+  #bar .dd-sm .dd-btn { height:30px; border-radius:6px; background:#1d222c; font-size:13px; padding:0 10px; width:auto; }
+  #bar .dd-sm .dd-list { right:auto; }
+  #bar .dd-sm .dd-item { font-size:13px; padding:6px 10px; }
+  #stateNote { position:absolute; left:50%; top:56px; transform:translateX(-50%); max-width:min(640px,92vw); background:rgba(21,25,34,.92); border:1px solid var(--line); color:var(--text); padding:10px 14px; border-radius:10px; font-size:13px; line-height:1.5; z-index:5; pointer-events:none; }
+  .chk { display:flex; align-items:center; gap:8px; margin:14px 0 0; font-size:12px; color:var(--dim); cursor:pointer; }
+  .chk input { width:15px; height:15px; margin:0; accent-color:var(--acc); }
+  .rc .rk { color:var(--acc); opacity:.8; }
+  .row2 { display:flex; gap:10px; } .row2 > div { flex:1; min-width:0; }
+  #recent { margin-top:18px; }
+  #recent[hidden] { display:none !important; }
+  #recent .rt { font-size:12px; color:var(--dim); margin-bottom:6px; }
+  .rc { display:flex; align-items:center; gap:6px; padding:7px 8px 7px 12px; border:1px solid var(--line); border-radius:8px; margin-top:6px; cursor:pointer; background:#0f1218; }
+  .rc:hover { border-color:#3b4352; }
+  .rc b { font-weight:500; font-size:14px; flex:1; min-width:0; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; }
+  .rc small { color:#5d6575; font-size:11px; }
+  .rc button { border:0; background:none; color:#5d6575; cursor:pointer; font-size:16px; width:24px; height:24px; border-radius:5px; }
+  .rc button:hover { color:var(--err); background:#232a36; }
+</style>
+</head>
+<body>
+<div id="connect">
+  <form class="card" id="form" autocomplete="off">
+    <h1>墨雪飘影远程</h1>
+    <p class="sub">网页控制 · 密码只在本浏览器里用于端到端加密</p>
+    <label for="peer">对方 ID</label>
+    <input id="peer" inputmode="text" spellcheck="false" autofocus>
+    <label for="pw">对方密码</label>
+    <div class="field">
+      <input id="pw" type="password" autocomplete="off">
+      <button type="button" class="eye" id="pwEye" title="显示" tabindex="-1"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><path d="M2 12s3.6-7 10-7 10 7 10 7-3.6 7-10 7S2 12 2 12z"/><circle cx="12" cy="12" r="3"/><path class="slash" d="M4 4l16 16"/></svg></button>
+    </div>
+    <div id="serverRow" hidden>
+      <label for="server">中继服务器</label>
+      <input id="server" spellcheck="false" autocomplete="off">
+      <label for="skey">服务器密钥</label>
+      <div class="field">
+        <input id="skey" type="password" autocomplete="off" spellcheck="false" placeholder="服务器没设密钥就留空">
+        <button type="button" class="eye" id="skeyEye" title="显示" tabindex="-1"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><path d="M2 12s3.6-7 10-7 10 7 10 7-3.6 7-10 7S2 12 2 12z"/><circle cx="12" cy="12" r="3"/><path class="slash" d="M4 4l16 16"/></svg></button>
+      </div>
+      <div class="hint" id="serverHint">与被控端「设置 → 网络」里的服务器一致</div>
+    </div>
+    <div id="tokenRow">
+      <label for="token">配对凭据</label>
+      <div class="field">
+        <input id="token" type="password" autocomplete="off" spellcheck="false">
+        <button type="button" class="eye" id="tokenEye" title="显示" tabindex="-1"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><path d="M2 12s3.6-7 10-7 10 7 10 7-3.6 7-10 7S2 12 2 12z"/><circle cx="12" cy="12" r="3"/><path class="slash" d="M4 4l16 16"/></svg></button>
+      </div>
+      <div class="hint" id="tokenHint"></div>
+    </div>
+    <div class="row2">
+      <div><label for="quality">画质</label>
+      <select id="quality"><option value="0">流畅</option><option value="1">均衡</option><option value="2">清晰</option></select></div>
+      <div><label for="fps">帧率</label>
+      <select id="fps"><option value="15">15 帧</option><option value="30">30 帧</option><option value="60">60 帧</option></select></div>
+    </div>
+    <label for="kbps">码率上限</label>
+    <select id="kbps"><option value="0">自动</option><option value="5000">5 Mbps</option><option value="10000">10 Mbps</option><option value="20000">20 Mbps</option><option value="50000">50 Mbps</option></select>
+    <label class="chk"><input type="checkbox" id="remember"> 记住密码（保存在本浏览器的最近连接里）</label>
+    <button class="primary" id="go" type="submit">连接</button>
+    <button type="button" class="link" id="advToggle">配对凭据…</button>
+    <div class="msg" id="msg"></div>
+    <div id="recent" hidden><div class="rt">最近连接</div><div id="recentList"></div></div>
+    <div class="foot"><span id="ver"></span><a id="certLink" href="cert.pem">下载证书（去掉安全警告）</a></div>
+  </form>
+</div>
+<div id="view" hidden>
+  <div id="bar">
+    <select id="quality2" title="画质"><option value="0">流畅</option><option value="1">均衡</option><option value="2">清晰</option></select>
+    <select id="fps2" title="帧率"><option value="15">15 帧</option><option value="30">30 帧</option><option value="60">60 帧</option></select>
+    <select id="kbps2" title="码率上限"><option value="0">码率自动</option><option value="5000">5 Mbps</option><option value="10000">10 Mbps</option><option value="20000">20 Mbps</option><option value="50000">50 Mbps</option></select>
+    <select id="mon" title="屏幕" hidden></select>
+    <button id="cad" title="发送 Ctrl+Alt+Del（被控端需以服务方式运行）">Ctrl+Alt+Del</button>
+    <button id="clip" title="把本机剪贴板文字发给对方">发送剪贴板</button>
+    <button id="snd" title="远程声音">声音：开</button>
+    <button id="full" title="全屏（全屏时可捕获 Win、Alt+Tab 等按键）">全屏</button>
+    <button id="bye">断开</button>
+    <span id="stat"></span>
+  </div>
+  <div id="stage"><canvas id="screen" tabindex="0"></canvas></div>
+</div>
+<div id="toast" hidden></div>
+<script src="gateway.js"></script>
+<script type="module" src="app.js"></script>
+</body>
+</html>

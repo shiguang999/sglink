@@ -1,0 +1,13 @@
+<!doctype html><html lang="zh-CN"><head><meta charset="utf-8"><title>关于</title><link rel="stylesheet" href="style.css"></head>
+<body><div class="app" style="grid-template-rows:40px 1fr" id="app"></div>
+<script src="common.js"></script><script>
+$('app').insertAdjacentHTML('afterbegin',TB('关于',"C('ClosePage','about')"));
+$('app').insertAdjacentHTML('beforeend',`<div class="pg about"><div class="ahead"><img src="icon.png" alt=""><div><h1 id="nm">墨雪飘影远程</h1><div class="av2" id="ver"></div></div></div>
+<div class="grp" id="info"></div><div class="sec2" style="margin-top:16px">开源组件声明</div><pre class="notice txtsel" id="notice"></pre>
+<div class="pgfoot"><span class="sp"></span><button class="btn pri sb" style="flex:none;padding:0 26px" onclick="C('ClosePage','about')">关闭</button></div></div>`);
+function show(a){$('nm').textContent=a.name;$('ver').textContent='版本 v'+a.version+' · 作者 '+a.author;
+ $('info').innerHTML=(a.links||[]).map(l=>`<div class="srow"><span class="lb">${esc(l[0])}</span><span class="lk" title="${esc(l[1])}">${esc(l[1])}</span><button class="btn sb" data-u="${esc(l[1])}">打开</button></div>`).join('');
+ $('info').querySelectorAll('button').forEach(b=>b.onclick=()=>C('OpenLink',b.dataset.u));$('notice').textContent=a.notices||''}
+document.addEventListener('keydown',e=>{if(e.key==='Escape')C('ClosePage','about')});
+boot(async()=>{const a=await C('About');if(a)show(a)},()=>show({name:'墨雪飘影远程',version:'2.0.0-test1',author:'墨雪飘影',links:[['官网','https://rd.mxpy.cn'],['GitHub 地址','https://github.com/mxpyrd/mxpyrd_windows'],['漏洞报告','https://v.mxpy.cn']],notices:'lxn/walk — BSD-3-Clause\nWails v3 — MIT\npion/ice — MIT\n…'}));
+</script></body></html>

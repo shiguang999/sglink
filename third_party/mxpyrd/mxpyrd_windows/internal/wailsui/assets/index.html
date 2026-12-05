@@ -1,0 +1,64 @@
+<!doctype html>
+<html lang="zh-CN"><head><meta charset="utf-8"><title>墨雪飘影远程</title>
+<link rel="stylesheet" href="style.css"><script type="module" src="/wails/runtime.js"></script></head>
+<body><div class="app">
+<div class="tb"><img src="icon.png" alt=""><span class="name">墨雪飘影远程</span><span class="ver" id="ver">v2.0</span><span class="sp"></span>
+ <div class="wc">
+  <button data-wml-window="Minimise" title="最小化"><svg viewBox="0 0 10 10"><path d="M0 5h10"/></svg></button>
+  <button data-wml-window="ToggleMaximise" title="最大化"><svg viewBox="0 0 10 10"><rect x=".5" y=".5" width="9" height="9"/></svg></button>
+  <button class="x" data-wml-window="Close" title="关闭"><svg viewBox="0 0 10 10"><path d="M0 0l10 10M10 0L0 10"/></svg></button>
+ </div></div>
+<div class="body">
+ <nav class="nav">
+  <a class="on" data-tip="远程控制"><svg viewBox="0 0 24 24"><rect x="3" y="4" width="18" height="12" rx="2"/><path d="M8 20h8M12 16v4"/></svg></a>
+  <a data-tip="日志" onclick="C('OpenLog')"><svg viewBox="0 0 24 24"><path d="M6 3h9l4 4v14H6z"/><path d="M14 3v5h5M9 12h7M9 16h7"/></svg></a>
+  <a data-tip="关于" onclick="C('OpenAbout')"><svg viewBox="0 0 24 24"><circle cx="12" cy="12" r="9"/><path d="M12 11v6M12 7.5v.5"/></svg></a>
+  <span class="sp"></span>
+  <a data-tip="设置" onclick="C('OpenSettings')"><svg viewBox="0 0 24 24"><circle cx="12" cy="12" r="3"/><path d="M19.4 15a1.7 1.7 0 0 0 .3 1.8l.1.1a2 2 0 1 1-2.8 2.8l-.1-.1a1.7 1.7 0 0 0-1.8-.3 1.7 1.7 0 0 0-1 1.5V21a2 2 0 1 1-4 0v-.1a1.7 1.7 0 0 0-1.1-1.5 1.7 1.7 0 0 0-1.8.3l-.1.1a2 2 0 1 1-2.8-2.8l.1-.1a1.7 1.7 0 0 0 .3-1.8 1.7 1.7 0 0 0-1.5-1H3a2 2 0 1 1 0-4h.1a1.7 1.7 0 0 0 1.5-1.1 1.7 1.7 0 0 0-.3-1.8l-.1-.1a2 2 0 1 1 2.8-2.8l.1.1a1.7 1.7 0 0 0 1.8.3H9a1.7 1.7 0 0 0 1-1.5V3a2 2 0 1 1 4 0v.1a1.7 1.7 0 0 0 1 1.5 1.7 1.7 0 0 0 1.8-.3l.1-.1a2 2 0 1 1 2.8 2.8l-.1.1a1.7 1.7 0 0 0-.3 1.8V9a1.7 1.7 0 0 0 1.5 1H21a2 2 0 1 1 0 4h-.1a1.7 1.7 0 0 0-1.5 1z"/></svg></a>
+ </nav>
+ <main>
+  <div class="row" id="row">
+   <section class="card" id="hostCard">
+    <h3>允许控制本机<span class="pill idle" id="hstat"><i></i><b id="hstatT" style="font-weight:500">—</b></span></h3>
+    <div class="lbl" id="idcap">本机 ID</div>
+    <div class="idbig" id="idv">—
+    </div>
+    <div class="lbl" style="margin-top:12px" id="pwcap">密码</div>
+    <div class="pw"><span class="v" id="pw">—</span>
+     <span class="ib" title="显示 / 隐藏密码" onclick="shown=!shown;render()" id="eyeH"></span>
+     <span class="ib" title="复制 ID 和密码，发给对方" onclick="C('CopyInfo');toast('已复制 ID 和密码')"><svg viewBox="0 0 24 24"><rect x="9" y="9" width="11" height="11" rx="2"/><path d="M5 15V5a2 2 0 0 1 2-2h8"/></svg></span>
+     <span class="ib" title="换一个密码；已连接的对方不受影响" id="newpw" onclick="C('NewPassword');toast('已换新密码')"><svg viewBox="0 0 24 24"><path d="M21 12a9 9 0 1 1-2.6-6.4M21 3v6h-6"/></svg></span></div>
+    <div class="sep"></div>
+    <div style="display:flex;align-items:center;gap:10px">
+     <div class="lanline" style="margin:0;flex:1" id="lan"></div>
+     <button class="btn hostbtn" id="hbtn" onclick="C('ToggleHost')">停止</button></div>
+   </section>
+   <section class="card" id="cliCard">
+    <h3>控制远程电脑</h3>
+    <div class="field"><svg viewBox="0 0 24 24"><rect x="3" y="4" width="18" height="12" rx="2"/><path d="M8 20h8M12 16v4"/></svg>
+     <input id="peer" placeholder="对方 ID，或局域网 IP，如 192.168.1.100" maxlength="80" spellcheck="false"><span class="hint" id="kind"></span></div>
+    <div class="field"><svg viewBox="0 0 24 24"><rect x="5" y="11" width="14" height="10" rx="2"/><path d="M8 11V7a4 4 0 0 1 8 0v4"/></svg>
+     <input id="ppw" class="pwin" type="password" placeholder="对方显示的密码" maxlength="64">
+     <button class="eye" id="eyeP" title="显示 / 隐藏" onclick="togglePeerPw()"></button></div>
+    <label class="chk" onclick="remember=!remember;drawRemember()"><span class="box" id="rbox"><svg viewBox="0 0 12 12"><path d="M2 6l3 3 5-6"/></svg></span>记住密码（本机加密保存）</label>
+    <div class="btns">
+     <button class="btn pri" id="go" onclick="connect(false)"><svg viewBox="0 0 24 24"><path d="M5 12h14M13 6l6 6-6 6"/></svg>连接</button>
+     <button class="btn" onclick="connect(true)" title="只传文件：对方不传画面、不接受键鼠"><svg viewBox="0 0 24 24"><path d="M7 7h12l-3-3M17 17H5l3 3"/></svg>文件传输</button>
+    </div>
+    <div class="cstat idle" id="cstat"><i></i><span id="cstatT">未连接</span></div>
+   </section>
+  </div>
+  <div id="recWrap">
+  <div class="sec"><h2>最近连接</h2><span class="c" id="rc"></span><span class="sp"></span>
+   <div class="seg"><button class="on" data-f="all">全部</button><button data-f="pub">公网</button><button data-f="lan">局域网</button></div></div>
+  <div class="grid" id="grid"></div>
+  </div>
+ </main>
+</div>
+<div class="st"><span class="d"><i id="sdot"></i><span id="sleft">—</span></span><span class="sp"></span><span id="sright">AES-256-GCM 端到端加密</span></div>
+</div>
+<div class="toast" id="toast"></div>
+<div class="menu" id="menu"></div>
+<div class="modal" id="modal"><div class="box2"><h4>备注名</h4><input id="mname" maxlength="40" placeholder="例如：办公室主机"><div class="foot"><button class="btn" onclick="closeModal()">取消</button><button class="btn pri" onclick="saveName()">保存</button></div></div></div>
+<script src="main.js"></script>
+</body></html>

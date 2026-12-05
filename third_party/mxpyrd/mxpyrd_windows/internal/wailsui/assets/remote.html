@@ -1,0 +1,100 @@
+<!doctype html><html lang="zh-CN"><head><meta charset="utf-8"><title>远程会话</title><link rel="stylesheet" href="style.css">
+<style>
+html,body{background:#000}
+.rw{display:grid;grid-template-rows:38px 44px 1fr 28px;height:100%;background:var(--bg)}
+.rt{display:flex;align-items:stretch;padding-left:10px;border-bottom:1px solid rgba(255,255,255,.04);--wails-draggable:drag;min-width:0}
+.rt img{width:16px;height:16px;align-self:center;margin-right:10px;flex:none}
+.tabs{display:flex;align-items:stretch;min-width:0;overflow:hidden}
+.tab{--wails-draggable:no-drag;cursor:default;white-space:nowrap;flex:0 1 auto;min-width:90px;display:flex;align-items:center;gap:8px;padding:0 10px 0 12px;margin-top:6px;border-radius:9px 9px 0 0;color:var(--sub);font-size:12.5px;max-width:240px}
+.tab span.t{overflow:hidden;text-overflow:ellipsis}
+.tab:hover{color:var(--text);background:rgba(255,255,255,.03)}
+.tab.on{background:var(--panel);color:var(--text)}
+.dt{display:inline-block;flex:none;width:7px;height:7px;border-radius:50%;background:#6b7385}
+.dt.ok{background:var(--green);box-shadow:0 0 6px 1px rgba(62,207,142,.7)}
+.dt.live{background:var(--blue);box-shadow:0 0 6px 1px rgba(90,169,245,.7)}
+.dt.busy{background:#e3b341;box-shadow:0 0 6px 1px rgba(227,179,65,.6)}
+.dt.err{background:#e5534b;box-shadow:0 0 6px 1px rgba(229,83,75,.6)}
+.tab .x{flex:none;width:18px;height:18px;border-radius:5px;display:grid;place-items:center;opacity:.55;font-size:11px}
+.tab .x:hover{opacity:1;background:rgba(255,255,255,.1)}
+.rt .sp{flex:1}
+.bar{display:flex;align-items:center;gap:8px;padding:0 10px;background:var(--panel);border-bottom:1px solid var(--line);overflow:hidden}
+.rgrp{display:flex;align-items:center;gap:4px;padding:0 1px;flex:1;min-width:0;height:100%;overflow-x:auto;overflow-y:hidden;scrollbar-width:none}.rgrp::-webkit-scrollbar{display:none}
+.rb{flex:none;white-space:nowrap;height:30px;min-width:30px;padding:0 8px;border-radius:8px;display:inline-flex;align-items:center;gap:5px;color:var(--sub);font-size:12px;border:1px solid transparent;background:none;font-family:inherit;cursor:default}
+.rb svg{flex:none;width:16px;height:16px;stroke:currentColor;stroke-width:1.8;fill:none;stroke-linecap:round;stroke-linejoin:round}
+.rb:hover{background:rgba(255,255,255,.06);color:var(--text)}
+.rb.on{color:var(--blue);background:rgba(90,169,245,.12)}
+.rb.dd{border-color:var(--line2);color:var(--text)}
+.rb.dd em{font-style:normal;color:var(--mute);font-size:10px}
+.rb.red{color:#fff;background:#c24b4b}.rb.red:hover{background:#d65a5a}
+.rb.rec.on{color:#ff6b6b;background:rgba(229,83,75,.14)}
+.rb:disabled{opacity:.4;background:none;color:var(--sub)}
+.rsep{flex:none;width:1px;height:20px;background:var(--line2);margin:0 3px}
+.bar .sp{flex:1}
+.vid{position:relative;background:#000;display:grid;place-items:center;color:#5d6678;font-size:13px}
+.rs{display:flex;align-items:center;gap:14px;padding:0 12px;border-top:1px solid rgba(255,255,255,.04);color:var(--mute);font-size:11.5px;min-width:0}
+.rs .st{display:flex;align-items:center;gap:7px;min-width:0;overflow:hidden;white-space:nowrap;text-overflow:ellipsis}
+.rs .st span{overflow:hidden;text-overflow:ellipsis}
+.rs .sp{flex:1}
+.rs .enc{flex:none}
+</style></head><body><div class="rw" id="app">
+<div class="rt"><img src="icon.png" alt=""><div class="tabs" id="tabs"></div><span class="sp"></span>
+<div class="wc"><button data-wml-window="Minimise" title="最小化"><svg viewBox="0 0 10 10"><path d="M0 5h10"/></svg></button><button data-wml-window="ToggleMaximise" title="最大化"><svg viewBox="0 0 10 10"><rect x=".5" y=".5" width="9" height="9"/></svg></button><button class="x" onclick="C('RemoteClose')" title="关闭（断开所有会话）"><svg viewBox="0 0 10 10"><path d="M0 0l10 10M10 0L0 10"/></svg></button></div></div>
+<div class="bar" id="bar"></div>
+<div class="vid" id="vid">正在连接…</div>
+<div class="rs"><div class="st" id="st"><i class="dt" id="sdot"></i><span id="stxt"></span></div><span class="sp"></span><span class="enc">AES-256-GCM 端到端加密</span></div>
+</div>
+<script src="common.js"></script><script>
+const IC={
+audio:'<path d="M4 9h4l5-4v14l-5-4H4z"/><path d="M16 9a4 4 0 0 1 0 6M18.5 6.5a8 8 0 0 1 0 11"/>',
+color:'<circle cx="12" cy="12" r="9"/><path d="M12 3v18M3 12h9"/>',
+privacy:'<path d="M2 12s4-7 10-7 10 7 10 7-4 7-10 7S2 12 2 12z"/><path d="M4 4l16 16"/>',
+rec:'<circle cx="12" cy="12" r="8"/><circle cx="12" cy="12" r="3" fill="currentColor"/>',
+monitor:'<rect x="3" y="4" width="18" height="12" rx="2"/><path d="M8 20h8M12 16v4"/>',
+sas:'<rect x="2" y="6" width="20" height="12" rx="2"/><path d="M6 10h.01M10 10h.01M14 10h.01M18 10h.01M7 14h10"/>',
+lock:'<rect x="5" y="11" width="14" height="10" rx="2"/><path d="M8 11V7a4 4 0 0 1 8 0v4"/>',
+back:'<path d="M16 5L7 12l9 7z"/>',
+home:'<circle cx="12" cy="12" r="7"/>',
+recent:'<rect x="6" y="6" width="12" height="12" rx="1.5"/>',
+full:'<path d="M4 9V4h5M20 9V4h-5M4 15v5h5M20 15v5h-5"/>',
+disconnect:'<path d="M18 6L6 18M6 6l12 12"/>'};
+const SEP_AFTER={kbps:1,rec:1};
+let st=null,lastBar='',lastTabs='';
+function svg(id){return IC[id]?`<svg viewBox="0 0 24 24">${IC[id]}</svg>`:''}
+function renderTabs(){const h=(st.tabs||[]).map((t,i)=>`<div class="tab${t.active?' on':''}" onclick="C('RemoteAction','tab',${i},'',-1,-1)" title="${esc(t.title)}"><i class="dt ${esc(t.state)}"></i><span class="t">${esc(t.title)}</span><span class="x" onclick="event.stopPropagation();C('RemoteAction','close',${i},'',-1,-1)" title="断开并关闭">✕</span></div>`).join('');
+ if(h!==lastTabs){$('tabs').innerHTML=h;lastTabs=h}}
+function renderBar(){let h='<div class="rgrp" id="grp">',tail='';(st.buttons||[]).forEach(b=>{if(!b.visible)return;
+ let cls='rb';if(b.menu)cls+=' dd';if(b.on)cls+=' on';if(b.id==='disconnect')cls+=' red';if(b.id==='rec')cls+=' rec';
+ h+=`<button class="${cls}" data-id="${b.id}" data-menu="${b.menu?1:0}" title="${esc(b.tip)}"${b.enabled?'':' disabled'}>${svg(b.id)}${esc(b.text)}${b.menu?' <em>▼</em>':''}</button>`;
+ const one=`<button class="${cls}" data-id="${b.id}" data-menu="${b.menu?1:0}" title="${esc(b.tip)}"${b.enabled?'':' disabled'}>${svg(b.id)}${esc(b.text)}${b.menu?' <em>▼</em>':''}</button>`;
+ if(b.id==='disconnect'){h=h.slice(0,h.length-one.length);tail=one;return}
+ if(SEP_AFTER[b.id])h+='<span class="rsep"></span>'});
+ h+='</div>'+tail;
+ if(h!==lastBar){const sl=$('grp')?$('grp').scrollLeft:0;$('bar').innerHTML=h;lastBar=h;$('grp').scrollLeft=sl}}
+$('bar').addEventListener('wheel',e=>{const g=$('grp');if(g&&g.scrollWidth>g.clientWidth){g.scrollLeft+=e.deltaY||e.deltaX;e.preventDefault()}},{passive:false});
+$('bar').addEventListener('click',e=>{const b=e.target.closest('button.rb');if(!b||b.disabled)return;
+ const d=devicePixelRatio||1,r=b.getBoundingClientRect();let x=-1,y=-1;
+ if(b.dataset.menu==='1'){x=Math.round((r.left+r.width/2)*d);y=Math.round((r.bottom+2)*d)}
+ C('RemoteAction','btn',-1,b.dataset.id,x,y).then(()=>setTimeout(poll,120))});
+function render(){if(!st)return;renderTabs();renderBar();
+ const nt=Date.now()<ntcUntil;
+ $('stxt').textContent=nt?ntcText:(st.status||(st.open?'':'没有会话'));$('stxt').style.color=nt?'#f0b44c':'';$('st').title=nt?ntcText:(st.statusTip||st.status||'');
+ $('sdot').className='dt '+(nt?'busy':(st.state||'idle'));
+ const a=(st.tabs||[]).find(t=>t.active);document.title=a?('远程会话 - '+a.title):'远程会话'}
+let lastArea='';
+function area(force){const d=devicePixelRatio||1,r=$('vid').getBoundingClientRect();
+ const v=[Math.round(r.left*d),Math.round(r.top*d),Math.round(r.width*d),Math.round(r.height*d)];const k=v.join(',');
+ if(force||k!==lastArea){lastArea=k;C('RemoteArea',...v)}}
+async function poll(){const r=await C('RemoteState');if(r){st=r;render();notice(r.notice)}area(true)} 
+let ntcSeen=-1,ntcUntil=0,ntcText='';
+// The middle of this window is the native picture, which covers any HTML
+// dialog, so a message shows in the status bar for a while instead.
+function notice(n){if(!n)return;if(ntcSeen<0){ntcSeen=n.seq;return}if(n.seq<=ntcSeen)return;ntcSeen=n.seq;
+ ntcText=(n.title?n.title+'：':'')+String(n.text||'').replace(/\s*\n+\s*/g,' ');ntcUntil=Date.now()+8000;render()}
+new ResizeObserver(()=>area(false)).observe($('vid'));
+window.addEventListener('resize',()=>area(false));
+boot(()=>{poll();setInterval(poll,500)},()=>{st={open:true,state:'ok',status:'P2P 直连 · H.264 硬解 · 2560×1440 · 60 fps · 8.2 Mbps · 延迟 12 ms',
+ tabs:[{title:'482 913 657',state:'ok',active:true},{title:'192.168.3.122',state:'busy',active:false}],
+ buttons:[{id:'quality',text:'画质：清晰',menu:true,enabled:true,visible:true},{id:'res',text:'分辨率：原始',menu:true,enabled:true,visible:true},{id:'fps',text:'帧率：60',menu:true,enabled:true,visible:true},{id:'kbps',text:'码率：自动',menu:true,enabled:true,visible:true},
+ {id:'audio',text:'声音：开',on:true,enabled:true,visible:true},{id:'color',text:'真彩：关',enabled:true,visible:true},{id:'privacy',text:'隐私屏',menu:true,enabled:true,visible:true},{id:'rec',text:'录屏',enabled:true,visible:true},
+ {id:'monitor',text:'屏幕：全部',enabled:true,visible:true},{id:'sas',text:'Ctrl+Alt+Del',enabled:true,visible:true},{id:'lock',text:'锁屏',enabled:true,visible:true},{id:'full',text:'全屏',enabled:true,visible:true},{id:'disconnect',text:'断开',enabled:true,visible:true}]};render();$('vid').textContent='原生画面区（显卡直绘）'});
+</script></body></html>

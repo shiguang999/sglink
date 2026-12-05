@@ -1,0 +1,4 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="a11y_description">让电脑通过「墨雪飘影远程」操作本机：把电脑上的鼠标点击、拖动、滚轮和按键转换成手机上的点按、滑动和文字输入。只在你开始屏幕共享、并且有电脑连上时才会操作；不收集任何内容。</string>
+</resources>

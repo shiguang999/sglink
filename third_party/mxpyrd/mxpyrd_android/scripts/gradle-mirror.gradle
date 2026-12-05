@@ -1,0 +1,20 @@
+// Maven Central answers 429 from CNB: rewrite repository URLs to Aliyun.
+def rewrite = { repo ->
+    if (!(repo instanceof MavenArtifactRepository)) return
+    def u = repo.url.toString()
+    if (u.startsWith('https://repo.maven.apache.org/maven2') || u.startsWith('https://repo1.maven.org/maven2')) {
+        repo.url = 'https://maven.aliyun.com/repository/public'
+    } else if (u.startsWith('https://dl.google.com/dl/android/maven2') || u.startsWith('https://maven.google.com')) {
+        repo.url = 'https://maven.aliyun.com/repository/google'
+    } else if (u.startsWith('https://plugins.gradle.org/m2')) {
+        repo.url = 'https://maven.aliyun.com/repository/gradle-plugin'
+    }
+}
+beforeSettings { settings ->
+    settings.pluginManagement.repositories.configureEach(rewrite)
+    settings.dependencyResolutionManagement.repositories.configureEach(rewrite)
+}
+allprojects {
+    buildscript.repositories.configureEach(rewrite)
+    repositories.configureEach(rewrite)
+}

@@ -1,0 +1,5 @@
+/dist/
+/mxpyrd-ids.json
+/mxpyrd-ids.json.tmp
+*.log
+/mxpyrd-server.conf

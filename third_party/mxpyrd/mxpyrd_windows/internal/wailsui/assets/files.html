@@ -1,0 +1,71 @@
+<!doctype html><html lang="zh-CN"><head><meta charset="utf-8"><title>文件传输</title><link rel="stylesheet" href="style.css"></head>
+<body data-file-drop-target><div class="app" style="grid-template-rows:40px 1fr 30px" id="app"></div>
+<div class="toast" id="toast"></div>
+<div class="modal" id="m"><div class="box2" style="width:400px"><h4 id="mt"></h4><div id="mb"></div><div class="foot" id="mf"></div></div></div>
+<script src="common.js"></script><script>
+const ID=+(new URLSearchParams(location.search).get('id')||0);
+let st=null,sel={remote:new Set(),local:new Set()},anchor={remote:null,local:null},qsel=new Set(),lastGen={remote:-1,local:-1},lastPath={remote:null,local:null},shownConflict=0;
+const ICON={dir:'<svg viewBox="0 0 24 24"><path d="M3 6a2 2 0 0 1 2-2h4l2 2h8a2 2 0 0 1 2 2v9a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2z"/></svg>',drive:'<svg viewBox="0 0 24 24"><rect x="3" y="7" width="18" height="10" rx="2"/><path d="M7 13h.01M11 13h6"/></svg>',file:'<svg viewBox="0 0 24 24"><path d="M6 3h9l4 4v14H6z"/><path d="M14 3v5h5"/></svg>'};
+function pane(side){return `<section class="fp" id="p_${side}"><div class="fph"><span class="fpt" id="t_${side}"></span></div>
+<div class="fpbar"><button class="ib2" title="上级" onclick="act('up','${side}')"><svg viewBox="0 0 24 24"><path d="M12 19V5M5 12l7-7 7 7"/></svg></button>
+<input class="ed fpath" id="path_${side}" placeholder="输入路径后按回车；留空为磁盘列表" spellcheck="false">
+<button class="ib2" title="刷新" onclick="act('refresh','${side}')"><svg viewBox="0 0 24 24"><path d="M21 12a9 9 0 1 1-2.6-6.4M21 3v6h-6"/></svg></button>
+<button class="ib2" title="新建文件夹" onclick="mkdir('${side}')"><svg viewBox="0 0 24 24"><path d="M3 6a2 2 0 0 1 2-2h4l2 2h8a2 2 0 0 1 2 2v9a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2z"/><path d="M12 10v6M9 13h6"/></svg></button>
+<button class="ib2" title="重命名" onclick="rename('${side}')"><svg viewBox="0 0 24 24"><path d="M4 20h4L19 9l-4-4L4 16z"/></svg></button>
+<button class="ib2 red" title="删除" onclick="del('${side}')"><svg viewBox="0 0 24 24"><path d="M4 7h16M9 7V4h6v3M6 7l1 13h10l1-13"/></svg></button></div>
+<div class="fth"><span>名称</span><span>大小</span><span>类型</span><span>修改时间</span></div><div class="flist" id="l_${side}" tabindex="0"></div></section>`}
+$('app').insertAdjacentHTML('afterbegin',TB('文件传输',"closeWin()",'<span class="ver" id="peer"></span>'));
+$('app').insertAdjacentHTML('beforeend',`<div class="fbody"><div class="fpanes">${pane('remote')}<div class="fmid">
+<button class="btn pri" onclick="xfer('download')" title="把左边选中的远程文件或文件夹下载到右边的本机文件夹">下载 <svg viewBox="0 0 24 24"><path d="M5 12h14M13 6l6 6-6 6"/></svg></button>
+<button class="btn" onclick="xfer('upload')" title="把右边选中的本机文件或文件夹传到左边的远程文件夹"><svg viewBox="0 0 24 24"><path d="M19 12H5M11 6l-6 6 6 6"/></svg> 上传</button></div>${pane('local')}</div>
+<section class="fq"><div class="fqh"><span>传输队列</span><span class="c" id="qc"></span><span class="sp"></span>
+<button class="btn sb" onclick="qact('cancel')" title="取消选中的传输（没有选中时取消正在进行的那个）；已收到的部分保留，之后可续传">取消</button>
+<button class="btn sb" onclick="qact('retry')" title="重新排队选中的失败、取消或中断的传输，会从断点续传">重试</button>
+<button class="btn sb" onclick="act('clear','')">清除已完成</button></div>
+<div class="fqt"><div class="fqr hd"><span>文件</span><span>方向</span><span>大小</span><span>进度</span><span>速度</span><span>状态</span></div><div id="q"></div></div></section></div>
+<div class="st"><span class="d"><i id="sdot"></i><span id="stat">正在连接…</span></span><span class="sp"></span><button class="btn sb" id="recon" style="height:22px;font-size:12px;display:none" onclick="act('reconnect','')">重新连接</button><span style="margin-left:12px;color:var(--mute)">可把文件从资源管理器拖到窗口上传</span></div>`);
+function closeWin(){if(rt)rt.Window.Close()}
+function act(a,side,name='',names=[],idx=[],all=false){return C('FileAction',ID,a,side,name,names,idx,all).then(()=>setTimeout(poll,250))}
+function selNames(side){return [...sel[side]]}
+function drawPane(side){const p=st[side];$('t_'+side).textContent=p.title;
+ const pe=$('path_'+side);if(document.activeElement!==pe&&lastPath[side]!==p.path){pe.value=p.path;lastPath[side]=p.path}
+ $('p_'+side).classList.toggle('dis2',!p.enabled);
+ const rows=p.rows||[];const names=new Set(rows.map(r=>r.name));[...sel[side]].forEach(n=>{if(!names.has(n))sel[side].delete(n)});
+ const key=JSON.stringify(rows)+[...sel[side]].join('|');const l=$('l_'+side);if(l.dataset.k===key)return;l.dataset.k=key;
+ if(!rows.length){l.innerHTML=`<div class="fempty">${p.enabled?(p.path?'空文件夹':'读取中…'):'等待连接…'}</div>`;return}
+ l.innerHTML=rows.map((r,i)=>`<div class="fr${sel[side].has(r.name)?' on':''}" data-i="${i}"><span class="fn">${r.drive?ICON.drive:(r.dir?ICON.dir:ICON.file)}<b>${esc(r.name)}</b></span><span class="r">${esc(r.size)}</span><span>${esc(r.type)}</span><span>${esc(r.mtime)}</span></div>`).join('');
+ l.querySelectorAll('.fr').forEach(el=>{const r=rows[+el.dataset.i];
+  el.onclick=e=>{const s=sel[side];if(e.shiftKey&&anchor[side]!=null){const a=rows.findIndex(x=>x.name===anchor[side]),b=+el.dataset.i;if(!e.ctrlKey)s.clear();for(let k=Math.min(a,b);k<=Math.max(a,b);k++)if(k>=0)s.add(rows[k].name)}else if(e.ctrlKey){s.has(r.name)?s.delete(r.name):s.add(r.name);anchor[side]=r.name}else{s.clear();s.add(r.name);anchor[side]=r.name}l.dataset.k='';drawPane(side)};
+  el.ondblclick=()=>{if(r.dir){sel[side].clear();act('open',side,r.name)}}})}
+function drawQueue(){const jobs=st.jobs||[];$('qc').textContent=jobs.length?jobs.length+' 项':'';[...qsel].forEach(i=>{if(i>=jobs.length)qsel.delete(i)});
+ if(!jobs.length){$('q').innerHTML='<div class="fempty" style="padding:14px">选中文件后点「下载」或「上传」，或者直接把文件拖进来</div>';return}
+ $('q').innerHTML=jobs.map((j,i)=>`<div class="fqr ${j.state}${qsel.has(i)?' on':''}" data-i="${i}"><span class="fn"><b>${esc(j.name)}</b></span><span>${j.upload?'← 上传':'下载 →'}</span><span class="r">${esc(j.size)}</span><span class="pb"><i style="width:${j.pct}%"></i><em>${esc(j.progress)}</em></span><span class="r">${esc(j.speed)}</span><span class="qs" title="${esc(j.status)}">${esc(j.status)}</span></div>`).join('');
+ $('q').querySelectorAll('.fqr').forEach(el=>el.onclick=e=>{const i=+el.dataset.i;if(e.ctrlKey){qsel.has(i)?qsel.delete(i):qsel.add(i)}else{qsel.clear();qsel.add(i)}drawQueue()})}
+function draw(){if(!st)return;if(!st.open){closeWin();return}
+ $('peer').textContent=st.peer;document.title='文件传输 - '+st.peer;drawPane('remote');drawPane('local');drawQueue();
+ $('stat').textContent=st.status;$('stat').title=st.status;$('sdot').style.background=st.connected?'var(--green)':'var(--amber)';$('recon').style.display=st.reconnect?'':'none';
+ if(st.conflict&&st.conflict.seq!==shownConflict){shownConflict=st.conflict.seq;conflict(st.conflict)}}
+async function poll(){const s=await C('FileState',ID);if(s){st=s;draw()}}
+['remote','local'].forEach(side=>{$('path_'+side).addEventListener('keydown',e=>{if(e.key==='Enter'){sel[side].clear();act('nav',side,e.target.value);lastPath[side]=null;e.target.blur()}});
+ $('l_'+side).addEventListener('keydown',e=>{const rows=st&&st[side].rows||[];if(e.key==='a'&&e.ctrlKey){e.preventDefault();rows.forEach(r=>sel[side].add(r.name));$('l_'+side).dataset.k='';drawPane(side)}
+  if(e.key==='Delete')del(side);if(e.key==='F2')rename(side);if(e.key==='Backspace')act('up',side);if(e.key==='F5')act('refresh',side);
+  if(e.key==='Enter'){const n=selNames(side);const r=rows.find(x=>x.name===n[0]);if(n.length===1&&r&&r.dir){sel[side].clear();act('open',side,r.name)}}})});
+function xfer(kind){const side=kind==='download'?'remote':'local';const n=selNames(side);if(!n.length){toast(kind==='download'?'先在左边选中要下载的文件':'先在右边选中要上传的文件');return}act(kind,side,'',n)}
+function qact(a){act(a,'','',[],[...qsel])}
+function modal(title,body,btns){$('mt').textContent=title;$('mb').innerHTML=body;$('mf').innerHTML='';btns.forEach(b=>{const e=document.createElement('button');e.className='btn'+(b.pri?' pri':'')+(b.red?' danger':'');e.textContent=b.t;e.disabled=!!b.dis;if(b.tip)e.title=b.tip;e.onclick=()=>{if(b.f()!==false)$('m').style.display='none'};$('mf').appendChild(e)});$('m').style.display='grid';const i=$('mb').querySelector('input[type=text]');if(i){i.focus();i.select()}}
+const BAD=/[\\/:*?"<>|]/;
+function ask(title,label,init,cb){modal(title,`<div class="lbl" style="margin-bottom:8px">${esc(label)}</div><input type="text" id="mi" value="${esc(init)}"><div class="serr" id="me"></div>`,[{t:'取消',f:()=>{}},{t:'确定',pri:1,f:()=>{const v=$('mi').value.trim();if(!v)return false;if(BAD.test(v)){$('me').textContent='名称不能包含 \\ / : * ? " < > |';return false}cb(v)}}]);
+ $('mi').addEventListener('keydown',e=>{if(e.key==='Enter')$('mf').lastChild.click();if(e.key==='Escape')$('m').style.display='none'})}
+function mkdir(side){if(!st||!st[side].path){toast('请先进入一个磁盘或文件夹');return}ask('新建文件夹','文件夹名称','新建文件夹',v=>act('mkdir',side,v))}
+function rename(side){const n=selNames(side);if(n.length!==1){toast('请选中一项再重命名');return}ask('重命名','新名称',n[0],v=>{if(v!==n[0])act('rename',side,v,n)})}
+function del(side){const n=selNames(side);if(!n.length||!st[side].path)return;const what=n.length>1?`选中的 ${n.length} 项`:`「${n[0]}」`;
+ modal('删除',`<div style="line-height:1.7">确定删除${side==='remote'?'远程':'本机'}${esc(what)}吗？<br><span style="color:var(--mute)">文件夹会连同其中的内容一起删除，无法恢复。</span></div>`,[{t:'取消',f:()=>{}},{t:'删除',red:1,f:()=>{sel[side].clear();act('delete',side,'',n)}}])}
+function conflict(c){modal('目标已存在',`<div style="line-height:1.7">「${esc(c.name)}」已存在。<br><span style="color:var(--sub)">${esc(c.text).replace(/\n/g,'<br>')}</span></div><label class="ck2" style="margin-top:12px"><input type="checkbox" id="mall"> 本次传输中的其他冲突都这样处理</label>`,
+ [{t:'取消传输',f:()=>ans('cancel')},{t:'跳过',f:()=>ans('skip')},{t:'续传',dis:!c.canResume,tip:c.canResume?'把现有文件当作没传完的部分，从它的末尾继续':'现有文件不比要传的文件小，不能续传',f:()=>ans('resume')},{t:'覆盖',pri:1,f:()=>ans('overwrite')}])}
+function ans(mode){act('conflict','',mode,[],[],$('mall').checked)}
+document.addEventListener('keydown',e=>{if(e.key==='Escape'&&$('m').style.display==='grid'&&!(st&&st.conflict))$('m').style.display='none'});
+boot(()=>{poll();setInterval(poll,500)},()=>{st={open:true,peer:'715 204 388',status:'已连接 715 204 388 · P2P',connected:true,reconnect:false,
+ remote:{title:'远程（715 204 388）',path:'D:\\工作\\报表',enabled:true,rows:[{name:'2026 年度',dir:true,size:'',type:'文件夹',mtime:'2026-11-30 18:20'},{name:'季度汇总.xlsx',size:'2.4 MB',type:'XLSX 文件',mtime:'2026-12-01 09:12'},{name:'会议纪要.docx',size:'86 KB',type:'DOCX 文件',mtime:'2026-12-02 10:03'},{name:'截图.png',size:'1.1 MB',type:'PNG 文件',mtime:'2026-12-02 11:40'}]},
+ local:{title:'本机',path:'C:\\Users\\mx\\Desktop',enabled:true,rows:[{name:'安装包',dir:true,size:'',type:'文件夹',mtime:'2026-11-28 14:00'},{name:'mxpy_rd_modern_x64_v2.0.0-test1.exe',size:'28.4 MB',type:'EXE 文件',mtime:'2026-12-02 11:50'},{name:'notes.txt',size:'2 KB',type:'TXT 文件',mtime:'2026-12-02 08:30'}]},
+ jobs:[{name:'季度汇总.xlsx',upload:false,size:'2.4 MB',progress:'100%',pct:100,speed:'',status:'完成',state:'done'},{name:'安装包（文件夹）',upload:true,size:'412 MB',progress:'37%',pct:37,speed:'11.8 MB/s',status:'正在上传 setup.msi',state:'running'},{name:'截图.png',upload:false,size:'1.1 MB',progress:'',pct:0,speed:'',status:'等待中',state:'queued'}]};sel.remote.add('季度汇总.xlsx');draw()});
+</script></body></html>

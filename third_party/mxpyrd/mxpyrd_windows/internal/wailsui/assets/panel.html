@@ -1,0 +1,13 @@
+<!doctype html><html lang="zh-CN"><head><meta charset="utf-8"><title>正在被连接</title><link rel="stylesheet" href="style.css"></head>
+<body><div class="app" style="grid-template-rows:34px 1fr"><div class="tb" style="height:34px"><span class="livedot"></span><span class="name" style="font-size:12.5px">正在被远程连接</span><span class="sp"></span><div class="wc"><button data-wml-window="Minimise" style="width:40px"><svg viewBox="0 0 10 10"><path d="M0 5h10"/></svg></button><button class="x" style="width:40px" onclick="C('ClosePage','panel')" title="隐藏（连接不受影响）"><svg viewBox="0 0 10 10"><path d="M0 0l10 10M10 0L0 10"/></svg></button></div></div>
+<div class="pg pn"><div class="pwho" id="who"></div><div class="pdur" id="dur"></div>
+<div class="prow"><label class="ck mini" id="vo"><span class="sw" id="vosw"></span>只看不控</label><label class="ck mini" id="au" style="display:none"><span class="sw" id="ausw"></span>声音</label><span class="sp"></span><button class="btn sb danger" onclick="C('PanelAction','kick',false)">断开</button></div></div></div>
+<script src="common.js"></script><script>
+let st=null;
+function draw(){if(!st)return;$('who').textContent=st.who;$('who').title=st.who;$('dur').textContent=st.dur;$('dur').classList.toggle('alert',!!st.alert);
+ $('vosw').className='sw'+(st.viewOnly?' on':'');$('vo').classList.toggle('dis',!st.viewOnlyCan);$('au').style.display=st.hasAudio?'':'none';$('ausw').className='sw'+(st.audio?' on':'')}
+$('vo').onclick=()=>{if(!st)return;st.viewOnly=!st.viewOnly;draw();C('PanelAction','viewonly',st.viewOnly)};
+$('au').onclick=()=>{if(!st)return;st.audio=!st.audio;draw();C('PanelAction','audio',st.audio)};
+async function poll(){const s=await C('PanelState');if(!s)return;if(!s.open){C('ClosePage','panel');return}st=s;draw()}
+boot(()=>{poll();setInterval(poll,1000)},()=>{st={who:'ID 715 204 388 · OFFICE-PC · P2P',dur:'已连接 03:42',viewOnly:false,viewOnlyCan:true,hasAudio:true,audio:true};draw()});
+</script></body></html>
