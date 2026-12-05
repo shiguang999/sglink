@@ -4,76 +4,86 @@
 
 SgLink 是一个跨平台设备互联与远程控制产品：Windows / macOS / Linux / Android / 鸿蒙（HarmonyOS）客户端 + 浏览器 Web 主控端 + 可自建服务端（信令 / 中继 / 管理台）。
 
-- **互联模式**：长期在线的文件、剪贴板、通知、屏幕共享通道，低打扰、双向对等。
+- **互联模式**：长期在线的文件、剪贴板、通知、消息/通话、屏幕共享通道，低打扰、双向对等。
 - **远程模式**：按需发起、强授权的看屏 + 控键鼠 + 传文件会话，会话结束即断开。
 - 两种模式共用同一套发现、配对、加密、打洞与中继设施。
 
-**目标用户：个人多设备用户优先**（手机↔电脑、电脑↔电脑）。许可证：**AGPL-3.0-or-later**（见 [LICENSE](LICENSE)）。
+许可证：**AGPL-3.0-or-later**（见 [LICENSE](LICENSE)）；第三方组件许可见 [ATTRIBUTION](third_party/ATTRIBUTION.md)。
 
-## 当前状态
+## 当前架构：融合架构 v2.0（以 SgLink 为主干）
 
-**技术框架已确认（v1.1，2026-12-05），进入 Spike 验证阶段；尚未开始编码。**
+**不 fork 任何单一开源项目**：以本仓库为主干，按"能力最优"从 demo 开源项目复制代码融合，统一品牌与工程规范。
 
-| # | 已确认决策 |
+| 层 | 采用来源 | 落地位置 |
+|---|---|---|
+| 媒体栈（WebRTC：ICE/SRTP/TURN，H.264/HEVC/AV1 硬编） | **CrossDesk / MiniRTC** | `client/deps/submodules/minirtc/` |
+| 桌面（Slint）/ Android（Java）/ 鸿蒙（ArkTS）/ iOS 壳 | **CrossDesk** | `client/apps/` |
+| 浏览器主控端（WebRTC + JS） | **CrossDesk Web** | `apps/web/` |
+| 信令 / 设备认证 / 在线状态 / TURN 凭证 / 管理后台 | **CrossDesk Server** | `services/server/` |
+| 协议 / 配对（QR+短码+SAS）/ 互联能力（通知/短信/通话/剪贴板/文件/相册/摄像头） | **NectarLink core**（Rust, MPL） | `third_party/nectarlink/core/` |
+| Android 被控（MediaProjection+无障碍+音频）、Windows 无人值守/虚拟显示 | **RustDesk**（参考实现，按需移植） | `third_party/rustdesk/` |
+| SgLink 自有 Rust 业务核心（身份/授权/审计/文件/会话） | 新建（以 NectarLink 为基础） | `crates/`（M1） |
+| QUIC+ICE 隧道 / 浏览器 WebRTC 接收 / 多端签名打包 | **PiuLink**（GPL-3.0 引擎；NC 部分仅参考） | `third_party/piulink/` |
+| Windows 服务/锁屏、relay 负载均衡、Web 网关、Android 最小权限样本 | **mxpyrd**（GPL-3.0） | `third_party/mxpyrd/` |
+
+完整论证与集成边界见 **[融合架构 v2.0](docs/融合架构-v2.md)**，决策记录见 [ADR-0003](docs/adr/0003-融合架构与按能力复制.md)。
+
+## 仓库结构
+
+```
+client/            客户端工程（复制自 CrossDesk，保持其内部相对路径可直接构建）
+  apps/desktop     Slint 桌面（Windows/macOS/Linux）+ 平台采集/编码/注入
+  apps/android     Android 控制端（Java + JNI + MiniRTC）
+  apps/ios         iOS 控制端（P2）
+  apps/harmony     鸿蒙（ArkTS + native，含 2in1 被控）
+  apps/cli         CLI 主控
+  libs/            wire / controller / terminal（共享协议与状态机）
+  deps/submodules/minirtc/   MiniRTC 媒体栈（源码内置）
+services/server/    信令 + TURN + SQLite + 管理台（LGPL）
+apps/web/           浏览器主控端
+third_party/        上游参考代码 + ATTRIBUTION
+crates/             SgLink Rust 核心（M1 起）
+docs/               需求 / 架构 / 规范 / 参考 / ADR / 上游归档
+demo/               本地参考项目克隆（不入库）
+```
+
+## 已确认的产品决策
+
+| 决策 | 结论 |
 |---|---|
-| 1 | 核心 Rust 单一 workspace，五端 + 服务端 + Web 复用 |
-| 2 | 传输 iroh 1.6（QUIC/打洞/自建中继/路径迁移） |
-| 3 | 编解码只走系统/硬件（避 x264/x265 与专利陷阱） |
-| 4 | UI：Flutter（Win/mac/Linux/Android）+ ArkTS（鸿蒙）+ React（Web/管理台） |
-| 5 | 服务端 Rust（axum + iroh-relay），Docker Compose 自托管 |
-| 6 | **AGPL-3.0 全开源** |
-| 7 | **开源优先、最新稳定版、不重复造轮子** |
-| 8 | **Android 被控进首版**（接受误报，最小权限 + 申诉） |
-| 9 | **先自签名**，企业证书/公证/ACL 后续升级 |
-| 10 | 鸿蒙手机仅主控端；iOS 为 P2；无人值守仅 Windows 完整 |
+| 产品/包名 | **SgLink**，包名 `com.sglink.*`（Android `com.sglink.client`、鸿蒙 bundle `com.sglink.client`） |
+| 目标用户 | **个人多设备优先**（手机↔电脑、电脑↔电脑） |
+| 许可证 | **AGPL-3.0 全开源** |
+| Android 被控 | **进首版**，接受杀软误报（最小权限 + 双 flavor + 申诉，见技术框架 8.5） |
+| 签名 | **先自签名**，企业证书/公证/鸿蒙 ACL 后续升级 |
+| 托管/发布 | **Gitee**（代码托管 + Releases 发布渠道），分支 `dsh-1.0` 直接提交 |
+| 软著/APP 备案 | 不做 |
+| 平台边界 | 鸿蒙手机仅主控；无人值守仅 Windows 完整；iOS 为 P2 |
 
 ## 文档
 
 | 文档 | 内容 |
 |---|---|
-| [产品需求文档](设备互联与远程控制-产品需求文档.md) | 产品定位、功能需求（FR-1~9）、非功能指标、分期计划 |
-| [技术框架 v1.1](docs/技术框架-v1.md) | 总体架构、逐项选型论证、平台能力矩阵、关键流程、许可策略、里程碑、决策状态 |
-| [一页决策摘要](docs/技术框架-决策摘要.md) | 非技术同事/合作方速览 |
-| [参考项目](docs/参考项目.md) | demo 内 5 个开源项目 + 上游参考的拆解、版本、许可、复用矩阵 |
-| [开源组件清单](docs/开源组件清单.md) | 已核实最新稳定版、许可、用途、版本规则、许可白/黑名单 |
-| [开发规范](docs/开发规范.md) | 开源优先、最新版、先定义后编码、编码/CI/评审/开源工程规范 |
-| [包结构设计](docs/包结构设计.md) | workspace 分层、每 crate 职责/接口/依赖方向、开发前冻结清单 |
-| [技术验证清单](docs/技术验证清单.md) | 11 个高风险 Spike 与 Go/No-Go 门禁 |
+| [产品需求文档](设备互联与远程控制-产品需求文档.md) | 产品定位、功能需求 FR-1~9、非功能指标、分期计划 |
+| [融合架构 v2.0](docs/融合架构-v2.md) | **当前有效架构**：能力来源矩阵、分层与集成、仓库布局、复制规则、里程碑、风险 |
+| [技术框架 v1.1](docs/技术框架-v1.md) | 协议/安全/授权/平台能力等设计依据（传输/UI/服务端部分已被 v2 取代） |
+| [参考项目](docs/参考项目.md) | demo 内 5 个项目的拆解、版本、许可、借鉴点 |
+| [开源组件清单](docs/开源组件清单.md) | 依赖与版本规则、许可白/黑名单 |
+| [开发规范](docs/开发规范.md) | 开源优先、最新稳定版、先定义后编码、编码/CI/评审规范 |
+| [包结构设计](docs/包结构设计.md) | 分层、crate 职责、依赖方向 |
+| [技术验证清单](docs/技术验证清单.md) | Spike 清单与 Go/No-Go 门禁 |
+| [ATTRIBUTION](third_party/ATTRIBUTION.md) | 第三方代码来源/版本/许可证/修改登记 |
 
-## 技术框架一句话
+## 里程碑
 
-**Rust 单一核心**（协议/加密/传输/媒体/平台能力）+ **iroh**（QUIC、打洞、自建 relay、多路径迁移）+ **OS 原生编解码** + **Flutter / ArkTS / React 多壳** + **Rust 服务端**（axum 控制面 + iroh-relay + 内嵌管理台）。
-
-详见 [技术框架 v1.1](docs/技术框架-v1.md)。
-
-## 仓库规划（确认后落地）
-
-```
-crates/     sglink-proto / crypto / identity / transport / session / media /
-            codec / capture / render / input / clipboard / files / notify /
-            audio / authz / core / ffi / testkit
-apps/       desktop(Flutter) / android(Flutter+Kotlin) / harmony(ArkTS)
-            web(React) / admin(React)
-services/   control(axum) / relay(iroh-relay) / gateway(WebRTC)
-deploy/     docker compose / caddy / systemd
-docs/       PRD / 技术框架 / 参考项目 / 开源组件清单 / 开发规范 / 包结构 / spikes / adr
-third_party/ 仅许可兼容的必要 vendored 代码（附 ATTRIBUTION）
-```
-
-包与依赖规则见 [包结构设计](docs/包结构设计.md)。
-
-## 参考项目（demo/）
-
-| 项目 | 借鉴点 | 许可 | 复用（AGPL 路线） |
-|---|---|---|---|
-| [RustDesk](https://github.com/rustdesk/rustdesk) 1.5.3 | 硬编矩阵、采集/注入封装、Flutter 壳、hbbs/hbbr、Android 被控 | AGPL-3.0 | ✅ 三件套 + 设计 |
-| [CrossDesk](https://github.com/kunkundi/crossdesk) v1.7.8 | 鸿蒙采集/注入、WSS 信令、TURN、Web 客户端、多端打包 | 客户端 GPL-3.0 / server LGPL-3.0 | ✅ 鸿蒙 native（并入 AGPL）+ 设计 |
-| [NectarLink](https://github.com/thtbee/nectarlink) v0.1.7 | 协议分层、配对/SAS、能力协商、iroh 用法、FFI | core MPL-2.0 / apps GPL-3.0 | ✅ core 复用 |
-| [PiuLink](https://github.com/ATIpiu/PiuLink-Community) 0.2.258 | QUIC+ICE 隧道、浏览器接入、多端签名 | 自有 PolyForm-NC / 引擎 GPL-3.0 | ❌ 仅设计 |
-| [mxpyrd](https://github.com/mxpyrd/mxpyrd_windows) v2.1.0 | Windows 服务/锁屏、relay 负载均衡、Web 网关、Android 最小权限样本 | GPL-3.0 | ❌ 仅设计 |
-
-详细拆解见 [参考项目](docs/参考项目.md)。
+| 阶段 | 内容 | 预估 |
+|---|---|---|
+| **M0 基线** | 导入代码编译通过；品牌化（`com.sglink.*`、SgLink 名称/图标）；三端互通（PC↔PC、手机控 PC、浏览器控 PC）；CI；Gitee v0.1 预览 | 4 周 |
+| **M1 核心** | Rust 核心（协议/身份/授权/审计/文件）接入；服务端扩展 | 10 周 |
+| **M2 互联** | NectarLink 互联能力（通知/短信/通话/剪贴板历史/相册/摄像头）；鸿蒙发布；多屏/弱网 | 10 周 |
+| **M3 可信** | Android 被控、Windows 无人值守/虚拟显示、策略与管理台 | 10 周 |
+| **M4 增强** | iOS、录制、外设共享、团队能力 | — |
 
 ## 参与
 
-见 [CONTRIBUTING.md](CONTRIBUTING.md) 与 [开发规范](docs/开发规范.md)；安全问题见 [SECURITY.md](SECURITY.md)。
+见 [CONTRIBUTING.md](CONTRIBUTING.md)、[开发规范](docs/开发规范.md)；安全问题见 [SECURITY.md](SECURITY.md)。
