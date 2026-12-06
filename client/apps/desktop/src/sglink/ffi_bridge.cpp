@@ -1,13 +1,17 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
-// SgLink: dlopen/LoadLibrary based binding to the Rust core (libsglink_ffi).
+// SgLink: dlopen/LoadLibrary binding to the Rust core (libsglink_ffi).
 //
 // The library is looked up next to the executable first, then in the system
-// library path. Building the Rust core is independent from the C++ build; a
-// missing library degrades gracefully (FfiAvailable() == false).
+// library path. A missing library degrades gracefully (FfiAvailable() false).
+// Device identity lives in Rust; this bridge only persists the 32-byte seed
+// in a private file (later: OS secure storage).
 
 #include "sglink/ffi_bridge.h"
 
+#include <array>
+#include <cstdint>
 #include <filesystem>
+#include <fstream>
 #include <mutex>
 #include <string>
 #include <vector>
@@ -16,6 +20,7 @@
 #include <windows.h>
 #else
 #include <dlfcn.h>
+#include <sys/stat.h>
 #include <unistd.h>
 #endif
 
@@ -23,10 +28,26 @@ namespace crossdesk::sglink {
 namespace {
 
 using VersionFn = const char* (*)();
+using DeviceCreateFn = void* (*)();
+using DeviceFromSeedFn = void* (*)(const uint8_t*);
+using DeviceDestroyFn = void (*)(void*);
+using DeviceSeedFn = int32_t (*)(const void*, uint8_t*, size_t);
+using DeviceIdHexFn = int32_t (*)(const void*, char*, size_t);
+using DeviceSignFn = int32_t (*)(const void*, const uint8_t*, size_t, uint8_t*, size_t);
 
 std::once_flag g_load_once;
 void* g_handle = nullptr;
 VersionFn g_version_fn = nullptr;
+DeviceCreateFn g_device_create = nullptr;
+DeviceFromSeedFn g_device_from_seed = nullptr;
+DeviceDestroyFn g_device_destroy = nullptr;
+DeviceSeedFn g_device_seed = nullptr;
+DeviceIdHexFn g_device_id_hex = nullptr;
+DeviceSignFn g_device_sign = nullptr;
+
+std::mutex g_identity_mutex;
+void* g_device = nullptr;
+std::string g_device_id;
 
 std::filesystem::path ExecutableDir() {
 #ifdef _WIN32
@@ -80,15 +101,56 @@ void Load() {
     if (g_handle != nullptr) break;
   }
   if (g_handle == nullptr) return;
+
   g_version_fn = reinterpret_cast<VersionFn>(Symbol(g_handle, "sglink_ffi_version"));
-  if (g_version_fn == nullptr) {
+  g_device_create = reinterpret_cast<DeviceCreateFn>(Symbol(g_handle, "sglink_device_create"));
+  g_device_from_seed = reinterpret_cast<DeviceFromSeedFn>(Symbol(g_handle, "sglink_device_from_seed"));
+  g_device_destroy = reinterpret_cast<DeviceDestroyFn>(Symbol(g_handle, "sglink_device_destroy"));
+  g_device_seed = reinterpret_cast<DeviceSeedFn>(Symbol(g_handle, "sglink_device_seed"));
+  g_device_id_hex = reinterpret_cast<DeviceIdHexFn>(Symbol(g_handle, "sglink_device_id_hex"));
+  g_device_sign = reinterpret_cast<DeviceSignFn>(Symbol(g_handle, "sglink_device_sign"));
+
+  if (g_version_fn == nullptr || g_device_id_hex == nullptr) {
 #ifdef _WIN32
     FreeLibrary(reinterpret_cast<HMODULE>(g_handle));
 #else
     dlclose(g_handle);
 #endif
     g_handle = nullptr;
+    g_version_fn = nullptr;
+    g_device_id_hex = nullptr;
   }
+}
+
+std::string HexEncode(const uint8_t* data, size_t len) {
+  static constexpr char kHex[] = "0123456789abcdef";
+  std::string out;
+  out.reserve(len * 2);
+  for (size_t i = 0; i < len; ++i) {
+    out.push_back(kHex[data[i] >> 4]);
+    out.push_back(kHex[data[i] & 0x0F]);
+  }
+  return out;
+}
+
+bool WriteSeed(const std::filesystem::path& path, const std::array<uint8_t, 32>& seed) {
+  std::error_code ec;
+  std::filesystem::create_directories(path.parent_path(), ec);
+  std::ofstream file(path, std::ios::binary | std::ios::trunc);
+  if (!file) return false;
+  file.write(reinterpret_cast<const char*>(seed.data()), static_cast<std::streamsize>(seed.size()));
+  file.close();
+#ifndef _WIN32
+  ::chmod(path.c_str(), S_IRUSR | S_IWUSR);
+#endif
+  return true;
+}
+
+bool ReadSeed(const std::filesystem::path& path, std::array<uint8_t, 32>& seed) {
+  std::ifstream file(path, std::ios::binary);
+  if (!file) return false;
+  file.read(reinterpret_cast<char*>(seed.data()), static_cast<std::streamsize>(seed.size()));
+  return file.gcount() == static_cast<std::streamsize>(seed.size());
 }
 
 }  // namespace
@@ -103,6 +165,48 @@ std::string FfiVersion() {
   if (g_version_fn == nullptr) return "unavailable";
   const char* version = g_version_fn();
   return version != nullptr ? std::string(version) : std::string("unknown");
+}
+
+std::string EnsureIdentity(const std::string& seed_path) {
+  std::call_once(g_load_once, Load);
+  if (g_device_id_hex == nullptr) return {};
+  std::lock_guard<std::mutex> lock(g_identity_mutex);
+  if (g_device != nullptr) return g_device_id;
+
+  std::array<uint8_t, 32> seed{};
+  bool created = false;
+  if (ReadSeed(seed_path, seed) && g_device_from_seed != nullptr) {
+    g_device = g_device_from_seed(seed.data());
+  } else if (g_device_create != nullptr && g_device_seed != nullptr) {
+    g_device = g_device_create();
+    if (g_device != nullptr && g_device_seed(g_device, seed.data(), seed.size()) != 0) {
+      g_device_destroy != nullptr ? g_device_destroy(g_device) : void();
+      g_device = nullptr;
+    } else if (g_device != nullptr) {
+      created = WriteSeed(seed_path, seed);
+    }
+  }
+  if (g_device == nullptr) return {};
+
+  char id[33] = {0};
+  if (g_device_id_hex(g_device, id, sizeof(id)) != 0) return {};
+  g_device_id.assign(id);
+  (void)created;
+  return g_device_id;
+}
+
+std::string LocalDeviceId() {
+  std::lock_guard<std::mutex> lock(g_identity_mutex);
+  return g_device_id;
+}
+
+std::string SignHex(const std::string& message) {
+  std::lock_guard<std::mutex> lock(g_identity_mutex);
+  if (g_device == nullptr || g_device_sign == nullptr) return {};
+  std::array<uint8_t, 64> signature{};
+  const auto* data = reinterpret_cast<const uint8_t*>(message.data());
+  if (g_device_sign(g_device, data, message.size(), signature.data(), signature.size()) != 0) return {};
+  return HexEncode(signature.data(), signature.size());
 }
 
 }  // namespace crossdesk::sglink

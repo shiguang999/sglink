@@ -13,6 +13,17 @@ bool FfiAvailable();
 /// Version string reported by the Rust FFI layer, or "unavailable".
 std::string FfiVersion();
 
+/// Load the Rust-managed device identity from `seed_path`, creating and
+/// persisting a new seed on first run. Returns the hex device id, or an empty
+/// string when the FFI library is unavailable.
+std::string EnsureIdentity(const std::string &seed_path);
+
+/// Hex device id of the loaded identity (empty when unavailable).
+std::string LocalDeviceId();
+
+/// Sign `message` with the loaded identity; returns hex signature or empty.
+std::string SignHex(const std::string &message);
+
 }  // namespace crossdesk::sglink
 
 #endif  // SGLINK_DESKTOP_FFI_BRIDGE_H_

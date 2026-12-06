@@ -102,3 +102,30 @@ Device ID: 621359144  Status: Online
 ```
 
 > 说明：当前只验证了"加载 + 版本调用"链路；下一步把设备身份/授权/剪贴板/文件通道真正切到该 FFI（会话建立处），逐步替换 CrossDesk 自研实现。
+
+
+## 8. Rust 托管设备身份接入客户端（2026-12-06）
+
+在"只加载 FFI"的基础上，客户端启动时已把**设备身份交给 Rust 核心**：
+
+- FFI 新增：`sglink_device_from_seed` / `sglink_device_seed` / `sglink_device_sign` / `sglink_ticket_issue`（宿主签名限时票据，CBOR 输出）。
+- C++ 桥新增：`EnsureIdentity(seed_path)` / `LocalDeviceId()` / `SignHex()`。
+  - 首次运行：Rust 生成 Ed25519 身份，C++ 只把 32 字节种子写入 `~/.cache/SgLink/sglink_identity.seed`（权限 `0600`）；
+  - 后续运行：从种子恢复身份，设备 ID 稳定。
+- 启动日志实测：
+
+```
+[2026-12-06 01:39:17.270] [crossdesk] [info] [gui_application.cpp:1530] SgLink FFI bridge: 0.2.0
+[2026-12-06 01:39:17.270] [crossdesk] [info] [gui_application.cpp:1535] SgLink identity: 1652fb9bb3a7324b9a9d5e6007d2866a
+```
+
+- 种子文件：`~/.cache/SgLink/sglink_identity.seed`（32 字节，`-rw-------`）。
+- 同时验证：主机在线（设备 621359144），Web 客户端仍可连接（`active_connection_count=1`，1280x800@30fps）。
+
+> 与 CrossDesk 自有的设备身份（`identity.json`/`secure_cache`）目前并存；下一步把会话授权与可信设备校验切到 Rust 身份，再逐步下线旧身份。
+
+### 后续安全增强
+
+1. 种子迁移到 OS 安全存储（Windows DPAPI/CNG、macOS Keychain、Linux Secret Service、Android Keystore、鸿蒙 Asset Store），文件仅作为兜底。
+2. 票据签发接入 UI（生成邀请码/二维码，展示 TTL 与 Scope）。
+3. 身份变更/重置流程（换钥、撤销配对、审计）。

@@ -720,3 +720,210 @@ mod tests {
         assert!(unsafe { sglink_session_state(ptr::null()) } < 0);
     }
 }
+
+// ---------------------------------------------------------------------------
+// Identity persistence & ticket issuing (added in M1.2)
+// ---------------------------------------------------------------------------
+
+/// Rebuild a device from a persisted 32-byte seed.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn sglink_device_from_seed(seed: *const u8) -> *mut SglinkDevice {
+    if seed.is_null() {
+        return ptr::null_mut();
+    }
+    let mut bytes = [0u8; 32];
+    // SAFETY: caller passes a 32-byte seed buffer.
+    unsafe { ptr::copy_nonoverlapping(seed, bytes.as_mut_ptr(), 32) };
+    Box::into_raw(Box::new(SglinkDevice {
+        key: DeviceKey::from_seed(bytes),
+    }))
+}
+
+/// Export the device seed (32 bytes) so the shell can persist it in OS secure storage.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn sglink_device_seed(
+    device: *const SglinkDevice,
+    out: *mut u8,
+    out_len: usize,
+) -> i32 {
+    if device.is_null() || out.is_null() || out_len < 32 {
+        return ERR_INVALID_ARG;
+    }
+    // SAFETY: valid handle/buffer per contract.
+    let device = unsafe { &*device };
+    let seed = device.key.seed();
+    unsafe { ptr::copy_nonoverlapping(seed.as_ptr(), out, 32) };
+    0
+}
+
+/// Sign `message` with the device key; `out_sig` must hold 64 bytes.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn sglink_device_sign(
+    device: *const SglinkDevice,
+    message: *const u8,
+    message_len: usize,
+    out_sig: *mut u8,
+    out_sig_len: usize,
+) -> i32 {
+    if device.is_null()
+        || out_sig.is_null()
+        || out_sig_len < 64
+        || (message.is_null() && message_len > 0)
+    {
+        return ERR_INVALID_ARG;
+    }
+    // SAFETY: valid handle/buffers per contract.
+    let device = unsafe { &*device };
+    let msg = if message_len == 0 {
+        Vec::new()
+    } else {
+        unsafe { std::slice::from_raw_parts(message, message_len) }.to_vec()
+    };
+    let signature = device.key.sign(&msg);
+    unsafe { ptr::copy_nonoverlapping(signature.as_ptr(), out_sig, 64) };
+    0
+}
+
+/// Issue a host-signed, time-limited ticket (CBOR), for sharing access.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn sglink_ticket_issue(
+    device: *const SglinkDevice,
+    peer_id_hex: *const c_char,
+    scope_bits: u32,
+    ttl_seconds: u32,
+    label: *const c_char,
+    out: *mut u8,
+    cap: usize,
+    out_len: *mut usize,
+    out_ticket_id_hex: *mut c_char,
+    id_cap: usize,
+) -> i32 {
+    if device.is_null() || peer_id_hex.is_null() || out.is_null() || out_len.is_null() {
+        return ERR_INVALID_ARG;
+    }
+    // SAFETY: valid handles per contract.
+    let device = unsafe { &*device };
+    let peer_hex = unsafe { CStr::from_ptr(peer_id_hex) }.to_string_lossy();
+    let Ok(peer) = DeviceId::from_hex(&peer_hex) else {
+        return ERR_INVALID_ARG;
+    };
+    let label_text = if label.is_null() {
+        String::new()
+    } else {
+        unsafe { CStr::from_ptr(label) }
+            .to_string_lossy()
+            .into_owned()
+    };
+    let scope = Scope {
+        view: scope_bits & 1 != 0,
+        control: scope_bits & 2 != 0,
+        files: scope_bits & 4 != 0,
+        clipboard: scope_bits & 8 != 0,
+        audio: scope_bits & 16 != 0,
+    };
+    let now = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map(|d| d.as_secs())
+        .unwrap_or(0);
+    let ttl = u64::from(ttl_seconds.max(1)).min(86_400);
+    let mut ticket_id = [0u8; 16];
+    let mut nonce = [0u8; 16];
+    {
+        use rand::RngCore;
+        let mut rng = rand::rng();
+        rng.fill_bytes(&mut ticket_id);
+        rng.fill_bytes(&mut nonce);
+    }
+    let signer = sglink_authz::TicketSigner::new(DeviceKey::from_seed(device.key.seed()));
+    let Ok(ticket) = signer.issue(peer, scope, ticket_id, nonce, now, now + ttl, label_text) else {
+        return ERR_PROTOCOL;
+    };
+    let mut cbor = Vec::new();
+    if ciborium::into_writer(&ticket, &mut cbor).is_err() {
+        return ERR_PROTOCOL;
+    }
+    if cbor.len() > cap {
+        return -4;
+    }
+    unsafe {
+        ptr::copy_nonoverlapping(cbor.as_ptr(), out, cbor.len());
+        *out_len = cbor.len();
+    }
+    if !out_ticket_id_hex.is_null() && id_cap > 0 {
+        copy_cstr(
+            &data_encoding::HEXLOWER.encode(&ticket_id),
+            out_ticket_id_hex,
+            id_cap,
+        );
+    }
+    0
+}
+
+#[cfg(test)]
+mod identity_tests {
+    use super::*;
+
+    #[test]
+    fn seed_roundtrip_and_signature() {
+        let seed = [7u8; 32];
+        let device = unsafe { sglink_device_from_seed(seed.as_ptr()) };
+        assert!(!device.is_null());
+        let mut exported = [0u8; 32];
+        assert_eq!(
+            unsafe { sglink_device_seed(device, exported.as_mut_ptr(), 32) },
+            0
+        );
+        assert_eq!(exported, seed);
+
+        let msg = b"sign-me";
+        let mut sig = [0u8; 64];
+        assert_eq!(
+            unsafe {
+                sglink_device_sign(device, msg.as_ptr(), msg.len(), sig.as_mut_ptr(), sig.len())
+            },
+            0
+        );
+        let public_key = DeviceKey::from_seed(seed).public_key_bytes();
+        sglink_identity::verify(&public_key, msg, &sig).expect("valid signature");
+        sglink_device_destroy(device);
+    }
+
+    #[test]
+    fn ticket_issue_produces_verifiable_ticket() {
+        let seed = [9u8; 32];
+        let device = unsafe { sglink_device_from_seed(seed.as_ptr()) };
+        let peer = DeviceKey::from_seed([10u8; 32]).device_id();
+        let peer_c = std::ffi::CString::new(peer.to_hex()).unwrap();
+        let label = c"test";
+        let mut out = vec![0u8; 4096];
+        let mut out_len = 0usize;
+        let mut id_buf = [0i8; 33];
+        let rc = unsafe {
+            sglink_ticket_issue(
+                device,
+                peer_c.as_ptr(),
+                1 | 2,
+                600,
+                label.as_ptr(),
+                out.as_mut_ptr(),
+                out.len(),
+                &mut out_len,
+                id_buf.as_mut_ptr(),
+                id_buf.len(),
+            )
+        };
+        assert_eq!(rc, 0);
+        assert!(out_len > 0);
+        let ticket: Ticket = ciborium::from_reader(&out[..out_len]).expect("ticket cbor");
+        let host_key = DeviceKey::from_seed(seed).public_key_bytes();
+        let verifier = TicketVerifier::new(host_key);
+        let now = std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .unwrap()
+            .as_secs();
+        verifier
+            .verify(&ticket, peer, now)
+            .expect("ticket verifies");
+        sglink_device_destroy(device);
+    }
+}

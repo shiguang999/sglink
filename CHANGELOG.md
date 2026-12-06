@@ -15,6 +15,14 @@
 ### Changed
 - 技术决策确认：AGPL-3.0 开源、个人多设备优先、Android 被控进首版、先自签名、开源优先/最新稳定版
 
+## [Unreleased] — Rust 托管设备身份接入客户端（2026-12-06）
+
+### Added
+- FFI：`sglink_device_from_seed/seed/sign`、`sglink_ticket_issue`（宿主签名限时票据，CBOR）
+- C++ 桥：`EnsureIdentity/LocalDeviceId/SignHex`；首次运行由 Rust 生成身份，C++ 持久化 32 字节种子（0600）
+- 启动日志实测 `SgLink identity: 1652fb9bb3a7324b9a9d5e6007d2866a`；种子文件 `~/.cache/SgLink/sglink_identity.seed`
+- 设备保持在线，Web 客户端连接仍正常（1280x800@30fps）
+
 ## [Unreleased] — C++ 客户端接入 Rust FFI（2026-12-06）
 
 ### Added

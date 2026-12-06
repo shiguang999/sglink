@@ -12,6 +12,8 @@ license.workspace = true
 crate-type = ["cdylib", "staticlib", "rlib"]
 
 [dependencies]
+data-encoding.workspace = true
+rand.workspace = true
 ciborium.workspace = true
 sglink-authz.workspace = true
 sglink-identity.workspace = true

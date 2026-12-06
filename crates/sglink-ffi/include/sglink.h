@@ -45,8 +45,16 @@ const char *sglink_ffi_version(void);
 
 SglinkDevice *sglink_device_create(void);
 void sglink_device_destroy(SglinkDevice *device);
+SglinkDevice *sglink_device_from_seed(const uint8_t *seed); /* 32-byte seed */
+int32_t sglink_device_seed(const SglinkDevice *device, uint8_t *out, size_t out_len);
 int32_t sglink_device_public_key(const SglinkDevice *device, uint8_t *out, size_t out_len);
 int32_t sglink_device_id_hex(const SglinkDevice *device, char *out, size_t out_len);
+int32_t sglink_device_sign(const SglinkDevice *device, const uint8_t *message,
+                           size_t message_len, uint8_t *out_sig, size_t out_sig_len);
+int32_t sglink_ticket_issue(const SglinkDevice *device, const char *peer_id_hex,
+                            uint32_t scope_bits, uint32_t ttl_seconds, const char *label,
+                            uint8_t *out, size_t cap, size_t *out_len,
+                            char *out_ticket_id_hex, size_t id_cap);
 
 SglinkSession *sglink_session_create(const SglinkCallbacks *callbacks);
 void sglink_session_destroy(SglinkSession *session);
