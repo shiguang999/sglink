@@ -10,6 +10,8 @@
 use std::collections::VecDeque;
 
 use serde::{Deserialize, Serialize};
+use sglink_authz::{AuthzError, GrantSource, Scope, SessionGrant, Ticket, TicketVerifier};
+use sglink_identity::DeviceId;
 use sglink_proto::{Envelope, PROTOCOL_VERSION, decode_frame, encode_frame, negotiate_version};
 use thiserror::Error;
 
@@ -116,6 +118,13 @@ impl HelloPayload {
         }
         envelope.body().map_err(|_| SessionError::Protocol)
     }
+}
+
+/// Authentication envelope body (`t = "auth"`).
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct AuthMessage {
+    /// Host-signed ticket presented by the controller.
+    pub ticket: Ticket,
 }
 
 /// Transport abstraction (implemented by iroh / WebRTC / WS adapters).
@@ -228,8 +237,73 @@ impl<T: Transport> Session<T> {
             negotiate_version((PROTOCOL_VERSION, 0), (hello.protocol, hello.min_protocol))
                 .ok_or(SessionError::IncompatibleVersion)?;
         self.negotiated_version = Some(version);
-        self.state = SessionState::Active;
+        // Authentication (ticket or interactive approval) must still happen.
+        self.state = SessionState::Handshaking;
         Ok(version)
+    }
+
+    /// Present a host-signed ticket (controller side).
+    pub fn send_ticket(&mut self, ticket: &sglink_authz::Ticket) -> Result<(), SessionError> {
+        if self.state != SessionState::Handshaking {
+            return Err(SessionError::InvalidTransition(
+                self.state,
+                SessionState::Handshaking,
+            ));
+        }
+        let envelope = Envelope::new(
+            "auth",
+            &AuthMessage {
+                ticket: ticket.clone(),
+            },
+        )
+        .map_err(|_| SessionError::Protocol)?;
+        self.send_envelope(&envelope)
+    }
+
+    /// Verify a ticket received from the controller and activate the session
+    /// (host side). `now` is unix seconds.
+    pub fn accept_ticket(
+        &mut self,
+        ticket: &sglink_authz::Ticket,
+        verifier: &TicketVerifier,
+        peer: DeviceId,
+        now: u64,
+    ) -> Result<SessionGrant, SessionError> {
+        if self.state != SessionState::Handshaking {
+            return Err(SessionError::InvalidTransition(
+                self.state,
+                SessionState::Handshaking,
+            ));
+        }
+        let grant = verifier.verify(ticket, peer, now).map_err(|e| match e {
+            AuthzError::Expired | AuthzError::NotYetValid | AuthzError::WrongAudience => {
+                SessionError::Protocol
+            }
+            _ => SessionError::Protocol,
+        })?;
+        self.state = SessionState::Active;
+        Ok(grant)
+    }
+
+    /// Activate the session after the host user approved the controller
+    /// interactively (host side).
+    pub fn accept_interactive(
+        &mut self,
+        peer: DeviceId,
+        scope: Scope,
+    ) -> Result<SessionGrant, SessionError> {
+        if self.state != SessionState::Handshaking {
+            return Err(SessionError::InvalidTransition(
+                self.state,
+                SessionState::Handshaking,
+            ));
+        }
+        self.state = SessionState::Active;
+        Ok(SessionGrant {
+            peer,
+            scope,
+            source: GrantSource::Interactive,
+        })
     }
 
     /// Close the session.
@@ -349,6 +423,11 @@ mod tests {
         assert_eq!(session.state(), SessionState::Handshaking);
         let version = session.accept_hello(&hello(2, &["controller"])).unwrap();
         assert_eq!(version, PROTOCOL_VERSION);
+        // 握手后仍需认证（票据或交互确认）才进入 Active。
+        assert_eq!(session.state(), SessionState::Handshaking);
+        let peer = sglink_identity::DeviceKey::from_seed([2u8; 32]).device_id();
+        let grant = session.accept_interactive(peer, Scope::VIEW_ONLY).unwrap();
+        assert_eq!(grant.source, GrantSource::Interactive);
         assert_eq!(session.state(), SessionState::Active);
     }
 
@@ -357,6 +436,8 @@ mod tests {
         let mut session = Session::new(MockTransport::default());
         session.send_hello(&hello(1, &["host"])).unwrap();
         session.accept_hello(&hello(2, &[])).unwrap();
+        let peer = sglink_identity::DeviceKey::from_seed([2u8; 32]).device_id();
+        session.accept_interactive(peer, Scope::VIEW_ONLY).unwrap();
 
         let wire = encode_frame(&{
             let mut body = Vec::new();
@@ -380,6 +461,37 @@ mod tests {
         let mut session = Session::new(MockTransport::default());
         let frame = SessionFrame::new(StreamKind::Ctrl, b"hello".to_vec());
         assert!(session.send(frame).is_err());
+    }
+
+    #[test]
+    fn ticket_auth_activates_session() {
+        use sglink_authz::{Scope, TicketSigner};
+        use sglink_identity::DeviceKey;
+
+        let host = DeviceKey::from_seed([11u8; 32]);
+        let controller = DeviceKey::from_seed([12u8; 32]);
+        let signer = TicketSigner::new(DeviceKey::from_seed([11u8; 32]));
+        let verifier = TicketVerifier::new(host.public_key_bytes());
+        let ticket = signer
+            .issue(
+                controller.device_id(),
+                Scope::VIEW_ONLY,
+                [1u8; 16],
+                [2u8; 16],
+                100,
+                200,
+                "test",
+            )
+            .unwrap();
+
+        let mut session = Session::new(MockTransport::default());
+        session.send_hello(&hello(1, &["host"])).unwrap();
+        session.accept_hello(&hello(2, &[])).unwrap();
+        let grant = session
+            .accept_ticket(&ticket, &verifier, controller.device_id(), 150)
+            .unwrap();
+        assert_eq!(grant.scope, Scope::VIEW_ONLY);
+        assert_eq!(session.state(), SessionState::Active);
     }
 
     #[test]
