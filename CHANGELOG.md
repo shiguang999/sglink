@@ -15,6 +15,12 @@
 ### Changed
 - 技术决策确认：AGPL-3.0 开源、个人多设备优先、Android 被控进首版、先自签名、开源优先/最新稳定版
 
+## [Unreleased] — 票据状态查询与撤销校验（2026-12-06）
+
+### Added
+- 控制面 `GET /v1/tickets`、`GET /v1/tickets/{id}`（含 revoked 状态）
+- CLI `ticket-status <url> <ticket-id>`；实测撤销前后 revoked false→true
+
 ## [Unreleased] — 客户端注册控制面 + 心跳（2026-12-06）
 
 ### Added

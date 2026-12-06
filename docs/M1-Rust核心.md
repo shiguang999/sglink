@@ -298,3 +298,10 @@ GET /v1/audit           -> heartbeat, heartbeat, heartbeat, register
 docker exec -d -e SGLINK_CONTROL_URL=http://host.docker.internal:9191 \
   sglink-host bash /tmp/run-host-repo.sh
 ```
+
+
+### 15.1 票据状态查询（撤销校验）（2026-12-06）
+
+- 控制面新增：`GET /v1/tickets`（列表）、`GET /v1/tickets/{id}`（状态，供宿端在接受票据前做撤销校验）。
+- CLI 新增：`sglink ticket-status <control-url> <ticket-id>`。
+- 实测：提交 view 票据 → `revoked:false`；撤销后同接口返回 `revoked:true`（同一签名/过期时间不变）。

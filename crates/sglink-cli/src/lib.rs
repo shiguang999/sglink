@@ -259,3 +259,18 @@ pub fn fetch_audit(control_url: &str, limit: usize) -> Result<serde_json::Value,
         .into_json::<serde_json::Value>()
         .map_err(|e| CliError::Input(format!("bad control plane response: {e}")))
 }
+
+/// Fetch one ticket record from the control plane.
+pub fn fetch_ticket(control_url: &str, ticket_id: &str) -> Result<serde_json::Value, CliError> {
+    let url = format!(
+        "{}/v1/tickets/{}",
+        control_url.trim_end_matches('/'),
+        ticket_id
+    );
+    let response = ureq::get(&url)
+        .call()
+        .map_err(|e| CliError::Input(format!("control plane: {e}")))?;
+    response
+        .into_json::<serde_json::Value>()
+        .map_err(|e| CliError::Input(format!("bad control plane response: {e}")))
+}

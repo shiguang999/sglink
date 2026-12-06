@@ -272,6 +272,11 @@ impl Store {
             .collect()
     }
 
+    /// Look up a ticket record by id.
+    pub fn ticket(&self, ticket_id_hex: &str) -> Option<&TicketRecord> {
+        self.tickets.get(&ticket_id_hex.to_lowercase())
+    }
+
     /// Audit entries, newest first.
     pub fn recent_audit(&self, limit: usize) -> Vec<AuditEntry> {
         self.audit
@@ -512,6 +517,27 @@ pub async fn list_online_devices(State(state): State<AppState>) -> Json<Vec<Devi
     Json(store.online_devices(120))
 }
 
+/// `GET /v1/tickets` — all recorded tickets.
+pub async fn list_tickets(State(state): State<AppState>) -> Json<Vec<TicketRecord>> {
+    let store = state.store.read().await;
+    Json(store.tickets.values().cloned().collect())
+}
+
+/// `GET /v1/tickets/{id}` — one ticket record (for revocation checks).
+pub async fn get_ticket(
+    State(state): State<AppState>,
+    UrlPath(id): UrlPath<String>,
+) -> Result<Json<TicketRecord>, (StatusCode, Json<ErrorBody>)> {
+    let store = state.store.read().await;
+    match store.ticket(&id) {
+        Some(record) => Ok(Json(record.clone())),
+        None => Err(error(
+            StatusCode::NOT_FOUND,
+            ControlError::Input("unknown ticket".into()),
+        )),
+    }
+}
+
 /// `GET /v1/audit?limit=100`
 pub async fn audit(
     State(state): State<AppState>,
@@ -533,7 +559,8 @@ pub fn router(state: AppState) -> Router {
         .route("/v1/devices", get(list_devices).post(register_device))
         .route("/v1/devices/online", get(list_online_devices))
         .route("/v1/devices/{id}/revoke", post(revoke_device))
-        .route("/v1/tickets", post(submit_ticket))
+        .route("/v1/tickets", get(list_tickets).post(submit_ticket))
+        .route("/v1/tickets/{id}", get(get_ticket))
         .route("/v1/tickets/{id}/revoke", post(revoke_ticket))
         .route("/v1/audit", get(audit))
         .with_state(state)
@@ -605,6 +632,8 @@ mod tests {
             store.submit_ticket(&encode_ticket(&ticket)),
             Err(ControlError::DuplicateTicket)
         ));
+        // Lookup by id.
+        assert_eq!(store.ticket(&record.ticket_id).unwrap().scope, "view");
         // Revoke and verify state.
         store.revoke_ticket(&record.ticket_id).unwrap();
         assert!(store.tickets.get(&record.ticket_id).unwrap().revoked);

@@ -13,7 +13,7 @@ use sglink_identity::DeviceId;
 
 fn usage() -> ExitCode {
     eprintln!(
-        "usage:\n  sglink identity <seed-file>\n  sglink issue <seed-file> <peer-id-hex> <scope> <ttl-seconds> [label]\n  sglink verify <host-pubkey-hex> <peer-id-hex> <ticket-file>\n  sglink register <control-url> <seed-file> [name]\n  sglink submit-ticket <control-url> <ticket-file>\n  sglink revoke-ticket <control-url> <ticket-id>\n  sglink audit <control-url> [limit]\n\nscope: view,control,files,clipboard,audio (comma separated) or full"
+        "usage:\n  sglink identity <seed-file>\n  sglink issue <seed-file> <peer-id-hex> <scope> <ttl-seconds> [label]\n  sglink verify <host-pubkey-hex> <peer-id-hex> <ticket-file>\n  sglink register <control-url> <seed-file> [name]\n  sglink submit-ticket <control-url> <ticket-file>\n  sglink revoke-ticket <control-url> <ticket-id>\n  sglink audit <control-url> [limit]\n  sglink ticket-status <control-url> <ticket-id>\n\nscope: view,control,files,clipboard,audio (comma separated) or full"
     );
     ExitCode::from(2)
 }
@@ -122,6 +122,13 @@ fn main() -> ExitCode {
             }
             let result = revoke_ticket_on_control(&args[2], &args[3]);
             result.map(|value| println!("revoked: {value}"))
+        }
+        "ticket-status" => {
+            if args.len() < 4 {
+                return usage();
+            }
+            let record = fetch_ticket(&args[2], &args[3]);
+            record.map(|value| println!("{value}"))
         }
         "audit" => {
             if args.len() < 3 {
