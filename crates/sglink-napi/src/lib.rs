@@ -12,6 +12,7 @@ use sglink_authz::{Scope, TicketSigner};
 use sglink_identity::{DeviceId, DeviceKey};
 
 /// Device identity payload returned to ArkTS/JS.
+#[derive(Debug)]
 #[napi(object)]
 pub struct DeviceInfo {
     /// Short device id (hex).
@@ -86,6 +87,7 @@ pub fn sign(seed_hex: String, message_hex: String) -> Result<String> {
 }
 
 /// Issue a host-signed invite ticket; returns CBOR base64 plus ticket id.
+#[derive(Debug)]
 #[napi(object)]
 pub struct TicketInfo {
     /// Ticket id (hex).

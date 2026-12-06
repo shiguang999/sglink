@@ -384,3 +384,26 @@ NAPI smoke test: ok
 ```
 
 至此"设备注册/心跳/在线 + 票据签发/验签/撤销 + 会话审计"的设备侧与控制面链路均已打通。
+
+
+## 20. 全量验证脚本与 CI 门禁（2026-12-06）
+
+新增 `scripts/verify-all.sh`，一条命令跑完 M1 门禁：
+
+1. `cargo fmt --all -- --check`
+2. `cargo clippy --workspace --all-targets -- -D warnings`（本轮清理了 51 条告警：FFI 安全文档/私有接口/loop 索引等）
+3. `cargo test --workspace`（20 个测试套件）
+4. 控制面冒烟：启动 `sglink-control` → `/health` → `POST /v1/audit` → `GET /v1/audit` 校验
+5. NAPI 构建 + Node 冒烟（`bindings/harmony/test-napi.js`）
+
+实测输出结尾：
+
+```
+control plane smoke: ok
+version: 0.1.0
+ticket: a8f25d507a13f71279758c54b78fe730 cbor b64 len: 532
+NAPI smoke test: ok
+ALL CHECKS PASSED
+```
+
+同时新增 Gitee Go 配置 `.workflow/sglink-ci.yml`（fmt + clippy -D warnings + test）。

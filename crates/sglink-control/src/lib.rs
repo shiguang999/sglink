@@ -361,7 +361,7 @@ pub fn verify_signature(
 // ---------------------------------------------------------------------------
 
 /// Shared application state.
-#[derive(Clone)]
+#[derive(Debug, Clone)]
 pub struct AppState {
     /// Store guarded by a read/write lock.
     pub store: Arc<RwLock<Store>>,
@@ -393,7 +393,7 @@ impl AppState {
 }
 
 #[derive(Debug, Deserialize)]
-struct RegisterRequest {
+pub struct RegisterRequest {
     device_id: String,
     public_key: String,
     #[serde(default)]
@@ -407,7 +407,7 @@ fn default_kind() -> String {
 }
 
 #[derive(Debug, Serialize)]
-struct ErrorBody {
+pub struct ErrorBody {
     error: String,
 }
 
@@ -467,7 +467,7 @@ pub async fn revoke_device(
 }
 
 #[derive(Debug, Deserialize)]
-struct TicketRequest {
+pub struct TicketRequest {
     /// Base64 ticket CBOR bytes.
     ticket: String,
 }
@@ -544,7 +544,7 @@ pub async fn get_ticket(
 }
 
 #[derive(Debug, Deserialize)]
-struct AuditRequest {
+pub struct AuditRequest {
     kind: String,
     #[serde(default)]
     subject: String,
@@ -580,7 +580,7 @@ pub async fn audit(
 }
 
 #[derive(Debug, Deserialize)]
-struct AuditQuery {
+pub struct AuditQuery {
     limit: Option<usize>,
 }
 

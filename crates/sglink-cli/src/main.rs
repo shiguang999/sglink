@@ -49,13 +49,11 @@ fn main() -> ExitCode {
             if args.len() < 6 {
                 return usage();
             }
-            let key = load_or_create_key(std::path::Path::new(&args[2]));
-            let peer = DeviceId::from_hex(&args[3]);
             let scope = parse_scope(&args[4]);
             let ttl: u64 = args[5].parse().unwrap_or(600);
             let label = args.get(6).cloned().unwrap_or_else(|| "invite".to_string());
-            key.and_then(|_| Ok(())).and_then(|_| {
-                let key = load_or_create_key(std::path::Path::new(&args[2]))?;
+            let peer = DeviceId::from_hex(&args[3]);
+            load_or_create_key(std::path::Path::new(&args[2])).and_then(|key| {
                 let peer = peer.map_err(|e| sglink_cli::CliError::Input(e.to_string()))?;
                 let ticket = issue_ticket(&key, peer, scope, ttl, &label, now())?;
                 let cbor = encode_ticket(&ticket)?;
@@ -120,8 +118,7 @@ fn main() -> ExitCode {
             if args.len() < 4 {
                 return usage();
             }
-            let result = revoke_ticket_on_control(&args[2], &args[3]);
-            result.map(|value| println!("revoked: {value}"))
+            revoke_ticket_on_control(&args[2], &args[3]).map(|value| println!("revoked: {value}"))
         }
         "ticket-status" => {
             if args.len() < 4 {

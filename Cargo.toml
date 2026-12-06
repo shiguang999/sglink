@@ -52,3 +52,9 @@ missing_debug_implementations = "warn"
 
 [workspace.lints.clippy]
 all = { level = "warn", priority = -1 }
+# FFI 边界：crate 级文档已说明 SAFETY 约定，逐函数 # Safety 见 include/sglink.h
+missing_safety_doc = "allow"
+# FFI 句柄销毁函数对 NULL 安全（no-op），内部已用 SAFETY 注释说明
+not_unsafe_ptr_arg_deref = "allow"
+# 多个测试模块与实现同文件，便于阅读
+items_after_test_module = "allow"

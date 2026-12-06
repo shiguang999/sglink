@@ -1,0 +1,31 @@
+version: "1.0"
+name: sglink-ci
+displayName: SgLink Rust CI
+triggers:
+  push:
+    branches:
+      include:
+        - dsh-1.0
+        - master
+        - main
+  pr:
+    branches:
+      include:
+        - dsh-1.0
+stages:
+  - stage: rust
+    name: rust-checks
+    displayName: Rust 核心检查
+    steps:
+      - step: checkout
+        name: checkout
+      - step: run@1
+        name: rust
+        displayName: fmt + clippy + test
+        inputs:
+          script: |
+            set -e
+            export PATH="$HOME/.cargo/bin:$PATH"
+            cargo fmt --all -- --check
+            cargo clippy --workspace --all-targets -- -D warnings
+            cargo test --workspace

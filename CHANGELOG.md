@@ -15,6 +15,15 @@
 ### Changed
 - 技术决策确认：AGPL-3.0 开源、个人多设备优先、Android 被控进首版、先自签名、开源优先/最新稳定版
 
+## [Unreleased] — 全量验证脚本 + Gitee CI 门禁（2026-12-06）
+
+### Added
+- `scripts/verify-all.sh`：fmt + clippy(-D warnings) + 测试 + 控制面冒烟 + NAPI/Node 冒烟，一条命令全绿
+- `.workflow/sglink-ci.yml`：Gitee Go 的 fmt/clippy/test 门禁
+
+### Changed
+- 清理 51 条 clippy 告警（FFI 安全文档、私有接口可见性、索引 loop、Debug 实现等）
+
 ## [Unreleased] — 会话审计上报（2026-12-06）
 
 ### Added

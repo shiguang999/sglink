@@ -557,9 +557,10 @@ pub unsafe extern "C" fn sglink_decode_hello(
 fn copy_cstr(text: &str, out: *mut c_char, cap: usize) {
     let bytes = text.as_bytes();
     let n = bytes.len().min(cap.saturating_sub(1));
+    // SAFETY: caller guarantees `out` has at least `cap` bytes.
     unsafe {
-        for i in 0..n {
-            *out.add(i) = bytes[i] as c_char;
+        for (i, byte) in bytes.iter().take(n).enumerate() {
+            *out.add(i) = *byte as c_char;
         }
         *out.add(n) = 0;
     }
