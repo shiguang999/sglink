@@ -1,0 +1,17 @@
+[package]
+name = "sglink-session"
+description = "SgLink session layer: multiplexed streams, request/response and heartbeats over an abstract transport"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+authors.workspace = true
+repository.workspace = true
+license.workspace = true
+
+[dependencies]
+ciborium.workspace = true
+serde.workspace = true
+thiserror.workspace = true
+
+[lints]
+workspace = true

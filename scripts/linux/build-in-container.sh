@@ -12,8 +12,11 @@ apt-get update -qq >/tmp/apt-update.log 2>&1 || true
 DEBIAN_FRONTEND=noninteractive apt-get install -y -qq \
   libfuse3-dev libfuse-dev libxkbcommon-dev libxkbcommon-x11-dev libxtst-dev libxrandr-dev \
   libxi-dev libxcursor-dev libxinerama-dev libegl1-mesa-dev libgl1-mesa-dev \
-  libfontconfig1-dev libfreetype6-dev libdbus-1-dev \
-  libfribidi-dev libharfbuzz-dev libappindicator3-dev libayatana-appindicator3-dev \
+  libfontconfig1-dev libfreetype6-dev libdbus-1-dev libfribidi-dev \
+  >>/tmp/apt-install.log 2>&1 || true
+# 可选包（部分 focal 仓库不存在，缺失不阻塞）
+DEBIAN_FRONTEND=noninteractive apt-get install -y -qq \
+  libharfbuzz-dev libappindicator3-dev libayatana-appindicator3-dev \
   >>/tmp/apt-install.log 2>&1 || true
 # pipewire 开发包在 focal 仓库不存在（镜像内为自编译），Wayland 构建时才需要；缺失不阻塞
 DEBIAN_FRONTEND=noninteractive apt-get install -y -qq libpipewire-0.3-dev \

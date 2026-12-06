@@ -110,7 +110,12 @@ void ConfigureLinuxCaCerts(httplib::Client* cli) {
 }  // namespace
 
 std::optional<VersionInfo> CheckUpdate() {
-  httplib::Client cli("https://version.crossdesk.cn");
+  // SgLink: 默认不连接上游更新服务；发布后可通过 SGLINK_UPDATE_BASE_URL 指向自建/Gitee 更新源。
+  const char* update_base = std::getenv("SGLINK_UPDATE_BASE_URL");
+  if (update_base == nullptr || *update_base == '\0') {
+    return std::nullopt;
+  }
+  httplib::Client cli(update_base);
 
   cli.set_connection_timeout(5);
   cli.set_read_timeout(5);

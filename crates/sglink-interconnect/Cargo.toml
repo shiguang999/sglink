@@ -1,0 +1,17 @@
+[package]
+name = "sglink-interconnect"
+description = "SgLink interconnect mode: notifications, messages, clipboard, files, photos and camera events"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+authors.workspace = true
+repository.workspace = true
+license.workspace = true
+
+[dependencies]
+sglink-identity.workspace = true
+serde.workspace = true
+thiserror.workspace = true
+
+[lints]
+workspace = true

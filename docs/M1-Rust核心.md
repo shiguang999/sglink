@@ -1,0 +1,60 @@
+# M1：Rust 业务核心（crates/）设计与进度
+
+> 版本：v0.1 ｜ 日期：2026-12-06 ｜ 状态：骨架已建立并通过编译/测试，接线待做
+> 关联：《融合架构 v2.0》《包结构设计》《开发规范》
+
+## 1. 定位
+
+融合架构 v2 的分工：**媒体/采集/编码/各端壳/服务端基座 = C++（CrossDesk/MiniRTC）**；**业务与安全核心 = Rust（本目录）**。
+
+```
+C++ 客户端（桌面/Android/鸿蒙壳）
+        │  C ABI / UniFFI / NAPI
+        ▼
+sglink-ffi  ──►  sglink-session  ──►  Transport 适配器（iroh / WebRTC / WS）
+        │                │
+        ├── sglink-authz（票据/Scope/审计）
+        ├── sglink-identity（设备身份/配对/信任库）──► OS 安全存储（各端实现）
+        ├── sglink-proto（帧/信封/消息/配对/视频包）
+        └── sglink-interconnect（剪贴板/文件/通知/消息/通话）
+```
+
+**约束**：本目录不依赖任何 C++ 头文件、不依赖平台 API；平台能力通过 trait 注入；L0/L1（proto/identity/session）保持零平台耦合、可编 wasm。
+
+## 2. crate 清单与状态
+
+| crate | 状态 | 说明 |
+|---|---|---|
+| `sglink-proto` | ✅ 编译/122 测试通过 | 复制自 NectarLink protocol（MPL-2.0），ALPN/URI/包名改为 sglink；含分帧、CBOR 信封、消息、配对、视频包 |
+| `sglink-identity` | ✅ 5 测试通过 | Ed25519 设备身份、DeviceId（BLAKE3 派生）、配对记录、信任库 trait + 内存实现 |
+| `sglink-authz` | ✅ 3 测试通过 | 宿端签名限时票据（Scope：view/control/files/clipboard/audio）、离线验签、过期/受众/篡改校验、审计记录结构 |
+| `sglink-session` | ✅ 3 测试通过 | 会话状态机、流多路复用（Ctrl/Input/Clipboard/Files/Notify/Audio/Screen）、抽象 Transport、请求号 |
+| `sglink-interconnect` | ✅ 2 测试通过 | 互联能力开关（默认保守）、剪贴板/文件/通知/消息/通话事件、能力校验 |
+| `sglink-ffi` | ✅ 编译/测试通过 | C ABI：版本、设备创建/销毁、导出公钥与 DeviceId（供 Flutter/Java/ArkTS 调用） |
+
+## 3. 构建与测试
+
+```bash
+# 本机 rustup 已装 1.100.1；若 ~/.cargo 配置的镜像不可用，使用独立 CARGO_HOME：
+CARGO_HOME=/tmp/cargo-home cargo build --workspace
+CARGO_HOME=/tmp/cargo-home cargo test --workspace     # 12 个测试套件全绿
+cargo fmt --all -- --check
+cargo clippy --workspace --all-targets -- -D warnings
+```
+
+> 根目录 `Cargo.toml` 为 workspace；`client/`、`services/`、`third_party/` 不在该 workspace 内（各自独立构建）。
+
+## 4. 下一步（M1 剩余）
+
+1. **协议接线**：`sglink-session` 用 `sglink-proto` 的 envelope/message 替换临时 `SessionFrame`；加入 HELLO/认证/能力协商消息。
+2. **票据进握手**：`sglink-authz` 接入会话授权（交互确认 / 票据二选一），宿端策略校验。
+3. **C ABI 扩展**：会话建立/收发/文件传输/剪贴板事件；生成 `sglink.h`（cbindgen）+ UniFFI（Kotlin）+ NAPI（ArkTS）。
+4. **与 C++ 客户端对接**：在 CrossDesk 会话建立处调用 FFI，替换其自研授权/设备身份部分。
+5. **与服务端对接**：设备注册/在线/票据撤销/审计上报走 `services/server` 的 HTTP/WSS。
+6. **测试**：协议 golden vector（Rust/Dart/TS/ArkTS 四端互解）、票据重放/越权测试、会话状态机属性测试。
+
+## 5. 已知事项
+
+- `sglink-proto` 为 MPL-2.0 派生代码：修改过的文件需保持 MPL-2.0 并提供源码（已在 `third_party/ATTRIBUTION.md` 登记上游与改动）。
+- 本机 `~/.cargo` 配置的 USTC 镜像当前不可达，构建需用 `CARGO_HOME=/tmp/cargo-home`（临时绕过，后续在开发规范里给出统一方案）。
+- FFI 的 `unsafe` 只允许出现在 `sglink-ffi`，且每个函数有 SAFETY 注释（workspace 其它 crate `unsafe_code = deny`）。

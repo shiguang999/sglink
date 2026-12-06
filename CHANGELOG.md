@@ -15,6 +15,17 @@
 ### Changed
 - 技术决策确认：AGPL-3.0 开源、个人多设备优先、Android 被控进首版、先自签名、开源优先/最新稳定版
 
+## [Unreleased] — M1 Rust 业务核心骨架（2026-12-06）
+
+### Added
+- 根 `Cargo.toml` workspace + 6 个 crate：`sglink-proto`（复制 NectarLink protocol/MPL-2.0，ALPN/URI 改为 sglink）、`sglink-identity`、`sglink-authz`、`sglink-session`、`sglink-interconnect`、`sglink-ffi`
+- `docs/M1-Rust核心.md`：crate 分工、接线计划、构建方式
+- `cargo build/test --workspace` 通过（12 个测试套件，全部 ok）
+
+### Fixed
+- 本机 cargo 镜像不可用：构建使用独立 `CARGO_HOME=/tmp/cargo-home`
+- 构建脚本 apt 依赖拆分为必需/可选，避免可选包缺失导致整批安装失败
+
 ## [Unreleased] — M0 端到端互通验证（2026-12-05）
 
 ### Added

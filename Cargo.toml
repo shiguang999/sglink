@@ -1,0 +1,42 @@
+[workspace]
+resolver = "2"
+members = [
+    "crates/sglink-proto",
+    "crates/sglink-identity",
+    "crates/sglink-authz",
+    "crates/sglink-session",
+    "crates/sglink-interconnect",
+    "crates/sglink-ffi",
+]
+
+[workspace.package]
+version = "0.1.0"
+edition = "2024"
+rust-version = "1.90"
+authors = ["The SgLink contributors"]
+repository = "https://gitee.com/weixy0719/sglink"
+license = "AGPL-3.0-or-later"
+
+[workspace.dependencies]
+sglink-identity = { path = "crates/sglink-identity" }
+
+blake3 = "1"
+ciborium = "0.2"
+data-encoding = "2"
+ed25519-dalek = "3"
+hmac = "0.12"
+rand = "0.9"
+serde = { version = "1", features = ["derive"] }
+serde_bytes = "0.11"
+sha2 = "0.10"
+thiserror = "2"
+tokio = { version = "1", features = ["io-util", "rt", "macros", "sync", "time"] }
+url = "2"
+zeroize = "1"
+
+[workspace.lints.rust]
+unsafe_code = "deny"
+missing_debug_implementations = "warn"
+
+[workspace.lints.clippy]
+all = { level = "warn", priority = -1 }

@@ -1,0 +1,18 @@
+[package]
+name = "sglink-authz"
+description = "SgLink authorization: signed session tickets, scopes and audit records"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+authors.workspace = true
+repository.workspace = true
+license.workspace = true
+
+[dependencies]
+ciborium.workspace = true
+sglink-identity.workspace = true
+serde.workspace = true
+thiserror.workspace = true
+
+[lints]
+workspace = true

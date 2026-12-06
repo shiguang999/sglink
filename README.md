@@ -22,11 +22,28 @@ SgLink 是一个跨平台设备互联与远程控制产品：Windows / macOS / L
 | 信令 / 设备认证 / 在线状态 / TURN 凭证 / 管理后台 | **CrossDesk Server** | `services/server/` |
 | 协议 / 配对（QR+短码+SAS）/ 互联能力（通知/短信/通话/剪贴板/文件/相册/摄像头） | **NectarLink core**（Rust, MPL） | `third_party/nectarlink/core/` |
 | Android 被控（MediaProjection+无障碍+音频）、Windows 无人值守/虚拟显示 | **RustDesk**（参考实现，按需移植） | `third_party/rustdesk/` |
-| SgLink 自有 Rust 业务核心（身份/授权/审计/文件/会话） | 新建（以 NectarLink 为基础） | `crates/`（M1） |
+| SgLink 自有 Rust 业务核心（协议/身份/授权/会话/互联/FFI） | 新建（`sglink-proto` 以 NectarLink 为起点） | `crates/`（M1，骨架已完成） |
 | QUIC+ICE 隧道 / 浏览器 WebRTC 接收 / 多端签名打包 | **PiuLink**（GPL-3.0 引擎；NC 部分仅参考） | `third_party/piulink/` |
 | Windows 服务/锁屏、relay 负载均衡、Web 网关、Android 最小权限样本 | **mxpyrd**（GPL-3.0） | `third_party/mxpyrd/` |
 
 完整论证与集成边界见 **[融合架构 v2.0](docs/融合架构-v2.md)**，决策记录见 [ADR-0003](docs/adr/0003-融合架构与按能力复制.md)。
+
+## Rust 业务核心（M1）
+
+```
+crates/sglink-proto        协议：分帧/CBOR 信封/消息/配对/视频包（MPL-2.0，NectarLink 派生）
+crates/sglink-identity     Ed25519 设备身份、配对记录、信任库
+crates/sglink-authz        宿端签名限时票据、Scope、审计
+crates/sglink-session      会话状态机、流多路复用、Transport 抽象
+crates/sglink-interconnect 互联模式：剪贴板/文件/通知/消息/通话
+crates/sglink-ffi          C ABI（设备身份/版本），供 Flutter/Java/ArkTS
+```
+
+```bash
+CARGO_HOME=/tmp/cargo-home cargo test --workspace   # 12 个测试套件全绿
+```
+
+详见 [docs/M1-Rust核心.md](docs/M1-Rust核心.md)。
 
 ## 仓库结构
 
