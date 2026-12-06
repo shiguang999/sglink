@@ -13,6 +13,8 @@ name = "sglink"
 path = "src/main.rs"
 
 [dependencies]
+ureq = { version = "2", features = ["json"] }
+serde_json.workspace = true
 ciborium.workspace = true
 data-encoding.workspace = true
 rand.workspace = true

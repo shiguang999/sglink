@@ -249,3 +249,25 @@ SGLINK_CONTROL_ADDR=127.0.0.1:9191 SGLINK_CONTROL_DATA=./sglink-control.json \
 
 构建顺序：先 `cargo build --release -p sglink-ffi --target <android/ohos target>` 产出静态库，再用 NDK/OH SDK 编译桥接层。
 **状态说明**：本机未安装 Android NDK 与 HarmonyOS SDK，绑定代码为骨架、未在本机编译；桌面端已用同一 C ABI 实测可用（见第 7–9 节），保证接口一致性。
+
+
+### 13.1 CLI 接入控制面（2026-12-06 实测）
+
+`sglink` 新增控制面客户端子命令，打通"CLI → 控制面"的完整链路：
+
+```bash
+sglink register      http://127.0.0.1:9191 ./host.seed demo-pc
+sglink submit-ticket http://127.0.0.1:9191 ticket.cbor
+sglink audit         http://127.0.0.1:9191 10
+sglink revoke-ticket http://127.0.0.1:9191 <ticket-id>
+```
+
+实测输出：
+
+```
+registered: {"device_id":"85f29fc3...","public_key":"58bb67fa...","kind":"both","revoked":false}
+issued:     937673de30dd844452e2a87f054ddd15 (view,control, TTL 600s)
+recorded:   {"scope":"view,control","signature":"39ff2783...","revoked":false}
+audit:      ticket + register 事件（倒序）
+revoked:    {"revoked":"937673de30dd844452e2a87f054ddd15"}
+```

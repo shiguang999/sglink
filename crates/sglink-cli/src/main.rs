@@ -13,7 +13,7 @@ use sglink_identity::DeviceId;
 
 fn usage() -> ExitCode {
     eprintln!(
-        "usage:\n  sglink identity <seed-file>\n  sglink issue <seed-file> <peer-id-hex> <scope> <ttl-seconds> [label]\n  sglink verify <host-pubkey-hex> <peer-id-hex> <ticket-file>\n\nscope: view,control,files,clipboard,audio (comma separated) or full"
+        "usage:\n  sglink identity <seed-file>\n  sglink issue <seed-file> <peer-id-hex> <scope> <ttl-seconds> [label]\n  sglink verify <host-pubkey-hex> <peer-id-hex> <ticket-file>\n  sglink register <control-url> <seed-file> [name]\n  sglink submit-ticket <control-url> <ticket-file>\n  sglink revoke-ticket <control-url> <ticket-id>\n  sglink audit <control-url> [limit]\n\nscope: view,control,files,clipboard,audio (comma separated) or full"
     );
     ExitCode::from(2)
 }
@@ -89,6 +89,47 @@ fn main() -> ExitCode {
                 );
                 Ok(())
             })
+        }
+        "register" => {
+            if args.len() < 4 {
+                return usage();
+            }
+            let key = load_or_create_key(std::path::Path::new(&args[3]));
+            let name = args
+                .get(4)
+                .cloned()
+                .unwrap_or_else(|| "sglink-device".to_string());
+            key.and_then(|key| {
+                let record = register_device(&args[2], &key, &name)?;
+                println!("registered: {record}");
+                Ok(())
+            })
+        }
+        "submit-ticket" => {
+            if args.len() < 4 {
+                return usage();
+            }
+            let cbor = std::fs::read(&args[3]).map_err(sglink_cli::CliError::Io);
+            cbor.and_then(|cbor| {
+                let record = submit_ticket_to_control(&args[2], &cbor)?;
+                println!("recorded: {record}");
+                Ok(())
+            })
+        }
+        "revoke-ticket" => {
+            if args.len() < 4 {
+                return usage();
+            }
+            let result = revoke_ticket_on_control(&args[2], &args[3]);
+            result.map(|value| println!("revoked: {value}"))
+        }
+        "audit" => {
+            if args.len() < 3 {
+                return usage();
+            }
+            let limit = args.get(3).and_then(|v| v.parse().ok()).unwrap_or(20);
+            let entries = fetch_audit(&args[2], limit);
+            entries.map(|value| println!("{value}"))
         }
         _ => return usage(),
     };

@@ -10,7 +10,7 @@
 | `sglink-session` | 会话状态机、流多路复用、抽象 Transport、请求号 | 新写 | AGPL-3.0-or-later |
 | `sglink-interconnect` | 互联模式事件（剪贴板/文件/通知/消息/通话）与能力开关 | 新写（参考 NectarLink core） | AGPL-3.0-or-later |
 | `sglink-ffi` | C ABI（设备身份/版本），供 Flutter/Java/ArkTS 调用 | 新写 | AGPL-3.0-or-later |
-| `sglink-cli` | 命令行：身份、邀请票据签发/验签 | 新写 | AGPL-3.0-or-later |
+| `sglink-cli` | 命令行：身份、邀请票据签发/验签、控制面注册/票据提交/审计 | 新写 | AGPL-3.0-or-later |
 | `sglink-control` | 控制面服务：设备注册、票据记录/撤销、审计（HTTP/JSON） | 新写 | AGPL-3.0-or-later |
 
 构建与测试：

@@ -186,3 +186,76 @@ mod tests {
         std::fs::remove_dir_all(dir).ok();
     }
 }
+
+// ---------------------------------------------------------------------------
+// Control plane client (M1: connect CLI to sglink-control over HTTP/JSON)
+// ---------------------------------------------------------------------------
+
+/// Register this device with a control plane; returns the JSON response body.
+pub fn register_device(
+    control_url: &str,
+    key: &DeviceKey,
+    name: &str,
+) -> Result<serde_json::Value, CliError> {
+    let payload = serde_json::json!({
+        "device_id": key.device_id().to_hex(),
+        "public_key": data_encoding::HEXLOWER.encode(&key.public_key_bytes()),
+        "name": name,
+        "kind": "both",
+    });
+    let url = format!("{}/v1/devices", control_url.trim_end_matches('/'));
+    let response = ureq::post(&url)
+        .send_json(payload)
+        .map_err(|e| CliError::Input(format!("control plane: {e}")))?;
+    response
+        .into_json::<serde_json::Value>()
+        .map_err(|e| CliError::Input(format!("bad control plane response: {e}")))
+}
+
+/// Submit a CBOR ticket (base64 over JSON) to the control plane.
+pub fn submit_ticket_to_control(
+    control_url: &str,
+    cbor: &[u8],
+) -> Result<serde_json::Value, CliError> {
+    let payload = serde_json::json!({ "ticket": data_encoding::BASE64.encode(cbor) });
+    let url = format!("{}/v1/tickets", control_url.trim_end_matches('/'));
+    let response = ureq::post(&url)
+        .send_json(payload)
+        .map_err(|e| CliError::Input(format!("control plane: {e}")))?;
+    response
+        .into_json::<serde_json::Value>()
+        .map_err(|e| CliError::Input(format!("bad control plane response: {e}")))
+}
+
+/// Revoke a ticket on the control plane.
+pub fn revoke_ticket_on_control(
+    control_url: &str,
+    ticket_id: &str,
+) -> Result<serde_json::Value, CliError> {
+    let url = format!(
+        "{}/v1/tickets/{}/revoke",
+        control_url.trim_end_matches('/'),
+        ticket_id
+    );
+    let response = ureq::post(&url)
+        .call()
+        .map_err(|e| CliError::Input(format!("control plane: {e}")))?;
+    response
+        .into_json::<serde_json::Value>()
+        .map_err(|e| CliError::Input(format!("bad control plane response: {e}")))
+}
+
+/// Fetch recent audit entries.
+pub fn fetch_audit(control_url: &str, limit: usize) -> Result<serde_json::Value, CliError> {
+    let url = format!(
+        "{}/v1/audit?limit={}",
+        control_url.trim_end_matches('/'),
+        limit
+    );
+    let response = ureq::get(&url)
+        .call()
+        .map_err(|e| CliError::Input(format!("control plane: {e}")))?;
+    response
+        .into_json::<serde_json::Value>()
+        .map_err(|e| CliError::Input(format!("bad control plane response: {e}")))
+}
