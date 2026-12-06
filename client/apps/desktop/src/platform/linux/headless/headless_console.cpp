@@ -367,15 +367,21 @@ void HeadlessConsole::Command(
       } else {
         const char* control_url = std::getenv("SGLINK_CONTROL_URL");
         int revoked = -1;
+        const char* revocation_source = " (revocation unchecked)";
         if (control_url != nullptr && *control_url != '\0') {
-          revoked = crossdesk::sglink::CheckTicketRevoked(control_url, ticket_id);
+          if (crossdesk::sglink::RevocationCacheReady()) {
+            revoked = crossdesk::sglink::IsTicketRevokedCached(ticket_id) ? 1 : 0;
+            revocation_source = " (revocation cache)";
+          } else {
+            revoked = crossdesk::sglink::CheckTicketRevoked(control_url, ticket_id);
+            if (revoked == 0) revocation_source = " (revocation checked)";
+          }
         }
         if (revoked == 1) {
-          Write("ticket REVOKED: " + ticket_id + "\n");
+          Write("ticket REVOKED: " + ticket_id + revocation_source + "\n");
         } else {
           Write("ticket VALID: " + ticket_id + " scope_bits=" + std::to_string(bits) +
-                " expires=" + std::to_string(expires) +
-                (revoked == 0 ? " (revocation checked)" : " (revocation unchecked)") + "\n");
+                " expires=" + std::to_string(expires) + revocation_source + "\n");
         }
       }
     }

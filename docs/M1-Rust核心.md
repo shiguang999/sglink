@@ -407,3 +407,15 @@ ALL CHECKS PASSED
 ```
 
 同时新增 Gitee Go 配置 `.workflow/sglink-ci.yml`（fmt + clippy -D warnings + test）。
+
+
+## 21. 撤销下发（revocation downlink）与客户端缓存（2026-12-07）
+
+- 控制面：`TicketRecord`/`DeviceRecord` 增加 `revoked_at`；新增 `GET /v1/revocations?since=<ts>`，
+  返回 `{now, tickets:[(id,ts)], devices:[(id,ts)]}`（新增测试 `revocations_are_listed_with_timestamps`）。
+- 客户端：`control_plane.cpp` 后台按 `SGLINK_REVOCATION_SECONDS`（默认 15s）拉取撤销列表并缓存；
+  headless console 的 `ticket-verify` 优先使用缓存，输出后缀区分：
+  - `(revocation cache)`：缓存已就绪（正常路径，无需每次 HTTP）
+  - `(revocation checked)`：缓存未就绪时回落实时查询
+  - `(revocation unchecked)`：未配置控制面
+- 目的：宿端接受票据前的撤销校验不依赖阻塞式 HTTP，可在离线/弱网下用最近快照判定。

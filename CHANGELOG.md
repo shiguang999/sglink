@@ -15,6 +15,12 @@
 ### Changed
 - 技术决策确认：AGPL-3.0 开源、个人多设备优先、Android 被控进首版、先自签名、开源优先/最新稳定版
 
+## [Unreleased] — 撤销下发与客户端缓存（2026-12-07）
+
+### Added
+- 控制面 `GET /v1/revocations?since=`（tickets/devices + revoked_at 时间戳）
+- 客户端撤销缓存与轮询（`SGLINK_REVOCATION_SECONDS`），console `ticket-verify` 优先走缓存
+
 ## [Unreleased] — 全量验证脚本 + Gitee CI 门禁（2026-12-06）
 
 ### Added

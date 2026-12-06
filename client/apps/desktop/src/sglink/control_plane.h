@@ -22,6 +22,12 @@ void StopControlPlaneReporter();
 void ReportSessionAudit(const std::string &kind, const std::string &subject,
                         const std::string &detail);
 
+/// Whether the revocation downlink has been fetched at least once.
+bool RevocationCacheReady();
+
+/// Cached revocation state for a ticket id (valid after RevocationCacheReady()).
+bool IsTicketRevokedCached(const std::string &ticket_id);
+
 /// Query a ticket's revocation state on the control plane.
 /// Returns 1 revoked, 0 not revoked, -1 unknown/error.
 int CheckTicketRevoked(const std::string &control_url, const std::string &ticket_id);
