@@ -15,6 +15,15 @@
 ### Changed
 - 技术决策确认：AGPL-3.0 开源、个人多设备优先、Android 被控进首版、先自签名、开源优先/最新稳定版
 
+## [Unreleased] — Android 绑定实编验证（2026-12-06）
+
+### Added
+- `bindings/android/build.sh`：NDK 交叉编译脚本（Rust aarch64 静态库 + JNI 桥）
+- 实测 libsglink_jni.so（ARM aarch64，8.9MB），导出 Java_com_sglink_ffi_SgLinkFfi_* 符号
+
+### Noted
+- 鸿蒙 OHOS target 可装但缺 SDK sysroot，待 DevEco 环境
+
 ## [Unreleased] — 宿端票据授权（console 签发/验签/撤销校验）（2026-12-06）
 
 ### Added

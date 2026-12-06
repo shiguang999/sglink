@@ -334,3 +334,18 @@ ticket REVOKED: da41f6128b3c2b6856fcd25a491db511    # 撤销后宿端拒绝
 ```
 
 至此宿端"接受前验签 + 撤销校验"的授权链路已由 Rust 核心承担；下一步把它接到真实会话建立入口（控制端 JOIN 时携带票据 proof）。
+
+
+## 17. Android 绑定实编验证（2026-12-06）
+
+- 安装 Android NDK r26d（`/tmp/ndk-dl/android-ndk-r26d`）+ rustup target `aarch64-linux-android`。
+- `cargo build --release -p sglink-ffi --target aarch64-linux-android` → `libsglink_ffi.a`（32MB，纯 Rust 无 C 依赖）。
+- NDK clang++ 编译 JNI 桥并链接静态库：
+
+```
+libsglink_jni.so: ELF 64-bit LSB shared object, ARM aarch64, 8.9MB
+导出符号: Java_com_sglink_ffi_SgLinkFfi_{version,createDevice,deviceFromSeed,deviceSeed,sign}
+```
+
+- 新增可复现脚本 `bindings/android/build.sh`（`ANDROID_NDK_HOME` + `ABIS` 环境变量）。
+- 鸿蒙：rustup `aarch64-unknown-linux-ohos` target 可安装，但本机无 OHOS SDK，`blake3` C 步骤需要 ohos clang/sysroot；留待 DevEco 环境验证。

@@ -5,8 +5,8 @@ Rust 核心通过 `crates/sglink-ffi` 的 **C ABI**（[sglink.h](../crates/sglin
 
 | 端 | 方案 | 目录 | 状态 |
 |---|---|---|---|
-| Android | JNI（Kotlin → C ABI） | `android/` | 骨架（需 NDK 构建） |
-| 鸿蒙 | NAPI（ArkTS → C ABI） | `harmony/` | 骨架（需 DevEco/OH SDK 构建） |
+| Android | JNI（Kotlin → C ABI） | `android/` | **已实编验证**（NDK r26d，aarch64 `libsglink_jni.so`） |
+| 鸿蒙 | NAPI（ArkTS → C ABI） | `harmony/` | 骨架（需 DevEco/OH SDK：host clang 不支持 `aarch64-unknown-linux-ohos`） |
 | Flutter | 后续统一走 `sglink-ffi` 的 C ABI（FFI 插件） | — | 规划 |
 
 ## 构建顺序（通用）
@@ -22,3 +22,24 @@ Rust 核心通过 `crates/sglink-ffi` 的 **C ABI**（[sglink.h](../crates/sglin
 ## 许可
 
 绑定代码与 Rust 核心一致：AGPL-3.0-or-later。
+
+
+## 实测记录（2026-12-06）
+
+Android（NDK r26d + rustup `aarch64-linux-android`）：
+
+```bash
+ANDROID_NDK_HOME=/path/to/android-ndk-r26d ./bindings/android/build.sh
+```
+
+产物：
+
+```
+bindings/android/libs/arm64-v8a/libsglink_jni.so
+ELF 64-bit LSB shared object, ARM aarch64
+导出符号: Java_com_sglink_ffi_SgLinkFfi_{version,createDevice,deviceFromSeed,deviceSeed,sign}
+```
+
+鸿蒙：`rustup target add aarch64-unknown-linux-ohos` 可用，但本机缺 OHOS SDK sysroot，
+`blake3` 的 C 编译步骤因 `cc` 不识别 ohos target 失败；安装 DevEco Studio / OHOS SDK 后
+用 `CC=<ohos clang> cargo build --target aarch64-unknown-linux-ohos` 即可。
