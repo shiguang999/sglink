@@ -24,6 +24,15 @@ std::string LocalDeviceId();
 /// Sign `message` with the loaded identity; returns hex signature or empty.
 std::string SignHex(const std::string &message);
 
+/// Encode clipboard text as an interconnect event (CBOR bytes).
+std::string ClipboardEncode(const std::string &text);
+
+/// Decode an interconnect clipboard event back to UTF-8 text (empty on error).
+std::string ClipboardDecode(const std::string &bytes);
+
+/// Encode/decode self-test; returns "ok", "failed" or "unavailable".
+std::string InterconnectSelfTest();
+
 }  // namespace crossdesk::sglink
 
 #endif  // SGLINK_DESKTOP_FFI_BRIDGE_H_

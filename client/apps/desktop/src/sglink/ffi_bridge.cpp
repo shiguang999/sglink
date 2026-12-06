@@ -34,6 +34,8 @@ using DeviceDestroyFn = void (*)(void*);
 using DeviceSeedFn = int32_t (*)(const void*, uint8_t*, size_t);
 using DeviceIdHexFn = int32_t (*)(const void*, char*, size_t);
 using DeviceSignFn = int32_t (*)(const void*, const uint8_t*, size_t, uint8_t*, size_t);
+using ClipboardEncodeFn = int32_t (*)(const char*, uint8_t*, size_t, size_t*);
+using ClipboardDecodeFn = int32_t (*)(const uint8_t*, size_t, char*, size_t);
 
 std::once_flag g_load_once;
 void* g_handle = nullptr;
@@ -44,6 +46,8 @@ DeviceDestroyFn g_device_destroy = nullptr;
 DeviceSeedFn g_device_seed = nullptr;
 DeviceIdHexFn g_device_id_hex = nullptr;
 DeviceSignFn g_device_sign = nullptr;
+ClipboardEncodeFn g_clipboard_encode = nullptr;
+ClipboardDecodeFn g_clipboard_decode = nullptr;
 
 std::mutex g_identity_mutex;
 void* g_device = nullptr;
@@ -109,6 +113,8 @@ void Load() {
   g_device_seed = reinterpret_cast<DeviceSeedFn>(Symbol(g_handle, "sglink_device_seed"));
   g_device_id_hex = reinterpret_cast<DeviceIdHexFn>(Symbol(g_handle, "sglink_device_id_hex"));
   g_device_sign = reinterpret_cast<DeviceSignFn>(Symbol(g_handle, "sglink_device_sign"));
+  g_clipboard_encode = reinterpret_cast<ClipboardEncodeFn>(Symbol(g_handle, "sglink_interconnect_encode_clipboard"));
+  g_clipboard_decode = reinterpret_cast<ClipboardDecodeFn>(Symbol(g_handle, "sglink_interconnect_decode_clipboard"));
 
   if (g_version_fn == nullptr || g_device_id_hex == nullptr) {
 #ifdef _WIN32
@@ -198,6 +204,33 @@ std::string EnsureIdentity(const std::string& seed_path) {
 std::string LocalDeviceId() {
   std::lock_guard<std::mutex> lock(g_identity_mutex);
   return g_device_id;
+}
+
+std::string ClipboardEncode(const std::string& text) {
+  if (g_clipboard_encode == nullptr) return {};
+  std::vector<uint8_t> buffer(1 << 20);
+  size_t out_len = 0;
+  if (g_clipboard_encode(text.c_str(), buffer.data(), buffer.size(), &out_len) != 0) return {};
+  buffer.resize(out_len);
+  return std::string(reinterpret_cast<const char*>(buffer.data()), buffer.size());
+}
+
+std::string ClipboardDecode(const std::string& bytes) {
+  if (g_clipboard_decode == nullptr) return {};
+  std::vector<char> text(1 << 20);
+  if (g_clipboard_decode(reinterpret_cast<const uint8_t*>(bytes.data()), bytes.size(), text.data(), text.size()) != 0) {
+    return {};
+  }
+  return std::string(text.data());
+}
+
+std::string InterconnectSelfTest() {
+  std::call_once(g_load_once, Load);
+  if (g_clipboard_encode == nullptr || g_clipboard_decode == nullptr) return "unavailable";
+  const std::string probe = "sg-selftest-\u4e2d\u6587";
+  const auto encoded = ClipboardEncode(probe);
+  if (encoded.empty()) return "failed";
+  return ClipboardDecode(encoded) == probe ? "ok" : "failed";
 }
 
 std::string SignHex(const std::string& message) {

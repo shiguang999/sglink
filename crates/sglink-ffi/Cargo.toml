@@ -12,6 +12,7 @@ license.workspace = true
 crate-type = ["cdylib", "staticlib", "rlib"]
 
 [dependencies]
+sglink-interconnect.workspace = true
 data-encoding.workspace = true
 rand.workspace = true
 ciborium.workspace = true

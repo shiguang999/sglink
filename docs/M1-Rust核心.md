@@ -129,3 +129,14 @@ Device ID: 621359144  Status: Online
 1. 种子迁移到 OS 安全存储（Windows DPAPI/CNG、macOS Keychain、Linux Secret Service、Android Keystore、鸿蒙 Asset Store），文件仅作为兜底。
 2. 票据签发接入 UI（生成邀请码/二维码，展示 TTL 与 Scope）。
 3. 身份变更/重置流程（换钥、撤销配对、审计）。
+
+
+## 9. 互联通道接入 + 构建部署流水线（2026-12-06）
+
+- FFI 新增互联事件 ABI：`sglink_interconnect_encode_clipboard` / `..._decode_clipboard`（CBOR 编解码，UTF-8 文本）。
+- C++ 桥新增 `ClipboardEncode/ClipboardDecode/InterconnectSelfTest`；启动时做一次编码→解码自检并记录：
+  `SgLink interconnect: ok`。
+- 身份跨重启稳定：两次启动日志中 `SgLink identity` 均为 `1652fb9bb3a7324b9a9d5e6007d2866a`。
+- 新增可重复流水线脚本：
+  - `scripts/build-and-deploy-linux.sh`：构建 Rust FFI → 构建 Linux 客户端 → 部署到 `sglink-host` → 重启并回显 FFI/identity/interconnect 日志；
+  - `scripts/e2e/host-run.sh`：容器内启动 Xvfb 主机（含 Slint 库路径探测、无头控制台 FIFO）。

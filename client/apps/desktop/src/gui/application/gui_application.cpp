@@ -1533,6 +1533,7 @@ int GuiApplication::Run(bool login_launch) {
     const std::string identity_path = std::string(home != nullptr ? home : ".") +
         "/.cache/SgLink/sglink_identity.seed";
     LOG_INFO("SgLink identity: {}", crossdesk::sglink::EnsureIdentity(identity_path));
+    LOG_INFO("SgLink interconnect: {}", crossdesk::sglink::InterconnectSelfTest());
   }
 
   strncpy(signal_server_ip_self_, config_center_->GetSignalServerHost().c_str(),

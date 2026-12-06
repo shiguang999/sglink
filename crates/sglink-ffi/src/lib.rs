@@ -15,6 +15,7 @@ use std::ptr;
 
 use sglink_authz::{Scope, Ticket, TicketVerifier};
 use sglink_identity::{DeviceId, DeviceKey};
+use sglink_interconnect as _; // events exposed through the encode/decode ABI below
 use sglink_proto::{MAX_FRAME_LEN, decode_frame, encode_frame};
 use sglink_session::{
     HelloPayload, Session, SessionFrame, SessionState, StreamKind, Transport, TransportError,
@@ -925,5 +926,97 @@ mod identity_tests {
             .verify(&ticket, peer, now)
             .expect("ticket verifies");
         sglink_device_destroy(device);
+    }
+}
+
+// ---------------------------------------------------------------------------
+// Interconnect events (M1.3): clipboard text encode/decode for shell channels
+// ---------------------------------------------------------------------------
+
+/// Encode a clipboard-text interconnect event into CBOR.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn sglink_interconnect_encode_clipboard(
+    text: *const c_char,
+    out: *mut u8,
+    cap: usize,
+    out_len: *mut usize,
+) -> i32 {
+    if text.is_null() || out.is_null() || out_len.is_null() {
+        return ERR_INVALID_ARG;
+    }
+    // SAFETY: NUL-terminated string and valid output buffer per contract.
+    let value = unsafe { CStr::from_ptr(text) }
+        .to_string_lossy()
+        .into_owned();
+    let event = sglink_interconnect::InterconnectEvent::ClipboardText(value);
+    let mut cbor = Vec::new();
+    if ciborium::into_writer(&event, &mut cbor).is_err() {
+        return ERR_PROTOCOL;
+    }
+    if cbor.len() > cap {
+        return -4;
+    }
+    unsafe {
+        ptr::copy_nonoverlapping(cbor.as_ptr(), out, cbor.len());
+        *out_len = cbor.len();
+    }
+    0
+}
+
+/// Decode a clipboard-text interconnect event; writes UTF-8 text plus NUL.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn sglink_interconnect_decode_clipboard(
+    data: *const u8,
+    data_len: usize,
+    out_text: *mut c_char,
+    text_cap: usize,
+) -> i32 {
+    if data.is_null() || out_text.is_null() || text_cap == 0 {
+        return ERR_INVALID_ARG;
+    }
+    let bytes = unsafe { std::slice::from_raw_parts(data, data_len) };
+    let Ok(event) = ciborium::from_reader::<sglink_interconnect::InterconnectEvent, _>(bytes)
+    else {
+        return ERR_PROTOCOL;
+    };
+    let sglink_interconnect::InterconnectEvent::ClipboardText(text) = event else {
+        return ERR_PROTOCOL;
+    };
+    copy_cstr(&text, out_text, text_cap);
+    0
+}
+
+#[cfg(test)]
+mod interconnect_tests {
+    use super::*;
+
+    #[test]
+    fn clipboard_event_roundtrip() {
+        let text = std::ffi::CString::new("剪贴板 roundtrip").unwrap();
+        let mut out = vec![0u8; 512];
+        let mut out_len = 0usize;
+        let rc = unsafe {
+            sglink_interconnect_encode_clipboard(
+                text.as_ptr(),
+                out.as_mut_ptr(),
+                out.len(),
+                &mut out_len,
+            )
+        };
+        assert_eq!(rc, 0);
+        let mut decoded = vec![0i8; 256];
+        let rc = unsafe {
+            sglink_interconnect_decode_clipboard(
+                out.as_ptr(),
+                out_len,
+                decoded.as_mut_ptr(),
+                decoded.len(),
+            )
+        };
+        assert_eq!(rc, 0);
+        let s = unsafe { CStr::from_ptr(decoded.as_ptr()) }
+            .to_str()
+            .unwrap();
+        assert_eq!(s, "剪贴板 roundtrip");
     }
 }

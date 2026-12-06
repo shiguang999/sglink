@@ -15,6 +15,14 @@
 ### Changed
 - 技术决策确认：AGPL-3.0 开源、个人多设备优先、Android 被控进首版、先自签名、开源优先/最新稳定版
 
+## [Unreleased] — 互联通道接入与构建部署流水线（2026-12-06）
+
+### Added
+- FFI 互联事件 ABI：clipboard 文本的 CBOR 编解码（供 C++/Android/ArkTS 通道使用）
+- C++ 桥 `ClipboardEncode/ClipboardDecode/InterconnectSelfTest`，启动日志 `SgLink interconnect: ok`
+- `scripts/build-and-deploy-linux.sh`（Rust FFI + C++ 客户端 + 容器部署 + 日志校验）与 `scripts/e2e/host-run.sh`
+- 验证身份跨重启稳定（两次启动 device id 均为 1652fb9b...）
+
 ## [Unreleased] — Rust 托管设备身份接入客户端（2026-12-06）
 
 ### Added
