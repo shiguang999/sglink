@@ -15,6 +15,16 @@
 ### Changed
 - 技术决策确认：AGPL-3.0 开源、个人多设备优先、Android 被控进首版、先自签名、开源优先/最新稳定版
 
+## [Unreleased] — 品牌与链接清理完成（2026-12-06）
+
+### Changed
+- 桌面端移除赞助位；关于页/官网入口/更新下载地址改为 Gitee 项目与 Releases
+- Web 端 canonical/OG/JSON-LD/robots/sitemap/下载/源码/自托管链接改为 Gitee；移除赞助链接与 GitHub Pages CNAME
+- Web 默认 signalingUrl 置空（需 config.local.js/SGLINK_SIGNALING_URL），默认 iceServers 置空（服务端下发 TURN）
+
+### Verified
+- 重建部署后：设备 621359144 在线，Web 客户端连接正常（1280x800@30fps）
+
 ## [Unreleased] — 新装路径 Rust 身份接管已验证（2026-12-06）
 
 ### Verified

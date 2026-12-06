@@ -24,7 +24,7 @@ python3 -m http.server 8080 --bind 127.0.0.1
 
 ### GitHub Pages
 
-1. Fork 本仓库。默认使用 GitHub 提供的域名时，删除 Fork 中指向 `web.crossdesk.cn` 的 [CNAME](../CNAME)，并检查 **Settings → Pages → Custom domain** 留空。使用自己的域名时，在 Pages 中配置域名及对应 DNS。
+1. Fork 本仓库。默认使用 GitHub 提供的域名时，检查 **Settings → Pages → Custom domain** 留空（本仓库不再附带 CNAME 文件）。使用自己的域名时，在 Pages 中配置域名及对应 DNS。
 2. 若接入自建服务器，先完成下文的网页配置，并提交到准备发布的分支。
 3. 打开 **Settings → Pages**，在 **Build and deployment → Source** 选择 **Deploy from a branch**，选择 `main`（或实际发布分支）和 **`/(root)`**，点击 **Save**。
 4. 等待部署成功，使用 Pages 页面显示的站点地址；在设置中确认 **Enforce HTTPS** 已启用。部署失败时查看仓库的 Actions 运行记录。
@@ -120,8 +120,8 @@ manifest.json
 
 | 参数 | 默认值 | 用途 |
 | --- | --- | --- |
-| `signalingUrl` | `wss://api.crossdesk.cn:9099` | 信令地址 |
-| `iceServers` | `[{ urls: ["stun:api.crossdesk.cn:3478"] }]` | 旧服务端未下发会话 ICE 配置时的基础列表 |
+| `signalingUrl` | `""`（必须由 `config.local.js` 或 `window.SGLINK_SIGNALING_URL` 提供，如 `wss://127.0.0.1:9090`） | 信令地址 |
+| `iceServers` | `[]` | 旧服务端未下发会话 ICE 配置时的基础列表（自托管一般由服务端下发 TURN） |
 | `heartbeatIntervalMs` | `3000` | 心跳发送间隔 |
 | `heartbeatTimeoutMs` | `10000` | 心跳响应超时 |
 | `reconnectDelayMs` | `2000` | 信令重连初始延迟，随后指数增加 |

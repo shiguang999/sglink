@@ -137,7 +137,7 @@ std::optional<VersionInfo> CheckUpdate() {
 #if defined(__OHOS__)
           // A Linux package cannot be installed by Harmony's package manager.
           // Until the manifest has a Harmony artifact, use the release website.
-          info->download_url = "https://crossdesk.cn";
+          info->download_url = "https://gitee.com/weixy0719/sglink/releases";
 #elif defined(__linux__)
           std::string architecture;
 #if defined(__x86_64__)
@@ -163,7 +163,7 @@ std::optional<VersionInfo> CheckUpdate() {
           info->download_url = updater::DownloadUrl(manifest.dump(), platform, info->version);
 #endif
 #if !CROSSDESK_PORTABLE
-          if (updater::DownloadUrl(manifest.dump(), platform, info->version) != "https://crossdesk.cn")
+          if (updater::DownloadUrl(manifest.dump(), platform, info->version) != "https://gitee.com/weixy0719/sglink/releases")
             info->update_envelope = updater::SignedDownload(manifest.dump(), platform);
 #endif
 #endif

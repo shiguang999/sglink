@@ -24,7 +24,7 @@ Open the [local page](http://127.0.0.1:8080/) and press Ctrl+C in the terminal t
 
 ### GitHub Pages
 
-1. Fork this repository. To use the GitHub-provided domain, delete the fork's [CNAME](../CNAME), which names `web.crossdesk.cn`, and leave **Settings → Pages → Custom domain** empty. For your own domain, configure it in Pages and set up DNS.
+1. Fork this repository. To use the GitHub-provided domain, leave **Settings → Pages → Custom domain** empty (this repository ships no CNAME file). For your own domain, configure it in Pages and set up DNS.
 2. For a self-hosted server, apply the configuration below and commit it to your publishing branch.
 3. In **Settings → Pages → Build and deployment → Source**, select **Deploy from a branch**, `main` (or your publishing branch), and **`/(root)`**, then **Save**.
 4. Wait for deployment, open the URL shown in Pages, and confirm **Enforce HTTPS** is enabled. Check Actions for deployment failures.
@@ -120,8 +120,8 @@ Normally, configure only STUN in `iceServers`. The signaling service sends tempo
 
 | Setting | Default | Purpose |
 | --- | --- | --- |
-| `signalingUrl` | `wss://api.crossdesk.cn:9099` | Signaling endpoint |
-| `iceServers` | `[{ urls: ["stun:api.crossdesk.cn:3478"] }]` | Base list for older servers without session ICE configuration |
+| `signalingUrl` | `""` (must be provided via `config.local.js` or `window.SGLINK_SIGNALING_URL`, e.g. `wss://127.0.0.1:9090`) | Signaling endpoint |
+| `iceServers` | `[]` | Base list for older servers without session ICE configuration (self-hosted servers provide TURN in-band) |
 | `heartbeatIntervalMs` | `3000` | Heartbeat interval |
 | `heartbeatTimeoutMs` | `10000` | Heartbeat response timeout |
 | `reconnectDelayMs` | `2000` | Initial signaling retry delay, followed by exponential backoff |

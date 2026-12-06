@@ -35,9 +35,9 @@ for (const label of [elements.clientVersion, elements.connectedClientVersion]) {
 
 // Config section (can be overridden by setting window.CROSSDESK_CONFIG before this script runs)
 const DEFAULT_CONFIG = {
-  signalingUrl: globalThis.SGLINK_SIGNALING_URL || "wss://api.crossdesk.cn:9099",
+  signalingUrl: globalThis.SGLINK_SIGNALING_URL || "",
   iceServers: [
-    { urls: ["stun:api.crossdesk.cn:3478"] },
+    // 自托管由服务端下发 ICE（TURN）配置；公网 STUN 由部署方按需配置。
   ],
   heartbeatIntervalMs: 3000,
   heartbeatTimeoutMs: 10000,

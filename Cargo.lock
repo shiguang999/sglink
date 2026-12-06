@@ -573,7 +573,14 @@ dependencies = [
 name = "sglink-ffi"
 version = "0.1.0"
 dependencies = [
+ "ciborium",
+ "data-encoding",
+ "rand",
+ "sglink-authz",
  "sglink-identity",
+ "sglink-interconnect",
+ "sglink-proto",
+ "sglink-session",
  "thiserror",
 ]
 
@@ -620,6 +627,9 @@ version = "0.1.0"
 dependencies = [
  "ciborium",
  "serde",
+ "sglink-authz",
+ "sglink-identity",
+ "sglink-proto",
  "thiserror",
 ]
 
