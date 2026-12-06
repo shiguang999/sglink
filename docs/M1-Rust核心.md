@@ -169,5 +169,10 @@ test expired_ticket_is_rejected_over_the_wire ... ok
 - 重要发现（运维注意）：`~/.config/SgLink/trusted-devices/identity.json` 与**服务端登录凭据绑定**。
   在已注册设备上删除/替换该文件会导致服务端拒绝登录（WS 1008 / 重连循环）；
   本次实测中恢复该文件并重启后立即恢复在线。**不要**在已配对设备上手工删除它；换钥需走重新注册流程。
-- 局限：本次运行环境是既有安装，因此"新装走 Rust 种子"路径未在生产环境触发；代码已编译进客户端，
-  待新设备/重装场景或独立测试容器验证（下一步）。
+- **新装路径已验证**（独立容器 `sglink-test`，全新 HOME，无旧 identity.json）：
+  - 首次启动日志：`SgLink identity: 94ab008b5f24546063a68858f23aa226`、
+    `SgLink public key: cde7171e223f3df3db95d0e1e1a2b2571e3f99c483b5cd7e00e4ad57df02f7ad`
+  - 生成的 `identity.json`：`trust_private_key = c6b129640f578c5b06cf38782e76a411b70abd9d84118bb740a1e75d21162e27`
+  - 用该种子离线派生公钥 = `cde7171e...f7ad`，与 Rust 日志公钥**完全一致** → 可信设备密钥确实来自 Rust 种子。
+  - 该测试实例注册为新设备 `964051121` 并在线；验证后已停止容器，避免污染设备列表。
+- 运维结论：既有安装（已注册设备）不要替换 `identity.json`；新装/重装自动由 Rust 身份接管。

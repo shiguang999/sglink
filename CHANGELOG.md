@@ -15,6 +15,12 @@
 ### Changed
 - 技术决策确认：AGPL-3.0 开源、个人多设备优先、Android 被控进首版、先自签名、开源优先/最新稳定版
 
+## [Unreleased] — 新装路径 Rust 身份接管已验证（2026-12-06）
+
+### Verified
+- 独立容器全新环境：`identity.json` 的 `trust_private_key` 由 Rust 种子生成，离线派生公钥与 `SgLink public key` 日志一致（cde7171e...）
+- 该实例注册为新设备 964051121 并在线；验证后停止测试容器
+
 ## [Unreleased] — 设备信任密钥与 Rust 身份合流（2026-12-06）
 
 ### Added
