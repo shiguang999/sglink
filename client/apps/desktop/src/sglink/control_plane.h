@@ -18,6 +18,10 @@ void StartControlPlaneReporter();
 /// Ask the reporter thread to stop (best effort, called on shutdown).
 void StopControlPlaneReporter();
 
+/// Report a session audit event (session_start/session_end) when configured.
+void ReportSessionAudit(const std::string &kind, const std::string &subject,
+                        const std::string &detail);
+
 /// Query a ticket's revocation state on the control plane.
 /// Returns 1 revoked, 0 not revoked, -1 unknown/error.
 int CheckTicketRevoked(const std::string &control_url, const std::string &ticket_id);

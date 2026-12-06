@@ -86,6 +86,21 @@ void StartControlPlaneReporter() {
 
 void StopControlPlaneReporter() { g_running.store(false); }
 
+void ReportSessionAudit(const std::string& kind, const std::string& subject,
+                        const std::string& detail) {
+  const char* url = std::getenv("SGLINK_CONTROL_URL");
+  if (url == nullptr || *url == '\0') return;
+  httplib::Client client(url);
+  client.set_connection_timeout(2, 0);
+  client.set_read_timeout(2, 0);
+  nlohmann::json payload = {{"kind", kind}, {"subject", subject}, {"detail", detail}};
+  auto result = client.Post("/v1/audit", payload.dump(), "application/json");
+  if (!result || result->status < 200 || result->status >= 300) {
+    LOG_WARN("SgLink control plane: audit report failed ({}), kind={}", 
+             result ? result->status : static_cast<int>(result.error()), kind);
+  }
+}
+
 int CheckTicketRevoked(const std::string& control_url, const std::string& ticket_id) {
   httplib::Client client(control_url);
   client.set_connection_timeout(2, 0);

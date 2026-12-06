@@ -1,5 +1,7 @@
 #include "runtime/peer_event_handler.h"
 
+#include "sglink/control_plane.h"  // SgLink: control-plane session audit
+
 #include <remote_action.h>
 #include <nlohmann/json.hpp>
 
@@ -350,6 +352,13 @@ void PeerEventHandler::DispatchConnectionStatus(MiniRtcConnectionStatus status,
   GuiRuntime* runtime = &handler->owner_;
 
   std::string remote_id = handler->ConnectionKey(user_id, user_id_size);
+  if (status == MiniRtcConnectionStatus::MiniRtcConnectionConnected) {
+    crossdesk::sglink::ReportSessionAudit("session_start", remote_id, "controller connected");
+  } else if (status == MiniRtcConnectionStatus::MiniRtcConnectionDisconnected ||
+             status == MiniRtcConnectionStatus::MiniRtcConnectionFailed ||
+             status == MiniRtcConnectionStatus::MiniRtcConnectionClosed) {
+    crossdesk::sglink::ReportSessionAudit("session_end", remote_id, "controller disconnected");
+  }
   const bool disconnected = status == MiniRtcConnectionStatus::MiniRtcConnectionDisconnected ||
                             status == MiniRtcConnectionStatus::MiniRtcConnectionFailed ||
                             status == MiniRtcConnectionStatus::MiniRtcConnectionClosed;

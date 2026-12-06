@@ -277,6 +277,11 @@ impl Store {
         self.tickets.get(&ticket_id_hex.to_lowercase())
     }
 
+    /// Append an external audit event (session start/end reports).
+    pub fn append_audit(&mut self, kind: &str, subject: &str, detail: &str) {
+        self.push_audit(kind, subject, detail.to_string());
+    }
+
     /// Audit entries, newest first.
     pub fn recent_audit(&self, limit: usize) -> Vec<AuditEntry> {
         self.audit
@@ -538,6 +543,33 @@ pub async fn get_ticket(
     }
 }
 
+#[derive(Debug, Deserialize)]
+struct AuditRequest {
+    kind: String,
+    #[serde(default)]
+    subject: String,
+    #[serde(default)]
+    detail: String,
+}
+
+/// `POST /v1/audit` — append a client-reported event (session start/end).
+pub async fn append_audit(
+    State(state): State<AppState>,
+    Json(req): Json<AuditRequest>,
+) -> Result<Json<serde_json::Value>, (StatusCode, Json<ErrorBody>)> {
+    if req.kind.is_empty() || req.kind.len() > 64 || req.detail.len() > 512 {
+        return Err(error(
+            StatusCode::BAD_REQUEST,
+            ControlError::Input("invalid audit entry".into()),
+        ));
+    }
+    let mut store = state.store.write().await;
+    store.append_audit(&req.kind, &req.subject, &req.detail);
+    drop(store);
+    state.persist().await;
+    Ok(Json(serde_json::json!({"recorded": req.kind})))
+}
+
 /// `GET /v1/audit?limit=100`
 pub async fn audit(
     State(state): State<AppState>,
@@ -562,7 +594,7 @@ pub fn router(state: AppState) -> Router {
         .route("/v1/tickets", get(list_tickets).post(submit_ticket))
         .route("/v1/tickets/{id}", get(get_ticket))
         .route("/v1/tickets/{id}/revoke", post(revoke_ticket))
-        .route("/v1/audit", get(audit))
+        .route("/v1/audit", get(audit).post(append_audit))
         .with_state(state)
 }
 
@@ -667,6 +699,16 @@ mod tests {
         assert!(store.recent_audit(10).iter().any(|e| e.kind == "heartbeat"));
         store.revoke_device(&id).unwrap();
         assert_eq!(store.online_devices(120).len(), 0);
+    }
+
+    #[test]
+    fn external_audit_entries_are_appended() {
+        let mut store = Store::default();
+        store.append_audit("session_start", "peer-1", "controller connected");
+        store.append_audit("session_end", "peer-1", "controller disconnected");
+        let recent = store.recent_audit(2);
+        assert_eq!(recent[0].kind, "session_end");
+        assert_eq!(recent[1].kind, "session_start");
     }
 
     #[test]

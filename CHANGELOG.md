@@ -15,6 +15,13 @@
 ### Changed
 - 技术决策确认：AGPL-3.0 开源、个人多设备优先、Android 被控进首版、先自签名、开源优先/最新稳定版
 
+## [Unreleased] — 会话审计上报（2026-12-06）
+
+### Added
+- 控制面 `POST /v1/audit`（kind/subject/detail）
+- 客户端 `ReportSessionAudit`：连接建立上报 session_start、断开上报 session_end
+- 实测：Web 连入后控制面出现 `session_start`（subject=web-98622768）
+
 ## [Unreleased] — NAPI 绑定实编 + Node 验证（2026-12-06）
 
 ### Added

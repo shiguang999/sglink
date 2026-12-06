@@ -366,3 +366,21 @@ NAPI smoke test: ok
 ```
 
 - 鸿蒙侧：同一 crate 用 `--target aarch64-unknown-linux-ohos` 交叉编译，需 DevEco/OHOS SDK sysroot（本机未安装，待补）。
+
+
+## 19. 会话审计上报（真实远控事件 → 控制面）（2026-12-06）
+
+- 控制面新增 `POST /v1/audit`（`{kind, subject, detail}`），与 `GET /v1/audit` 配对，供客户端上报会话事件。
+- 客户端 `control_plane.cpp` 新增 `ReportSessionAudit()`；在 `PeerEventHandler::DispatchConnectionStatus` 中：
+  - 连接建立（`MiniRtcConnectionConnected`）→ `session_start`
+  - 断开/失败/关闭 → `session_end`
+- 实测（Web 客户端连入设备 621359144）：
+
+```
+控制面 /v1/audit:
+  ('session_start', 'web-98622768', 'controller connected')
+  ('heartbeat', '1652fb9bb3a7', 'registration refreshed')  ×N
+信令 /stats: device=1, active_connection_count=1
+```
+
+至此"设备注册/心跳/在线 + 票据签发/验签/撤销 + 会话审计"的设备侧与控制面链路均已打通。
