@@ -1,0 +1,81 @@
+/* SPDX-License-Identifier: AGPL-3.0-or-later
+ * SgLink C ABI (hand-maintained; keep in sync with crates/sglink-ffi/src/lib.rs).
+ *
+ * Conventions: i32 returns 0 on success, 1 = would block / no data,
+ * negative = error (-1 invalid arg, -2 protocol, -3 state, -4 buffer too small,
+ * -5 transport).
+ */
+#ifndef SGLINK_H
+#define SGLINK_H
+
+#include <stddef.h>
+#include <stdint.h>
+
+#ifdef __cplusplus
+extern "C" {
+#endif
+
+typedef struct SglinkDevice SglinkDevice;
+typedef struct SglinkSession SglinkSession;
+
+/* Transport callbacks supplied by the native shell. */
+typedef int32_t (*sglink_send_fn)(void *user, const uint8_t *data, size_t len);
+typedef int32_t (*sglink_recv_fn)(void *user, uint8_t *buf, size_t cap, size_t *out_len);
+
+typedef struct SglinkCallbacks {
+  void *user;
+  sglink_send_fn send; /* 0 ok, <0 error */
+  sglink_recv_fn recv; /* 0 frame, 1 would block, <0 error */
+} SglinkCallbacks;
+
+/* Scope bits for sglink_session_accept_interactive(). */
+#define SGLINK_SCOPE_VIEW 0x01u
+#define SGLINK_SCOPE_CONTROL 0x02u
+#define SGLINK_SCOPE_FILES 0x04u
+#define SGLINK_SCOPE_CLIPBOARD 0x08u
+#define SGLINK_SCOPE_AUDIO 0x10u
+
+/* Session states. */
+#define SGLINK_STATE_INIT 0
+#define SGLINK_STATE_HANDSHAKING 1
+#define SGLINK_STATE_ACTIVE 2
+#define SGLINK_STATE_CLOSED 3
+
+const char *sglink_ffi_version(void);
+
+SglinkDevice *sglink_device_create(void);
+void sglink_device_destroy(SglinkDevice *device);
+int32_t sglink_device_public_key(const SglinkDevice *device, uint8_t *out, size_t out_len);
+int32_t sglink_device_id_hex(const SglinkDevice *device, char *out, size_t out_len);
+
+SglinkSession *sglink_session_create(const SglinkCallbacks *callbacks);
+void sglink_session_destroy(SglinkSession *session);
+int32_t sglink_session_state(const SglinkSession *session);
+
+int32_t sglink_session_send_hello(SglinkSession *session, const uint8_t *device_key,
+                                  const char *caps_csv, const char *device_name);
+int32_t sglink_session_accept_hello(SglinkSession *session);
+int32_t sglink_session_accept_interactive(SglinkSession *session, const char *peer_id_hex,
+                                          uint32_t scope_bits);
+int32_t sglink_session_send_ticket(SglinkSession *session, const uint8_t *ticket_cbor,
+                                   size_t ticket_len);
+int32_t sglink_session_accept_ticket(SglinkSession *session, const uint8_t *host_public_key,
+                                     const char *peer_id_hex, uint64_t now_unix);
+
+int32_t sglink_session_send_frame(SglinkSession *session, uint32_t stream, uint32_t flags,
+                                  const uint8_t *data, size_t data_len);
+int32_t sglink_session_recv_frame(SglinkSession *session, uint8_t *out, size_t cap,
+                                  size_t *out_len, uint32_t *out_stream, uint32_t *out_flags);
+uint64_t sglink_session_next_request_id(SglinkSession *session);
+
+int32_t sglink_encode_hello(const uint8_t *device_key, const char *caps_csv,
+                            const char *device_name, uint8_t *out, size_t cap, size_t *out_len);
+int32_t sglink_decode_hello(const uint8_t *data, size_t data_len, uint32_t *out_protocol,
+                            uint32_t *out_min_protocol, uint8_t *out_device_key,
+                            char *out_caps_csv, size_t caps_cap, char *out_name, size_t name_cap);
+
+#ifdef __cplusplus
+} /* extern "C" */
+#endif
+
+#endif /* SGLINK_H */

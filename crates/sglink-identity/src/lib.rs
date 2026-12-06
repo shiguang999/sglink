@@ -62,6 +62,15 @@ impl DeviceId {
     pub fn to_hex(&self) -> String {
         data_encoding::HEXLOWER.encode(&self.0)
     }
+
+    /// Parse a 32-character lowercase hex device id.
+    pub fn from_hex(text: &str) -> Result<Self, IdentityError> {
+        let bytes = data_encoding::HEXLOWER_PERMISSIVE
+            .decode(text.as_bytes())
+            .map_err(|_| IdentityError::InvalidKey)?;
+        let id: [u8; DEVICE_ID_LEN] = bytes.try_into().map_err(|_| IdentityError::InvalidKey)?;
+        Ok(Self(id))
+    }
 }
 
 impl fmt::Debug for DeviceId {

@@ -12,7 +12,11 @@ license.workspace = true
 crate-type = ["cdylib", "staticlib", "rlib"]
 
 [dependencies]
+ciborium.workspace = true
+sglink-authz.workspace = true
 sglink-identity.workspace = true
+sglink-proto.workspace = true
+sglink-session.workspace = true
 thiserror.workspace = true
 
 [lints]

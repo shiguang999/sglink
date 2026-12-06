@@ -30,7 +30,7 @@ sglink-ffi  ──►  sglink-session  ──►  Transport 适配器（iroh / W
 | `sglink-authz` | ✅ 3 测试通过 | 宿端签名限时票据（Scope：view/control/files/clipboard/audio）、离线验签、过期/受众/篡改校验、审计记录结构 |
 | `sglink-session` | ✅ 6 测试通过 | 状态机、流多路复用、抽象 Transport；已接入 proto 的 LEB128 分帧与 CBOR 信封；HELLO 握手 + 版本协商 + **票据/交互确认两种认证**（`send_ticket`/`accept_ticket`/`accept_interactive`） |
 | `sglink-interconnect` | ✅ 2 测试通过 | 互联能力开关（默认保守）、剪贴板/文件/通知/消息/通话事件、能力校验 |
-| `sglink-ffi` | ✅ 编译/测试通过 | C ABI：版本、设备创建/销毁、导出公钥与 DeviceId（供 Flutter/Java/ArkTS 调用） |
+| `sglink-ffi` | ✅ 3 测试通过 | C ABI：设备身份；**会话**（回调解传输、HELLO 握手、票据/交互认证、帧收发、请求号）；头文件 `crates/sglink-ffi/include/sglink.h` |
 
 ## 3. 构建与测试
 
@@ -58,3 +58,22 @@ cargo clippy --workspace --all-targets -- -D warnings
 - `sglink-proto` 为 MPL-2.0 派生代码：修改过的文件需保持 MPL-2.0 并提供源码（已在 `third_party/ATTRIBUTION.md` 登记上游与改动）。
 - 本机 `~/.cargo` 配置的 USTC 镜像当前不可达，构建需用 `CARGO_HOME=/tmp/cargo-home`（临时绕过，后续在开发规范里给出统一方案）。
 - FFI 的 `unsafe` 只允许出现在 `sglink-ffi`，且每个函数有 SAFETY 注释（workspace 其它 crate `unsafe_code = deny`）。
+
+
+## 6. FFI 使用（C/C++ 壳）
+
+头文件：`crates/sglink-ffi/include/sglink.h`；传输由壳提供回调（send/recv），Rust 不假设网络栈。
+
+```c
+static int32_t on_send(void *user, const uint8_t *data, size_t len);          /* 发送一帧 */
+static int32_t on_recv(void *user, uint8_t *buf, size_t cap, size_t *out_len); /* 0=有帧 1=暂无 */
+
+SglinkCallbacks cb = { ctx, on_send, on_recv };
+SglinkSession *s = sglink_session_create(&cb);
+sglink_session_send_hello(s, pubkey32, "host,screen,files", "my-pc");   /* -> 0 */
+while (sglink_session_accept_hello(s) == 1) { /* 等对端 HELLO */ }
+sglink_session_accept_interactive(s, peer_id_hex, SGLINK_SCOPE_VIEW | SGLINK_SCOPE_CONTROL);
+sglink_session_send_frame(s, 2 /*Clipboard*/, 0, data, len);
+```
+
+集成计划：CrossDesk C++ 客户端把「会话建立后」的身份/授权/剪贴板/文件通道切到这一层；传输回调先接现有 WSS/WebRTC DataChannel，后续再替换为 iroh。

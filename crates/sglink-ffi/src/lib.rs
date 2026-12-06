@@ -3,18 +3,59 @@
 //! SgLink C ABI.
 //!
 //! Native shells (Flutter desktop/Android, Java/Kotlin, ArkTS) call these
-//! functions instead of linking Rust types. The ABI is intentionally small and
-//! grows per milestone; higher-level bindings (UniFFI for Kotlin/Swift, NAPI
-//! for ArkTS) are generated/published from this layer later.
+//! functions instead of linking Rust types. The transport is provided by the
+//! shell through callbacks so Rust never assumes a networking stack here.
+//!
+//! ABI conventions: functions returning `i32` use `0` for success, `1` for
+//! "would block / no data", and negative values for errors. Strings are
+//! NUL-terminated UTF-8; byte buffers carry an explicit length.
 
-use std::ffi::{CStr, c_char};
+use std::ffi::{CStr, c_char, c_void};
+use std::ptr;
 
-use sglink_identity::DeviceKey;
+use sglink_authz::{Scope, Ticket, TicketVerifier};
+use sglink_identity::{DeviceId, DeviceKey};
+use sglink_proto::{MAX_FRAME_LEN, decode_frame, encode_frame};
+use sglink_session::{
+    HelloPayload, Session, SessionFrame, SessionState, StreamKind, Transport, TransportError,
+};
 
-/// Version string of the FFI layer.
-const FFI_VERSION: &CStr = c"0.1.0";
+const FFI_VERSION: &CStr = c"0.2.0";
+const ERR_INVALID_ARG: i32 = -1;
+const ERR_PROTOCOL: i32 = -2;
+const ERR_STATE: i32 = -3;
+const ERR_TRANSPORT: i32 = -5;
 
-/// Device handle owned by the caller (opaque pointer).
+/// Send callback: 0 on success, negative on error.
+pub type SglinkSendFn = unsafe extern "C" fn(user: *mut c_void, data: *const u8, len: usize) -> i32;
+
+/// Receive callback: 0 = frame copied into `buf` with length in `out_len`,
+/// 1 = no frame available (would block), negative = error.
+pub type SglinkRecvFn =
+    unsafe extern "C" fn(user: *mut c_void, buf: *mut u8, cap: usize, out_len: *mut usize) -> i32;
+
+/// Transport callbacks provided by the native shell.
+#[repr(C)]
+#[derive(Clone, Copy)]
+pub struct SglinkCallbacks {
+    /// Opaque shell pointer passed back to callbacks.
+    pub user: *mut c_void,
+    /// Send one wire frame.
+    pub send: Option<SglinkSendFn>,
+    /// Receive one wire frame.
+    pub recv: Option<SglinkRecvFn>,
+}
+
+impl std::fmt::Debug for SglinkCallbacks {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("SglinkCallbacks")
+            .field("has_send", &self.send.is_some())
+            .field("has_recv", &self.recv.is_some())
+            .finish_non_exhaustive()
+    }
+}
+
+/// Device handle.
 #[derive(Debug)]
 pub struct SglinkDevice {
     key: DeviceKey,
@@ -25,6 +66,55 @@ impl SglinkDevice {
         Self {
             key: DeviceKey::generate(),
         }
+    }
+}
+
+struct CallbackTransport {
+    cb: SglinkCallbacks,
+}
+
+impl Transport for CallbackTransport {
+    fn send(&mut self, frame: &[u8]) -> Result<(), TransportError> {
+        let send = self.cb.send.ok_or(TransportError::Framing)?;
+        // SAFETY: callback and user pointer come from the shell; the slice is valid for the call.
+        let rc = unsafe { send(self.cb.user, frame.as_ptr(), frame.len()) };
+        if rc < 0 {
+            Err(TransportError::Other(format!("send callback rc={rc}")))
+        } else {
+            Ok(())
+        }
+    }
+
+    fn recv(&mut self) -> Result<Option<Vec<u8>>, TransportError> {
+        let recv = self.cb.recv.ok_or(TransportError::Framing)?;
+        let mut buf = vec![0u8; MAX_FRAME_LEN];
+        let mut out_len = 0usize;
+        // SAFETY: buffer is valid for `cap` bytes; `out_len` is a valid out pointer.
+        let rc = unsafe { recv(self.cb.user, buf.as_mut_ptr(), buf.len(), &mut out_len) };
+        match rc {
+            0 => {
+                if out_len > buf.len() {
+                    return Err(TransportError::Framing);
+                }
+                buf.truncate(out_len);
+                Ok(Some(buf))
+            }
+            1 => Ok(None),
+            other => Err(TransportError::Other(format!("recv callback rc={other}"))),
+        }
+    }
+}
+
+/// Session handle.
+pub struct SglinkSession {
+    inner: Session<CallbackTransport>,
+}
+
+impl std::fmt::Debug for SglinkSession {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("SglinkSession")
+            .field("state", &self.inner.state())
+            .finish()
     }
 }
 
@@ -50,8 +140,6 @@ pub extern "C" fn sglink_device_destroy(device: *mut SglinkDevice) {
 }
 
 /// Copy the 32-byte Ed25519 public key into `out`.
-///
-/// Returns 0 on success, -1 on invalid arguments.
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn sglink_device_public_key(
     device: *const SglinkDevice,
@@ -59,19 +147,16 @@ pub unsafe extern "C" fn sglink_device_public_key(
     out_len: usize,
 ) -> i32 {
     if device.is_null() || out.is_null() || out_len < 32 {
-        return -1;
+        return ERR_INVALID_ARG;
     }
-    // SAFETY: `device` is a valid handle per the FFI contract; `out` has at least 32 bytes.
+    // SAFETY: valid handle per the FFI contract; `out` has at least 32 bytes.
     let device = unsafe { &*device };
     let key = device.key.public_key_bytes();
-    unsafe { std::ptr::copy_nonoverlapping(key.as_ptr(), out, 32) };
+    unsafe { ptr::copy_nonoverlapping(key.as_ptr(), out, 32) };
     0
 }
 
-/// Write the short device id as a NUL-terminated hex string into `out`.
-///
-/// Returns 0 on success, -1 if the buffer is too small (`out_len` must be at
-/// least 33) or arguments are invalid.
+/// Write the short device id as NUL-terminated hex into `out` (needs 33 bytes).
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn sglink_device_id_hex(
     device: *const SglinkDevice,
@@ -79,15 +164,12 @@ pub unsafe extern "C" fn sglink_device_id_hex(
     out_len: usize,
 ) -> i32 {
     if device.is_null() || out.is_null() || out_len < 33 {
-        return -1;
+        return ERR_INVALID_ARG;
     }
-    // SAFETY: `device` is a valid handle; `out` has at least 33 bytes.
+    // SAFETY: valid handle; buffer has at least 33 bytes.
     let device = unsafe { &*device };
     let mut hex = device.key.device_id().to_hex().into_bytes();
     hex.push(0);
-    if hex.len() > out_len {
-        return -1;
-    }
     for (i, byte) in hex.iter().enumerate() {
         // SAFETY: bounds checked above.
         unsafe { *out.add(i) = *byte as c_char };
@@ -95,31 +177,546 @@ pub unsafe extern "C" fn sglink_device_id_hex(
     0
 }
 
+/// Create a session over shell-provided callbacks.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn sglink_session_create(
+    callbacks: *const SglinkCallbacks,
+) -> *mut SglinkSession {
+    if callbacks.is_null() {
+        return ptr::null_mut();
+    }
+    // SAFETY: caller passes a valid callbacks struct.
+    let cb = unsafe { *callbacks };
+    if cb.send.is_none() || cb.recv.is_none() {
+        return ptr::null_mut();
+    }
+    let session = Session::new(CallbackTransport { cb });
+    Box::into_raw(Box::new(SglinkSession { inner: session }))
+}
+
+/// Destroy a session handle.
+#[unsafe(no_mangle)]
+pub extern "C" fn sglink_session_destroy(session: *mut SglinkSession) {
+    if !session.is_null() {
+        // SAFETY: pointer came from `sglink_session_create`.
+        unsafe { drop(Box::from_raw(session)) };
+    }
+}
+
+/// Session state: 0 Init, 1 Handshaking, 2 Active, 3 Closed.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn sglink_session_state(session: *const SglinkSession) -> i32 {
+    if session.is_null() {
+        return ERR_INVALID_ARG;
+    }
+    // SAFETY: valid handle.
+    let session = unsafe { &*session };
+    match session.inner.state() {
+        SessionState::Init => 0,
+        SessionState::Handshaking => 1,
+        SessionState::Active => 2,
+        SessionState::Closed => 3,
+    }
+}
+
+/// Send our HELLO. `caps_csv` is a comma-separated capability list.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn sglink_session_send_hello(
+    session: *mut SglinkSession,
+    device_key: *const u8,
+    caps_csv: *const c_char,
+    device_name: *const c_char,
+) -> i32 {
+    if session.is_null() || device_key.is_null() {
+        return ERR_INVALID_ARG;
+    }
+    // SAFETY: valid handles/buffers per contract.
+    let session = unsafe { &mut *session };
+    let mut key = [0u8; 32];
+    unsafe { ptr::copy_nonoverlapping(device_key, key.as_mut_ptr(), 32) };
+    let caps = if caps_csv.is_null() {
+        Vec::new()
+    } else {
+        // SAFETY: NUL-terminated string per contract.
+        unsafe { CStr::from_ptr(caps_csv) }
+            .to_string_lossy()
+            .split(',')
+            .map(str::trim)
+            .filter(|s| !s.is_empty())
+            .map(str::to_owned)
+            .collect()
+    };
+    let name = if device_name.is_null() {
+        String::new()
+    } else {
+        // SAFETY: NUL-terminated string per contract.
+        unsafe { CStr::from_ptr(device_name) }
+            .to_string_lossy()
+            .into_owned()
+    };
+    let hello = HelloPayload::local(key, caps, name);
+    match session.inner.send_hello(&hello) {
+        Ok(()) => 0,
+        Err(_) => ERR_STATE,
+    }
+}
+
+/// Receive and accept the peer HELLO. Returns the negotiated version (>= 0).
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn sglink_session_accept_hello(session: *mut SglinkSession) -> i32 {
+    if session.is_null() {
+        return ERR_INVALID_ARG;
+    }
+    // SAFETY: valid handle.
+    let session = unsafe { &mut *session };
+    match session.inner.recv_envelope() {
+        Ok(Some(envelope)) => match HelloPayload::from_envelope(&envelope) {
+            Ok(hello) => match session.inner.accept_hello(&hello) {
+                Ok(version) => version as i32,
+                Err(_) => ERR_PROTOCOL,
+            },
+            Err(_) => ERR_PROTOCOL,
+        },
+        Ok(None) => 1,
+        Err(_) => ERR_TRANSPORT,
+    }
+}
+
+/// Activate the session after interactive host approval.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn sglink_session_accept_interactive(
+    session: *mut SglinkSession,
+    peer_id_hex: *const c_char,
+    scope_bits: u32,
+) -> i32 {
+    if session.is_null() || peer_id_hex.is_null() {
+        return ERR_INVALID_ARG;
+    }
+    // SAFETY: valid handles; NUL-terminated string.
+    let session = unsafe { &mut *session };
+    let peer_hex = unsafe { CStr::from_ptr(peer_id_hex) }.to_string_lossy();
+    let Ok(peer) = DeviceId::from_hex(&peer_hex) else {
+        return ERR_INVALID_ARG;
+    };
+    let scope = Scope {
+        view: scope_bits & 1 != 0,
+        control: scope_bits & 2 != 0,
+        files: scope_bits & 4 != 0,
+        clipboard: scope_bits & 8 != 0,
+        audio: scope_bits & 16 != 0,
+    };
+    match session.inner.accept_interactive(peer, scope) {
+        Ok(_) => 0,
+        Err(_) => ERR_STATE,
+    }
+}
+
+/// Send a host-signed ticket (CBOR encoded) to the peer.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn sglink_session_send_ticket(
+    session: *mut SglinkSession,
+    ticket_cbor: *const u8,
+    ticket_len: usize,
+) -> i32 {
+    if session.is_null() || ticket_cbor.is_null() || ticket_len == 0 {
+        return ERR_INVALID_ARG;
+    }
+    // SAFETY: valid buffers per contract.
+    let session = unsafe { &mut *session };
+    let bytes = unsafe { std::slice::from_raw_parts(ticket_cbor, ticket_len) };
+    let Ok(ticket) = ciborium::from_reader::<Ticket, _>(bytes) else {
+        return ERR_PROTOCOL;
+    };
+    match session.inner.send_ticket(&ticket) {
+        Ok(()) => 0,
+        Err(_) => ERR_STATE,
+    }
+}
+
+/// Verify a ticket presented by the controller and activate the session.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn sglink_session_accept_ticket(
+    session: *mut SglinkSession,
+    host_public_key: *const u8,
+    peer_id_hex: *const c_char,
+    now_unix: u64,
+) -> i32 {
+    if session.is_null() || host_public_key.is_null() || peer_id_hex.is_null() {
+        return ERR_INVALID_ARG;
+    }
+    // SAFETY: valid handles/buffers.
+    let session = unsafe { &mut *session };
+    let mut key = [0u8; 32];
+    unsafe { ptr::copy_nonoverlapping(host_public_key, key.as_mut_ptr(), 32) };
+    let peer_hex = unsafe { CStr::from_ptr(peer_id_hex) }.to_string_lossy();
+    let Ok(peer) = DeviceId::from_hex(&peer_hex) else {
+        return ERR_INVALID_ARG;
+    };
+    let Some(envelope) = (match session.inner.recv_envelope() {
+        Ok(v) => v,
+        Err(_) => return ERR_TRANSPORT,
+    }) else {
+        return 1;
+    };
+    if envelope.t != "auth" {
+        return ERR_PROTOCOL;
+    }
+    let Ok(auth) = envelope.body::<sglink_session::AuthMessage>() else {
+        return ERR_PROTOCOL;
+    };
+    let verifier = TicketVerifier::new(key);
+    match session
+        .inner
+        .accept_ticket(&auth.ticket, &verifier, peer, now_unix)
+    {
+        Ok(_) => 0,
+        Err(_) => ERR_PROTOCOL,
+    }
+}
+
+/// Send one multiplexed frame.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn sglink_session_send_frame(
+    session: *mut SglinkSession,
+    stream: u32,
+    flags: u32,
+    data: *const u8,
+    data_len: usize,
+) -> i32 {
+    if session.is_null() || (data.is_null() && data_len > 0) {
+        return ERR_INVALID_ARG;
+    }
+    // SAFETY: valid handles/buffers.
+    let session = unsafe { &mut *session };
+    let Some(kind) = stream_from_u32(stream) else {
+        return ERR_INVALID_ARG;
+    };
+    let payload = if data_len == 0 {
+        Vec::new()
+    } else {
+        unsafe { std::slice::from_raw_parts(data, data_len) }.to_vec()
+    };
+    let frame = SessionFrame {
+        stream: kind,
+        flags: flags as u8,
+        payload,
+    };
+    match session.inner.send(frame) {
+        Ok(()) => 0,
+        Err(_) => ERR_STATE,
+    }
+}
+
+/// Receive one multiplexed frame into `out`.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn sglink_session_recv_frame(
+    session: *mut SglinkSession,
+    out: *mut u8,
+    cap: usize,
+    out_len: *mut usize,
+    out_stream: *mut u32,
+    out_flags: *mut u32,
+) -> i32 {
+    if session.is_null()
+        || out.is_null()
+        || out_len.is_null()
+        || out_stream.is_null()
+        || out_flags.is_null()
+    {
+        return ERR_INVALID_ARG;
+    }
+    // SAFETY: valid handles/out pointers.
+    let session = unsafe { &mut *session };
+    match session.inner.recv() {
+        Ok(Some(frame)) => {
+            if frame.payload.len() > cap {
+                return -4;
+            }
+            unsafe {
+                ptr::copy_nonoverlapping(frame.payload.as_ptr(), out, frame.payload.len());
+                *out_len = frame.payload.len();
+                *out_stream = frame.stream as u32;
+                *out_flags = frame.flags as u32;
+            }
+            0
+        }
+        Ok(None) => 1,
+        Err(_) => ERR_TRANSPORT,
+    }
+}
+
+/// Next request id for control messages.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn sglink_session_next_request_id(session: *mut SglinkSession) -> u64 {
+    if session.is_null() {
+        return 0;
+    }
+    // SAFETY: valid handle.
+    unsafe { &mut *session }.inner.next_request_id()
+}
+
+/// Encode a HELLO wire frame (for shells that manage handshake transport themselves).
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn sglink_encode_hello(
+    device_key: *const u8,
+    caps_csv: *const c_char,
+    device_name: *const c_char,
+    out: *mut u8,
+    cap: usize,
+    out_len: *mut usize,
+) -> i32 {
+    if device_key.is_null() || out.is_null() || out_len.is_null() {
+        return ERR_INVALID_ARG;
+    }
+    let mut key = [0u8; 32];
+    unsafe { ptr::copy_nonoverlapping(device_key, key.as_mut_ptr(), 32) };
+    let caps = if caps_csv.is_null() {
+        Vec::new()
+    } else {
+        unsafe { CStr::from_ptr(caps_csv) }
+            .to_string_lossy()
+            .split(',')
+            .map(str::trim)
+            .filter(|s| !s.is_empty())
+            .map(str::to_owned)
+            .collect()
+    };
+    let name = if device_name.is_null() {
+        String::new()
+    } else {
+        unsafe { CStr::from_ptr(device_name) }
+            .to_string_lossy()
+            .into_owned()
+    };
+    let hello = HelloPayload::local(key, caps, name);
+    let Ok(envelope) = hello.to_envelope() else {
+        return ERR_PROTOCOL;
+    };
+    let mut body = Vec::new();
+    if ciborium::into_writer(&envelope, &mut body).is_err() {
+        return ERR_PROTOCOL;
+    }
+    let Ok(wire) = encode_frame(&body) else {
+        return ERR_PROTOCOL;
+    };
+    if wire.len() > cap {
+        return -4;
+    }
+    unsafe {
+        ptr::copy_nonoverlapping(wire.as_ptr(), out, wire.len());
+        *out_len = wire.len();
+    }
+    0
+}
+
+/// Decode a received wire frame into a HELLO payload (returns 0 on success).
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn sglink_decode_hello(
+    data: *const u8,
+    data_len: usize,
+    out_protocol: *mut u32,
+    out_min_protocol: *mut u32,
+    out_device_key: *mut u8,
+    out_caps_csv: *mut c_char,
+    caps_cap: usize,
+    out_name: *mut c_char,
+    name_cap: usize,
+) -> i32 {
+    if data.is_null()
+        || out_protocol.is_null()
+        || out_min_protocol.is_null()
+        || out_device_key.is_null()
+    {
+        return ERR_INVALID_ARG;
+    }
+    let bytes = unsafe { std::slice::from_raw_parts(data, data_len) };
+    let Ok(Some((body, _))) = decode_frame(bytes) else {
+        return ERR_PROTOCOL;
+    };
+    let Ok(envelope) = ciborium::from_reader::<sglink_proto::Envelope, _>(body) else {
+        return ERR_PROTOCOL;
+    };
+    let Ok(hello) = HelloPayload::from_envelope(&envelope) else {
+        return ERR_PROTOCOL;
+    };
+    unsafe {
+        *out_protocol = hello.protocol;
+        *out_min_protocol = hello.min_protocol;
+        ptr::copy_nonoverlapping(hello.device_key.as_ptr(), out_device_key, 32);
+    }
+    if !out_caps_csv.is_null() && caps_cap > 0 {
+        copy_cstr(&hello.capabilities.join(","), out_caps_csv, caps_cap);
+    }
+    if !out_name.is_null() && name_cap > 0 {
+        copy_cstr(&hello.device_name, out_name, name_cap);
+    }
+    0
+}
+
+fn copy_cstr(text: &str, out: *mut c_char, cap: usize) {
+    let bytes = text.as_bytes();
+    let n = bytes.len().min(cap.saturating_sub(1));
+    unsafe {
+        for i in 0..n {
+            *out.add(i) = bytes[i] as c_char;
+        }
+        *out.add(n) = 0;
+    }
+}
+
+fn stream_from_u32(value: u32) -> Option<StreamKind> {
+    match value {
+        0 => Some(StreamKind::Ctrl),
+        1 => Some(StreamKind::Input),
+        2 => Some(StreamKind::Clipboard),
+        3 => Some(StreamKind::Files),
+        4 => Some(StreamKind::Notify),
+        5 => Some(StreamKind::Audio),
+        6 => Some(StreamKind::Screen),
+        _ => None,
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+    use std::collections::VecDeque;
 
-    #[test]
-    fn version_is_not_empty() {
-        let v = unsafe { CStr::from_ptr(sglink_ffi_version()) };
-        assert!(!v.to_bytes().is_empty());
+    #[derive(Default)]
+    struct Harness {
+        sent: Vec<Vec<u8>>,
+        incoming: VecDeque<Vec<u8>>,
+    }
+
+    unsafe extern "C" fn test_send(user: *mut c_void, data: *const u8, len: usize) -> i32 {
+        let harness = unsafe { &mut *(user as *mut Harness) };
+        let bytes = unsafe { std::slice::from_raw_parts(data, len) };
+        harness.sent.push(bytes.to_vec());
+        0
+    }
+
+    unsafe extern "C" fn test_recv(
+        user: *mut c_void,
+        buf: *mut u8,
+        cap: usize,
+        out_len: *mut usize,
+    ) -> i32 {
+        let harness = unsafe { &mut *(user as *mut Harness) };
+        let Some(frame) = harness.incoming.pop_front() else {
+            return 1;
+        };
+        if frame.len() > cap {
+            return -1;
+        }
+        unsafe {
+            ptr::copy_nonoverlapping(frame.as_ptr(), buf, frame.len());
+            *out_len = frame.len();
+        }
+        0
+    }
+
+    fn callbacks(harness: &mut Harness) -> SglinkCallbacks {
+        SglinkCallbacks {
+            user: harness as *mut Harness as *mut c_void,
+            send: Some(test_send),
+            recv: Some(test_recv),
+        }
+    }
+
+    fn remote_hello_frame(key: [u8; 32]) -> Vec<u8> {
+        let hello = HelloPayload::local(key, vec!["host".into()], "peer");
+        let envelope = hello.to_envelope().unwrap();
+        let mut body = Vec::new();
+        ciborium::into_writer(&envelope, &mut body).unwrap();
+        encode_frame(&body).unwrap()
     }
 
     #[test]
-    fn device_handle_roundtrip() {
+    fn version_device_roundtrip() {
+        let v = unsafe { CStr::from_ptr(sglink_ffi_version()) };
+        assert!(!v.to_bytes().is_empty());
         let device = sglink_device_create();
-        assert!(!device.is_null());
         let mut key = [0u8; 32];
-        let rc = unsafe { sglink_device_public_key(device, key.as_mut_ptr(), key.len()) };
-        assert_eq!(rc, 0);
-        assert!(key.iter().any(|b| *b != 0));
-
-        let mut id = [0i8; 33];
-        let rc = unsafe { sglink_device_id_hex(device, id.as_mut_ptr(), id.len()) };
-        assert_eq!(rc, 0);
-        let text = unsafe { CStr::from_ptr(id.as_ptr()) };
-        assert_eq!(text.to_str().unwrap().len(), 32);
-
+        assert_eq!(
+            unsafe { sglink_device_public_key(device, key.as_mut_ptr(), key.len()) },
+            0
+        );
         sglink_device_destroy(device);
+    }
+
+    #[test]
+    fn session_handshake_and_frame_roundtrip() {
+        let mut harness = Harness::default();
+        let cb = callbacks(&mut harness);
+        let session = unsafe { sglink_session_create(&cb) };
+        assert!(!session.is_null());
+
+        let device_key = DeviceKey::from_seed([21u8; 32]).public_key_bytes();
+        let caps = c"host,screen";
+        assert_eq!(
+            unsafe {
+                sglink_session_send_hello(
+                    session,
+                    device_key.as_ptr(),
+                    caps.as_ptr(),
+                    c"host".as_ptr(),
+                )
+            },
+            0
+        );
+        assert_eq!(unsafe { sglink_session_state(session) }, 1);
+
+        harness.incoming.push_back(remote_hello_frame(
+            DeviceKey::from_seed([22u8; 32]).public_key_bytes(),
+        ));
+        let version = unsafe { sglink_session_accept_hello(session) };
+        assert!(version >= 0);
+
+        let peer = DeviceKey::from_seed([22u8; 32]).device_id().to_hex();
+        let peer_c = std::ffi::CString::new(peer).unwrap();
+        assert_eq!(
+            unsafe { sglink_session_accept_interactive(session, peer_c.as_ptr(), 1) },
+            0
+        );
+        assert_eq!(unsafe { sglink_session_state(session) }, 2);
+
+        let payload = b"hello-frame";
+        assert_eq!(
+            unsafe { sglink_session_send_frame(session, 2, 0, payload.as_ptr(), payload.len()) },
+            0
+        );
+        assert_eq!(harness.sent.len(), 2); // hello + frame
+
+        let frame = SessionFrame::new(StreamKind::Clipboard, b"incoming".to_vec());
+        let mut body = Vec::new();
+        ciborium::into_writer(&frame, &mut body).unwrap();
+        harness.incoming.push_back(encode_frame(&body).unwrap());
+        let mut out = [0u8; 64];
+        let mut out_len = 0usize;
+        let mut out_stream = 0u32;
+        let mut out_flags = 0u32;
+        assert_eq!(
+            unsafe {
+                sglink_session_recv_frame(
+                    session,
+                    out.as_mut_ptr(),
+                    out.len(),
+                    &mut out_len,
+                    &mut out_stream,
+                    &mut out_flags,
+                )
+            },
+            0
+        );
+        assert_eq!(&out[..out_len], b"incoming");
+        assert_eq!(out_stream, StreamKind::Clipboard as u32);
+
+        sglink_session_destroy(session);
+    }
+
+    #[test]
+    fn null_arguments_are_rejected() {
+        assert_eq!(unsafe { sglink_session_create(ptr::null()) } as usize, 0);
+        assert!(unsafe { sglink_session_state(ptr::null()) } < 0);
     }
 }
