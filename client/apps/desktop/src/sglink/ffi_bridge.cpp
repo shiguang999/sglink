@@ -36,6 +36,8 @@ using DeviceSeedFn = int32_t (*)(const void*, uint8_t*, size_t);
 using DeviceIdHexFn = int32_t (*)(const void*, char*, size_t);
 using DeviceSignFn = int32_t (*)(const void*, const uint8_t*, size_t, uint8_t*, size_t);
 using DevicePublicKeyFn = int32_t (*)(const void*, uint8_t*, size_t);
+using TicketIssueFn = int32_t (*)(const void*, const char*, uint32_t, uint32_t, const char*, uint8_t*, size_t, size_t*, char*, size_t);
+using TicketVerifyFn = int32_t (*)(const uint8_t*, const uint8_t*, size_t, const char*, uint64_t, uint32_t*, uint64_t*, char*, size_t);
 using ClipboardEncodeFn = int32_t (*)(const char*, uint8_t*, size_t, size_t*);
 using ClipboardDecodeFn = int32_t (*)(const uint8_t*, size_t, char*, size_t);
 using FileOfferEncodeFn = int32_t (*)(const char*, uint64_t, const char*, uint8_t*, size_t, size_t*);
@@ -51,6 +53,8 @@ DeviceSeedFn g_device_seed = nullptr;
 DeviceIdHexFn g_device_id_hex = nullptr;
 DeviceSignFn g_device_sign = nullptr;
 DevicePublicKeyFn g_device_public_key = nullptr;
+TicketIssueFn g_ticket_issue = nullptr;
+TicketVerifyFn g_ticket_verify = nullptr;
 ClipboardEncodeFn g_clipboard_encode = nullptr;
 ClipboardDecodeFn g_clipboard_decode = nullptr;
 FileOfferEncodeFn g_file_offer_encode = nullptr;
@@ -123,6 +127,8 @@ void Load() {
   g_device_id_hex = reinterpret_cast<DeviceIdHexFn>(Symbol(g_handle, "sglink_device_id_hex"));
   g_device_sign = reinterpret_cast<DeviceSignFn>(Symbol(g_handle, "sglink_device_sign"));
   g_device_public_key = reinterpret_cast<DevicePublicKeyFn>(Symbol(g_handle, "sglink_device_public_key"));
+  g_ticket_issue = reinterpret_cast<TicketIssueFn>(Symbol(g_handle, "sglink_ticket_issue"));
+  g_ticket_verify = reinterpret_cast<TicketVerifyFn>(Symbol(g_handle, "sglink_ticket_verify"));
   g_clipboard_encode = reinterpret_cast<ClipboardEncodeFn>(Symbol(g_handle, "sglink_interconnect_encode_clipboard"));
   g_clipboard_decode = reinterpret_cast<ClipboardDecodeFn>(Symbol(g_handle, "sglink_interconnect_decode_clipboard"));
   g_file_offer_encode = reinterpret_cast<FileOfferEncodeFn>(Symbol(g_handle, "sglink_interconnect_encode_file_offer"));
@@ -283,6 +289,42 @@ std::string InterconnectSelfTest() {
   }
   if (std::string(name) != "selftest.bin" || size != 2048) return "failed";
   return "ok";
+}
+
+std::string IssueTicket(const std::string& peer_id_hex, uint32_t scope_bits,
+                        uint32_t ttl_seconds, const std::string& label,
+                        std::string* out_ticket_id_hex) {
+  std::lock_guard<std::mutex> lock(g_identity_mutex);
+  if (g_device == nullptr || g_ticket_issue == nullptr) return {};
+  std::vector<uint8_t> buffer(4096);
+  size_t out_len = 0;
+  char ticket_id[33] = {0};
+  const int rc = g_ticket_issue(g_device, peer_id_hex.c_str(), scope_bits, ttl_seconds,
+                                label.c_str(), buffer.data(), buffer.size(), &out_len,
+                                ticket_id, sizeof(ticket_id));
+  if (rc != 0) return {};
+  if (out_ticket_id_hex != nullptr) out_ticket_id_hex->assign(ticket_id);
+  return std::string(reinterpret_cast<const char*>(buffer.data()), out_len);
+}
+
+bool VerifyTicket(const std::string& ticket_cbor, const std::string& peer_id_hex,
+                  uint64_t now_unix, uint32_t* out_scope_bits,
+                  uint64_t* out_expires_at, std::string* out_ticket_id_hex) {
+  std::lock_guard<std::mutex> lock(g_identity_mutex);
+  if (g_device == nullptr || g_ticket_verify == nullptr || g_device_public_key == nullptr) return false;
+  std::array<uint8_t, 32> public_key{};
+  if (g_device_public_key(g_device, public_key.data(), public_key.size()) != 0) return false;
+  char ticket_id[33] = {0};
+  uint32_t scope = 0;
+  uint64_t expires = 0;
+  const int rc = g_ticket_verify(
+      public_key.data(), reinterpret_cast<const uint8_t*>(ticket_cbor.data()), ticket_cbor.size(),
+      peer_id_hex.c_str(), now_unix, &scope, &expires, ticket_id, sizeof(ticket_id));
+  if (rc != 0) return false;
+  if (out_scope_bits != nullptr) *out_scope_bits = scope;
+  if (out_expires_at != nullptr) *out_expires_at = expires;
+  if (out_ticket_id_hex != nullptr) out_ticket_id_hex->assign(ticket_id);
+  return true;
 }
 
 std::string SignHex(const std::string& message) {

@@ -86,4 +86,18 @@ void StartControlPlaneReporter() {
 
 void StopControlPlaneReporter() { g_running.store(false); }
 
+int CheckTicketRevoked(const std::string& control_url, const std::string& ticket_id) {
+  httplib::Client client(control_url);
+  client.set_connection_timeout(2, 0);
+  client.set_read_timeout(2, 0);
+  auto result = client.Get(("/v1/tickets/" + ticket_id).c_str());
+  if (!result || result->status != 200) return -1;
+  try {
+    const auto record = nlohmann::json::parse(result->body);
+    return record.value("revoked", false) ? 1 : 0;
+  } catch (const std::exception&) {
+    return -1;
+  }
+}
+
 }  // namespace crossdesk::sglink

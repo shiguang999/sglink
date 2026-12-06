@@ -8,6 +8,7 @@
 #include <charconv>
 #include <cerrno>
 #include <cstdio>
+#include <cstdlib>
 #include <cstring>
 #include <iostream>
 
@@ -15,6 +16,14 @@
 #include "config_center.h"
 #include "localization.h"
 #include "spdlog/sinks/rotating_file_sink.h"
+
+#include <ctime>
+#include <fstream>
+#include <iterator>
+#include <sstream>
+
+#include "sglink/control_plane.h"
+#include "sglink/ffi_bridge.h"
 
 namespace crossdesk {
 namespace {
@@ -158,7 +167,11 @@ void HeadlessConsole::BindSettings(ConfigCenter* config,
   if (config_) SetLanguage(static_cast<int>(config_->GetLanguage()));
 }
 
-void HeadlessConsole::Help() { NotifyKey("console_help"); }
+void HeadlessConsole::Help() {
+  NotifyKey("console_help");
+  Write("\nticket-issue <peer-id-hex> <scope> <ttl-seconds> [label]  (Rust ticket)\n"
+        "ticket-verify <ticket-file> <peer-id-hex>                    (Rust + revocation check)\n");
+}
 
 void HeadlessConsole::ShowSettings() {
   if (!config_) { NotifyKey("console_settings_unavailable"); return; }
@@ -302,6 +315,70 @@ void HeadlessConsole::Command(
   } else if (line == "random") {
     if (connected) random_password();
     else NotifyKey("console_password_offline");
+  } else if (line.rfind("ticket-issue ", 0) == 0) {
+    std::istringstream input(line.substr(13));
+    std::string peer, scope_text, ttl_text, label;
+    input >> peer >> scope_text >> ttl_text;
+    std::getline(input, label);
+    if (!label.empty() && label.front() == ' ') label.erase(0, 1);
+    uint32_t scope_bits = 0;
+    std::istringstream scopes(scope_text);
+    std::string scope_name;
+    while (std::getline(scopes, scope_name, ',')) {
+      if (scope_name == "view") scope_bits |= 1;
+      else if (scope_name == "control") scope_bits |= 2;
+      else if (scope_name == "files") scope_bits |= 4;
+      else if (scope_name == "clipboard") scope_bits |= 8;
+      else if (scope_name == "audio") scope_bits |= 16;
+      else if (scope_name == "full") scope_bits = 31;
+    }
+    uint64_t ttl = 600;
+    if (!ttl_text.empty()) {
+      try { ttl = std::stoull(ttl_text); } catch (const std::exception&) { ttl = 600; }
+    }
+    std::string ticket_id;
+    const auto cbor = crossdesk::sglink::IssueTicket(
+        peer, scope_bits, static_cast<uint32_t>(ttl), label.empty() ? "console" : label, &ticket_id);
+    if (cbor.empty()) {
+      Write("ticket-issue: failed (identity/FFI unavailable or invalid peer id)\n");
+    } else {
+      const std::string path = "/tmp/sglink-ticket-" + ticket_id + ".cbor";
+      std::ofstream file(path, std::ios::binary | std::ios::trunc);
+      file.write(cbor.data(), static_cast<std::streamsize>(cbor.size()));
+      file.close();
+      Write("ticket issued: " + ticket_id + "\nfile: " + path + "\nscope_bits: " +
+            std::to_string(scope_bits) + " ttl: " + std::to_string(ttl) + "\n");
+    }
+  } else if (line.rfind("ticket-verify ", 0) == 0) {
+    std::istringstream input(line.substr(14));
+    std::string file_path, peer;
+    input >> file_path >> peer;
+    std::ifstream file(file_path, std::ios::binary);
+    std::string cbor((std::istreambuf_iterator<char>(file)), std::istreambuf_iterator<char>());
+    if (cbor.empty()) {
+      Write("ticket-verify: cannot read ticket file\n");
+    } else {
+      uint32_t bits = 0;
+      uint64_t expires = 0;
+      std::string ticket_id;
+      const uint64_t now = static_cast<uint64_t>(std::time(nullptr));
+      if (!crossdesk::sglink::VerifyTicket(cbor, peer, now, &bits, &expires, &ticket_id)) {
+        Write("ticket VERIFY FAILED (signature/audience/expiry)\n");
+      } else {
+        const char* control_url = std::getenv("SGLINK_CONTROL_URL");
+        int revoked = -1;
+        if (control_url != nullptr && *control_url != '\0') {
+          revoked = crossdesk::sglink::CheckTicketRevoked(control_url, ticket_id);
+        }
+        if (revoked == 1) {
+          Write("ticket REVOKED: " + ticket_id + "\n");
+        } else {
+          Write("ticket VALID: " + ticket_id + " scope_bits=" + std::to_string(bits) +
+                " expires=" + std::to_string(expires) +
+                (revoked == 0 ? " (revocation checked)" : " (revocation unchecked)") + "\n");
+        }
+      }
+    }
   } else if (!line.empty()) {
     NotifyKey("console_unknown_command");
   }

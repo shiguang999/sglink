@@ -44,6 +44,16 @@ std::string ClipboardDecode(const std::string &bytes);
 /// Encode/decode self-test; returns "ok", "failed" or "unavailable".
 std::string InterconnectSelfTest();
 
+/// Issue a host-signed invite ticket (CBOR bytes). Returns empty on failure.
+std::string IssueTicket(const std::string &peer_id_hex, uint32_t scope_bits,
+                        uint32_t ttl_seconds, const std::string &label,
+                        std::string *out_ticket_id_hex);
+
+/// Verify a CBOR ticket for `peer_id_hex`; true on success.
+bool VerifyTicket(const std::string &ticket_cbor, const std::string &peer_id_hex,
+                  uint64_t now_unix, uint32_t *out_scope_bits,
+                  uint64_t *out_expires_at, std::string *out_ticket_id_hex);
+
 }  // namespace crossdesk::sglink
 
 #endif  // SGLINK_DESKTOP_FFI_BRIDGE_H_

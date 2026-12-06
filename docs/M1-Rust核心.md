@@ -305,3 +305,32 @@ docker exec -d -e SGLINK_CONTROL_URL=http://host.docker.internal:9191 \
 - 控制面新增：`GET /v1/tickets`（列表）、`GET /v1/tickets/{id}`（状态，供宿端在接受票据前做撤销校验）。
 - CLI 新增：`sglink ticket-status <control-url> <ticket-id>`。
 - 实测：提交 view 票据 → `revoked:false`；撤销后同接口返回 `revoked:true`（同一签名/过期时间不变）。
+
+
+## 16. 宿端票据授权：console 命令 + 撤销校验（2026-12-06）
+
+宿端现在可以直接用 Rust 核心签发/验证邀请票据（headless console 命令）：
+
+```
+ticket-issue <peer-id-hex> <scope> <ttl-seconds> [label]
+ticket-verify <ticket-file> <peer-id-hex>
+```
+
+- `ticket-issue`：调用 FFI `sglink_ticket_issue`（宿主 Ed25519 签名，CBOR），输出 ticket id 与 `/tmp/sglink-ticket-<id>.cbor`
+- `ticket-verify`：调用 FFI `sglink_ticket_verify` 验签/受众/过期；若设置了 `SGLINK_CONTROL_URL`，
+  再向控制面 `GET /v1/tickets/{id}` 查询撤销状态（REVOKED 则拒绝）
+- `scope`：`view,control,files,clipboard,audio` 逗号组合或 `full`
+
+实测（host 运行于 sglink-host，控制面 127.0.0.1:9191）：
+
+```
+ticket issued: da41f6128b3c2b6856fcd25a491db511  (scope_bits=3, ttl=600)
+ticket VERIFY FAILED   (peer 全零 -> 受众不符，正确拒绝)
+ticket VALID: da41f612... scope_bits=3 expires=1796560184 (revocation unchecked)
+控制面记录: scope="view,control" host=1652fb9b... signature=1e946493...
+ticket VALID: da41f612... (revocation checked)      # 控制面可达时自动撤销校验
+revoke-ticket -> revoked
+ticket REVOKED: da41f6128b3c2b6856fcd25a491db511    # 撤销后宿端拒绝
+```
+
+至此宿端"接受前验签 + 撤销校验"的授权链路已由 Rust 核心承担；下一步把它接到真实会话建立入口（控制端 JOIN 时携带票据 proof）。

@@ -1223,3 +1223,157 @@ mod file_event_tests {
         ));
     }
 }
+
+// ---------------------------------------------------------------------------
+// Ticket verification (M1.5): host-side accept/deny with scope + ticket id
+// ---------------------------------------------------------------------------
+
+/// Verify a CBOR ticket against the host public key and peer device id.
+///
+/// On success returns 0 and writes scope bits (bit0 view, bit1 control,
+/// bit2 files, bit3 clipboard, bit4 audio), expiry and the ticket id hex.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn sglink_ticket_verify(
+    host_public_key: *const u8,
+    ticket_cbor: *const u8,
+    ticket_len: usize,
+    peer_id_hex: *const c_char,
+    now_unix: u64,
+    out_scope_bits: *mut u32,
+    out_expires_at: *mut u64,
+    out_ticket_id_hex: *mut c_char,
+    id_cap: usize,
+) -> i32 {
+    if host_public_key.is_null()
+        || ticket_cbor.is_null()
+        || ticket_len == 0
+        || peer_id_hex.is_null()
+        || out_scope_bits.is_null()
+        || out_expires_at.is_null()
+    {
+        return ERR_INVALID_ARG;
+    }
+    let mut key = [0u8; 32];
+    unsafe { ptr::copy_nonoverlapping(host_public_key, key.as_mut_ptr(), 32) };
+    let peer_hex = unsafe { CStr::from_ptr(peer_id_hex) }.to_string_lossy();
+    let Ok(peer) = DeviceId::from_hex(&peer_hex) else {
+        return ERR_INVALID_ARG;
+    };
+    let bytes = unsafe { std::slice::from_raw_parts(ticket_cbor, ticket_len) };
+    let Ok(ticket) = ciborium::from_reader::<Ticket, _>(bytes) else {
+        return ERR_PROTOCOL;
+    };
+    let verifier = TicketVerifier::new(key);
+    let Ok(grant) = verifier.verify(&ticket, peer, now_unix) else {
+        return ERR_PROTOCOL;
+    };
+    let mut bits = 0u32;
+    if grant.scope.view {
+        bits |= 1;
+    }
+    if grant.scope.control {
+        bits |= 2;
+    }
+    if grant.scope.files {
+        bits |= 4;
+    }
+    if grant.scope.clipboard {
+        bits |= 8;
+    }
+    if grant.scope.audio {
+        bits |= 16;
+    }
+    unsafe {
+        *out_scope_bits = bits;
+        *out_expires_at = ticket.body.expires_at;
+    }
+    if !out_ticket_id_hex.is_null() && id_cap > 0 {
+        copy_cstr(
+            &data_encoding::HEXLOWER.encode(&ticket.body.ticket_id),
+            out_ticket_id_hex,
+            id_cap,
+        );
+    }
+    0
+}
+
+#[cfg(test)]
+mod ticket_verify_tests {
+    use super::*;
+
+    #[test]
+    fn verify_ticket_abi_roundtrip() {
+        let host = DeviceKey::from_seed([51u8; 32]);
+        let peer = DeviceKey::from_seed([52u8; 32]);
+        let signer = sglink_authz::TicketSigner::new(DeviceKey::from_seed([51u8; 32]));
+        let now = std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .unwrap()
+            .as_secs();
+        let scope = Scope {
+            view: true,
+            control: true,
+            files: false,
+            clipboard: true,
+            audio: false,
+        };
+        let ticket = signer
+            .issue(
+                peer.device_id(),
+                scope,
+                [7u8; 16],
+                [8u8; 16],
+                now - 10,
+                now + 300,
+                "verify",
+            )
+            .unwrap();
+        let mut cbor = Vec::new();
+        ciborium::into_writer(&ticket, &mut cbor).unwrap();
+        let peer_hex = std::ffi::CString::new(peer.device_id().to_hex()).unwrap();
+        let mut bits = 0u32;
+        let mut expires = 0u64;
+        let mut id = [0i8; 33];
+        let rc = unsafe {
+            sglink_ticket_verify(
+                host.public_key_bytes().as_ptr(),
+                cbor.as_ptr(),
+                cbor.len(),
+                peer_hex.as_ptr(),
+                now,
+                &mut bits,
+                &mut expires,
+                id.as_mut_ptr(),
+                id.len(),
+            )
+        };
+        assert_eq!(rc, 0);
+        assert_eq!(bits, 1 | 2 | 8);
+        assert_eq!(expires, now + 300);
+        assert_eq!(
+            unsafe { CStr::from_ptr(id.as_ptr()) }
+                .to_str()
+                .unwrap()
+                .len(),
+            32
+        );
+
+        // Wrong peer is rejected.
+        let stranger =
+            std::ffi::CString::new(DeviceKey::from_seed([53u8; 32]).device_id().to_hex()).unwrap();
+        let rc = unsafe {
+            sglink_ticket_verify(
+                host.public_key_bytes().as_ptr(),
+                cbor.as_ptr(),
+                cbor.len(),
+                stranger.as_ptr(),
+                now,
+                &mut bits,
+                &mut expires,
+                id.as_mut_ptr(),
+                id.len(),
+            )
+        };
+        assert_eq!(rc, ERR_PROTOCOL);
+    }
+}

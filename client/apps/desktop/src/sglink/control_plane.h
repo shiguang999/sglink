@@ -3,6 +3,8 @@
 #ifndef SGLINK_DESKTOP_CONTROL_PLANE_H_
 #define SGLINK_DESKTOP_CONTROL_PLANE_H_
 
+#include <string>
+
 namespace crossdesk::sglink {
 
 /// Start the control-plane reporter when `SGLINK_CONTROL_URL` is set.
@@ -15,6 +17,10 @@ void StartControlPlaneReporter();
 
 /// Ask the reporter thread to stop (best effort, called on shutdown).
 void StopControlPlaneReporter();
+
+/// Query a ticket's revocation state on the control plane.
+/// Returns 1 revoked, 0 not revoked, -1 unknown/error.
+int CheckTicketRevoked(const std::string &control_url, const std::string &ticket_id);
 
 }  // namespace crossdesk::sglink
 

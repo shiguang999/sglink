@@ -15,6 +15,14 @@
 ### Changed
 - 技术决策确认：AGPL-3.0 开源、个人多设备优先、Android 被控进首版、先自签名、开源优先/最新稳定版
 
+## [Unreleased] — 宿端票据授权（console 签发/验签/撤销校验）（2026-12-06）
+
+### Added
+- FFI `sglink_ticket_verify`（scope bits/expiry/ticket id 输出）+ 头文件声明 + 测试
+- C++ 桥 `IssueTicket/VerifyTicket`；控制面客户端 `CheckTicketRevoked`
+- headless console 命令 `ticket-issue` / `ticket-verify`
+- 实测：签发 view,control 票据 → 宿端 VALID → 控制面记录 → 撤销后 REVOKED；错误受众被拒
+
 ## [Unreleased] — 票据状态查询与撤销校验（2026-12-06）
 
 ### Added
