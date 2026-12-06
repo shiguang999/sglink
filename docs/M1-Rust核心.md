@@ -77,3 +77,28 @@ sglink_session_send_frame(s, 2 /*Clipboard*/, 0, data, len);
 ```
 
 集成计划：CrossDesk C++ 客户端把「会话建立后」的身份/授权/剪贴板/文件通道切到这一层；传输回调先接现有 WSS/WebRTC DataChannel，后续再替换为 iroh。
+
+
+## 7. C++ 客户端接入验证（2026-12-06）
+
+首个 "Rust 核心被 C++ 客户端实际加载" 的端到端验证已完成：
+
+- 新增 `client/apps/desktop/src/sglink/ffi_bridge.{h,cpp}`：`dlopen` 动态加载 `libsglink_ffi.so`（优先可执行文件同目录，其次 `../lib` 与系统路径）；找不到时优雅降级为 `unavailable`，不阻塞客户端启动。
+- `git_application.cpp` 启动日志新增：`SgLink FFI bridge: <version>`。
+- `xmake` 目标加入 `apps/desktop/src/sglink/*.cpp`，Linux 链接 `dl`。
+- Rust 侧构建（容器内）：
+
+```bash
+docker run --rm -v "$PWD:/src" -w /src -e CARGO_HOME=/data/cargo-home IMAGE bash -c \
+  'export PATH=/opt/cargo/bin:$PATH; cargo build --release -p sglink-ffi'
+# 产物：target/release/libsglink_ffi.so（与 crossdesk 一起放到可执行文件目录）
+```
+
+实测日志（sglink-host 容器内运行）：
+
+```
+[2026-12-06 01:22:11.611] [crossdesk] [info] [gui_application.cpp:1530] SgLink FFI bridge: 0.2.0
+Device ID: 621359144  Status: Online
+```
+
+> 说明：当前只验证了"加载 + 版本调用"链路；下一步把设备身份/授权/剪贴板/文件通道真正切到该 FFI（会话建立处），逐步替换 CrossDesk 自研实现。

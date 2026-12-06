@@ -15,6 +15,13 @@
 ### Changed
 - 技术决策确认：AGPL-3.0 开源、个人多设备优先、Android 被控进首版、先自签名、开源优先/最新稳定版
 
+## [Unreleased] — C++ 客户端接入 Rust FFI（2026-12-06）
+
+### Added
+- `client/apps/desktop/src/sglink/ffi_bridge.{h,cpp}`：dlopen 动态加载 `libsglink_ffi.so`，缺失时优雅降级
+- 客户端启动日志输出 `SgLink FFI bridge: <version>`；xmake 目标加入桥接源文件并链接 `dl`
+- 验证结果：主机启动日志显示 `SgLink FFI bridge: 0.2.0`，设备保持在线
+
 ## [Unreleased] — M1 Rust 业务核心骨架（2026-12-06）
 
 ### Added

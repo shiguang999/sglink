@@ -1,4 +1,5 @@
 #include "application/gui_application.h"
+#include "sglink/ffi_bridge.h"  // SgLink: Rust FFI bridge
 #include "application/login_launch_policy.h"
 
 #include <SDL3/SDL.h>
@@ -1526,6 +1527,7 @@ int GuiApplication::Run(bool login_launch) {
 #endif
 
   LOG_INFO("SgLink version: {} (Slint UI)", CROSSDESK_VERSION);
+  LOG_INFO("SgLink FFI bridge: {}", crossdesk::sglink::FfiVersion());
 
   strncpy(signal_server_ip_self_, config_center_->GetSignalServerHost().c_str(),
           sizeof(signal_server_ip_self_) - 1);

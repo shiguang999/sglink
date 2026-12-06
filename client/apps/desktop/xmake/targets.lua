@@ -880,6 +880,7 @@ function setup_targets()
         end
         add_files("apps/desktop/src/app/*.cpp")
         add_includedirs("apps/desktop/src", "apps/desktop/src/app", {public = true})
+        add_files("apps/desktop/src/sglink/*.cpp")
         if is_os("windows") then
             add_files("apps/desktop/src/platform/windows/service/autostart_control.cpp",
                 "apps/desktop/src/platform/windows/service/autostart_state.cpp")
@@ -897,6 +898,8 @@ function setup_targets()
                 path.join(os.projectdir(), "apps/desktop/resources/macos/microphone_usage.plist"), {force = true})
         elseif is_os("linux") then
             add_files("apps/desktop/src/platform/linux/headless/headless_session.cpp")
+            -- SgLink: dlopen 需要 libdl（focal glibc 2.31）
+            add_syslinks("dl")
             -- SgLink: glib 静态链接需要 pcre2/ffi 在其后解析（xmake 包排序在此镜像下不正确）
             add_syslinks("pcre2-8", "pcre2-posix", "ffi")
         end
