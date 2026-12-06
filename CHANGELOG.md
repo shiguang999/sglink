@@ -15,6 +15,12 @@
 ### Changed
 - 技术决策确认：AGPL-3.0 开源、个人多设备优先、Android 被控进首版、先自签名、开源优先/最新稳定版
 
+## [Unreleased] — sglink 命令行（身份/票据）(2026-12-06)
+
+### Added
+- 新 crate `sglink-cli`（bin `sglink`）：`identity` 生成/读取身份，`issue` 签发限时票据（CBOR），`verify` 离线验签
+- 实测：view,control 票据签发→验签成功；错误受众被拒并返回退出码 1
+
 ## [Unreleased] — 品牌与链接清理完成（2026-12-06）
 
 ### Changed

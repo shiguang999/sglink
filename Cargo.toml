@@ -7,6 +7,7 @@ members = [
     "crates/sglink-session",
     "crates/sglink-interconnect",
     "crates/sglink-ffi",
+    "crates/sglink-cli",
 ]
 
 [workspace.package]
@@ -18,6 +19,7 @@ repository = "https://gitee.com/weixy0719/sglink"
 license = "AGPL-3.0-or-later"
 
 [workspace.dependencies]
+sglink-cli = { path = "crates/sglink-cli" }
 sglink-interconnect = { path = "crates/sglink-interconnect" }
 sglink-session = { path = "crates/sglink-session" }
 sglink-authz = { path = "crates/sglink-authz" }

@@ -1,0 +1,24 @@
+[package]
+name = "sglink-cli"
+description = "SgLink command line: device identity, invite ticket issuance and verification"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+authors.workspace = true
+repository.workspace = true
+license.workspace = true
+
+[[bin]]
+name = "sglink"
+path = "src/main.rs"
+
+[dependencies]
+ciborium.workspace = true
+data-encoding.workspace = true
+rand.workspace = true
+sglink-authz.workspace = true
+sglink-identity.workspace = true
+thiserror.workspace = true
+
+[lints]
+workspace = true

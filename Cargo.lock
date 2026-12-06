@@ -570,6 +570,18 @@ dependencies = [
 ]
 
 [[package]]
+name = "sglink-cli"
+version = "0.1.0"
+dependencies = [
+ "ciborium",
+ "data-encoding",
+ "rand",
+ "sglink-authz",
+ "sglink-identity",
+ "thiserror",
+]
+
+[[package]]
 name = "sglink-ffi"
 version = "0.1.0"
 dependencies = [

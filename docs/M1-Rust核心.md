@@ -176,3 +176,27 @@ test expired_ticket_is_rejected_over_the_wire ... ok
   - 用该种子离线派生公钥 = `cde7171e...f7ad`，与 Rust 日志公钥**完全一致** → 可信设备密钥确实来自 Rust 种子。
   - 该测试实例注册为新设备 `964051121` 并在线；验证后已停止容器，避免污染设备列表。
 - 运维结论：既有安装（已注册设备）不要替换 `identity.json`；新装/重装自动由 Rust 身份接管。
+
+
+## 12. `sglink` 命令行工具（2026-12-06）
+
+新增 crate `sglink-cli`（bin `sglink`），用于本机设备身份与邀请票据的离线管理：
+
+```bash
+cargo run -p sglink-cli -- identity ./host.seed        # 生成/读取身份，打印 device_id 与公钥
+cargo run -p sglink-cli -- issue ./host.seed <peer-id-hex> view,control 600 "临时协助"  # 输出 ticket.cbor
+cargo run -p sglink-cli -- verify <host-pubkey-hex> <peer-id-hex> ticket.cbor           # 验签并打印 scope
+```
+
+实测（2026-12-06）：
+
+```
+device_id: a361dc13c333da86ea78fd84486a0650
+public_key: 897c361079d569ac1a4d4e36b211c14c3fcc23b1166f7c5fa829b7643c8cc702
+issued: 55b02be77ec0feac3613aceeb5fa3088
+scope: view,control
+verified: scope=view,control peer=9083c2827143a43c49f498448d89b0a7
+（错误受众）error: ticket error: ticket audience mismatch（退出码 1）
+```
+
+用途：手动签发/校验邀请票据、给移动端/服务端联调提供固定身份、排障时确认票据语义。
