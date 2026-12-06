@@ -1020,3 +1020,206 @@ mod interconnect_tests {
         assert_eq!(s, "剪贴板 roundtrip");
     }
 }
+
+// ---------------------------------------------------------------------------
+// Interconnect events (M1.4): file offer & notification encode/decode
+// ---------------------------------------------------------------------------
+
+/// Encode a file-offer interconnect event into CBOR.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn sglink_interconnect_encode_file_offer(
+    name: *const c_char,
+    size: u64,
+    blake3_hex: *const c_char,
+    out: *mut u8,
+    cap: usize,
+    out_len: *mut usize,
+) -> i32 {
+    if name.is_null() || out.is_null() || out_len.is_null() {
+        return ERR_INVALID_ARG;
+    }
+    let name = unsafe { CStr::from_ptr(name) }
+        .to_string_lossy()
+        .into_owned();
+    let hash = if blake3_hex.is_null() {
+        None
+    } else {
+        Some(
+            unsafe { CStr::from_ptr(blake3_hex) }
+                .to_string_lossy()
+                .into_owned(),
+        )
+    };
+    let event = sglink_interconnect::InterconnectEvent::FileOffer(sglink_interconnect::FileOffer {
+        name,
+        size,
+        blake3: hash,
+    });
+    let mut cbor = Vec::new();
+    if ciborium::into_writer(&event, &mut cbor).is_err() {
+        return ERR_PROTOCOL;
+    }
+    if cbor.len() > cap {
+        return -4;
+    }
+    unsafe {
+        ptr::copy_nonoverlapping(cbor.as_ptr(), out, cbor.len());
+        *out_len = cbor.len();
+    }
+    0
+}
+
+/// Decode a file-offer event: name and hash are copied as NUL-terminated text.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn sglink_interconnect_decode_file_offer(
+    data: *const u8,
+    data_len: usize,
+    out_name: *mut c_char,
+    name_cap: usize,
+    out_size: *mut u64,
+    out_hash: *mut c_char,
+    hash_cap: usize,
+) -> i32 {
+    if data.is_null() || out_name.is_null() || out_size.is_null() || name_cap == 0 {
+        return ERR_INVALID_ARG;
+    }
+    let bytes = unsafe { std::slice::from_raw_parts(data, data_len) };
+    let Ok(event) = ciborium::from_reader::<sglink_interconnect::InterconnectEvent, _>(bytes)
+    else {
+        return ERR_PROTOCOL;
+    };
+    let sglink_interconnect::InterconnectEvent::FileOffer(offer) = event else {
+        return ERR_PROTOCOL;
+    };
+    copy_cstr(&offer.name, out_name, name_cap);
+    unsafe { *out_size = offer.size };
+    if !out_hash.is_null() && hash_cap > 0 {
+        copy_cstr(offer.blake3.as_deref().unwrap_or(""), out_hash, hash_cap);
+    }
+    0
+}
+
+/// Encode a notification event into CBOR.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn sglink_interconnect_encode_notification(
+    app: *const c_char,
+    title: *const c_char,
+    body: *const c_char,
+    posted_at_ms: u64,
+    out: *mut u8,
+    cap: usize,
+    out_len: *mut usize,
+) -> i32 {
+    if app.is_null() || out.is_null() || out_len.is_null() {
+        return ERR_INVALID_ARG;
+    }
+    let text = |ptr: *const c_char| -> String {
+        if ptr.is_null() {
+            String::new()
+        } else {
+            unsafe { CStr::from_ptr(ptr) }
+                .to_string_lossy()
+                .into_owned()
+        }
+    };
+    let event = sglink_interconnect::InterconnectEvent::Notification(
+        sglink_interconnect::NotificationEvent {
+            app: text(app),
+            title: text(title),
+            body: text(body),
+            posted_at_ms,
+        },
+    );
+    let mut cbor = Vec::new();
+    if ciborium::into_writer(&event, &mut cbor).is_err() {
+        return ERR_PROTOCOL;
+    }
+    if cbor.len() > cap {
+        return -4;
+    }
+    unsafe {
+        ptr::copy_nonoverlapping(cbor.as_ptr(), out, cbor.len());
+        *out_len = cbor.len();
+    }
+    0
+}
+
+#[cfg(test)]
+mod file_event_tests {
+    use super::*;
+
+    #[test]
+    fn file_offer_roundtrip() {
+        let name = c"report.pdf";
+        let hash = c"abcdef0123456789";
+        let mut out = vec![0u8; 512];
+        let mut out_len = 0usize;
+        let rc = unsafe {
+            sglink_interconnect_encode_file_offer(
+                name.as_ptr(),
+                4096,
+                hash.as_ptr(),
+                out.as_mut_ptr(),
+                out.len(),
+                &mut out_len,
+            )
+        };
+        assert_eq!(rc, 0);
+        let mut decoded_name = vec![0i8; 256];
+        let mut decoded_hash = vec![0i8; 128];
+        let mut size = 0u64;
+        let rc = unsafe {
+            sglink_interconnect_decode_file_offer(
+                out.as_ptr(),
+                out_len,
+                decoded_name.as_mut_ptr(),
+                decoded_name.len(),
+                &mut size,
+                decoded_hash.as_mut_ptr(),
+                decoded_hash.len(),
+            )
+        };
+        assert_eq!(rc, 0);
+        assert_eq!(size, 4096);
+        assert_eq!(
+            unsafe { CStr::from_ptr(decoded_name.as_ptr()) }
+                .to_str()
+                .unwrap(),
+            "report.pdf"
+        );
+        assert_eq!(
+            unsafe { CStr::from_ptr(decoded_hash.as_ptr()) }
+                .to_str()
+                .unwrap(),
+            "abcdef0123456789"
+        );
+    }
+
+    #[test]
+    fn notification_encode_is_not_clipboard() {
+        let app = c"wechat";
+        let title = c"title";
+        let body = c"body";
+        let mut out = vec![0u8; 512];
+        let mut out_len = 0usize;
+        let rc = unsafe {
+            sglink_interconnect_encode_notification(
+                app.as_ptr(),
+                title.as_ptr(),
+                body.as_ptr(),
+                1234,
+                out.as_mut_ptr(),
+                out.len(),
+                &mut out_len,
+            )
+        };
+        assert_eq!(rc, 0);
+        let event =
+            ciborium::from_reader::<sglink_interconnect::InterconnectEvent, _>(&out[..out_len])
+                .unwrap();
+        assert!(matches!(
+            event,
+            sglink_interconnect::InterconnectEvent::Notification(_)
+        ));
+    }
+}

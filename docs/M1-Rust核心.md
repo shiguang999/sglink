@@ -133,8 +133,8 @@ Device ID: 621359144  Status: Online
 
 ## 9. 互联通道接入 + 构建部署流水线（2026-12-06）
 
-- FFI 新增互联事件 ABI：`sglink_interconnect_encode_clipboard` / `..._decode_clipboard`（CBOR 编解码，UTF-8 文本）。
-- C++ 桥新增 `ClipboardEncode/ClipboardDecode/InterconnectSelfTest`；启动时做一次编码→解码自检并记录：
+- FFI 新增互联事件 ABI：clipboard（UTF-8 文本）、file offer（名称/大小/BLAKE3）、notification（应用/标题/正文/时间）的 CBOR 编解码。
+- C++ 桥新增 `ClipboardEncode/ClipboardDecode/InterconnectSelfTest`；启动时做剪贴板与文件卡片两类事件的编码→解码自检并记录：
   `SgLink interconnect: ok`。
 - 身份跨重启稳定：两次启动日志中 `SgLink identity` 均为 `1652fb9bb3a7324b9a9d5e6007d2866a`。
 - 新增可重复流水线脚本：

@@ -15,6 +15,12 @@
 ### Changed
 - 技术决策确认：AGPL-3.0 开源、个人多设备优先、Android 被控进首版、先自签名、开源优先/最新稳定版
 
+## [Unreleased] — 互联事件 ABI 扩展（文件/通知）（2026-12-06）
+
+### Added
+- FFI：file offer（名称/大小/BLAKE3）与 notification（应用/标题/正文/时间）CBOR 编解码
+- C++ 启动自检扩展为剪贴板 + 文件卡片两类事件往返；实测 `SgLink interconnect: ok`，设备在线
+
 ## [Unreleased] — 移动端/鸿蒙绑定骨架（2026-12-06）
 
 ### Added

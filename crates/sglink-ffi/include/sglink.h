@@ -78,6 +78,15 @@ uint64_t sglink_session_next_request_id(SglinkSession *session);
 
 int32_t sglink_encode_hello(const uint8_t *device_key, const char *caps_csv,
                             const char *device_name, uint8_t *out, size_t cap, size_t *out_len);
+int32_t sglink_interconnect_encode_file_offer(const char *name, uint64_t size, const char *blake3_hex,
+                                              uint8_t *out, size_t cap, size_t *out_len);
+int32_t sglink_interconnect_decode_file_offer(const uint8_t *data, size_t data_len, char *out_name,
+                                              size_t name_cap, uint64_t *out_size, char *out_hash,
+                                              size_t hash_cap);
+int32_t sglink_interconnect_encode_notification(const char *app, const char *title, const char *body,
+                                                uint64_t posted_at_ms, uint8_t *out, size_t cap,
+                                                size_t *out_len);
+
 int32_t sglink_interconnect_encode_clipboard(const char *text, uint8_t *out, size_t cap,
                                              size_t *out_len);
 int32_t sglink_interconnect_decode_clipboard(const uint8_t *data, size_t data_len,

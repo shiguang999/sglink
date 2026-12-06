@@ -38,6 +38,8 @@ using DeviceSignFn = int32_t (*)(const void*, const uint8_t*, size_t, uint8_t*, 
 using DevicePublicKeyFn = int32_t (*)(const void*, uint8_t*, size_t);
 using ClipboardEncodeFn = int32_t (*)(const char*, uint8_t*, size_t, size_t*);
 using ClipboardDecodeFn = int32_t (*)(const uint8_t*, size_t, char*, size_t);
+using FileOfferEncodeFn = int32_t (*)(const char*, uint64_t, const char*, uint8_t*, size_t, size_t*);
+using FileOfferDecodeFn = int32_t (*)(const uint8_t*, size_t, char*, size_t, uint64_t*, char*, size_t);
 
 std::once_flag g_load_once;
 void* g_handle = nullptr;
@@ -51,6 +53,8 @@ DeviceSignFn g_device_sign = nullptr;
 DevicePublicKeyFn g_device_public_key = nullptr;
 ClipboardEncodeFn g_clipboard_encode = nullptr;
 ClipboardDecodeFn g_clipboard_decode = nullptr;
+FileOfferEncodeFn g_file_offer_encode = nullptr;
+FileOfferDecodeFn g_file_offer_decode = nullptr;
 
 std::mutex g_identity_mutex;
 void* g_device = nullptr;
@@ -121,6 +125,8 @@ void Load() {
   g_device_public_key = reinterpret_cast<DevicePublicKeyFn>(Symbol(g_handle, "sglink_device_public_key"));
   g_clipboard_encode = reinterpret_cast<ClipboardEncodeFn>(Symbol(g_handle, "sglink_interconnect_encode_clipboard"));
   g_clipboard_decode = reinterpret_cast<ClipboardDecodeFn>(Symbol(g_handle, "sglink_interconnect_decode_clipboard"));
+  g_file_offer_encode = reinterpret_cast<FileOfferEncodeFn>(Symbol(g_handle, "sglink_interconnect_encode_file_offer"));
+  g_file_offer_decode = reinterpret_cast<FileOfferDecodeFn>(Symbol(g_handle, "sglink_interconnect_decode_file_offer"));
 
   if (g_version_fn == nullptr || g_device_id_hex == nullptr) {
 #ifdef _WIN32
@@ -260,7 +266,23 @@ std::string InterconnectSelfTest() {
   const std::string probe = "sg-selftest-\u4e2d\u6587";
   const auto encoded = ClipboardEncode(probe);
   if (encoded.empty()) return "failed";
-  return ClipboardDecode(encoded) == probe ? "ok" : "failed";
+  if (ClipboardDecode(encoded) != probe) return "failed";
+
+  // 文件卡片事件往返（名称/大小/哈希）
+  if (g_file_offer_encode == nullptr || g_file_offer_decode == nullptr) return "partial";
+  std::vector<uint8_t> file_bytes(4096);
+  size_t file_len = 0;
+  if (g_file_offer_encode("selftest.bin", 2048, "0011223344556677", file_bytes.data(), file_bytes.size(), &file_len) != 0) {
+    return "failed";
+  }
+  char name[128] = {0};
+  char hash[128] = {0};
+  uint64_t size = 0;
+  if (g_file_offer_decode(file_bytes.data(), file_len, name, sizeof(name), &size, hash, sizeof(hash)) != 0) {
+    return "failed";
+  }
+  if (std::string(name) != "selftest.bin" || size != 2048) return "failed";
+  return "ok";
 }
 
 std::string SignHex(const std::string& message) {
