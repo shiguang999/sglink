@@ -200,3 +200,36 @@ verified: scope=view,control peer=9083c2827143a43c49f498448d89b0a7
 ```
 
 用途：手动签发/校验邀请票据、给移动端/服务端联调提供固定身份、排障时确认票据语义。
+
+
+## 13. Rust 控制面服务 `sglink-control`（2026-12-06）
+
+新增 crate `sglink-control`（lib + bin），实现 M1 服务端对接的第一版"控制面"：
+
+- **设备注册**：`POST /v1/devices`，要求 `device_id` 必须由 `public_key` 派生（Ed25519），不匹配返回 400。
+- **票据记录**：`POST /v1/tickets`，接收宿端签名的 CBOR 票据（base64），用已注册宿主公钥**服务端验签**，记录 ticket_id/peer/scope/expiry/signature；重复提交 409。
+- **撤销**：`POST /v1/tickets/{id}/revoke`、`POST /v1/devices/{id}/revoke`（撤销设备同时撤销其票据）。
+- **审计**：`GET /v1/audit?limit=N`，注册/票据/撤销事件按时间倒序，内存上限 4096 条。
+- **持久化**：JSON 快照原子写入（`.tmp` + rename），启动自动加载。
+- 健康检查：`GET /health`。
+
+实测（2026-12-06，`127.0.0.1:9191`）：
+
+```
+GET  /health                       -> {"service":"sglink-control","status":"ok"}
+POST /v1/devices                   -> 201 {device_id:239d8f90..., kind:host}
+POST /v1/devices (id 不匹配)        -> 400 {error:"device id does not match public key"}
+POST /v1/tickets (CLI 签发 view,control) -> 201 {scope:"view,control", revoked:false}
+POST /v1/tickets/{id}/revoke       -> {"revoked": a6f51f93...}
+POST /v1/devices/{id}/revoke       -> {"revoked": 239d8f90...}
+GET  /v1/audit                     -> register/ticket/revoke_ticket/revoke_device 事件齐全
+```
+
+启动方式：
+
+```bash
+SGLINK_CONTROL_ADDR=127.0.0.1:9191 SGLINK_CONTROL_DATA=./sglink-control.json \
+  cargo run -p sglink-control
+```
+
+下一步：把客户端/CLI 与控制面接通（设备心跳、票据上报与撤销下发、会话审计上报）。

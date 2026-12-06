@@ -15,6 +15,13 @@
 ### Changed
 - 技术决策确认：AGPL-3.0 开源、个人多设备优先、Android 被控进首版、先自签名、开源优先/最新稳定版
 
+## [Unreleased] — Rust 控制面 sglink-control（2026-12-06）
+
+### Added
+- `crates/sglink-control`：设备注册（id 必须由公钥派生）、宿端签名票据记录与验签、票据/设备撤销、审计日志、JSON 快照持久化、/health
+- HTTP API：`/v1/devices`、`/v1/tickets`、`/v1/tickets/{id}/revoke`、`/v1/devices/{id}/revoke`、`/v1/audit`
+- 实测注册/错 id 拒绝/票据验签/双撤销/审计事件完整
+
 ## [Unreleased] — sglink 命令行（身份/票据）(2026-12-06)
 
 ### Added

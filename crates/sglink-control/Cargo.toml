@@ -1,0 +1,27 @@
+[package]
+name = "sglink-control"
+description = "SgLink control plane: device registry, host-signed ticket records/revocation and audit log (Rust)"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+authors.workspace = true
+repository.workspace = true
+license.workspace = true
+
+[[bin]]
+name = "sglink-control"
+path = "src/main.rs"
+
+[dependencies]
+ciborium.workspace = true
+axum.workspace = true
+data-encoding.workspace = true
+sglink-authz.workspace = true
+sglink-identity.workspace = true
+serde.workspace = true
+serde_json.workspace = true
+thiserror.workspace = true
+tokio = { workspace = true, features = ["rt-multi-thread", "macros", "net", "signal"] }
+
+[lints]
+workspace = true
