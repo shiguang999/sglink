@@ -6,7 +6,7 @@ Rust 核心通过 `crates/sglink-ffi` 的 **C ABI**（[sglink.h](../crates/sglin
 | 端 | 方案 | 目录 | 状态 |
 |---|---|---|---|
 | Android | JNI（Kotlin → C ABI） | `android/` | **已实编验证**（NDK r26d，aarch64 `libsglink_jni.so`） |
-| 鸿蒙 | NAPI（ArkTS → C ABI） | `harmony/` | 骨架（需 DevEco/OH SDK：host clang 不支持 `aarch64-unknown-linux-ohos`） |
+| 鸿蒙 | NAPI（ArkTS → Rust，`crates/sglink-napi`） | `harmony/` | **NAPI 模块已实编并在 Node 验证**；鸿蒙侧待 DevEco/OH SDK 交叉编译 |
 | Flutter | 后续统一走 `sglink-ffi` 的 C ABI（FFI 插件） | — | 规划 |
 
 ## 构建顺序（通用）
@@ -43,3 +43,28 @@ ELF 64-bit LSB shared object, ARM aarch64
 鸿蒙：`rustup target add aarch64-unknown-linux-ohos` 可用，但本机缺 OHOS SDK sysroot，
 `blake3` 的 C 编译步骤因 `cc` 不识别 ohos target 失败；安装 DevEco Studio / OHOS SDK 后
 用 `CC=<ohos clang> cargo build --target aarch64-unknown-linux-ohos` 即可。
+
+
+## NAPI 模块（`crates/sglink-napi`，2026-12-06）
+
+Rust 直出 NAPI（不经过 C ABI），供 ArkTS 使用；桌面 Node 可先做冒烟验证：
+
+```bash
+cargo build -p sglink-napi
+cp target/debug/libsglink_napi.dylib /tmp/sglink-napi/sglink_napi.node
+node bindings/harmony/test-napi.js /tmp/sglink-napi/sglink_napi.node
+```
+
+实测输出（macOS Node 22）：
+
+```
+version: 0.1.0
+host: 54f8475997bb73d8763d7f2bc9153ba6 seed bytes: 32
+ticket: 487e580c1a236af477165bf807a5df14 cbor b64 len: 524
+NAPI smoke test: ok
+```
+
+导出 API：`getVersion()`、`createDevice()`、`deviceFromSeed(seedHex)`、`sign(seedHex, messageHex)`、
+`issueTicket(seedHex, peerIdHex, scopeCsv, ttlSeconds, label)`（返回 ticket id / CBOR base64 / 过期时间）。
+鸿蒙编译：安装 DevEco/OHOS SDK 后用 `cargo build -p sglink-napi --target aarch64-unknown-linux-ohos`，
+本机缺 SDK sysroot 暂未交叉编译。

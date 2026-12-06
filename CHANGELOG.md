@@ -15,6 +15,13 @@
 ### Changed
 - 技术决策确认：AGPL-3.0 开源、个人多设备优先、Android 被控进首版、先自签名、开源优先/最新稳定版
 
+## [Unreleased] — NAPI 绑定实编 + Node 验证（2026-12-06）
+
+### Added
+- `crates/sglink-napi`：Rust NAPI 模块（getVersion/createDevice/deviceFromSeed/sign/issueTicket）
+- `bindings/harmony/test-napi.js` 冒烟测试；macOS Node 22 实测通过（签名 128 hex、票据 CBOR 生成）
+- 鸿蒙侧待 DevEco/OHOS SDK 交叉编译（同 crate，`--target aarch64-unknown-linux-ohos`）
+
 ## [Unreleased] — Android 绑定实编验证（2026-12-06）
 
 ### Added

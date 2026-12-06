@@ -1,0 +1,27 @@
+[package]
+name = "sglink-napi"
+description = "SgLink NAPI bindings for ArkTS (HarmonyOS) and Node.js; wraps the Rust core"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+authors.workspace = true
+repository.workspace = true
+license.workspace = true
+
+[lib]
+crate-type = ["cdylib"]
+
+[dependencies]
+ciborium.workspace = true
+data-encoding.workspace = true
+napi = { workspace = true }
+napi-derive = { workspace = true }
+rand.workspace = true
+sglink-authz.workspace = true
+sglink-identity.workspace = true
+
+[build-dependencies]
+napi-build = { workspace = true }
+
+[lints]
+workspace = true

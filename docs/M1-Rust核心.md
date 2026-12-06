@@ -349,3 +349,20 @@ libsglink_jni.so: ELF 64-bit LSB shared object, ARM aarch64, 8.9MB
 
 - 新增可复现脚本 `bindings/android/build.sh`（`ANDROID_NDK_HOME` + `ABIS` 环境变量）。
 - 鸿蒙：rustup `aarch64-unknown-linux-ohos` target 可安装，但本机无 OHOS SDK，`blake3` C 步骤需要 ohos clang/sysroot；留待 DevEco 环境验证。
+
+
+## 18. NAPI 绑定实编与 Node 验证（2026-12-06）
+
+- 新增 crate `sglink-napi`（cdylib，napi 3 / napi-derive 3），Rust 直出 ArkTS 可调用的 NAPI 模块：
+  `getVersion`、`createDevice`、`deviceFromSeed`、`sign`、`issueTicket`。
+- 构建：`cargo build -p sglink-napi` → `libsglink_napi.dylib`（3.8MB）。
+- 冒烟测试（macOS Node 22，`bindings/harmony/test-napi.js`）：
+
+```
+version: 0.1.0
+host: 54f8475997bb73d8763d7f2bc9153ba6 seed bytes: 32
+ticket: 487e580c1a236af477165bf807a5df14 cbor b64 len: 524
+NAPI smoke test: ok
+```
+
+- 鸿蒙侧：同一 crate 用 `--target aarch64-unknown-linux-ohos` 交叉编译，需 DevEco/OHOS SDK sysroot（本机未安装，待补）。
