@@ -28,7 +28,7 @@ sglink-ffi  ──►  sglink-session  ──►  Transport 适配器（iroh / W
 | `sglink-proto` | ✅ 编译/122 测试通过 | 复制自 NectarLink protocol（MPL-2.0），ALPN/URI/包名改为 sglink；含分帧、CBOR 信封、消息、配对、视频包 |
 | `sglink-identity` | ✅ 5 测试通过 | Ed25519 设备身份、DeviceId（BLAKE3 派生）、配对记录、信任库 trait + 内存实现 |
 | `sglink-authz` | ✅ 3 测试通过 | 宿端签名限时票据（Scope：view/control/files/clipboard/audio）、离线验签、过期/受众/篡改校验、审计记录结构 |
-| `sglink-session` | ✅ 3 测试通过 | 会话状态机、流多路复用（Ctrl/Input/Clipboard/Files/Notify/Audio/Screen）、抽象 Transport、请求号 |
+| `sglink-session` | ✅ 5 测试通过 | 会话状态机、流多路复用、抽象 Transport、请求号；**已接入 `sglink-proto` 的 LEB128 分帧与 CBOR 信封**，实现 HELLO 握手与协议版本协商 |
 | `sglink-interconnect` | ✅ 2 测试通过 | 互联能力开关（默认保守）、剪贴板/文件/通知/消息/通话事件、能力校验 |
 | `sglink-ffi` | ✅ 编译/测试通过 | C ABI：版本、设备创建/销毁、导出公钥与 DeviceId（供 Flutter/Java/ArkTS 调用） |
 
@@ -46,7 +46,7 @@ cargo clippy --workspace --all-targets -- -D warnings
 
 ## 4. 下一步（M1 剩余）
 
-1. **协议接线**：`sglink-session` 用 `sglink-proto` 的 envelope/message 替换临时 `SessionFrame`；加入 HELLO/认证/能力协商消息。
+1. ~~协议接线~~（已完成初步）：`sglink-session` 已用 `sglink-proto` 分帧/信封，HELLO 携带 protocol/min/caps/device_key，握手后协商版本；剩余把 authz 票据与能力集接入握手。
 2. **票据进握手**：`sglink-authz` 接入会话授权（交互确认 / 票据二选一），宿端策略校验。
 3. **C ABI 扩展**：会话建立/收发/文件传输/剪贴板事件；生成 `sglink.h`（cbindgen）+ UniFFI（Kotlin）+ NAPI（ArkTS）。
 4. **与 C++ 客户端对接**：在 CrossDesk 会话建立处调用 FFI，替换其自研授权/设备身份部分。

@@ -10,6 +10,7 @@ license.workspace = true
 
 [dependencies]
 ciborium.workspace = true
+sglink-proto.workspace = true
 serde.workspace = true
 thiserror.workspace = true
 

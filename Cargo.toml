@@ -18,6 +18,7 @@ repository = "https://gitee.com/weixy0719/sglink"
 license = "AGPL-3.0-or-later"
 
 [workspace.dependencies]
+sglink-proto = { path = "crates/sglink-proto" }
 sglink-identity = { path = "crates/sglink-identity" }
 
 blake3 = "1"

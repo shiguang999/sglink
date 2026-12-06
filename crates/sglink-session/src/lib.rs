@@ -3,15 +3,14 @@
 //!
 //! A session is one authenticated, encrypted channel that multiplexes several
 //! logical streams (control, input, clipboard, files, notifications, media).
-//! The transport (iroh/WebRTC/WS) is abstracted behind [`Transport`] so this
-//! crate stays platform-free and testable.
-//!
-//! This is the M1 skeleton: framing/multiplexing and the state machine are
-//! defined here; concrete transports are wired in later milestones.
+//! Wire framing and the message envelope come from [`sglink_proto`]; the
+//! concrete transport (iroh/WebRTC/WS) is abstracted behind [`Transport`] so
+//! this crate stays platform-free and testable.
 
 use std::collections::VecDeque;
 
 use serde::{Deserialize, Serialize};
+use sglink_proto::{Envelope, PROTOCOL_VERSION, decode_frame, encode_frame, negotiate_version};
 use thiserror::Error;
 
 /// Logical stream inside one session.
@@ -66,11 +65,64 @@ impl SessionFrame {
     }
 }
 
+/// Handshake hello payload, carried in a proto envelope with `t = "hello"`.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct HelloPayload {
+    /// Protocol version spoken by the sender.
+    pub protocol: u32,
+    /// Oldest protocol version the sender accepts.
+    pub min_protocol: u32,
+    /// Sender Ed25519 public key.
+    pub device_key: [u8; 32],
+    /// Capability strings (host/controller/screen/files/...).
+    pub capabilities: Vec<String>,
+    /// Human-readable device name.
+    pub device_name: String,
+}
+
+impl HelloPayload {
+    /// Envelope message type.
+    pub const TYPE: &'static str = "hello";
+
+    /// Hello for the running implementation.
+    pub fn local(
+        device_key: [u8; 32],
+        capabilities: Vec<String>,
+        device_name: impl Into<String>,
+    ) -> Self {
+        Self {
+            protocol: PROTOCOL_VERSION,
+            min_protocol: 0,
+            device_key,
+            capabilities,
+            device_name: device_name.into(),
+        }
+    }
+
+    /// Whether `capability` was advertised.
+    pub fn supports(&self, capability: &str) -> bool {
+        self.capabilities.iter().any(|c| c == capability)
+    }
+
+    /// Encode as a proto envelope.
+    pub fn to_envelope(&self) -> Result<Envelope, SessionError> {
+        Envelope::new(Self::TYPE, self).map_err(|_| SessionError::Protocol)
+    }
+
+    /// Decode from a proto envelope.
+    pub fn from_envelope(envelope: &Envelope) -> Result<Self, SessionError> {
+        if envelope.t != Self::TYPE {
+            return Err(SessionError::Protocol);
+        }
+        envelope.body().map_err(|_| SessionError::Protocol)
+    }
+}
+
 /// Transport abstraction (implemented by iroh / WebRTC / WS adapters).
 pub trait Transport {
-    /// Send one encoded frame.
+    /// Send one encoded wire frame.
     fn send(&mut self, frame: &[u8]) -> Result<(), TransportError>;
-    /// Receive the next encoded frame, or `None` when the peer closed.
+    /// Receive the next encoded wire frame, or `None` when the peer closed.
     fn recv(&mut self) -> Result<Option<Vec<u8>>, TransportError>;
 }
 
@@ -107,9 +159,12 @@ pub enum SessionError {
     /// Frames were used in an invalid state.
     #[error("invalid state transition: {0:?} -> {1:?}")]
     InvalidTransition(SessionState, SessionState),
-    /// The peer sent something unparseable.
+    /// The peer sent something unparseable or unexpected.
     #[error("protocol error")]
     Protocol,
+    /// The peer does not speak a compatible protocol version.
+    #[error("incompatible protocol version")]
+    IncompatibleVersion,
     /// Underlying transport failed.
     #[error(transparent)]
     Transport(#[from] TransportError),
@@ -121,6 +176,7 @@ pub struct Session<T: Transport> {
     transport: T,
     state: SessionState,
     next_request_id: u64,
+    negotiated_version: Option<u32>,
     pending: VecDeque<SessionFrame>,
 }
 
@@ -131,6 +187,7 @@ impl<T: Transport> Session<T> {
             transport,
             state: SessionState::Init,
             next_request_id: 1,
+            negotiated_version: None,
             pending: VecDeque::new(),
         }
     }
@@ -140,17 +197,78 @@ impl<T: Transport> Session<T> {
         self.state
     }
 
-    /// Transition to `Active` (called after a successful handshake).
-    pub fn mark_active(&mut self) -> Result<(), SessionError> {
-        self.transition(SessionState::Active)
+    /// Protocol version agreed during the handshake, if any.
+    pub fn negotiated_version(&self) -> Option<u32> {
+        self.negotiated_version
+    }
+
+    /// Send our hello and move to `Handshaking`.
+    pub fn send_hello(&mut self, hello: &HelloPayload) -> Result<(), SessionError> {
+        if self.state != SessionState::Init {
+            return Err(SessionError::InvalidTransition(
+                self.state,
+                SessionState::Handshaking,
+            ));
+        }
+        let envelope = hello.to_envelope()?;
+        self.send_envelope(&envelope)?;
+        self.state = SessionState::Handshaking;
+        Ok(())
+    }
+
+    /// Accept the peer hello, negotiate the protocol version and go `Active`.
+    pub fn accept_hello(&mut self, hello: &HelloPayload) -> Result<u32, SessionError> {
+        if self.state != SessionState::Handshaking && self.state != SessionState::Init {
+            return Err(SessionError::InvalidTransition(
+                self.state,
+                SessionState::Active,
+            ));
+        }
+        let version =
+            negotiate_version((PROTOCOL_VERSION, 0), (hello.protocol, hello.min_protocol))
+                .ok_or(SessionError::IncompatibleVersion)?;
+        self.negotiated_version = Some(version);
+        self.state = SessionState::Active;
+        Ok(version)
     }
 
     /// Close the session.
     pub fn close(&mut self) -> Result<(), SessionError> {
-        self.transition(SessionState::Closed)
+        if self.state == SessionState::Closed {
+            return Ok(());
+        }
+        self.state = SessionState::Closed;
+        Ok(())
     }
 
-    /// Send one frame. Only allowed in `Active`.
+    /// Send one envelope (control plane).
+    pub fn send_envelope(&mut self, envelope: &Envelope) -> Result<(), SessionError> {
+        if self.state == SessionState::Closed {
+            return Err(SessionError::InvalidTransition(
+                self.state,
+                SessionState::Active,
+            ));
+        }
+        let mut body = Vec::new();
+        ciborium::into_writer(envelope, &mut body).map_err(|_| SessionError::Protocol)?;
+        let wire = encode_frame(&body).map_err(|_| SessionError::Protocol)?;
+        self.transport.send(&wire)?;
+        Ok(())
+    }
+
+    /// Receive one envelope (control plane).
+    pub fn recv_envelope(&mut self) -> Result<Option<Envelope>, SessionError> {
+        let Some(wire) = self.transport.recv()? else {
+            return Ok(None);
+        };
+        let (body, _) = decode_frame(&wire)
+            .map_err(|_| SessionError::Protocol)?
+            .ok_or(SessionError::Protocol)?;
+        let envelope = ciborium::from_reader(body).map_err(|_| SessionError::Protocol)?;
+        Ok(Some(envelope))
+    }
+
+    /// Send one multiplexed frame. Only allowed in `Active`.
     pub fn send(&mut self, frame: SessionFrame) -> Result<(), SessionError> {
         if self.state != SessionState::Active {
             return Err(SessionError::InvalidTransition(
@@ -158,23 +276,26 @@ impl<T: Transport> Session<T> {
                 SessionState::Active,
             ));
         }
-        let out = cbor_encode(&frame)?;
-        self.transport.send(&out)?;
+        let mut body = Vec::new();
+        ciborium::into_writer(&frame, &mut body).map_err(|_| SessionError::Protocol)?;
+        let wire = encode_frame(&body).map_err(|_| SessionError::Protocol)?;
+        self.transport.send(&wire)?;
         Ok(())
     }
 
-    /// Receive one frame (buffered frames are returned first).
+    /// Receive one multiplexed frame (buffered frames are returned first).
     pub fn recv(&mut self) -> Result<Option<SessionFrame>, SessionError> {
         if let Some(frame) = self.pending.pop_front() {
             return Ok(Some(frame));
         }
-        match self.transport.recv()? {
-            None => Ok(None),
-            Some(bytes) => {
-                let frame: SessionFrame = cbor_decode(&bytes).ok_or(SessionError::Protocol)?;
-                Ok(Some(frame))
-            }
-        }
+        let Some(wire) = self.transport.recv()? else {
+            return Ok(None);
+        };
+        let (body, _) = decode_frame(&wire)
+            .map_err(|_| SessionError::Protocol)?
+            .ok_or(SessionError::Protocol)?;
+        let frame = ciborium::from_reader(body).map_err(|_| SessionError::Protocol)?;
+        Ok(Some(frame))
     }
 
     /// Next request id for request/response messages.
@@ -183,32 +304,6 @@ impl<T: Transport> Session<T> {
         self.next_request_id = self.next_request_id.wrapping_add(1).max(1);
         id
     }
-
-    fn transition(&mut self, next: SessionState) -> Result<(), SessionError> {
-        let allowed = matches!(
-            (self.state, next),
-            (SessionState::Init, SessionState::Handshaking)
-                | (SessionState::Init, SessionState::Closed)
-                | (SessionState::Handshaking, SessionState::Active)
-                | (SessionState::Handshaking, SessionState::Closed)
-                | (SessionState::Active, SessionState::Closed)
-        );
-        if !allowed {
-            return Err(SessionError::InvalidTransition(self.state, next));
-        }
-        self.state = next;
-        Ok(())
-    }
-}
-
-fn cbor_encode<T: Serialize>(value: &T) -> Result<Vec<u8>, SessionError> {
-    let mut out = Vec::new();
-    ciborium::into_writer(value, &mut out).map_err(|_| SessionError::Protocol)?;
-    Ok(out)
-}
-
-fn cbor_decode<T: for<'de> Deserialize<'de>>(bytes: &[u8]) -> Option<T> {
-    ciborium::from_reader(bytes).ok()
 }
 
 #[cfg(test)]
@@ -231,34 +326,71 @@ mod tests {
         }
     }
 
+    fn hello(seed: u8, caps: &[&str]) -> HelloPayload {
+        HelloPayload::local(
+            [seed; 32],
+            caps.iter().map(|s| (*s).to_string()).collect(),
+            "test",
+        )
+    }
+
     #[test]
-    fn send_requires_active_state() {
+    fn hello_envelope_roundtrip() {
+        let local = hello(1, &["host", "screen"]);
+        let envelope = local.to_envelope().unwrap();
+        assert_eq!(envelope.t, HelloPayload::TYPE);
+        assert_eq!(HelloPayload::from_envelope(&envelope).unwrap(), local);
+    }
+
+    #[test]
+    fn handshake_activates_and_negotiates_version() {
         let mut session = Session::new(MockTransport::default());
-        let frame = SessionFrame::new(StreamKind::Ctrl, b"hello".to_vec());
-        assert!(session.send(frame.clone()).is_err());
-        session.transition(SessionState::Handshaking).unwrap();
-        session.mark_active().unwrap();
-        session.send(frame).unwrap();
+        session.send_hello(&hello(1, &["host"])).unwrap();
+        assert_eq!(session.state(), SessionState::Handshaking);
+        let version = session.accept_hello(&hello(2, &["controller"])).unwrap();
+        assert_eq!(version, PROTOCOL_VERSION);
+        assert_eq!(session.state(), SessionState::Active);
     }
 
     #[test]
     fn frames_roundtrip_through_transport() {
         let mut session = Session::new(MockTransport::default());
-        session.transition(SessionState::Handshaking).unwrap();
-        session.mark_active().unwrap();
+        session.send_hello(&hello(1, &["host"])).unwrap();
+        session.accept_hello(&hello(2, &[])).unwrap();
 
-        let incoming =
-            cbor_encode(&SessionFrame::new(StreamKind::Clipboard, b"text".to_vec())).unwrap();
-        session.transport.queue.push_back(incoming);
+        let wire = encode_frame(&{
+            let mut body = Vec::new();
+            ciborium::into_writer(
+                &SessionFrame::new(StreamKind::Clipboard, b"text".to_vec()),
+                &mut body,
+            )
+            .unwrap();
+            body
+        })
+        .unwrap();
+        session.transport.queue.push_back(wire);
+
         let got = session.recv().unwrap().expect("frame");
         assert_eq!(got.stream, StreamKind::Clipboard);
         assert_eq!(got.payload, b"text".to_vec());
     }
 
     #[test]
-    fn invalid_transition_is_rejected() {
+    fn send_requires_active_state() {
         let mut session = Session::new(MockTransport::default());
-        assert!(session.mark_active().is_err());
-        session.close().unwrap();
+        let frame = SessionFrame::new(StreamKind::Ctrl, b"hello".to_vec());
+        assert!(session.send(frame).is_err());
+    }
+
+    #[test]
+    fn incompatible_version_is_rejected() {
+        let mut session = Session::new(MockTransport::default());
+        session.send_hello(&hello(1, &[])).unwrap();
+        let mut remote = hello(2, &[]);
+        remote.min_protocol = PROTOCOL_VERSION + 5;
+        assert!(matches!(
+            session.accept_hello(&remote),
+            Err(SessionError::IncompatibleVersion)
+        ));
     }
 }
