@@ -1,0 +1,7 @@
+{
+  "name": "sglink_napi",
+  "version": "0.1.0",
+  "description": "SgLink native core (Rust FFI) for HarmonyOS",
+  "main": "index.d.ts",
+  "types": "index.d.ts"
+}

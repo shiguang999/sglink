@@ -233,3 +233,19 @@ SGLINK_CONTROL_ADDR=127.0.0.1:9191 SGLINK_CONTROL_DATA=./sglink-control.json \
 ```
 
 下一步：把客户端/CLI 与控制面接通（设备心跳、票据上报与撤销下发、会话审计上报）。
+
+
+## 14. 移动端/鸿蒙绑定骨架（2026-12-06）
+
+`bindings/` 目录已建立 Android 与 HarmonyOS 的绑定骨架（统一调用 `crates/sglink-ffi/include/sglink.h`）：
+
+| 端 | 文件 | 说明 |
+|---|---|---|
+| Android | `bindings/android/jni/sglink_jni.cpp` | JNI 桥：version/createDevice/deviceFromSeed/deviceSeed/sign，内部持有 `SglinkDevice*` |
+| Android | `bindings/android/kotlin/com/sglink/ffi/SgLinkFfi.kt` | Kotlin 封装（`System.loadLibrary("sglink_jni")`） |
+| Android | `bindings/android/CMakeLists.txt` | NDK 构建：链接 `libs/<abi>/libsglink_ffi.a` |
+| 鸿蒙 | `bindings/harmony/src/napi_shim.cpp` | NAPI 模块：getVersion/createDevice（句柄生命周期待接入） |
+| 鸿蒙 | `bindings/harmony/index.d.ts` / `oh-package.json5` / `CMakeLists.txt` | ArkTS 类型声明与 native 构建骨架 |
+
+构建顺序：先 `cargo build --release -p sglink-ffi --target <android/ohos target>` 产出静态库，再用 NDK/OH SDK 编译桥接层。
+**状态说明**：本机未安装 Android NDK 与 HarmonyOS SDK，绑定代码为骨架、未在本机编译；桌面端已用同一 C ABI 实测可用（见第 7–9 节），保证接口一致性。

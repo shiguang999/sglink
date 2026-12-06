@@ -15,6 +15,13 @@
 ### Changed
 - 技术决策确认：AGPL-3.0 开源、个人多设备优先、Android 被控进首版、先自签名、开源优先/最新稳定版
 
+## [Unreleased] — 移动端/鸿蒙绑定骨架（2026-12-06）
+
+### Added
+- `bindings/android`：JNI 桥（version/createDevice/deviceFromSeed/deviceSeed/sign）+ Kotlin 封装 + NDK CMake
+- `bindings/harmony`：NAPI shim（getVersion/createDevice）+ ArkTS 类型声明 + oh-package 与 CMake 骨架
+- `bindings/README.md`：构建顺序与状态说明（本机无 NDK/OH SDK，未编译验证；桌面端同 ABI 已实测）
+
 ## [Unreleased] — Rust 控制面 sglink-control（2026-12-06）
 
 ### Added
