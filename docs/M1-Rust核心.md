@@ -140,3 +140,21 @@ Device ID: 621359144  Status: Online
 - 新增可重复流水线脚本：
   - `scripts/build-and-deploy-linux.sh`：构建 Rust FFI → 构建 Linux 客户端 → 部署到 `sglink-host` → 重启并回显 FFI/identity/interconnect 日志；
   - `scripts/e2e/host-run.sh`：容器内启动 Xvfb 主机（含 Slint 库路径探测、无头控制台 FIFO）。
+
+
+## 10. M1 栈端到端回环验证（2026-12-06）
+
+新增集成测试 `crates/sglink-session/tests/loopback.rs`，用内存传输把两个 `Session` 对接，覆盖完整链路：
+
+1. 双向 `HELLO`（设备公钥、能力集）→ 版本协商 → `Handshaking`
+2. 宿主用 `TicketSigner` 签发 **只读票据**（Scope::VIEW_ONLY，TTL 600s）
+3. 控制器 `send_ticket` + `finish_auth` 进入 `Active`；宿主 `accept_ticket` 验签成功并拿到 `SessionGrant`
+4. 双向多路复用帧：宿主发 `Screen`，控制器发 `Input`，均正确路由
+5. 反向用例：过期票据被拒（`SessionError::Protocol`），宿主停留在 `Handshaking`，不误激活
+
+```
+test ticket_authenticated_session_exchanges_frames ... ok
+test expired_ticket_is_rejected_over_the_wire ... ok
+```
+
+`cargo test --workspace`：**13 个测试套件全绿**。

@@ -15,6 +15,12 @@
 ### Changed
 - 技术决策确认：AGPL-3.0 开源、个人多设备优先、Android 被控进首版、先自签名、开源优先/最新稳定版
 
+## [Unreleased] — M1 栈端到端回环验证（2026-12-06）
+
+### Added
+- `crates/sglink-session/tests/loopback.rs`：HELLO→票据认证→双向帧的端到端回环测试；过期票据拒绝用例
+- `Session::finish_auth()`（控制器侧认证完成）与 `AuthMessage::from_envelope`
+
 ## [Unreleased] — 互联通道接入与构建部署流水线（2026-12-06）
 
 ### Added

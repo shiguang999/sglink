@@ -127,6 +127,19 @@ pub struct AuthMessage {
     pub ticket: Ticket,
 }
 
+impl AuthMessage {
+    /// Envelope message type.
+    pub const TYPE: &'static str = "auth";
+
+    /// Decode from a proto envelope.
+    pub fn from_envelope(envelope: &Envelope) -> Result<Self, SessionError> {
+        if envelope.t != Self::TYPE {
+            return Err(SessionError::Protocol);
+        }
+        envelope.body().map_err(|_| SessionError::Protocol)
+    }
+}
+
 /// Transport abstraction (implemented by iroh / WebRTC / WS adapters).
 pub trait Transport {
     /// Send one encoded wire frame.
@@ -283,6 +296,19 @@ impl<T: Transport> Session<T> {
         })?;
         self.state = SessionState::Active;
         Ok(grant)
+    }
+
+    /// Controller side: mark the session active after presenting credentials
+    /// (ticket sent or password accepted). The host still verifies on its side.
+    pub fn finish_auth(&mut self) -> Result<(), SessionError> {
+        if self.state != SessionState::Handshaking {
+            return Err(SessionError::InvalidTransition(
+                self.state,
+                SessionState::Handshaking,
+            ));
+        }
+        self.state = SessionState::Active;
+        Ok(())
     }
 
     /// Activate the session after the host user approved the controller
