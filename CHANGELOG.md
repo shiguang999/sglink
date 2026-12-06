@@ -15,6 +15,13 @@
 ### Changed
 - 技术决策确认：AGPL-3.0 开源、个人多设备优先、Android 被控进首版、先自签名、开源优先/最新稳定版
 
+## [Unreleased] — 客户端注册控制面 + 心跳（2026-12-06）
+
+### Added
+- 桌面客户端 `control_plane.{h,cpp}`：`SGLINK_CONTROL_URL` 时用 Rust 身份注册控制面，30s 心跳，失败降级
+- 控制面：`last_seen_at`、重复注册心跳语义、`GET /v1/devices/online`、`heartbeat` 审计事件
+- 实测：客户端注册成功（1652fb9b...），在线列表与 last_seen_at 刷新，信令链路设备仍在线
+
 ## [Unreleased] — CLI 接入控制面（2026-12-06）
 
 ### Added

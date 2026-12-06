@@ -271,3 +271,30 @@ recorded:   {"scope":"view,control","signature":"39ff2783...","revoked":false}
 audit:      ticket + register 事件（倒序）
 revoked:    {"revoked":"937673de30dd844452e2a87f054ddd15"}
 ```
+
+
+## 15. 客户端接入控制面：注册 + 心跳（2026-12-06）
+
+- 新增 `client/apps/desktop/src/sglink/control_plane.{h,cpp}`：启动时若设置 `SGLINK_CONTROL_URL`，
+  用 Rust 托管身份（device_id + 公钥）向控制面 `POST /v1/devices` 注册，并每
+  `SGLINK_HEARTBEAT_SECONDS`（默认 30s）重新注册作为心跳；失败只记日志、不阻塞 UI。
+- 控制面增强：`DeviceRecord.last_seen_at`、重复注册视为心跳（upsert），新增 `GET /v1/devices/online`
+  （120s 窗口内在线且未撤销）；审计新增 `heartbeat` 事件。
+- 构建：`crossdesk` 目标加入 `cpp-httplib`/`nlohmann_json`/`openssl3`；`main.cpp` 在 GUI 启动前拉起后台上报线程。
+
+实测（控制面 `0.0.0.0:9191`，客户端 `SGLINK_CONTROL_URL=http://host.docker.internal:9191`）：
+
+```
+客户端日志: SgLink control plane: registered 1652fb9bb3a7324b9a9d5e6007d2866a (232 bytes)
+GET /v1/devices         -> device_id=1652fb9b..., public_key=5d827bb0..., online=true(last_seen_at 刷新)
+GET /v1/devices/online  -> 1 台（last_seen_at 由 1796558001 -> 1796558092，心跳生效）
+GET /v1/audit           -> heartbeat, heartbeat, heartbeat, register
+信令服务 /stats         -> 设备 621359144 在线（原有远控链路不受影响）
+```
+
+启动带控制面注册的主机（测试用）：
+
+```bash
+docker exec -d -e SGLINK_CONTROL_URL=http://host.docker.internal:9191 \
+  sglink-host bash /tmp/run-host-repo.sh
+```

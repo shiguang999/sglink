@@ -36,6 +36,7 @@
 #include "platform/instance_activation.h"
 #include "platform/single_instance.h"
 #include "rd_log.h"
+#include "sglink/control_plane.h"  // SgLink control-plane reporter
 #include "render.h"
 #if CROSSDESK_HAS_UPDATER
 #include "updater/update_platform.h"
@@ -347,6 +348,7 @@ static int RunApplication(int argc, char* argv[], bool login_launch) {
     crossdesk::get_logger()->warn("Could not start daemon: {}", daemon_error);
   }
 #endif
+  crossdesk::sglink::StartControlPlaneReporter();
   crossdesk::Render render(std::move(config));
   const int result = render.Run(login_launch);
 #if defined(__linux__) || defined(_WIN32) || defined(__APPLE__)

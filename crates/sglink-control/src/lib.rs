@@ -66,6 +66,9 @@ pub struct DeviceRecord {
     pub kind: String,
     /// Unix seconds when registered.
     pub registered_at: u64,
+    /// Unix seconds of the last heartbeat/registration.
+    #[serde(default)]
+    pub last_seen_at: u64,
     /// Whether the device is revoked.
     pub revoked: bool,
 }
@@ -167,8 +170,23 @@ impl Store {
             name: name.to_string(),
             kind: kind.to_string(),
             registered_at: now_unix(),
+            last_seen_at: now_unix(),
             revoked: false,
         };
+        if let Some(existing) = self.devices.get_mut(&record.device_id) {
+            // Re-registration doubles as a heartbeat: refresh mutable fields.
+            existing.last_seen_at = record.last_seen_at;
+            existing.name = record.name.clone();
+            existing.kind = record.kind.clone();
+            existing.revoked = false;
+            let updated = existing.clone();
+            self.push_audit(
+                "heartbeat",
+                &record.device_id,
+                "registration refreshed".into(),
+            );
+            return Ok(updated);
+        }
         self.devices
             .insert(record.device_id.clone(), record.clone());
         self.push_audit(
@@ -242,6 +260,16 @@ impl Store {
         let id = ticket.ticket_id.clone();
         self.push_audit("revoke_ticket", &id, "ticket revoked".into());
         Ok(())
+    }
+
+    /// Devices seen within `window_seconds` and not revoked.
+    pub fn online_devices(&self, window_seconds: u64) -> Vec<DeviceRecord> {
+        let now = now_unix();
+        self.devices
+            .values()
+            .filter(|d| !d.revoked && now.saturating_sub(d.last_seen_at) <= window_seconds)
+            .cloned()
+            .collect()
     }
 
     /// Audit entries, newest first.
@@ -478,6 +506,12 @@ pub async fn revoke_ticket(
     }
 }
 
+/// `GET /v1/devices/online` — devices seen in the last 120 seconds.
+pub async fn list_online_devices(State(state): State<AppState>) -> Json<Vec<DeviceRecord>> {
+    let store = state.store.read().await;
+    Json(store.online_devices(120))
+}
+
 /// `GET /v1/audit?limit=100`
 pub async fn audit(
     State(state): State<AppState>,
@@ -497,6 +531,7 @@ pub fn router(state: AppState) -> Router {
     Router::new()
         .route("/health", get(health))
         .route("/v1/devices", get(list_devices).post(register_device))
+        .route("/v1/devices/online", get(list_online_devices))
         .route("/v1/devices/{id}/revoke", post(revoke_device))
         .route("/v1/tickets", post(submit_ticket))
         .route("/v1/tickets/{id}/revoke", post(revoke_ticket))
@@ -582,6 +617,27 @@ mod tests {
                 .unwrap()
                 .revoked
         );
+    }
+
+    #[test]
+    fn heartbeat_updates_online_state() {
+        let key = DeviceKey::from_seed([12u8; 32]);
+        let mut store = Store::default();
+        let id = key.device_id().to_hex();
+        store
+            .register(&id, &hex(&key.public_key_bytes()), "pc", "both")
+            .unwrap();
+        assert_eq!(store.online_devices(120).len(), 1);
+        assert_eq!(store.online_devices(0).len(), 1); // same-second heartbeat still counts
+        // Re-register is an upsert (heartbeat) and keeps one record.
+        store
+            .register(&id, &hex(&key.public_key_bytes()), "pc-renamed", "both")
+            .unwrap();
+        assert_eq!(store.devices.len(), 1);
+        assert_eq!(store.devices[&id].name, "pc-renamed");
+        assert!(store.recent_audit(10).iter().any(|e| e.kind == "heartbeat"));
+        store.revoke_device(&id).unwrap();
+        assert_eq!(store.online_devices(120).len(), 0);
     }
 
     #[test]
