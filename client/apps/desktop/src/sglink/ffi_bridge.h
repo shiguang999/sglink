@@ -3,6 +3,8 @@
 #ifndef SGLINK_DESKTOP_FFI_BRIDGE_H_
 #define SGLINK_DESKTOP_FFI_BRIDGE_H_
 
+#include <array>
+#include <cstdint>
 #include <string>
 
 namespace crossdesk::sglink {
@@ -18,8 +20,17 @@ std::string FfiVersion();
 /// string when the FFI library is unavailable.
 std::string EnsureIdentity(const std::string &seed_path);
 
+/// Same as EnsureIdentity() using the default per-user seed path.
+std::string EnsureDefaultIdentity();
+
 /// Hex device id of the loaded identity (empty when unavailable).
 std::string LocalDeviceId();
+
+/// Copy the persisted 32-byte identity seed (false when unavailable).
+bool LocalSeed(std::array<uint8_t, 32> &out);
+
+/// Hex Ed25519 public key of the loaded identity (empty when unavailable).
+std::string LocalPublicKeyHex();
 
 /// Sign `message` with the loaded identity; returns hex signature or empty.
 std::string SignHex(const std::string &message);

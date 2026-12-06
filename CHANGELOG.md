@@ -15,6 +15,15 @@
 ### Changed
 - 技术决策确认：AGPL-3.0 开源、个人多设备优先、Android 被控进首版、先自签名、开源优先/最新稳定版
 
+## [Unreleased] — 设备信任密钥与 Rust 身份合流（2026-12-06）
+
+### Added
+- 桥 `LocalSeed/LocalPublicKeyHex/EnsureDefaultIdentity`；启动日志 `SgLink public key: <hex>`
+- `TrustedDevices` 首次初始化优先使用 Rust 托管种子（既有安装保持原密钥）
+
+### Fixed
+- 记录并修复排障中发现的问题：删除 `trusted-devices/identity.json` 会导致服务端登录被拒（1008 重连循环），恢复并重启后在线
+
 ## [Unreleased] — M1 栈端到端回环验证（2026-12-06）
 
 ### Added

@@ -158,3 +158,16 @@ test expired_ticket_is_rejected_over_the_wire ... ok
 ```
 
 `cargo test --workspace`：**13 个测试套件全绿**。
+
+
+## 11. 设备信任密钥与 Rust 身份合流（2026-12-06，部分验证）
+
+- `TrustedDevices`（CrossDesk 的可信设备 Ed25519 密钥）在**首次初始化**时优先采用 Rust 核心托管的种子：
+  `EnsureDefaultIdentity()` 加载/创建 Rust 身份，`LocalSeed()` 取出 32 字节种子后直接构造 EVP Ed25519 私钥。
+  既有安装（已有 `identity.json`）保持原密钥不动，避免让已配对设备与服务端绑定失效。
+- 桥新增 `LocalSeed/LocalPublicKeyHex/EnsureDefaultIdentity`，启动日志新增 `SgLink public key: <hex>`。
+- 重要发现（运维注意）：`~/.config/SgLink/trusted-devices/identity.json` 与**服务端登录凭据绑定**。
+  在已注册设备上删除/替换该文件会导致服务端拒绝登录（WS 1008 / 重连循环）；
+  本次实测中恢复该文件并重启后立即恢复在线。**不要**在已配对设备上手工删除它；换钥需走重新注册流程。
+- 局限：本次运行环境是既有安装，因此"新装走 Rust 种子"路径未在生产环境触发；代码已编译进客户端，
+  待新设备/重装场景或独立测试容器验证（下一步）。

@@ -1,5 +1,7 @@
 #include "runtime/trusted_devices.h"
 
+#include "sglink/ffi_bridge.h"  // SgLink: Rust-managed device identity
+
 #include <openssl/crypto.h>
 #include <openssl/rand.h>
 #include <openssl/sha.h>
@@ -116,7 +118,15 @@ TrustedDevices::TrustedDevices(const std::filesystem::path& directory,
     } else {
       Require(!exists && !legacy_identity_exists,
               "Device signing key is missing from an existing installation; restore the original identity");
-      key_.reset(EVP_PKEY_Q_keygen(nullptr, nullptr, "ED25519"));
+      // SgLink: 新安装优先使用 Rust 核心托管的设备密钥（种子由 libsglink_ffi 生成/持久化）。
+      crossdesk::sglink::EnsureDefaultIdentity();
+      std::array<uint8_t, 32> rust_seed{};
+      if (crossdesk::sglink::LocalSeed(rust_seed)) {
+        key_.reset(EVP_PKEY_new_raw_private_key(EVP_PKEY_ED25519, nullptr, rust_seed.data(),
+                                                rust_seed.size()));
+      } else {
+        key_.reset(EVP_PKEY_Q_keygen(nullptr, nullptr, "ED25519"));
+      }
       Require(bool(key_));
       std::array<uint8_t, 32> secret{};
       size_t size = secret.size();

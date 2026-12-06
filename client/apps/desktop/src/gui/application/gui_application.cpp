@@ -1529,11 +1529,9 @@ int GuiApplication::Run(bool login_launch) {
   LOG_INFO("SgLink version: {} (Slint UI)", CROSSDESK_VERSION);
   LOG_INFO("SgLink FFI bridge: {}", crossdesk::sglink::FfiVersion());
   {
-    const char* home = std::getenv("HOME");
-    const std::string identity_path = std::string(home != nullptr ? home : ".") +
-        "/.cache/SgLink/sglink_identity.seed";
-    LOG_INFO("SgLink identity: {}", crossdesk::sglink::EnsureIdentity(identity_path));
+    LOG_INFO("SgLink identity: {}", crossdesk::sglink::EnsureDefaultIdentity());
     LOG_INFO("SgLink interconnect: {}", crossdesk::sglink::InterconnectSelfTest());
+    LOG_INFO("SgLink public key: {}", crossdesk::sglink::LocalPublicKeyHex());
   }
 
   strncpy(signal_server_ip_self_, config_center_->GetSignalServerHost().c_str(),

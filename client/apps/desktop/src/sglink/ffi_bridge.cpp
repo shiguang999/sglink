@@ -9,6 +9,7 @@
 #include "sglink/ffi_bridge.h"
 
 #include <array>
+#include <cstdlib>
 #include <cstdint>
 #include <filesystem>
 #include <fstream>
@@ -34,6 +35,7 @@ using DeviceDestroyFn = void (*)(void*);
 using DeviceSeedFn = int32_t (*)(const void*, uint8_t*, size_t);
 using DeviceIdHexFn = int32_t (*)(const void*, char*, size_t);
 using DeviceSignFn = int32_t (*)(const void*, const uint8_t*, size_t, uint8_t*, size_t);
+using DevicePublicKeyFn = int32_t (*)(const void*, uint8_t*, size_t);
 using ClipboardEncodeFn = int32_t (*)(const char*, uint8_t*, size_t, size_t*);
 using ClipboardDecodeFn = int32_t (*)(const uint8_t*, size_t, char*, size_t);
 
@@ -46,12 +48,15 @@ DeviceDestroyFn g_device_destroy = nullptr;
 DeviceSeedFn g_device_seed = nullptr;
 DeviceIdHexFn g_device_id_hex = nullptr;
 DeviceSignFn g_device_sign = nullptr;
+DevicePublicKeyFn g_device_public_key = nullptr;
 ClipboardEncodeFn g_clipboard_encode = nullptr;
 ClipboardDecodeFn g_clipboard_decode = nullptr;
 
 std::mutex g_identity_mutex;
 void* g_device = nullptr;
 std::string g_device_id;
+bool g_has_seed = false;
+std::array<uint8_t, 32> g_seed{};
 
 std::filesystem::path ExecutableDir() {
 #ifdef _WIN32
@@ -113,6 +118,7 @@ void Load() {
   g_device_seed = reinterpret_cast<DeviceSeedFn>(Symbol(g_handle, "sglink_device_seed"));
   g_device_id_hex = reinterpret_cast<DeviceIdHexFn>(Symbol(g_handle, "sglink_device_id_hex"));
   g_device_sign = reinterpret_cast<DeviceSignFn>(Symbol(g_handle, "sglink_device_sign"));
+  g_device_public_key = reinterpret_cast<DevicePublicKeyFn>(Symbol(g_handle, "sglink_device_public_key"));
   g_clipboard_encode = reinterpret_cast<ClipboardEncodeFn>(Symbol(g_handle, "sglink_interconnect_encode_clipboard"));
   g_clipboard_decode = reinterpret_cast<ClipboardDecodeFn>(Symbol(g_handle, "sglink_interconnect_decode_clipboard"));
 
@@ -193,6 +199,8 @@ std::string EnsureIdentity(const std::string& seed_path) {
     }
   }
   if (g_device == nullptr) return {};
+  g_seed = seed;
+  g_has_seed = true;
 
   char id[33] = {0};
   if (g_device_id_hex(g_device, id, sizeof(id)) != 0) return {};
@@ -201,9 +209,31 @@ std::string EnsureIdentity(const std::string& seed_path) {
   return g_device_id;
 }
 
+std::string EnsureDefaultIdentity() {
+  const char* home = std::getenv("HOME");
+  const std::string base = std::string(home != nullptr ? home : ".");
+  return EnsureIdentity(base + "/.cache/SgLink/sglink_identity.seed");
+}
+
 std::string LocalDeviceId() {
   std::lock_guard<std::mutex> lock(g_identity_mutex);
   return g_device_id;
+}
+
+bool LocalSeed(std::array<uint8_t, 32>& out) {
+  std::call_once(g_load_once, Load);
+  std::lock_guard<std::mutex> lock(g_identity_mutex);
+  if (!g_has_seed) return false;
+  out = g_seed;
+  return true;
+}
+
+std::string LocalPublicKeyHex() {
+  std::lock_guard<std::mutex> lock(g_identity_mutex);
+  if (g_device == nullptr || g_device_public_key == nullptr) return {};
+  std::array<uint8_t, 32> key{};
+  if (g_device_public_key(g_device, key.data(), key.size()) != 0) return {};
+  return HexEncode(key.data(), key.size());
 }
 
 std::string ClipboardEncode(const std::string& text) {
