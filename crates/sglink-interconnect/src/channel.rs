@@ -420,7 +420,6 @@ pub fn receive_file<S: Read>(
 
 #[cfg(test)]
 mod file_tests {
-    use super::*;
     use crate::{InterconnectHello, LinkRole, PhoneCapabilities};
 
     #[test]
