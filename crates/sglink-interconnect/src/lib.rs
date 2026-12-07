@@ -87,6 +87,155 @@ pub enum InterconnectEvent {
     Call { number: String, state: CallState },
     /// The peer toggled one of its capabilities.
     Capabilities(InterconnectSettings),
+    /// Battery level report from the phone.
+    Battery { level_percent: u8, charging: bool },
+    /// Connectivity report from the phone.
+    Connectivity {
+        online: bool,
+        network: Option<String>,
+    },
+    /// Media control request (PC -> phone).
+    MediaControl(MediaAction),
+    /// Ring the phone.
+    FindPhone,
+    /// Share a URL/file link from PC to phone.
+    ShareUrl(String),
+    /// Ask the phone to dismiss a mirrored notification.
+    DismissNotification { id: String },
+    /// Simple reachability ping (both directions).
+    Ping { message: String },
+}
+
+/// Which side of a PC <-> phone interconnect link this device is.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+pub enum LinkRole {
+    /// Desktop/laptop (Windows, Linux, macOS).
+    Pc,
+    /// Phone/tablet (Android, iOS, HarmonyOS).
+    Phone,
+}
+
+/// Capabilities a phone link may expose to the PC side.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+pub struct PhoneCapabilities {
+    /// Notification mirroring (phone -> PC).
+    pub notifications: bool,
+    /// Clipboard text/image sync (both ways).
+    pub clipboard: bool,
+    /// File transfer (both ways).
+    pub files: bool,
+    /// SMS read/send (Android).
+    pub sms: bool,
+    /// Call state mirroring (Android).
+    pub calls: bool,
+    /// Contacts search (Android).
+    pub contacts: bool,
+    /// Photo gallery browsing.
+    pub photos: bool,
+    /// Camera sharing.
+    pub camera: bool,
+    /// Media playback control (MPRIS-like).
+    pub media_control: bool,
+    /// Remote input (PC keyboard/mouse -> phone).
+    pub remote_input: bool,
+    /// Ring my phone.
+    pub find_phone: bool,
+    /// Battery level reporting.
+    pub battery: bool,
+    /// Network connectivity reporting.
+    pub connectivity: bool,
+}
+
+impl PhoneCapabilities {
+    /// Conservative defaults for a fresh phone link (sensitive channels off).
+    pub fn safe_defaults() -> Self {
+        Self {
+            notifications: true,
+            clipboard: true,
+            files: true,
+            sms: false,
+            calls: false,
+            contacts: false,
+            photos: false,
+            camera: false,
+            media_control: true,
+            remote_input: false,
+            find_phone: true,
+            battery: true,
+            connectivity: true,
+        }
+    }
+
+    /// Android exposes the richest set (SMS/calls/contacts/camera subject to
+    /// runtime permissions).
+    pub fn android() -> Self {
+        Self {
+            sms: true,
+            calls: true,
+            contacts: true,
+            photos: true,
+            camera: true,
+            remote_input: true,
+            ..Self::safe_defaults()
+        }
+    }
+
+    /// iOS limits background channels; notifications and files are the core.
+    pub fn ios() -> Self {
+        Self {
+            sms: false,
+            calls: false,
+            contacts: false,
+            photos: true,
+            camera: false,
+            remote_input: false,
+            ..Self::safe_defaults()
+        }
+    }
+
+    /// HarmonyOS NAPI shell: notifications, files, clipboard, media, battery.
+    pub fn harmony() -> Self {
+        Self {
+            sms: false,
+            calls: false,
+            contacts: false,
+            photos: true,
+            camera: false,
+            remote_input: false,
+            ..Self::safe_defaults()
+        }
+    }
+}
+
+/// Render the capability list for a discovered phone as the event stream PCs consume.
+impl PhoneCapabilities {
+    /// Convert to the advertised event (sent once after pairing).
+    pub fn to_event(self) -> InterconnectEvent {
+        InterconnectEvent::Capabilities(InterconnectSettings {
+            clipboard: self.clipboard,
+            files: self.files,
+            notifications: self.notifications,
+            messages: self.sms,
+            calls: self.calls,
+            photos: self.photos,
+            camera: self.camera,
+        })
+    }
+}
+
+/// Media control actions sent from the PC to the phone.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+pub enum MediaAction {
+    /// Toggle play/pause.
+    PlayPause,
+    /// Next track.
+    Next,
+    /// Previous track.
+    Previous,
+    /// Volume up.
+    VolumeUp,
+    /// Volume down.
+    VolumeDown,
 }
 
 /// Call state exposed to the peer.
@@ -153,6 +302,13 @@ impl InterconnectLink {
             InterconnectEvent::Message { .. } => self.settings.messages,
             InterconnectEvent::Call { .. } => self.settings.calls,
             InterconnectEvent::Capabilities(_) => true,
+            InterconnectEvent::Battery { .. } => self.settings.notifications,
+            InterconnectEvent::Connectivity { .. } => self.settings.notifications,
+            InterconnectEvent::MediaControl(_) => true,
+            InterconnectEvent::FindPhone => true,
+            InterconnectEvent::ShareUrl(_) => self.settings.files,
+            InterconnectEvent::DismissNotification { .. } => self.settings.notifications,
+            InterconnectEvent::Ping { .. } => true,
         };
         if ok {
             Ok(())
@@ -177,6 +333,41 @@ mod tests {
         assert!(!s.messages);
         assert!(!s.calls);
         assert!(s.clipboard);
+    }
+
+    #[test]
+    fn phone_profiles_differ() {
+        assert!(PhoneCapabilities::android().sms);
+        assert!(!PhoneCapabilities::ios().sms);
+        assert!(PhoneCapabilities::harmony().photos);
+        assert!(PhoneCapabilities::safe_defaults().files);
+    }
+
+    #[test]
+    fn new_events_roundtrip() {
+        let events = [
+            InterconnectEvent::Battery {
+                level_percent: 87,
+                charging: true,
+            },
+            InterconnectEvent::Connectivity {
+                online: true,
+                network: Some("wifi".into()),
+            },
+            InterconnectEvent::MediaControl(MediaAction::PlayPause),
+            InterconnectEvent::FindPhone,
+            InterconnectEvent::ShareUrl("https://example.com".into()),
+            InterconnectEvent::DismissNotification { id: "n1".into() },
+            InterconnectEvent::Ping {
+                message: "hi".into(),
+            },
+        ];
+        for event in events {
+            let mut cbor = Vec::new();
+            ciborium::into_writer(&event, &mut cbor).unwrap();
+            let decoded: InterconnectEvent = ciborium::from_reader(&cbor[..]).unwrap();
+            assert_eq!(decoded, event);
+        }
     }
 
     #[test]
