@@ -38,6 +38,7 @@ using DeviceSignFn = int32_t (*)(const void*, const uint8_t*, size_t, uint8_t*, 
 using DevicePublicKeyFn = int32_t (*)(const void*, uint8_t*, size_t);
 using TicketIssueFn = int32_t (*)(const void*, const char*, uint32_t, uint32_t, const char*, uint8_t*, size_t, size_t*, char*, size_t);
 using TicketVerifyFn = int32_t (*)(const uint8_t*, const uint8_t*, size_t, const char*, uint64_t, uint32_t*, uint64_t*, char*, size_t);
+using TicketVerifyBearerFn = int32_t (*)(const uint8_t*, const uint8_t*, size_t, uint64_t, uint32_t*, uint64_t*, char*, size_t, char*, size_t);
 using ClipboardEncodeFn = int32_t (*)(const char*, uint8_t*, size_t, size_t*);
 using ClipboardDecodeFn = int32_t (*)(const uint8_t*, size_t, char*, size_t);
 using FileOfferEncodeFn = int32_t (*)(const char*, uint64_t, const char*, uint8_t*, size_t, size_t*);
@@ -55,6 +56,7 @@ DeviceSignFn g_device_sign = nullptr;
 DevicePublicKeyFn g_device_public_key = nullptr;
 TicketIssueFn g_ticket_issue = nullptr;
 TicketVerifyFn g_ticket_verify = nullptr;
+TicketVerifyBearerFn g_ticket_verify_bearer = nullptr;
 ClipboardEncodeFn g_clipboard_encode = nullptr;
 ClipboardDecodeFn g_clipboard_decode = nullptr;
 FileOfferEncodeFn g_file_offer_encode = nullptr;
@@ -129,6 +131,7 @@ void Load() {
   g_device_public_key = reinterpret_cast<DevicePublicKeyFn>(Symbol(g_handle, "sglink_device_public_key"));
   g_ticket_issue = reinterpret_cast<TicketIssueFn>(Symbol(g_handle, "sglink_ticket_issue"));
   g_ticket_verify = reinterpret_cast<TicketVerifyFn>(Symbol(g_handle, "sglink_ticket_verify"));
+  g_ticket_verify_bearer = reinterpret_cast<TicketVerifyBearerFn>(Symbol(g_handle, "sglink_ticket_verify_bearer"));
   g_clipboard_encode = reinterpret_cast<ClipboardEncodeFn>(Symbol(g_handle, "sglink_interconnect_encode_clipboard"));
   g_clipboard_decode = reinterpret_cast<ClipboardDecodeFn>(Symbol(g_handle, "sglink_interconnect_decode_clipboard"));
   g_file_offer_encode = reinterpret_cast<FileOfferEncodeFn>(Symbol(g_handle, "sglink_interconnect_encode_file_offer"));
@@ -246,6 +249,52 @@ std::string LocalPublicKeyHex() {
   std::array<uint8_t, 32> key{};
   if (g_device_public_key(g_device, key.data(), key.size()) != 0) return {};
   return HexEncode(key.data(), key.size());
+}
+
+std::string DecodeBase64(const std::string& text) {
+  static constexpr char kAlphabet[] = "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";
+  std::array<int, 256> inverse{};
+  inverse.fill(-1);
+  for (int i = 0; i < 64; ++i) inverse[static_cast<unsigned char>(kAlphabet[i])] = i;
+  std::string out;
+  out.reserve(text.size() * 3 / 4 + 3);
+  int buffer = 0;
+  int bits = 0;
+  for (unsigned char c : text) {
+    if (c == '=') break;
+    if (c == '\n' || c == '\r' || c == ' ' || c == '\t') continue;
+    const int value = inverse[c];
+    if (value < 0) return {};
+    buffer = (buffer << 6) | value;
+    bits += 6;
+    if (bits >= 8) {
+      bits -= 8;
+      out.push_back(static_cast<char>((buffer >> bits) & 0xFF));
+    }
+  }
+  return out;
+}
+
+bool VerifyTicketBearer(const std::string& ticket_cbor, uint64_t now_unix,
+                        uint32_t* out_scope_bits, uint64_t* out_expires_at,
+                        std::string* out_ticket_id_hex, std::string* out_peer_id_hex) {
+  std::lock_guard<std::mutex> lock(g_identity_mutex);
+  if (g_device == nullptr || g_ticket_verify_bearer == nullptr || g_device_public_key == nullptr) return false;
+  std::array<uint8_t, 32> public_key{};
+  if (g_device_public_key(g_device, public_key.data(), public_key.size()) != 0) return false;
+  char ticket_id[33] = {0};
+  char peer_id[33] = {0};
+  uint32_t scope = 0;
+  uint64_t expires = 0;
+  const int rc = g_ticket_verify_bearer(
+      public_key.data(), reinterpret_cast<const uint8_t*>(ticket_cbor.data()), ticket_cbor.size(),
+      now_unix, &scope, &expires, ticket_id, sizeof(ticket_id), peer_id, sizeof(peer_id));
+  if (rc != 0) return false;
+  if (out_scope_bits != nullptr) *out_scope_bits = scope;
+  if (out_expires_at != nullptr) *out_expires_at = expires;
+  if (out_ticket_id_hex != nullptr) out_ticket_id_hex->assign(ticket_id);
+  if (out_peer_id_hex != nullptr) out_peer_id_hex->assign(peer_id);
+  return true;
 }
 
 std::string ClipboardEncode(const std::string& text) {

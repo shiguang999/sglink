@@ -441,3 +441,27 @@ ALL CHECKS PASSED
 
 第二步（宿主侧强制）待做：minirtc 增加 join 准入回调 → 宿主用 Rust FFI 验签 +
 控制面撤销缓存校验，不通过则拒绝建立会话；通过后把 Scope 写入会话审计。
+
+
+## 23. 宿主侧票据准入（JOIN proof 强制）（2026-12-07）
+
+第二步（宿主侧强制）完成：
+
+- **FFI** 新增 `sglink_ticket_verify_bearer`：以票据自身 `peer` 字段为受众（bearer 票据模型），
+  校验宿主签名、有效期，输出 scope 位掩码/过期时间/ticket id/peer id（FFI 10 个测试通过）。
+- **C++ 桥** 新增 `VerifyTicketBearer` 与 `DecodeBase64`。
+- **宿主准入**：`PeerEventHandler::OnSignalExchange` 拦截 `user_join_transmission(status=success)`：
+  - `SGLINK_REQUIRE_TICKET=1` 且无票据 → 拒绝
+  - 票据解码/验签失败 → 拒绝
+  - 撤销缓存命中 → 拒绝
+  - 通过 → 记录 `ticket_accepted` 审计并放行
+  拒绝时向服务端回 `disconnect_peer`，控制端因此断开而不是建立会话。
+
+实测（Web 控制端，host 带 `SGLINK_REQUIRE_TICKET=1`）：
+
+```
+无票据        → SgLink admission: ticket required but missing for web-806801295   (active_connection=0)
+他人签发票据  → SgLink admission: invalid ticket for web-377715841               (active_connection=0)
+宿主签发票据  → SgLink admission: ticket e3afc1a4... accepted (scope_bits=3)     (active_connection=1)
+控制面审计    → ticket_accepted(web-792849006) + session_start(web-792849006)
+```

@@ -35,6 +35,14 @@ std::string LocalPublicKeyHex();
 /// Sign `message` with the loaded identity; returns hex signature or empty.
 std::string SignHex(const std::string &message);
 
+/// Bearer-mode ticket verification (audience = ticket's own peer field).
+bool VerifyTicketBearer(const std::string &ticket_cbor, uint64_t now_unix,
+                        uint32_t *out_scope_bits, uint64_t *out_expires_at,
+                        std::string *out_ticket_id_hex, std::string *out_peer_id_hex);
+
+/// Decode standard base64 (empty on error).
+std::string DecodeBase64(const std::string &text);
+
 /// Encode clipboard text as an interconnect event (CBOR bytes).
 std::string ClipboardEncode(const std::string &text);
 

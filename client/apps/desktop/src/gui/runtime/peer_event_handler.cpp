@@ -1,6 +1,7 @@
 #include "runtime/peer_event_handler.h"
 
 #include "sglink/control_plane.h"  // SgLink: control-plane session audit
+#include "sglink/ffi_bridge.h"      // SgLink: Rust ticket verification
 
 #include <remote_action.h>
 #include <nlohmann/json.hpp>
@@ -8,6 +9,7 @@
 #include <algorithm>
 #include <chrono>
 #include <cstdio>
+#include <cstdlib>
 #include <cstring>
 #include <ctime>
 #include <filesystem>
@@ -109,6 +111,57 @@ void PeerEventHandler::SendClientInfo(MiniRtcPeerPtr* peer,
   }
 }
 
+// SgLink: session admission based on a host-signed invite ticket.
+// Returns 0 to allow, or the response size to send (disconnect_peer) to reject.
+static int RejectJoin(const std::string& guest, char* response, size_t capacity) {
+  const nlohmann::json reply = {{"type", "disconnect_peer"}, {"user_id", guest}};
+  const std::string text = reply.dump();
+  const size_t copied = std::min(text.size(), capacity);
+  if (copied > 0) std::memcpy(response, text.data(), copied);
+  return static_cast<int>(copied);
+}
+
+static int CheckSglinkAdmission(const nlohmann::json& message, char* response, size_t capacity) {
+  if (!message.is_object() || message.value("type", "") != "user_join_transmission" ||
+      message.value("status", "") != "success") {
+    return 0;
+  }
+  const std::string guest = message.value("user_id", "");
+  const char* require_env = std::getenv("SGLINK_REQUIRE_TICKET");
+  const bool require_ticket = require_env != nullptr && std::string(require_env) == "1";
+  std::string encoded;
+  if (message.contains("ticket") && message["ticket"].is_string()) {
+    encoded = message["ticket"].get<std::string>();
+  }
+  if (encoded.empty()) {
+    if (!require_ticket) return 0;
+    LOG_WARN("SgLink admission: ticket required but missing for {}", guest);
+    sglink::ReportSessionAudit("ticket_rejected", guest, "missing ticket");
+    return RejectJoin(guest, response, capacity);
+  }
+  const std::string cbor = sglink::DecodeBase64(encoded);
+  uint32_t scope_bits = 0;
+  uint64_t expires = 0;
+  std::string ticket_id;
+  std::string peer_id;
+  if (cbor.empty() ||
+      !sglink::VerifyTicketBearer(cbor, static_cast<uint64_t>(std::time(nullptr)), &scope_bits,
+                                  &expires, &ticket_id, &peer_id)) {
+    LOG_WARN("SgLink admission: invalid ticket for {}", guest);
+    sglink::ReportSessionAudit("ticket_rejected", guest, "invalid ticket");
+    return RejectJoin(guest, response, capacity);
+  }
+  if (sglink::RevocationCacheReady() && sglink::IsTicketRevokedCached(ticket_id)) {
+    LOG_WARN("SgLink admission: revoked ticket {} for {}", ticket_id, guest);
+    sglink::ReportSessionAudit("ticket_rejected", guest, "revoked ticket");
+    return RejectJoin(guest, response, capacity);
+  }
+  LOG_INFO("SgLink admission: ticket {} accepted for {} (scope_bits={}, expires={})", ticket_id,
+           guest, scope_bits, expires);
+  sglink::ReportSessionAudit("ticket_accepted", guest, "ticket=" + ticket_id);
+  return 0;
+}
+
 PeerEventHandler::PeerEventHandler(GuiRuntime& owner, std::shared_ptr<Thumbnail> incoming_history)
     : owner_(owner), incoming_history_(std::move(incoming_history)) {
   owner_.transfers_.Connected(this, "");
@@ -120,8 +173,14 @@ int PeerEventHandler::OnSignalExchange(MiniRtcSignalExchangeStage stage, const c
   if (!handler || !message) return -1;
   auto callback = handler->EnterCallback();
   if (!callback || handler->owner_.config_center_->IsIpDirectOnly()) return -1;
-  if (stage == MiniRtcSignalExchangeStage::IncomingMessage &&
-      !handler->device_login_.Pending()) return 0;
+  if (stage == MiniRtcSignalExchangeStage::IncomingMessage) {
+    const auto parsed = nlohmann::json::parse(message, message + size, nullptr, false);
+    if (!parsed.is_discarded()) {
+      const int admission = CheckSglinkAdmission(parsed, response, capacity);
+      if (admission != 0) return admission;
+    }
+    if (!handler->device_login_.Pending()) return 0;
+  }
   try {
     return handler->device_login_.Exchange(stage,
         nlohmann::json::parse(message, message + size),

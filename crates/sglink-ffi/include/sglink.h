@@ -51,6 +51,11 @@ int32_t sglink_device_public_key(const SglinkDevice *device, uint8_t *out, size_
 int32_t sglink_device_id_hex(const SglinkDevice *device, char *out, size_t out_len);
 int32_t sglink_device_sign(const SglinkDevice *device, const uint8_t *message,
                            size_t message_len, uint8_t *out_sig, size_t out_sig_len);
+int32_t sglink_ticket_verify_bearer(const uint8_t *host_public_key, const uint8_t *ticket_cbor,
+                                    size_t ticket_len, uint64_t now_unix, uint32_t *out_scope_bits,
+                                    uint64_t *out_expires_at, char *out_ticket_id_hex, size_t id_cap,
+                                    char *out_peer_id_hex, size_t peer_cap);
+
 int32_t sglink_ticket_verify(const uint8_t *host_public_key, const uint8_t *ticket_cbor,
                              size_t ticket_len, const char *peer_id_hex, uint64_t now_unix,
                              uint32_t *out_scope_bits, uint64_t *out_expires_at,

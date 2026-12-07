@@ -15,6 +15,16 @@
 ### Changed
 - 技术决策确认：AGPL-3.0 开源、个人多设备优先、Android 被控进首版、先自签名、开源优先/最新稳定版
 
+## [Unreleased] — 宿主侧票据准入（JOIN proof 强制）（2026-12-07）
+
+### Added
+- FFI `sglink_ticket_verify_bearer`（bearer 票据：签名/有效期/scope/ticket id/peer id）
+- C++ 桥 `VerifyTicketBearer`、`DecodeBase64`
+- 宿主 `OnSignalExchange` 准入：无票据/验签失败/撤销命中 → 回 `disconnect_peer` 拒绝；通过则记 `ticket_accepted` 审计
+
+### Verified
+- Web 实测：无票据拒绝、他人票据拒绝、宿主票据放行（active_connection 0/0/1），控制面审计含 ticket_accepted + session_start
+
 ## [Unreleased] — 邀请票据透传（2026-12-07）
 
 ### Added
