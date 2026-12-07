@@ -518,3 +518,16 @@ view-only 票据 -> admission accepted (scope_bits=1) + view-only ticket, input 
   - 文件传输入口（`OpenBrowser`/`BrowserConnected`/发送回调）检查 bit2
   - 剪贴板远端读写（`WebSessionActive` 与 Data 处理）检查 bit3
 - 回归：view-only 票据连接仍正常（active=1，输入被屏蔽）；两设备同时在线。
+
+
+## 28. 控制面 HTTP 层集成测试（2026-12-07）
+
+新增 `crates/sglink-control/tests/http.rs`（tower oneshot，不启端口）：
+
+- `/health` 200 且返回 service 名
+- `POST /v1/devices` 201，设备 id 由公钥派生；错误 id → 400
+- `GET /v1/devices`、`GET /v1/devices/online` 数据一致
+- `POST/GET /v1/audit` 往返
+- 未知票据 `GET /v1/tickets/{id}` → 404
+
+`cargo test -p sglink-control`：逻辑 6 + HTTP 3 全过；`verify-all` 全绿。

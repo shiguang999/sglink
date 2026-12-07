@@ -1126,12 +1126,14 @@ dependencies = [
  "axum",
  "ciborium",
  "data-encoding",
+ "http-body-util",
  "serde",
  "serde_json",
  "sglink-authz",
  "sglink-identity",
  "thiserror",
  "tokio",
+ "tower",
 ]
 
 [[package]]
@@ -1194,6 +1196,7 @@ dependencies = [
  "hmac",
  "serde",
  "serde_bytes",
+ "serde_json",
  "sha2 0.10.9",
  "thiserror",
  "tokio",

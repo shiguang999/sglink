@@ -21,6 +21,8 @@ repository = "https://gitee.com/weixy0719/sglink"
 license = "AGPL-3.0-or-later"
 
 [workspace.dependencies]
+http-body-util = "0.1"
+tower = { version = "0.5", features = ["util"] }
 napi = { version = "3", features = ["napi8"] }
 napi-build = "2"
 napi-derive = "3"

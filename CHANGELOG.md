@@ -15,6 +15,11 @@
 ### Changed
 - 技术决策确认：AGPL-3.0 开源、个人多设备优先、Android 被控进首版、先自签名、开源优先/最新稳定版
 
+## [Unreleased] — 控制面 HTTP 层测试（2026-12-07）
+
+### Added
+- `crates/sglink-control/tests/http.rs`：health/注册/在线/审计/404 的 HTTP 层集成测试（tower oneshot）
+
 ## [Unreleased] — Golden 协议向量（2026-12-07）
 
 ### Added
