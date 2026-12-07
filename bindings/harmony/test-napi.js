@@ -22,4 +22,5 @@ const badLink = m.linkOpen('127.0.0.1', 1);
 if (!(badLink < 0)) throw new Error('expected linkOpen failure');
 if (m.linkPoll(999, '/tmp') !== null) throw new Error('bad fd poll should be null');
 console.log('link API: ok');
+console.log('platform:', JSON.stringify(m.showPlatform()));
 console.log('NAPI smoke test: ok');

@@ -306,3 +306,17 @@ pub fn link_poll(id: i32, save_dir: String) -> Option<String> {
         None,
     )
 }
+
+/// Platform detection helper for the ArkTS shell (HarmonyOS vs desktop Node).
+#[napi]
+pub fn show_platform() -> String {
+    if cfg!(target_env = "ohos") {
+        "ohos".to_string()
+    } else if cfg!(target_os = "android") {
+        "android".to_string()
+    } else if cfg!(target_os = "ios") {
+        "ios".to_string()
+    } else {
+        "desktop".to_string()
+    }
+}
