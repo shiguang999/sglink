@@ -48,6 +48,13 @@
       <tbody id="tickets"></tbody></table>
   </section>
   <section>
+    <h2>互联（PC ↔ 手机）</h2>
+    <div class="row"><span>手机通知镜像 <strong id="notifCount">-</strong></span>
+      <span>票据接受/拒绝 <strong id="ticketStats">-</strong></span></div>
+    <table><thead><tr><th>时间</th><th>类型</th><th>对象</th><th>详情</th></tr></thead>
+      <tbody id="interconnect"></tbody></table>
+  </section>
+  <section>
     <h2>审计（最近 20 条）</h2>
     <table><thead><tr><th>时间</th><th>类型</th><th>对象</th><th>详情</th></tr></thead>
       <tbody id="audit"></tbody></table>
@@ -67,9 +74,16 @@ async function refresh() {
   try {
     const health = await api('/health');
     document.getElementById('health').textContent = health.status;
-    const [devices, online, tickets, audit] = await Promise.all([
-      api('/v1/devices'), api('/v1/devices/online'), api('/v1/tickets'), api('/v1/audit?limit=20')
+    const [devices, online, tickets, audit, interconnect] = await Promise.all([
+      api('/v1/devices'), api('/v1/devices/online'), api('/v1/tickets'), api('/v1/audit?limit=20'),
+      api('/v1/interconnect')
     ]);
+    document.getElementById('notifCount').textContent = interconnect.notifications;
+    document.getElementById('ticketStats').textContent =
+      Object.entries(interconnect.tickets || {}).map(([k, v]) => k + '=' + v).join(' ') || '-';
+    document.getElementById('interconnect').innerHTML = (interconnect.recent || []).map(a => `<tr>
+      <td>${ts(a.at)}</td><td>${esc(a.kind)}</td><td><code>${esc(String(a.subject).slice(0,20))}</code></td>
+      <td>${esc(a.detail)}</td></tr>`).join('') || '<tr><td colspan="4" class="muted">暂无互联事件</td></tr>';
     document.getElementById('deviceCount').textContent = devices.length;
     document.getElementById('onlineCount').textContent = online.length;
     document.getElementById('ticketCount').textContent = tickets.length;

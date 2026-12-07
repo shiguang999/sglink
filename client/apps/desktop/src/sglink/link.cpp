@@ -76,6 +76,21 @@ void RunLink(std::string host, int port) {
   }
   LinkSendClipboard(fd, "hello from PC");
   LinkSendNotification(fd, "sglink", "PC linked", "interconnect demo", 0);
+  // File transfer is opt-in per direction: the receiving side blocks until a
+  // whole file arrives, so only start the receiver when explicitly requested.
+  if (const char* send_path = std::getenv("SGLINK_FILE_SEND"); send_path != nullptr && *send_path != '\0') {
+    const int rc = LinkSendFile(fd, send_path);
+    LOG_INFO("SgLink link: file send {} -> rc={}", send_path, rc);
+  }
+  bool recv_files = false;
+  if (const char* recv_dir = std::getenv("SGLINK_FILE_RECV_DIR"); recv_dir != nullptr && *recv_dir != '\0') {
+    std::string saved;
+    uint64_t size = 0;
+    const int rc = LinkRecvFile(fd, recv_dir, &saved, &size);
+    LOG_INFO("SgLink link: file recv -> rc={} path={} size={}", rc, saved, size);
+    recv_files = rc == 0;
+  }
+  (void)recv_files;
   const int flags = ::fcntl(fd, F_GETFL, 0);
   ::fcntl(fd, F_SETFL, flags | O_NONBLOCK);
   int idle = 0;
@@ -102,7 +117,8 @@ void RunLink(std::string host, int port) {
       }
       else if (kind == 2) LOG_INFO("SgLink link: battery from peer: level={} charging={}",
                                    number < 0 ? -number : number, number > 0);
-      else LOG_INFO("SgLink link: event from peer: {}", text);
+      else if (text.rfind("FileChunk", 0) == 0) LOG_DEBUG("SgLink link: file chunk");
+      else LOG_INFO("SgLink link: event from peer: {}", text.substr(0, 200));
     } else if (rc == 1) {
       if (++idle % 50 == 0) LOG_INFO("SgLink link: waiting for peer events");
     } else {

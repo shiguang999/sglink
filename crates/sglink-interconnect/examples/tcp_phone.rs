@@ -7,10 +7,10 @@
 use std::net::{SocketAddr, TcpListener};
 use std::time::{Duration, Instant};
 
-use sglink_interconnect::channel::{Link, LinkMessage, read_message, write_message};
+use sglink_interconnect::channel::{Link, LinkMessage, read_message, send_file_raw, write_message};
 use sglink_interconnect::{
-    DiscoveryAnnouncement, DiscoverySocket, InterconnectEvent, InterconnectHello, LinkRole,
-    PhoneCapabilities,
+    DiscoveryAnnouncement, DiscoverySocket, FileReceiver, InterconnectEvent, InterconnectHello,
+    LinkRole, PhoneCapabilities,
 };
 
 fn main() {
@@ -85,8 +85,59 @@ fn main() {
                                 },
                             )),
                         );
+                        // Send our file to the PC (200 KiB deterministic payload).
+                        let payload: Vec<u8> = (0..200_000u32).map(|i| (i % 251) as u8).collect();
+                        let send_path = std::path::Path::new("/tmp/fake_phone_file.bin");
+                        std::fs::write(send_path, &payload).ok();
+                        match send_file_raw(&mut stream, send_path, 7) {
+                            Ok(size) => println!("sent file fake_phone_file.bin ({size} bytes)"),
+                            Err(err) => println!("file send failed: {err}"),
+                        }
+                        let mut receiver: Option<FileReceiver> = None;
                         loop {
                             match read_message(&mut stream) {
+                                Ok(Some(LinkMessage::Event(InterconnectEvent::FileStart {
+                                    transfer_id,
+                                    name,
+                                    size,
+                                    blake3,
+                                }))) => {
+                                    println!("file start: {name} ({size} bytes)");
+                                    receiver = Some(FileReceiver::new(name, size, blake3));
+                                    let _ = transfer_id;
+                                }
+                                Ok(Some(LinkMessage::Event(InterconnectEvent::FileChunk {
+                                    transfer_id,
+                                    offset,
+                                    data,
+                                }))) => {
+                                    let _ = transfer_id;
+                                    if let Some(active) = receiver.as_mut() {
+                                        if let Err(err) = active.push(1, offset, &data) {
+                                            println!("chunk error: {err}");
+                                        }
+                                    }
+                                }
+                                Ok(Some(LinkMessage::Event(InterconnectEvent::FileEnd {
+                                    ..
+                                }))) => {
+                                    if let Some(done) = receiver.take() {
+                                        match done.finish() {
+                                            Ok((name, bytes)) => {
+                                                std::fs::create_dir_all("/tmp/phone-recv").ok();
+                                                let path = std::path::Path::new("/tmp/phone-recv")
+                                                    .join(&name);
+                                                std::fs::write(&path, &bytes).ok();
+                                                println!(
+                                                    "received file: {} ({} bytes)",
+                                                    path.display(),
+                                                    bytes.len()
+                                                );
+                                            }
+                                            Err(err) => println!("file verify failed: {err}"),
+                                        }
+                                    }
+                                }
                                 Ok(Some(LinkMessage::Event(event))) => println!("event: {event:?}"),
                                 Ok(Some(_)) => {}
                                 Ok(None) => break,

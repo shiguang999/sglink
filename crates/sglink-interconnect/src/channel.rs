@@ -316,9 +316,8 @@ mod tests {
 /// Chunk size used for FileChunk events (fits the 256 KiB frame limit).
 pub const FILE_CHUNK_SIZE: usize = 64 * 1024;
 
-/// Send a file as FileStart + FileChunk* + FileEnd.
-pub fn send_file<S: Write>(
-    link: &Link,
+/// Send a file without capability checking (caller already negotiated access).
+pub fn send_file_raw<S: Write>(
     stream: &mut S,
     path: &std::path::Path,
     transfer_id: u32,
@@ -330,31 +329,43 @@ pub fn send_file<S: Write>(
         .and_then(|n| n.to_str())
         .unwrap_or("file.bin")
         .to_string();
-    link.send_event(
+    write_message(
         stream,
-        &InterconnectEvent::FileStart {
+        &LinkMessage::Event(InterconnectEvent::FileStart {
             transfer_id,
             name,
             size: data.len() as u64,
             blake3: Some(hash),
-        },
-    )
-    .map_err(|e| match e {
-        ChannelError::NotPermitted => ChannelError::NotPermitted,
-        other => other,
-    })?;
+        }),
+    )?;
     for (index, chunk) in data.chunks(FILE_CHUNK_SIZE).enumerate() {
-        link.send_event(
+        write_message(
             stream,
-            &InterconnectEvent::FileChunk {
+            &LinkMessage::Event(InterconnectEvent::FileChunk {
                 transfer_id,
                 offset: (index * FILE_CHUNK_SIZE) as u64,
                 data: chunk.to_vec(),
-            },
+            }),
         )?;
     }
-    link.send_event(stream, &InterconnectEvent::FileEnd { transfer_id })?;
+    write_message(
+        stream,
+        &LinkMessage::Event(InterconnectEvent::FileEnd { transfer_id }),
+    )?;
     Ok(data.len() as u64)
+}
+
+/// Send a file as FileStart + FileChunk* + FileEnd.
+pub fn send_file<S: Write>(
+    link: &Link,
+    stream: &mut S,
+    path: &std::path::Path,
+    transfer_id: u32,
+) -> Result<u64, ChannelError> {
+    if !link.peer.phone.files {
+        return Err(ChannelError::NotPermitted);
+    }
+    send_file_raw(stream, path, transfer_id)
 }
 
 /// Receive one file (until FileEnd) and write it into `save_dir`; returns the path and size.

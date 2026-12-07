@@ -20,6 +20,16 @@
 ### Docs
 - 验收报告补充：协议 golden 向量、控制面 HTTP 测试、交付物清单、多设备验证位置
 
+## [Unreleased] — 文件互传实测 + 控制面互联视图（2026-12-07）
+
+### Added
+- FFI `sglink_link_send_file` / `sglink_link_recv_file`（fd + 大小/BLAKE3 校验）
+- C++ link：`SGLINK_FILE_SEND` / `SGLINK_FILE_RECV_DIR`
+- 控制面 `GET /v1/interconnect` + 管理台「互联」面板
+
+### Verified
+- PC→手机 27B 文本文件、手机→PC 200000B 二进制（4 块，BLAKE3 校验）双向成功
+
 ## [Unreleased] — 文件传输事件 + Android 模拟器互通（2026-12-07）
 
 ### Added

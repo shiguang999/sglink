@@ -2043,3 +2043,77 @@ mod link_abi {
         }
     }
 }
+
+#[cfg(unix)]
+mod link_file_abi {
+    use std::ffi::{CStr, c_char};
+    use std::fs::File;
+    use std::mem::ManuallyDrop;
+    use std::os::fd::FromRawFd;
+
+    use sglink_interconnect::channel::{ChannelError, receive_file, send_file_raw};
+
+    use super::{ERR_INVALID_ARG, ERR_PROTOCOL, copy_cstr};
+
+    fn file_from_fd(fd: i32) -> Option<ManuallyDrop<File>> {
+        if fd < 0 {
+            return None;
+        }
+        // SAFETY: caller guarantees the fd stays open for the call duration.
+        Some(ManuallyDrop::new(unsafe { File::from_raw_fd(fd) }))
+    }
+
+    /// Send a local file over an established link fd (blocking).
+    #[unsafe(no_mangle)]
+    pub unsafe extern "C" fn sglink_link_send_file(fd: i32, path: *const c_char) -> i32 {
+        let Some(mut file) = file_from_fd(fd) else {
+            return ERR_INVALID_ARG;
+        };
+        if path.is_null() {
+            return ERR_INVALID_ARG;
+        }
+        let path = unsafe { CStr::from_ptr(path) }
+            .to_string_lossy()
+            .into_owned();
+        match send_file_raw(&mut *file, std::path::Path::new(&path), 1) {
+            Ok(_) => 0,
+            Err(ChannelError::NotPermitted) => -3,
+            Err(ChannelError::Protocol(_)) => ERR_PROTOCOL,
+            Err(_) => -5,
+        }
+    }
+
+    /// Receive one file from an established link fd into `save_dir` (blocking).
+    ///
+    /// On success writes the saved path (NUL-terminated) and returns 0.
+    #[unsafe(no_mangle)]
+    pub unsafe extern "C" fn sglink_link_recv_file(
+        fd: i32,
+        save_dir: *const c_char,
+        out_path: *mut c_char,
+        path_cap: usize,
+        out_size: *mut u64,
+    ) -> i32 {
+        let Some(mut file) = file_from_fd(fd) else {
+            return ERR_INVALID_ARG;
+        };
+        if save_dir.is_null() || out_path.is_null() || path_cap == 0 {
+            return ERR_INVALID_ARG;
+        }
+        let dir = unsafe { CStr::from_ptr(save_dir) }
+            .to_string_lossy()
+            .into_owned();
+        match receive_file(&mut *file, std::path::Path::new(&dir)) {
+            Ok((path, size)) => {
+                copy_cstr(&path.to_string_lossy(), out_path, path_cap);
+                if !out_size.is_null() {
+                    unsafe { *out_size = size };
+                }
+                0
+            }
+            Err(ChannelError::Closed) => 1,
+            Err(ChannelError::Protocol(_)) => ERR_PROTOCOL,
+            Err(_) => -5,
+        }
+    }
+}

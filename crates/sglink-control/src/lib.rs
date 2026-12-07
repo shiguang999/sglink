@@ -630,6 +630,27 @@ pub async fn append_audit(
     Ok(Json(serde_json::json!({"recorded": req.kind})))
 }
 
+/// `GET /v1/interconnect` — summary of PC <-> phone interconnect activity.
+pub async fn interconnect_nodes(State(state): State<AppState>) -> Json<serde_json::Value> {
+    let store = state.store.read().await;
+    let mut notifications = 0u64;
+    let mut scale: std::collections::BTreeMap<String, u64> = std::collections::BTreeMap::new();
+    for entry in store.audit.iter() {
+        match entry.kind.as_str() {
+            "phone_notification" => notifications += 1,
+            "ticket_accepted" | "ticket_rejected" => {
+                *scale.entry(entry.kind.clone()).or_insert(0) += 1;
+            }
+            _ => {}
+        }
+    }
+    Json(serde_json::json!({
+        "notifications": notifications,
+        "tickets": scale,
+        "recent": store.recent_audit(20).into_iter().filter(|e| e.kind.starts_with("phone_") || e.kind.starts_with("ticket_")).collect::<Vec<_>>(),
+    }))
+}
+
 /// `GET /v1/audit?limit=100`
 pub async fn audit(
     State(state): State<AppState>,
@@ -657,6 +678,7 @@ pub fn router(state: AppState) -> Router {
         .route("/v1/tickets/{id}/revoke", post(revoke_ticket))
         .route("/v1/audit", get(audit).post(append_audit))
         .route("/v1/revocations", get(revocations))
+        .route("/v1/interconnect", get(interconnect_nodes))
         .with_state(state)
 }
 

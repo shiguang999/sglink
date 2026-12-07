@@ -36,6 +36,8 @@ using DeviceSeedFn = int32_t (*)(const void*, uint8_t*, size_t);
 using DeviceIdHexFn = int32_t (*)(const void*, char*, size_t);
 using DeviceSignFn = int32_t (*)(const void*, const uint8_t*, size_t, uint8_t*, size_t);
 using DevicePublicKeyFn = int32_t (*)(const void*, uint8_t*, size_t);
+using LinkSendFileFn = int32_t (*)(int32_t, const char*);
+using LinkRecvFileFn = int32_t (*)(int32_t, const char*, char*, size_t, uint64_t*);
 using LinkHandshakeFn = int32_t (*)(int32_t, uint32_t, const char*, const char*);
 using LinkSendClipboardFn = int32_t (*)(int32_t, const char*);
 using LinkSendNotificationFn = int32_t (*)(int32_t, const char*, const char*, const char*, uint64_t);
@@ -62,6 +64,8 @@ DeviceSeedFn g_device_seed = nullptr;
 DeviceIdHexFn g_device_id_hex = nullptr;
 DeviceSignFn g_device_sign = nullptr;
 DevicePublicKeyFn g_device_public_key = nullptr;
+LinkSendFileFn g_link_send_file = nullptr;
+LinkRecvFileFn g_link_recv_file = nullptr;
 LinkHandshakeFn g_link_handshake = nullptr;
 LinkSendClipboardFn g_link_send_clipboard = nullptr;
 LinkSendNotificationFn g_link_send_notification = nullptr;
@@ -145,6 +149,8 @@ void Load() {
   g_device_id_hex = reinterpret_cast<DeviceIdHexFn>(Symbol(g_handle, "sglink_device_id_hex"));
   g_device_sign = reinterpret_cast<DeviceSignFn>(Symbol(g_handle, "sglink_device_sign"));
   g_device_public_key = reinterpret_cast<DevicePublicKeyFn>(Symbol(g_handle, "sglink_device_public_key"));
+  g_link_send_file = reinterpret_cast<LinkSendFileFn>(Symbol(g_handle, "sglink_link_send_file"));
+  g_link_recv_file = reinterpret_cast<LinkRecvFileFn>(Symbol(g_handle, "sglink_link_recv_file"));
   g_link_handshake = reinterpret_cast<LinkHandshakeFn>(Symbol(g_handle, "sglink_link_handshake"));
   g_link_send_clipboard = reinterpret_cast<LinkSendClipboardFn>(Symbol(g_handle, "sglink_link_send_clipboard"));
   g_link_send_notification = reinterpret_cast<LinkSendNotificationFn>(Symbol(g_handle, "sglink_link_send_notification"));
@@ -319,6 +325,19 @@ bool VerifyTicketBearer(const std::string& ticket_cbor, uint64_t now_unix,
   if (out_ticket_id_hex != nullptr) out_ticket_id_hex->assign(ticket_id);
   if (out_peer_id_hex != nullptr) out_peer_id_hex->assign(peer_id);
   return true;
+}
+
+int LinkSendFile(int fd, const std::string& path) {
+  if (g_link_send_file == nullptr) return -1;
+  return g_link_send_file(fd, path.c_str());
+}
+
+int LinkRecvFile(int fd, const std::string& save_dir, std::string* out_path, uint64_t* out_size) {
+  if (g_link_recv_file == nullptr || out_path == nullptr) return -1;
+  char buffer[1024] = {0};
+  const int rc = g_link_recv_file(fd, save_dir.c_str(), buffer, sizeof(buffer), out_size);
+  if (rc == 0) out_path->assign(buffer);
+  return rc;
 }
 
 int LinkHandshake(int fd, const std::string& device_id_hex, const std::string& name) {
