@@ -1,0 +1,107 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1" />
+<title>SgLink Control</title>
+<style>
+  :root { color-scheme: light dark; }
+  body { font-family: -apple-system, "Segoe UI", Roboto, sans-serif; margin: 0; background: #f5f7fb; color: #1b2430; }
+  header { background: #1d3fbf; color: #fff; padding: 14px 20px; display: flex; align-items: center; gap: 12px; }
+  header h1 { font-size: 18px; margin: 0; font-weight: 600; }
+  .badge { background: rgba(255,255,255,.18); padding: 2px 8px; border-radius: 10px; font-size: 12px; }
+  main { padding: 18px; display: grid; gap: 18px; max-width: 1080px; margin: 0 auto; }
+  section { background: #fff; border-radius: 10px; padding: 14px 16px; box-shadow: 0 1px 4px rgba(20,30,60,.08); }
+  h2 { font-size: 15px; margin: 0 0 10px; }
+  table { width: 100%; border-collapse: collapse; font-size: 13px; }
+  th, td { text-align: left; padding: 6px 8px; border-bottom: 1px solid #e8ecf4; vertical-align: top; }
+  th { color: #5b6b85; font-weight: 600; }
+  code { font-size: 12px; background: #eef2f9; padding: 1px 4px; border-radius: 4px; }
+  button { font-size: 12px; padding: 4px 10px; border-radius: 6px; border: 1px solid #ccd6e8; background: #fff; cursor: pointer; }
+  button.danger { color: #b3261e; border-color: #e6b3b0; }
+  .muted { color: #6b7a90; }
+  .row { display: flex; gap: 10px; align-items: center; flex-wrap: wrap; }
+  #err { color: #b3261e; font-size: 13px; }
+</style>
+</head>
+<body>
+<header><h1>SgLink Control</h1><span class="badge" id="health">…</span></header>
+<main>
+  <section>
+    <h2>概览</h2>
+    <div class="row">
+      <span>设备总数 <strong id="deviceCount">-</strong></span>
+      <span>在线 <strong id="onlineCount">-</strong></span>
+      <span>票据 <strong id="ticketCount">-</strong></span>
+      <button onclick="refresh()">刷新</button>
+      <span id="err"></span>
+    </div>
+  </section>
+  <section>
+    <h2>设备</h2>
+    <table><thead><tr><th>Device ID</th><th>名称</th><th>类型</th><th>最后心跳</th><th>状态</th><th></th></tr></thead>
+      <tbody id="devices"></tbody></table>
+  </section>
+  <section>
+    <h2>票据</h2>
+    <table><thead><tr><th>Ticket ID</th><th>Host</th><th>Peer</th><th>Scope</th><th>过期</th><th>状态</th><th></th></tr></thead>
+      <tbody id="tickets"></tbody></table>
+  </section>
+  <section>
+    <h2>审计（最近 20 条）</h2>
+    <table><thead><tr><th>时间</th><th>类型</th><th>对象</th><th>详情</th></tr></thead>
+      <tbody id="audit"></tbody></table>
+  </section>
+</main>
+<script>
+const api = (path, options) => fetch(path, options).then(async r => {
+  if (!r.ok) throw new Error((await r.text()) || r.status);
+  return r.json();
+});
+const ts = s => new Date(s * 1000).toLocaleString();
+const esc = t => String(t ?? '').replace(/[&<>"]/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;'}[c]));
+
+async function refresh() {
+  const err = document.getElementById('err');
+  err.textContent = '';
+  try {
+    const health = await api('/health');
+    document.getElementById('health').textContent = health.status;
+    const [devices, online, tickets, audit] = await Promise.all([
+      api('/v1/devices'), api('/v1/devices/online'), api('/v1/tickets'), api('/v1/audit?limit=20')
+    ]);
+    document.getElementById('deviceCount').textContent = devices.length;
+    document.getElementById('onlineCount').textContent = online.length;
+    document.getElementById('ticketCount').textContent = tickets.length;
+    document.getElementById('devices').innerHTML = devices.map(d => `<tr>
+      <td><code>${esc(d.device_id)}</code></td><td>${esc(d.name)}</td><td>${esc(d.kind)}</td>
+      <td>${ts(d.last_seen_at)}</td>
+      <td>${d.revoked ? '<span style="color:#b3261e">已撤销</span>' : '正常'}</td>
+      <td>${d.revoked ? '' : `<button class="danger" onclick="revokeDevice('${esc(d.device_id)}')">撤销</button>`}</td></tr>`).join('')
+      || '<tr><td colspan="6" class="muted">暂无设备</td></tr>';
+    document.getElementById('tickets').innerHTML = tickets.map(t => `<tr>
+      <td><code>${esc(t.ticket_id)}</code></td><td><code>${esc(t.host.slice(0,12))}…</code></td>
+      <td><code>${esc(t.peer.slice(0,12))}…</code></td><td>${esc(t.scope)}</td><td>${ts(t.expires_at)}</td>
+      <td>${t.revoked ? '<span style="color:#b3261e">已撤销</span>' : '有效'}</td>
+      <td>${t.revoked ? '' : `<button class="danger" onclick="revokeTicket('${esc(t.ticket_id)}')">撤销</button>`}</td></tr>`).join('')
+      || '<tr><td colspan="7" class="muted">暂无票据</td></tr>';
+    document.getElementById('audit').innerHTML = audit.map(a => `<tr>
+      <td>${ts(a.at)}</td><td>${esc(a.kind)}</td><td><code>${esc(String(a.subject).slice(0,20))}</code></td>
+      <td>${esc(a.detail)}</td></tr>`).join('') || '<tr><td colspan="4" class="muted">暂无审计</td></tr>';
+  } catch (e) { err.textContent = '加载失败：' + e.message; }
+}
+async function revokeDevice(id) {
+  if (!confirm('撤销设备 ' + id + '？其票据也会被撤销')) return;
+  await api('/v1/devices/' + encodeURIComponent(id) + '/revoke', {method:'POST'});
+  refresh();
+}
+async function revokeTicket(id) {
+  if (!confirm('撤销票据 ' + id + '？')) return;
+  await api('/v1/tickets/' + encodeURIComponent(id) + '/revoke', {method:'POST'});
+  refresh();
+}
+refresh();
+setInterval(refresh, 15000);
+</script>
+</body>
+</html>

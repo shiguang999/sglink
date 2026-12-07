@@ -15,6 +15,11 @@
 ### Changed
 - 技术决策确认：AGPL-3.0 开源、个人多设备优先、Android 被控进首版、先自签名、开源优先/最新稳定版
 
+## [Unreleased] — 控制面内置管理台（2026-12-07）
+
+### Added
+- `sglink-control` 提供 `GET /` 单页管理台：设备/在线/票据概览、设备与票据撤销、审计列表，15s 自动刷新
+
 ## [Unreleased] — 准入撤销校验 fail-closed（2026-12-07）
 
 ### Changed

@@ -497,3 +497,12 @@ view-only 票据 -> admission accepted (scope_bits=1) + view-only ticket, input 
 控制面停止 -> SgLink admission: revocation state unavailable, rejecting ticket a2712d80... (active=0)
 控制面恢复 -> SgLink admission: ticket a2712d80... accepted (scope_bits=1) + view-only input disabled (active=1)
 ```
+
+
+## 26. 控制面内置管理台（2026-12-07）
+
+- `sglink-control` 新增 `GET /`：单页管理台（内嵌 HTML，无外部资源），显示：
+  设备总数/在线数/票据数、设备列表（可撤销）、票据列表（可撤销，显示 scope/过期/状态）、
+  最近 20 条审计（register/heartbeat/ticket/session_start/…），每 15s 自动刷新。
+- 可直接在浏览器打开 `http://<control-host>:9191/` 使用；接口与 CLI 完全一致。
+- 实测：页面正常渲染设备与审计数据（见截图证据）；撤销按钮走 `POST /v1/{devices,tickets}/{id}/revoke`。

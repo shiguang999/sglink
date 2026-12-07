@@ -27,6 +27,9 @@ use tokio::sync::RwLock;
 /// (ticket_id, revoked_at) and (device_id, revoked_at) pairs.
 pub type RevocationList = (Vec<(String, u64)>, Vec<(String, u64)>);
 
+/// Embedded admin console (single page, no external assets).
+const ADMIN_HTML: &str = include_str!("admin.html");
+
 /// Maximum audit entries kept in memory/snapshot.
 pub const MAX_AUDIT_ENTRIES: usize = 4096;
 
@@ -451,6 +454,11 @@ fn error(status: StatusCode, err: ControlError) -> (StatusCode, Json<ErrorBody>)
     )
 }
 
+/// `GET /` — minimal admin console (devices, tickets, audit).
+pub async fn admin_console() -> axum::response::Html<&'static str> {
+    axum::response::Html(ADMIN_HTML)
+}
+
 /// `GET /health`
 pub async fn health() -> Json<serde_json::Value> {
     Json(serde_json::json!({"status": "ok", "service": "sglink-control"}))
@@ -639,6 +647,7 @@ pub struct AuditQuery {
 /// Build the HTTP router.
 pub fn router(state: AppState) -> Router {
     Router::new()
+        .route("/", get(admin_console))
         .route("/health", get(health))
         .route("/v1/devices", get(list_devices).post(register_device))
         .route("/v1/devices/online", get(list_online_devices))
