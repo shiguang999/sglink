@@ -20,6 +20,15 @@
 ### Docs
 - 验收报告补充：协议 golden 向量、控制面 HTTP 测试、交付物清单、多设备验证位置
 
+## [Unreleased] — PC 监听模式（手机主动连入）（2026-12-07）
+
+### Added
+- `SGLINK_LINK_LISTEN=1` + `SGLINK_LINK_PORT`：PC 监听 TCP 等待手机连入
+- FFI `sglink_link_handshake_responder`（应答方握手）+ C++ 桥 `LinkHandshakeResponder`
+
+### Verified
+- 手机端探针连入 PC 监听端口：握手成功，双向剪贴板/通知/文件均通
+
 ## [Unreleased] — 断线自动重连（2026-12-07）
 
 ### Fixed

@@ -1907,6 +1907,43 @@ mod link_abi {
         }
     }
 
+    /// Responder-side handshake (read peer hello, then send ours) on a connected fd.
+    #[unsafe(no_mangle)]
+    pub unsafe extern "C" fn sglink_link_handshake_responder(
+        fd: i32,
+        role: u32,
+        device_id_hex: *const c_char,
+        name: *const c_char,
+    ) -> i32 {
+        let Some(mut file) = file_from_fd(fd) else {
+            return ERR_INVALID_ARG;
+        };
+        if device_id_hex.is_null() {
+            return ERR_INVALID_ARG;
+        }
+        let role = if role == 0 {
+            LinkRole::Pc
+        } else {
+            LinkRole::Phone
+        };
+        let device_id = unsafe { CStr::from_ptr(device_id_hex) }
+            .to_string_lossy()
+            .into_owned();
+        let name = if name.is_null() {
+            String::new()
+        } else {
+            unsafe { CStr::from_ptr(name) }
+                .to_string_lossy()
+                .into_owned()
+        };
+        let hello = InterconnectHello::new(role, device_id, name);
+        match Link::handshake_responder(&mut *file, &hello) {
+            Ok(_) => 0,
+            Err(ChannelError::Protocol(_)) => ERR_PROTOCOL,
+            Err(_) => -5,
+        }
+    }
+
     /// Send a clipboard-text event on a link fd.
     #[unsafe(no_mangle)]
     pub unsafe extern "C" fn sglink_link_send_clipboard(fd: i32, text: *const c_char) -> i32 {

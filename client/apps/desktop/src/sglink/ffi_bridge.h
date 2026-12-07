@@ -43,6 +43,9 @@ bool VerifyTicketBearer(const std::string &ticket_cbor, uint64_t now_unix,
 /// Decode standard base64 (empty on error).
 std::string DecodeBase64(const std::string &text);
 
+/// Responder-side handshake on an accepted connection (phone dials PC).
+int LinkHandshakeResponder(int fd, const std::string &device_id_hex, const std::string &name);
+
 /// Send a local file over an established link fd.
 int LinkSendFile(int fd, const std::string &path);
 

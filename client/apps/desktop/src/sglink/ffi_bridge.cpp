@@ -39,6 +39,7 @@ using DevicePublicKeyFn = int32_t (*)(const void*, uint8_t*, size_t);
 using LinkSendFileFn = int32_t (*)(int32_t, const char*);
 using LinkRecvFileFn = int32_t (*)(int32_t, const char*, char*, size_t, uint64_t*);
 using LinkHandshakeFn = int32_t (*)(int32_t, uint32_t, const char*, const char*);
+using LinkHandshakeResponderFn = int32_t (*)(int32_t, uint32_t, const char*, const char*);
 using LinkSendClipboardFn = int32_t (*)(int32_t, const char*);
 using LinkSendNotificationFn = int32_t (*)(int32_t, const char*, const char*, const char*, uint64_t);
 using LinkSendBatteryFn = int32_t (*)(int32_t, uint32_t, uint32_t);
@@ -67,6 +68,7 @@ DevicePublicKeyFn g_device_public_key = nullptr;
 LinkSendFileFn g_link_send_file = nullptr;
 LinkRecvFileFn g_link_recv_file = nullptr;
 LinkHandshakeFn g_link_handshake = nullptr;
+LinkHandshakeResponderFn g_link_handshake_responder = nullptr;
 LinkSendClipboardFn g_link_send_clipboard = nullptr;
 LinkSendNotificationFn g_link_send_notification = nullptr;
 LinkSendBatteryFn g_link_send_battery = nullptr;
@@ -152,6 +154,7 @@ void Load() {
   g_link_send_file = reinterpret_cast<LinkSendFileFn>(Symbol(g_handle, "sglink_link_send_file"));
   g_link_recv_file = reinterpret_cast<LinkRecvFileFn>(Symbol(g_handle, "sglink_link_recv_file"));
   g_link_handshake = reinterpret_cast<LinkHandshakeFn>(Symbol(g_handle, "sglink_link_handshake"));
+  g_link_handshake_responder = reinterpret_cast<LinkHandshakeResponderFn>(Symbol(g_handle, "sglink_link_handshake_responder"));
   g_link_send_clipboard = reinterpret_cast<LinkSendClipboardFn>(Symbol(g_handle, "sglink_link_send_clipboard"));
   g_link_send_notification = reinterpret_cast<LinkSendNotificationFn>(Symbol(g_handle, "sglink_link_send_notification"));
   g_link_send_battery = reinterpret_cast<LinkSendBatteryFn>(Symbol(g_handle, "sglink_link_send_battery"));
@@ -338,6 +341,11 @@ int LinkRecvFile(int fd, const std::string& save_dir, std::string* out_path, uin
   const int rc = g_link_recv_file(fd, save_dir.c_str(), buffer, sizeof(buffer), out_size);
   if (rc == 0) out_path->assign(buffer);
   return rc;
+}
+
+int LinkHandshakeResponder(int fd, const std::string& device_id_hex, const std::string& name) {
+  if (g_link_handshake_responder == nullptr) return -1;
+  return g_link_handshake_responder(fd, 0 /* PC */, device_id_hex.c_str(), name.c_str());
 }
 
 int LinkHandshake(int fd, const std::string& device_id_hex, const std::string& name) {

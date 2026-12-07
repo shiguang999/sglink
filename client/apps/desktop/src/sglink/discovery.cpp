@@ -66,7 +66,22 @@ void RunDiscovery(unsigned port) {
   const std::string payload = DiscoveryEncode(0 /* PC */, device_id, LocalName(),
                                               static_cast<uint16_t>(port));
   std::set<std::string> seen;
-  LOG_INFO("SgLink discovery: broadcasting as {} on udp/{}", device_id, port);
+  unsigned link_port = 0;
+  if (const char* listen_env = std::getenv("SGLINK_LINK_LISTEN");
+      listen_env != nullptr && std::string(listen_env) == "1") {
+    link_port = port;
+    if (const char* configured = std::getenv("SGLINK_LINK_PORT")) {
+      const int parsed = std::atoi(configured);
+      if (parsed > 0 && parsed < 65536) link_port = static_cast<unsigned>(parsed);
+    }
+    StartLinkListener(static_cast<int>(link_port));
+  }
+  if (link_port != 0) {
+    LOG_INFO("SgLink discovery: broadcasting as {} on udp/{} (interconnect tcp/{})", device_id,
+             port, link_port);
+  } else {
+    LOG_INFO("SgLink discovery: broadcasting as {} on udp/{}", device_id, port);
+  }
   auto last_announce = std::chrono::steady_clock::now() - std::chrono::seconds(10);
   while (g_running.load()) {
     const auto now = std::chrono::steady_clock::now();
@@ -97,7 +112,10 @@ void RunDiscovery(unsigned port) {
         LOG_INFO("SgLink discovery: found {} '{}' (role={}, port={}, addr={})", peer_id,
                  peer_name, role == 0 ? "pc" : "phone", peer_port, addr_text);
         const char* autolink = std::getenv("SGLINK_AUTOLINK");
-        if (role == 1 && peer_port > 0 && autolink != nullptr && std::string(autolink) == "1") {
+        const char* listen_mode = std::getenv("SGLINK_LINK_LISTEN");
+        const bool listen_dial = listen_mode != nullptr && std::string(listen_mode) == "1";
+        if (!listen_dial && role == 1 && peer_port > 0 && autolink != nullptr &&
+            std::string(autolink) == "1") {
           LOG_INFO("SgLink discovery: auto-connecting to phone {}:{}", addr_text, peer_port);
           ConnectToPeer(addr_text, peer_port);
         }

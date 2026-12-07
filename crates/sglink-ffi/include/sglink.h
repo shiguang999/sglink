@@ -20,6 +20,8 @@ int32_t sglink_link_open(const char *host, uint16_t port); /* returns fd or <0 *
 int32_t sglink_link_close(int32_t fd);
 int32_t sglink_link_handshake(int32_t fd, uint32_t role, const char *device_id_hex,
                               const char *name);
+int32_t sglink_link_handshake_responder(int32_t fd, uint32_t role, const char *device_id_hex,
+                                        const char *name);
 int32_t sglink_link_send_clipboard(int32_t fd, const char *text);
 int32_t sglink_link_send_notification(int32_t fd, const char *app, const char *title,
                                       const char *body, uint64_t posted_at_ms);

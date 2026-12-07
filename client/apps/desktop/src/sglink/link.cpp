@@ -54,28 +54,15 @@ int ConnectTcp(const std::string& host, int port) {
   return fd;
 }
 
-// One connect/handshake/serve cycle. Returns false when the peer is gone.
-bool ServeOnce(const std::string& host, int port) {
-  const int fd = ConnectTcp(host, port);
-  if (fd < 0) {
-    LOG_WARN("SgLink link: cannot connect to {}:{}", host, port);
-    return false;
-  }
-  const std::string device_id = LocalDeviceId();
-  if (LinkHandshake(fd, device_id, "sglink-pc") != 0) {
-    LOG_WARN("SgLink link: handshake with {}:{} failed", host, port);
-    ::close(fd);
-    return false;
-  }
-  LOG_INFO("SgLink link: connected to {}:{} ({}), handshake ok", host, port, device_id);
+// Serve one established connection: send the initial events/files, then poll.
+// Returns false when the peer dropped (the caller may reconnect/accept again).
+bool ServeConnection(int fd, const std::string& device_id) {
   {
     std::lock_guard<std::mutex> lock(g_fd_mutex);
     g_active_fd = fd;
   }
   LinkSendClipboard(fd, "hello from PC");
   LinkSendNotification(fd, "sglink", "PC linked", "interconnect demo", 0);
-  // File transfer is opt-in per direction: the receiving side blocks until a
-  // whole file arrives, so only start the receiver when explicitly requested.
   if (const char* send_path = std::getenv("SGLINK_FILE_SEND");
       send_path != nullptr && *send_path != '\0') {
     const int rc = LinkSendFile(fd, send_path);
@@ -102,8 +89,7 @@ bool ServeOnce(const std::string& host, int port) {
       if (kind == 0) {
         LOG_INFO("SgLink link: clipboard from peer: {}", text);
         if (ApplySystemClipboardText(text)) {
-          // Suppress the echo: the applied text becomes the new local baseline.
-          g_last_clipboard = text;
+          g_last_clipboard = text;  // suppress echo
           LOG_INFO("SgLink link: clipboard applied to system clipboard");
         } else {
           LOG_WARN("SgLink link: clipboard apply failed");
@@ -137,8 +123,72 @@ bool ServeOnce(const std::string& host, int port) {
     std::lock_guard<std::mutex> lock(g_fd_mutex);
     if (g_active_fd == fd) g_active_fd = -1;
   }
+  if (device_id.empty()) LOG_DEBUG("SgLink link: session ended");
   ::close(fd);
   return peer_alive && !g_running.load();
+}
+
+// Dial mode: connect, handshake as initiator, serve, report whether to reconnect.
+bool ServeOnce(const std::string& host, int port) {
+  const int fd = ConnectTcp(host, port);
+  if (fd < 0) {
+    LOG_WARN("SgLink link: cannot connect to {}:{}", host, port);
+    return false;
+  }
+  const std::string device_id = LocalDeviceId();
+  if (LinkHandshake(fd, device_id, "sglink-pc") != 0) {
+    LOG_WARN("SgLink link: handshake with {}:{} failed", host, port);
+    ::close(fd);
+    return false;
+  }
+  LOG_INFO("SgLink link: connected to {}:{} ({}), handshake ok", host, port, device_id);
+  return ServeConnection(fd, device_id);
+}
+
+// Listen mode: accept phone-initiated links (PC reachable, phone dials in).
+void RunListener(int port) {
+  const int listen_fd = ::socket(AF_INET, SOCK_STREAM, 0);
+  if (listen_fd < 0) {
+    LOG_WARN("SgLink link: listener socket() failed");
+    g_link_busy.store(false);
+    return;
+  }
+  int reuse = 1;
+  ::setsockopt(listen_fd, SOL_SOCKET, SO_REUSEADDR, &reuse, sizeof(reuse));
+  sockaddr_in addr{};
+  addr.sin_family = AF_INET;
+  addr.sin_port = htons(static_cast<uint16_t>(port));
+  addr.sin_addr.s_addr = htonl(INADDR_ANY);
+  if (::bind(listen_fd, reinterpret_cast<sockaddr*>(&addr), sizeof(addr)) != 0 ||
+      ::listen(listen_fd, 4) != 0) {
+    LOG_WARN("SgLink link: listener bind/listen on {} failed", port);
+    ::close(listen_fd);
+    g_link_busy.store(false);
+    return;
+  }
+  LOG_INFO("SgLink link: listening for phones on tcp/{}", port);
+  const std::string device_id = LocalDeviceId();
+  while (g_running.load()) {
+    sockaddr_in peer{};
+    socklen_t peer_len = sizeof(peer);
+    const int fd = ::accept(listen_fd, reinterpret_cast<sockaddr*>(&peer), &peer_len);
+    if (fd < 0) {
+      if (g_running.load()) std::this_thread::sleep_for(std::chrono::milliseconds(200));
+      continue;
+    }
+    char text[INET_ADDRSTRLEN] = {0};
+    ::inet_ntop(AF_INET, &peer.sin_addr, text, sizeof(text));
+    LOG_INFO("SgLink link: incoming link from {}:{}", text, ntohs(peer.sin_port));
+    if (LinkHandshakeResponder(fd, device_id, "sglink-pc") != 0) {
+      LOG_WARN("SgLink link: responder handshake with {} failed", text);
+      ::close(fd);
+      continue;
+    }
+    LOG_INFO("SgLink link: inbound handshake ok ({})", text);
+    ServeConnection(fd, device_id);
+  }
+  ::close(listen_fd);
+  g_link_busy.store(false);
 }
 
 void RunLink(std::string host, int port) {
@@ -157,9 +207,21 @@ void RunLink(std::string host, int port) {
   }
   g_link_busy.store(false);
 }
+
 #endif
 
 }  // namespace
+
+void StartLinkListener(int port) {
+#ifndef _WIN32
+  if (g_link_busy.exchange(true)) return;
+  g_running.store(true);
+  g_thread = std::thread([port] { RunListener(port); });
+  g_thread.detach();
+#else
+  (void)port;
+#endif
+}
 
 void ConnectToPeer(const std::string& host, int port) {
 #ifndef _WIN32
@@ -175,6 +237,16 @@ void ConnectToPeer(const std::string& host, int port) {
 
 void StartInterconnectLink() {
 #ifndef _WIN32
+  const char* listen_env = std::getenv("SGLINK_LINK_LISTEN");
+  if (listen_env != nullptr && std::string(listen_env) == "1") {
+    int port = 19176;
+    if (const char* configured = std::getenv("SGLINK_LINK_PORT")) {
+      const int parsed = std::atoi(configured);
+      if (parsed > 0 && parsed < 65536) port = parsed;
+    }
+    StartLinkListener(port);
+    return;
+  }
   const char* peer = std::getenv("SGLINK_LINK_PEER");
   if (peer == nullptr || *peer == '\0') return;
   if (g_running.exchange(true)) return;

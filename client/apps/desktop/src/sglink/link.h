@@ -7,6 +7,9 @@
 
 namespace crossdesk::sglink {
 
+/// Listen for inbound phone links on `port` (PC as server side).
+void StartLinkListener(int port);
+
 /// Connect to a discovered phone (host/port) if no link is active yet.
 void ConnectToPeer(const std::string &host, int port);
 
