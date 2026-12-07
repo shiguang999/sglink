@@ -20,6 +20,13 @@
 ### Docs
 - 验收报告补充：协议 golden 向量、控制面 HTTP 测试、交付物清单、多设备验证位置
 
+## [Unreleased] — 互联握手模型（2026-12-07）
+
+### Added
+- `sglink-interconnect`：`InterconnectHello`（role/device_id/name/settings/phone，version=1）与 `CapabilityUpdate`
+- 参考项目克隆至 demo/（kdeconnect-kde/android/ios、localsend，不入库）
+- `docs/互联能力方案.md`：参考架构分析、SgLink 方案、能力矩阵、代码落点与里程碑
+
 ## [Unreleased] — 鸿蒙 OHOS 交叉编译验证（2026-12-07）
 
 ### Added

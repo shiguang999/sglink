@@ -238,6 +238,62 @@ pub enum MediaAction {
     VolumeDown,
 }
 
+/// Handshake payload for an interconnect link (`t = "interconnect.hello"`).
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct InterconnectHello {
+    /// Protocol version of the interconnect channel.
+    pub version: u16,
+    /// Which side this device is.
+    pub role: LinkRole,
+    /// Short device id (32 hex chars in string form for readability).
+    pub device_id: String,
+    /// Display name.
+    pub name: String,
+    /// Basic link switches.
+    pub settings: InterconnectSettings,
+    /// Phone-specific capabilities (PC side may use defaults).
+    pub phone: PhoneCapabilities,
+}
+
+impl InterconnectHello {
+    /// Envelope message type.
+    pub const TYPE: &'static str = "interconnect.hello";
+
+    /// Current protocol version.
+    pub const VERSION: u16 = 1;
+
+    /// Build a hello for this device.
+    pub fn new(role: LinkRole, device_id: impl Into<String>, name: impl Into<String>) -> Self {
+        Self {
+            version: Self::VERSION,
+            role,
+            device_id: device_id.into(),
+            name: name.into(),
+            settings: InterconnectSettings::default(),
+            phone: PhoneCapabilities::safe_defaults(),
+        }
+    }
+
+    /// Whether the advertises `capability` via the settings/phone model.
+    pub fn supports_notifications(&self) -> bool {
+        self.settings.notifications
+    }
+}
+
+/// Capability update (`t = "interconnect.capabilities"`).
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct CapabilityUpdate {
+    /// Basic link switches.
+    pub settings: InterconnectSettings,
+    /// Phone-specific capabilities.
+    pub phone: PhoneCapabilities,
+}
+
+impl CapabilityUpdate {
+    /// Envelope message type.
+    pub const TYPE: &'static str = "interconnect.capabilities";
+}
+
 /// Call state exposed to the peer.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 pub enum CallState {
@@ -341,6 +397,18 @@ mod tests {
         assert!(!PhoneCapabilities::ios().sms);
         assert!(PhoneCapabilities::harmony().photos);
         assert!(PhoneCapabilities::safe_defaults().files);
+    }
+
+    #[test]
+    fn hello_roundtrip() {
+        let hello =
+            InterconnectHello::new(LinkRole::Phone, "00112233445566778899aabbccddeeff", "pixel");
+        let mut cbor = Vec::new();
+        ciborium::into_writer(&hello, &mut cbor).unwrap();
+        let decoded: InterconnectHello = ciborium::from_reader(&cbor[..]).unwrap();
+        assert_eq!(decoded, hello);
+        assert_eq!(decoded.version, InterconnectHello::VERSION);
+        assert_eq!(decoded.role, LinkRole::Phone);
     }
 
     #[test]
