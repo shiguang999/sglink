@@ -20,6 +20,15 @@
 ### Docs
 - 验收报告补充：协议 golden 向量、控制面 HTTP 测试、交付物清单、多设备验证位置
 
+## [Unreleased] — PC 侧 LAN 发现服务与互通实测（2026-12-07）
+
+### Added
+- `SGLINK_DISCOVERY=1` 启用 PC 侧发现服务（UDP 1716 广播 + 识别手机/PC announcement，日志输出）
+- `discovery_peer` 示例作为假手机探针；C++ 桥新增 hello/discovery 编解码
+
+### Verified
+- PC 与假手机在同一网络命名空间互发现：`found aabbccdd... 'fake-phone' (role=phone, port=19176)`
+
 ## [Unreleased] — UDP 发现 Socket（2026-12-07）
 
 ### Added

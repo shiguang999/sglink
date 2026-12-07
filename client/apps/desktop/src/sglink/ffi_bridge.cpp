@@ -36,6 +36,9 @@ using DeviceSeedFn = int32_t (*)(const void*, uint8_t*, size_t);
 using DeviceIdHexFn = int32_t (*)(const void*, char*, size_t);
 using DeviceSignFn = int32_t (*)(const void*, const uint8_t*, size_t, uint8_t*, size_t);
 using DevicePublicKeyFn = int32_t (*)(const void*, uint8_t*, size_t);
+using HelloEncodeFn = int32_t (*)(uint32_t, const char*, const char*, uint8_t*, size_t, size_t*);
+using DiscoveryEncodeFn = int32_t (*)(uint32_t, const char*, const char*, uint16_t, uint8_t*, size_t, size_t*);
+using DiscoveryDecodeFn = int32_t (*)(const uint8_t*, size_t, uint32_t*, char*, size_t, char*, size_t, uint16_t*);
 using TicketIssueFn = int32_t (*)(const void*, const char*, uint32_t, uint32_t, const char*, uint8_t*, size_t, size_t*, char*, size_t);
 using TicketVerifyFn = int32_t (*)(const uint8_t*, const uint8_t*, size_t, const char*, uint64_t, uint32_t*, uint64_t*, char*, size_t);
 using TicketVerifyBearerFn = int32_t (*)(const uint8_t*, const uint8_t*, size_t, uint64_t, uint32_t*, uint64_t*, char*, size_t, char*, size_t);
@@ -54,6 +57,9 @@ DeviceSeedFn g_device_seed = nullptr;
 DeviceIdHexFn g_device_id_hex = nullptr;
 DeviceSignFn g_device_sign = nullptr;
 DevicePublicKeyFn g_device_public_key = nullptr;
+HelloEncodeFn g_hello_encode = nullptr;
+DiscoveryEncodeFn g_discovery_encode = nullptr;
+DiscoveryDecodeFn g_discovery_decode = nullptr;
 TicketIssueFn g_ticket_issue = nullptr;
 TicketVerifyFn g_ticket_verify = nullptr;
 TicketVerifyBearerFn g_ticket_verify_bearer = nullptr;
@@ -129,6 +135,9 @@ void Load() {
   g_device_id_hex = reinterpret_cast<DeviceIdHexFn>(Symbol(g_handle, "sglink_device_id_hex"));
   g_device_sign = reinterpret_cast<DeviceSignFn>(Symbol(g_handle, "sglink_device_sign"));
   g_device_public_key = reinterpret_cast<DevicePublicKeyFn>(Symbol(g_handle, "sglink_device_public_key"));
+  g_hello_encode = reinterpret_cast<HelloEncodeFn>(Symbol(g_handle, "sglink_interconnect_encode_hello"));
+  g_discovery_encode = reinterpret_cast<DiscoveryEncodeFn>(Symbol(g_handle, "sglink_interconnect_encode_discovery"));
+  g_discovery_decode = reinterpret_cast<DiscoveryDecodeFn>(Symbol(g_handle, "sglink_interconnect_decode_discovery"));
   g_ticket_issue = reinterpret_cast<TicketIssueFn>(Symbol(g_handle, "sglink_ticket_issue"));
   g_ticket_verify = reinterpret_cast<TicketVerifyFn>(Symbol(g_handle, "sglink_ticket_verify"));
   g_ticket_verify_bearer = reinterpret_cast<TicketVerifyBearerFn>(Symbol(g_handle, "sglink_ticket_verify_bearer"));
@@ -294,6 +303,50 @@ bool VerifyTicketBearer(const std::string& ticket_cbor, uint64_t now_unix,
   if (out_expires_at != nullptr) *out_expires_at = expires;
   if (out_ticket_id_hex != nullptr) out_ticket_id_hex->assign(ticket_id);
   if (out_peer_id_hex != nullptr) out_peer_id_hex->assign(peer_id);
+  return true;
+}
+
+std::string InterconnectHelloEncode(uint32_t role, const std::string& device_id_hex,
+                                    const std::string& name) {
+  std::call_once(g_load_once, Load);
+  if (g_hello_encode == nullptr) return {};
+  std::vector<uint8_t> buffer(4096);
+  size_t out_len = 0;
+  if (g_hello_encode(role, device_id_hex.c_str(), name.c_str(), buffer.data(), buffer.size(),
+                     &out_len) != 0) {
+    return {};
+  }
+  return std::string(reinterpret_cast<const char*>(buffer.data()), out_len);
+}
+
+std::string DiscoveryEncode(uint32_t role, const std::string& device_id_hex,
+                            const std::string& name, uint16_t port) {
+  std::call_once(g_load_once, Load);
+  if (g_discovery_encode == nullptr) return {};
+  std::vector<uint8_t> buffer(2048);
+  size_t out_len = 0;
+  if (g_discovery_encode(role, device_id_hex.c_str(), name.c_str(), port, buffer.data(),
+                         buffer.size(), &out_len) != 0) {
+    return {};
+  }
+  return std::string(reinterpret_cast<const char*>(buffer.data()), out_len);
+}
+
+bool DiscoveryDecode(const std::string& cbor, uint32_t* out_role, std::string* out_device_id_hex,
+                     std::string* out_name, uint16_t* out_port) {
+  if (g_discovery_decode == nullptr || out_role == nullptr || out_port == nullptr) return false;
+  uint32_t role = 0;
+  uint16_t port = 0;
+  char device_id[64] = {0};
+  char name[128] = {0};
+  if (g_discovery_decode(reinterpret_cast<const uint8_t*>(cbor.data()), cbor.size(), &role,
+                         device_id, sizeof(device_id), name, sizeof(name), &port) != 0) {
+    return false;
+  }
+  *out_role = role;
+  *out_port = port;
+  if (out_device_id_hex != nullptr) out_device_id_hex->assign(device_id);
+  if (out_name != nullptr) out_name->assign(name);
   return true;
 }
 

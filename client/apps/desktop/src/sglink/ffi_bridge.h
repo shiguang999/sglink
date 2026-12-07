@@ -43,6 +43,18 @@ bool VerifyTicketBearer(const std::string &ticket_cbor, uint64_t now_unix,
 /// Decode standard base64 (empty on error).
 std::string DecodeBase64(const std::string &text);
 
+/// Encode an interconnect hello (role 0=PC 1=phone) as CBOR bytes.
+std::string InterconnectHelloEncode(uint32_t role, const std::string &device_id_hex,
+                                    const std::string &name);
+
+/// Encode a LAN discovery announcement as CBOR bytes.
+std::string DiscoveryEncode(uint32_t role, const std::string &device_id_hex,
+                            const std::string &name, uint16_t port);
+
+/// Decode a discovery announcement; returns false when it is not compatible.
+bool DiscoveryDecode(const std::string &cbor, uint32_t *out_role, std::string *out_device_id_hex,
+                     std::string *out_name, uint16_t *out_port);
+
 /// Encode clipboard text as an interconnect event (CBOR bytes).
 std::string ClipboardEncode(const std::string &text);
 
