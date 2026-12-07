@@ -97,6 +97,22 @@ int32_t sglink_interconnect_encode_notification(const char *app, const char *tit
                                                 uint64_t posted_at_ms, uint8_t *out, size_t cap,
                                                 size_t *out_len);
 
+int32_t sglink_interconnect_encode_hello(uint32_t role, const char *device_id_hex,
+                                         const char *name, uint8_t *out, size_t cap,
+                                         size_t *out_len);
+int32_t sglink_interconnect_decode_hello(const uint8_t *data, size_t data_len, uint32_t *out_role,
+                                         char *out_device_id_hex, size_t device_cap, char *out_name,
+                                         size_t name_cap, uint32_t *out_settings_bits,
+                                         uint32_t *out_phone_bits);
+
+int32_t sglink_interconnect_encode_discovery(uint32_t role, const char *device_id_hex,
+                                             const char *name, uint16_t port, uint8_t *out,
+                                             size_t cap, size_t *out_len);
+int32_t sglink_interconnect_decode_discovery(const uint8_t *data, size_t data_len,
+                                             uint32_t *out_role, char *out_device_id_hex,
+                                             size_t device_cap, char *out_name, size_t name_cap,
+                                             uint16_t *out_port);
+
 int32_t sglink_interconnect_encode_clipboard(const char *text, uint8_t *out, size_t cap,
                                              size_t *out_len);
 int32_t sglink_interconnect_decode_clipboard(const uint8_t *data, size_t data_len,

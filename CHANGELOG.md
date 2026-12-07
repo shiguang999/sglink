@@ -20,6 +20,13 @@
 ### Docs
 - 验收报告补充：协议 golden 向量、控制面 HTTP 测试、交付物清单、多设备验证位置
 
+## [Unreleased] — 互联发现与 FFI 暴露（2026-12-07）
+
+### Added
+- `DiscoveryAnnouncement`（UDP 1716，版本 1：role/device_id/name/port/settings/phone）
+- FFI：`sglink_interconnect_encode/decode_hello`、`encode/decode_discovery`（含 C 头文件）
+- FFI 12 测试；verify-all 全绿
+
 ## [Unreleased] — 互联握手模型（2026-12-07）
 
 ### Added

@@ -1505,3 +1505,340 @@ mod bearer_ticket_tests {
         );
     }
 }
+
+// ---------------------------------------------------------------------------
+// Interconnect handshake & discovery ABI (PC <-> phone)
+// ---------------------------------------------------------------------------
+
+fn settings_bits(settings: sglink_interconnect::InterconnectSettings) -> u32 {
+    let mut bits = 0;
+    if settings.clipboard {
+        bits |= 1;
+    }
+    if settings.files {
+        bits |= 2;
+    }
+    if settings.notifications {
+        bits |= 4;
+    }
+    if settings.messages {
+        bits |= 8;
+    }
+    if settings.calls {
+        bits |= 16;
+    }
+    if settings.photos {
+        bits |= 32;
+    }
+    if settings.camera {
+        bits |= 64;
+    }
+    bits
+}
+
+fn phone_bits(phone: sglink_interconnect::PhoneCapabilities) -> u32 {
+    let mut bits = 0;
+    if phone.notifications {
+        bits |= 1 << 0;
+    }
+    if phone.clipboard {
+        bits |= 1 << 1;
+    }
+    if phone.files {
+        bits |= 1 << 2;
+    }
+    if phone.sms {
+        bits |= 1 << 3;
+    }
+    if phone.calls {
+        bits |= 1 << 4;
+    }
+    if phone.contacts {
+        bits |= 1 << 5;
+    }
+    if phone.photos {
+        bits |= 1 << 6;
+    }
+    if phone.camera {
+        bits |= 1 << 7;
+    }
+    if phone.media_control {
+        bits |= 1 << 8;
+    }
+    if phone.remote_input {
+        bits |= 1 << 9;
+    }
+    if phone.find_phone {
+        bits |= 1 << 10;
+    }
+    if phone.battery {
+        bits |= 1 << 11;
+    }
+    if phone.connectivity {
+        bits |= 1 << 12;
+    }
+    bits
+}
+
+/// Encode an interconnect hello as CBOR.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn sglink_interconnect_encode_hello(
+    role: u32,
+    device_id_hex: *const c_char,
+    name: *const c_char,
+    out: *mut u8,
+    cap: usize,
+    out_len: *mut usize,
+) -> i32 {
+    if device_id_hex.is_null() || out.is_null() || out_len.is_null() {
+        return ERR_INVALID_ARG;
+    }
+    let role = if role == 0 {
+        sglink_interconnect::LinkRole::Pc
+    } else {
+        sglink_interconnect::LinkRole::Phone
+    };
+    let device_id = unsafe { CStr::from_ptr(device_id_hex) }
+        .to_string_lossy()
+        .into_owned();
+    let name = if name.is_null() {
+        String::new()
+    } else {
+        unsafe { CStr::from_ptr(name) }
+            .to_string_lossy()
+            .into_owned()
+    };
+    let hello = sglink_interconnect::InterconnectHello::new(role, device_id, name);
+    copy_cbor(&hello, out, cap, out_len)
+}
+
+/// Decode an interconnect hello; writes role (0=pc,1=phone), device id/name and capability bits.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn sglink_interconnect_decode_hello(
+    data: *const u8,
+    data_len: usize,
+    out_role: *mut u32,
+    out_device_id_hex: *mut c_char,
+    device_cap: usize,
+    out_name: *mut c_char,
+    name_cap: usize,
+    out_settings_bits: *mut u32,
+    out_phone_bits: *mut u32,
+) -> i32 {
+    if data.is_null() || out_role.is_null() || out_device_id_hex.is_null() {
+        return ERR_INVALID_ARG;
+    }
+    let bytes = unsafe { std::slice::from_raw_parts(data, data_len) };
+    let Ok(hello) = ciborium::from_reader::<sglink_interconnect::InterconnectHello, _>(bytes)
+    else {
+        return ERR_PROTOCOL;
+    };
+    let role = match hello.role {
+        sglink_interconnect::LinkRole::Pc => 0u32,
+        sglink_interconnect::LinkRole::Phone => 1u32,
+    };
+    unsafe { *out_role = role };
+    copy_cstr(&hello.device_id, out_device_id_hex, device_cap);
+    if !out_name.is_null() && name_cap > 0 {
+        copy_cstr(&hello.name, out_name, name_cap);
+    }
+    if !out_settings_bits.is_null() {
+        unsafe { *out_settings_bits = settings_bits(hello.settings) };
+    }
+    if !out_phone_bits.is_null() {
+        unsafe { *out_phone_bits = phone_bits(hello.phone) };
+    }
+    0
+}
+
+/// Encode a LAN discovery announcement as CBOR.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn sglink_interconnect_encode_discovery(
+    role: u32,
+    device_id_hex: *const c_char,
+    name: *const c_char,
+    port: u16,
+    out: *mut u8,
+    cap: usize,
+    out_len: *mut usize,
+) -> i32 {
+    if device_id_hex.is_null() || out.is_null() || out_len.is_null() {
+        return ERR_INVALID_ARG;
+    }
+    let role = if role == 0 {
+        sglink_interconnect::LinkRole::Pc
+    } else {
+        sglink_interconnect::LinkRole::Phone
+    };
+    let device_id = unsafe { CStr::from_ptr(device_id_hex) }
+        .to_string_lossy()
+        .into_owned();
+    let name = if name.is_null() {
+        String::new()
+    } else {
+        unsafe { CStr::from_ptr(name) }
+            .to_string_lossy()
+            .into_owned()
+    };
+    let announce = sglink_interconnect::DiscoveryAnnouncement::new(role, device_id, name, port);
+    copy_cbor(&announce, out, cap, out_len)
+}
+
+/// Decode a LAN discovery announcement.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn sglink_interconnect_decode_discovery(
+    data: *const u8,
+    data_len: usize,
+    out_role: *mut u32,
+    out_device_id_hex: *mut c_char,
+    device_cap: usize,
+    out_name: *mut c_char,
+    name_cap: usize,
+    out_port: *mut u16,
+) -> i32 {
+    if data.is_null() || out_role.is_null() || out_device_id_hex.is_null() || out_port.is_null() {
+        return ERR_INVALID_ARG;
+    }
+    let bytes = unsafe { std::slice::from_raw_parts(data, data_len) };
+    let Ok(announce) =
+        ciborium::from_reader::<sglink_interconnect::DiscoveryAnnouncement, _>(bytes)
+    else {
+        return ERR_PROTOCOL;
+    };
+    if !announce.is_compatible() {
+        return ERR_PROTOCOL;
+    }
+    unsafe {
+        *out_role = match announce.role {
+            sglink_interconnect::LinkRole::Pc => 0,
+            sglink_interconnect::LinkRole::Phone => 1,
+        };
+        *out_port = announce.port;
+    }
+    copy_cstr(&announce.device_id, out_device_id_hex, device_cap);
+    if !out_name.is_null() && name_cap > 0 {
+        copy_cstr(&announce.name, out_name, name_cap);
+    }
+    0
+}
+
+fn copy_cbor<T: serde::Serialize>(value: &T, out: *mut u8, cap: usize, out_len: *mut usize) -> i32 {
+    let mut cbor = Vec::new();
+    if ciborium::into_writer(value, &mut cbor).is_err() {
+        return ERR_PROTOCOL;
+    }
+    if cbor.len() > cap {
+        return -4;
+    }
+    unsafe {
+        ptr::copy_nonoverlapping(cbor.as_ptr(), out, cbor.len());
+        *out_len = cbor.len();
+    }
+    0
+}
+
+#[cfg(test)]
+mod interconnect_hello_tests {
+    use super::*;
+
+    #[test]
+    fn hello_abi_roundtrip() {
+        let device = c"00112233445566778899aabbccddeeff";
+        let name = c"pixel";
+        let mut buf = vec![0u8; 1024];
+        let mut len = 0usize;
+        assert_eq!(
+            unsafe {
+                sglink_interconnect_encode_hello(
+                    1,
+                    device.as_ptr(),
+                    name.as_ptr(),
+                    buf.as_mut_ptr(),
+                    buf.len(),
+                    &mut len,
+                )
+            },
+            0
+        );
+        let mut role = 9u32;
+        let mut id = vec![0i8; 64];
+        let mut decoded_name = vec![0i8; 64];
+        let mut settings = 0u32;
+        let mut phone = 0u32;
+        assert_eq!(
+            unsafe {
+                sglink_interconnect_decode_hello(
+                    buf.as_ptr(),
+                    len,
+                    &mut role,
+                    id.as_mut_ptr(),
+                    id.len(),
+                    decoded_name.as_mut_ptr(),
+                    decoded_name.len(),
+                    &mut settings,
+                    &mut phone,
+                )
+            },
+            0
+        );
+        assert_eq!(role, 1);
+        assert_eq!(
+            unsafe { CStr::from_ptr(id.as_ptr()) }.to_str().unwrap(),
+            "00112233445566778899aabbccddeeff"
+        );
+        assert_eq!(
+            unsafe { CStr::from_ptr(decoded_name.as_ptr()) }
+                .to_str()
+                .unwrap(),
+            "pixel"
+        );
+        assert!(settings != 0 && phone != 0);
+    }
+
+    #[test]
+    fn discovery_abi_roundtrip() {
+        let device = c"00112233445566778899aabbccddeeff";
+        let name = c"desk";
+        let mut buf = vec![0u8; 1024];
+        let mut len = 0usize;
+        assert_eq!(
+            unsafe {
+                sglink_interconnect_encode_discovery(
+                    0,
+                    device.as_ptr(),
+                    name.as_ptr(),
+                    19176,
+                    buf.as_mut_ptr(),
+                    buf.len(),
+                    &mut len,
+                )
+            },
+            0
+        );
+        let mut role = 9u32;
+        let mut port = 0u16;
+        let mut id = vec![0i8; 64];
+        let mut decoded_name = vec![0i8; 64];
+        assert_eq!(
+            unsafe {
+                sglink_interconnect_decode_discovery(
+                    buf.as_ptr(),
+                    len,
+                    &mut role,
+                    id.as_mut_ptr(),
+                    id.len(),
+                    decoded_name.as_mut_ptr(),
+                    decoded_name.len(),
+                    &mut port,
+                )
+            },
+            0
+        );
+        assert_eq!(role, 0);
+        assert_eq!(port, 19176);
+        assert_eq!(
+            unsafe { CStr::from_ptr(id.as_ptr()) }.to_str().unwrap(),
+            "00112233445566778899aabbccddeeff"
+        );
+    }
+}

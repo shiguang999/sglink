@@ -294,6 +294,59 @@ impl CapabilityUpdate {
     pub const TYPE: &'static str = "interconnect.capabilities";
 }
 
+/// LAN discovery announcement (`t = "interconnect.discovery"`).
+///
+/// Sent over UDP broadcast/multicast (and mDNS TXT for `_sglink._udp`).
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct DiscoveryAnnouncement {
+    /// Discovery format version.
+    pub version: u16,
+    /// Short device id (hex).
+    pub device_id: String,
+    /// Display name.
+    pub name: String,
+    /// Which side this device is.
+    pub role: LinkRole,
+    /// TCP/QUIC listening port for the interconnect transport (0 = unknown).
+    pub port: u16,
+    /// Basic link switches advertised.
+    pub settings: InterconnectSettings,
+    /// Phone-specific capabilities advertised.
+    pub phone: PhoneCapabilities,
+}
+
+impl DiscoveryAnnouncement {
+    /// Current discovery format version.
+    pub const VERSION: u16 = 1;
+    /// UDP port used for broadcast discovery (KDE-Connect compatible style).
+    pub const UDP_PORT: u16 = 1716;
+    /// mDNS service type.
+    pub const MDNS_SERVICE: &'static str = "_sglink._udp";
+
+    /// Build an announcement for this device.
+    pub fn new(
+        role: LinkRole,
+        device_id: impl Into<String>,
+        name: impl Into<String>,
+        port: u16,
+    ) -> Self {
+        Self {
+            version: Self::VERSION,
+            device_id: device_id.into(),
+            name: name.into(),
+            role,
+            port,
+            settings: InterconnectSettings::default(),
+            phone: PhoneCapabilities::safe_defaults(),
+        }
+    }
+
+    /// Whether this announcement speaks a version we understand.
+    pub fn is_compatible(&self) -> bool {
+        self.version == Self::VERSION
+    }
+}
+
 /// Call state exposed to the peer.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 pub enum CallState {
@@ -397,6 +450,22 @@ mod tests {
         assert!(!PhoneCapabilities::ios().sms);
         assert!(PhoneCapabilities::harmony().photos);
         assert!(PhoneCapabilities::safe_defaults().files);
+    }
+
+    #[test]
+    fn discovery_roundtrip() {
+        let announce = DiscoveryAnnouncement::new(
+            LinkRole::Pc,
+            "00112233445566778899aabbccddeeff",
+            "desk",
+            19176,
+        );
+        let mut cbor = Vec::new();
+        ciborium::into_writer(&announce, &mut cbor).unwrap();
+        let decoded: DiscoveryAnnouncement = ciborium::from_reader(&cbor[..]).unwrap();
+        assert_eq!(decoded, announce);
+        assert!(decoded.is_compatible());
+        assert_eq!(DiscoveryAnnouncement::UDP_PORT, 1716);
     }
 
     #[test]
