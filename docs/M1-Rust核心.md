@@ -465,3 +465,20 @@ ALL CHECKS PASSED
 宿主签发票据  → SgLink admission: ticket e3afc1a4... accepted (scope_bits=3)     (active_connection=1)
 控制面审计    → ticket_accepted(web-792849006) + session_start(web-792849006)
 ```
+
+
+## 24. 票据 Scope 到输入权限的强制执行（2026-12-07）
+
+- 准入通过后把票据 scope 位写入 `GuiRuntime`（`SetControllerSgLinkScope`），
+  `IsAuthorizedController` 对没有 control 位（bit1）的控制器直接拒绝：
+  键盘/鼠标注入、文件传输、剪贴板、自动化等需要授权的通道全部屏蔽，**只保留画面观看**。
+- 日志：`SgLink admission: view-only ticket, input disabled for <controller>`。
+
+实测（Web + 宿主 `SGLINK_REQUIRE_TICKET=1`）：
+
+```
+view-only 票据 -> admission accepted (scope_bits=1) + view-only ticket, input disabled
+               -> active_connection=1, 主机 Web video 1280x800@30fps（画面可看、输入被屏蔽）
+过期票据       -> invalid ticket（过期被拒，active=0）
+全权票据       -> scope_bits=3（此前已验证）
+```

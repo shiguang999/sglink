@@ -15,6 +15,15 @@
 ### Changed
 - 技术决策确认：AGPL-3.0 开源、个人多设备优先、Android 被控进首版、先自签名、开源优先/最新稳定版
 
+## [Unreleased] — 票据 Scope 强制执行（2026-12-07）
+
+### Added
+- 准入后把票据 scope 写入 GuiRuntime；`IsAuthorizedController` 拒绝无 control 位的控制器（输入/文件/剪贴板屏蔽，仅观看）
+- 日志 `view-only ticket, input disabled`
+
+### Verified
+- view-only 票据：active_connection=1、画面 1280x800@30fps、输入被屏蔽；过期票据被拒
+
 ## [Unreleased] — 宿主侧票据准入（JOIN proof 强制）（2026-12-07）
 
 ### Added

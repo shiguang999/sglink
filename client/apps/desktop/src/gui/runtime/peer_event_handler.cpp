@@ -121,7 +121,8 @@ static int RejectJoin(const std::string& guest, char* response, size_t capacity)
   return static_cast<int>(copied);
 }
 
-static int CheckSglinkAdmission(const nlohmann::json& message, char* response, size_t capacity) {
+int PeerEventHandler::CheckSglinkAdmission(GuiRuntime& runtime, const nlohmann::json& message,
+                                          char* response, size_t capacity) {
   if (!message.is_object() || message.value("type", "") != "user_join_transmission" ||
       message.value("status", "") != "success") {
     return 0;
@@ -156,8 +157,12 @@ static int CheckSglinkAdmission(const nlohmann::json& message, char* response, s
     sglink::ReportSessionAudit("ticket_rejected", guest, "revoked ticket");
     return RejectJoin(guest, response, capacity);
   }
+  runtime.SetControllerSgLinkScope(guest, scope_bits);
   LOG_INFO("SgLink admission: ticket {} accepted for {} (scope_bits={}, expires={})", ticket_id,
            guest, scope_bits, expires);
+  if ((scope_bits & 2u) == 0) {
+    LOG_INFO("SgLink admission: view-only ticket, input disabled for {}", guest);
+  }
   sglink::ReportSessionAudit("ticket_accepted", guest, "ticket=" + ticket_id);
   return 0;
 }
@@ -176,7 +181,7 @@ int PeerEventHandler::OnSignalExchange(MiniRtcSignalExchangeStage stage, const c
   if (stage == MiniRtcSignalExchangeStage::IncomingMessage) {
     const auto parsed = nlohmann::json::parse(message, message + size, nullptr, false);
     if (!parsed.is_discarded()) {
-      const int admission = CheckSglinkAdmission(parsed, response, capacity);
+      const int admission = CheckSglinkAdmission(handler->owner_, parsed, response, capacity);
       if (admission != 0) return admission;
     }
     if (!handler->device_login_.Pending()) return 0;

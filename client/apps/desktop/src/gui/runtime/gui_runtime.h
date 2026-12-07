@@ -10,6 +10,7 @@
 #include <atomic>
 #include <functional>
 #include <cstdint>
+#include <mutex>
 #include <deque>
 #include <future>
 #include <memory>
@@ -167,6 +168,10 @@ class GuiRuntime : protected gui_detail::GuiState {
   void SyncPrivacyScreenSettings();
   void HandleScreenLock();
   bool IsAuthorizedController(const std::string& remote_id);
+
+  // SgLink: per-controller capability scope from the accepted invite ticket
+  // (bit0 view, bit1 control, bit2 files, bit3 clipboard, bit4 audio).
+  void SetControllerSgLinkScope(const std::string& remote_id, uint32_t scope_bits);
   void InitializeTrustedDevices(const std::filesystem::path& directory);
   bool PublishSharedIdentity(bool include_config = false);
 #ifdef _WIN32
@@ -285,6 +290,9 @@ class GuiRuntime : protected gui_detail::GuiState {
   std::string BuildHostInformation(bool advertise_trust = false,
       const std::vector<DisplayResolutionPreference>& preferences = {});
   void AnnounceHostCapabilities(const std::string& id);
+  // SgLink ticket scope per controller (bit0 view, bit1 control, ...).
+  std::mutex sglink_scope_mutex_;
+  std::unordered_map<std::string, uint32_t> sglink_scopes_;
 #ifdef _WIN32
   // Accessed only by the serialized remote input worker.
   std::unordered_map<std::string, LockedMouseMotion> locked_mouse_motion_;

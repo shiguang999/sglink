@@ -83,6 +83,8 @@ public:
                                 void *user_data);
 
 private:
+  static int CheckSglinkAdmission(GuiRuntime &runtime, const nlohmann::json &message,
+                                   char *response, size_t capacity);
   static void DispatchConnectionStatus(MiniRtcConnectionStatus status, const char* id,
                                        size_t size, void* context, int64_t connected_at = 0);
   std::string HistoryControllerId(const std::string& remote_id) const;

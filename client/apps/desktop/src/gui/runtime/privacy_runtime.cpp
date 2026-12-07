@@ -7,6 +7,7 @@
  */
 
 #include <cstring>
+#include <mutex>
 #include <shared_mutex>
 
 #include "rd_log.h"
@@ -17,6 +18,12 @@ namespace crossdesk {
 
 bool GuiRuntime::IsAuthorizedController(const std::string& remote_id) {
   if (!TrustedControllerAllowed(remote_id)) return false;
+  // SgLink ticket scope: a view-only ticket may watch but never control.
+  {
+    std::lock_guard lock(sglink_scope_mutex_);
+    const auto it = sglink_scopes_.find(remote_id);
+    if (it != sglink_scopes_.end() && (it->second & 2u) == 0) return false;
+  }
   if (remote_id.rfind("lan/", 0) == 0) {
     const auto events = ControllerEvents(remote_id);
     if (!events || !events->DataAllowed()) return false;
@@ -27,6 +34,12 @@ bool GuiRuntime::IsAuthorizedController(const std::string& remote_id) {
   const auto found = connection_status_.find(remote_id);
   return found != connection_status_.end() &&
          found->second == MiniRtcConnectionStatus::MiniRtcConnectionConnected;
+}
+
+void GuiRuntime::SetControllerSgLinkScope(const std::string& remote_id,
+                                          uint32_t scope_bits) {
+  std::lock_guard lock(sglink_scope_mutex_);
+  sglink_scopes_[remote_id] = scope_bits;
 }
 
 void GuiRuntime::SetControllerPrivacySupport(const std::string& remote_id,
