@@ -15,6 +15,16 @@
 extern "C" {
 #endif
 
+/* Interconnect link over a caller-owned connected socket fd (Unix). */
+int32_t sglink_link_handshake(int32_t fd, uint32_t role, const char *device_id_hex,
+                              const char *name);
+int32_t sglink_link_send_clipboard(int32_t fd, const char *text);
+int32_t sglink_link_send_notification(int32_t fd, const char *app, const char *title,
+                                      const char *body, uint64_t posted_at_ms);
+int32_t sglink_link_send_battery(int32_t fd, uint32_t level_percent, uint32_t charging);
+int32_t sglink_link_poll(int32_t fd, uint32_t *out_kind, char *out_text, size_t text_cap,
+                         int32_t *out_number);
+
 typedef struct SglinkDevice SglinkDevice;
 typedef struct SglinkSession SglinkSession;
 

@@ -43,6 +43,22 @@ bool VerifyTicketBearer(const std::string &ticket_cbor, uint64_t now_unix,
 /// Decode standard base64 (empty on error).
 std::string DecodeBase64(const std::string &text);
 
+/// Perform the PC-side interconnect handshake on a connected socket fd.
+int LinkHandshake(int fd, const std::string &device_id_hex, const std::string &name);
+
+/// Send a clipboard-text event over a link fd.
+int LinkSendClipboard(int fd, const std::string &text);
+
+/// Send a notification event over a link fd.
+int LinkSendNotification(int fd, const std::string &app, const std::string &title,
+                         const std::string &body, uint64_t posted_at_ms);
+
+/// Send a battery event over a link fd.
+int LinkSendBattery(int fd, uint32_t level_percent, bool charging);
+
+/// Poll one event from a non-blocking link fd (kind: 0 clipboard, 1 notification, 2 battery, 3 other).
+int LinkPoll(int fd, uint32_t *out_kind, std::string *out_text, int32_t *out_number);
+
 /// Encode an interconnect hello (role 0=PC 1=phone) as CBOR bytes.
 std::string InterconnectHelloEncode(uint32_t role, const std::string &device_id_hex,
                                     const std::string &name);

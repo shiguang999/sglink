@@ -38,6 +38,7 @@
 #include "rd_log.h"
 #include "sglink/control_plane.h"  // SgLink control-plane reporter
 #include "sglink/discovery.h"       // SgLink LAN discovery
+#include "sglink/link.h"           // SgLink interconnect link
 #include "render.h"
 #if CROSSDESK_HAS_UPDATER
 #include "updater/update_platform.h"
@@ -351,6 +352,7 @@ static int RunApplication(int argc, char* argv[], bool login_launch) {
 #endif
   crossdesk::sglink::StartControlPlaneReporter();
   crossdesk::sglink::StartDiscoveryService();
+  crossdesk::sglink::StartInterconnectLink();
   crossdesk::Render render(std::move(config));
   const int result = render.Run(login_launch);
 #if defined(__linux__) || defined(_WIN32) || defined(__APPLE__)

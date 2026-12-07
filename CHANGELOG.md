@@ -20,6 +20,13 @@
 ### Docs
 - 验收报告补充：协议 golden 向量、控制面 HTTP 测试、交付物清单、多设备验证位置
 
+## [Unreleased] — PC↔手机互联链路实测（2026-12-07）
+
+### Added
+- FFI link ABI（调用方持有 socket fd）：handshake / send clipboard / notification / battery / poll
+- C++ `sglink/link.{h,cpp}`：`SGLINK_LINK_PEER=host:port` 建链并收发事件；`tcp_phone` 假手机对端示例
+- 实测：PC 握手成功、发送剪贴板+通知被手机接收、手机电量事件被 PC 记录
+
 ## [Unreleased] — 互联链路通道 + TCP 端到端（2026-12-07）
 
 ### Added

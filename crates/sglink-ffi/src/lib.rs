@@ -1842,3 +1842,204 @@ mod interconnect_hello_tests {
         );
     }
 }
+
+// ---------------------------------------------------------------------------
+// Interconnect link over a caller-owned socket fd (PC / Android shells)
+// ---------------------------------------------------------------------------
+
+#[cfg(unix)]
+mod link_abi {
+    use std::fs::File;
+    use std::mem::ManuallyDrop;
+    use std::os::fd::FromRawFd;
+
+    use sglink_interconnect::channel::{
+        ChannelError, Link, LinkMessage, read_message, write_message,
+    };
+    use sglink_interconnect::{InterconnectEvent, InterconnectHello, LinkRole, NotificationEvent};
+
+    use std::ffi::c_char;
+
+    use super::{CStr, ERR_INVALID_ARG, ERR_PROTOCOL, copy_cstr};
+
+    fn file_from_fd(fd: i32) -> Option<ManuallyDrop<File>> {
+        if fd < 0 {
+            return None;
+        }
+        // SAFETY: caller guarantees the fd stays open for the duration of the call.
+        Some(ManuallyDrop::new(unsafe { File::from_raw_fd(fd) }))
+    }
+
+    /// Perform the PC-side link handshake on an already-connected socket fd.
+    #[unsafe(no_mangle)]
+    pub unsafe extern "C" fn sglink_link_handshake(
+        fd: i32,
+        role: u32,
+        device_id_hex: *const c_char,
+        name: *const c_char,
+    ) -> i32 {
+        let Some(mut file) = file_from_fd(fd) else {
+            return ERR_INVALID_ARG;
+        };
+        if device_id_hex.is_null() {
+            return ERR_INVALID_ARG;
+        }
+        let role = if role == 0 {
+            LinkRole::Pc
+        } else {
+            LinkRole::Phone
+        };
+        let device_id = unsafe { CStr::from_ptr(device_id_hex) }
+            .to_string_lossy()
+            .into_owned();
+        let name = if name.is_null() {
+            String::new()
+        } else {
+            unsafe { CStr::from_ptr(name) }
+                .to_string_lossy()
+                .into_owned()
+        };
+        let hello = InterconnectHello::new(role, device_id, name);
+        match Link::handshake(&mut *file, &hello) {
+            Ok(_) => 0,
+            Err(ChannelError::Protocol(_)) => ERR_PROTOCOL,
+            Err(_) => -5,
+        }
+    }
+
+    /// Send a clipboard-text event on a link fd.
+    #[unsafe(no_mangle)]
+    pub unsafe extern "C" fn sglink_link_send_clipboard(fd: i32, text: *const c_char) -> i32 {
+        let Some(mut file) = file_from_fd(fd) else {
+            return ERR_INVALID_ARG;
+        };
+        if text.is_null() {
+            return ERR_INVALID_ARG;
+        }
+        let value = unsafe { CStr::from_ptr(text) }
+            .to_string_lossy()
+            .into_owned();
+        match write_message(
+            &mut *file,
+            &LinkMessage::Event(InterconnectEvent::ClipboardText(value)),
+        ) {
+            Ok(()) => 0,
+            Err(ChannelError::Protocol(_)) => ERR_PROTOCOL,
+            Err(_) => -5,
+        }
+    }
+
+    /// Send a notification event on a link fd.
+    #[unsafe(no_mangle)]
+    pub unsafe extern "C" fn sglink_link_send_notification(
+        fd: i32,
+        app: *const c_char,
+        title: *const c_char,
+        body: *const c_char,
+        posted_at_ms: u64,
+    ) -> i32 {
+        let Some(mut file) = file_from_fd(fd) else {
+            return ERR_INVALID_ARG;
+        };
+        if app.is_null() {
+            return ERR_INVALID_ARG;
+        }
+        let text = |ptr: *const c_char| -> String {
+            if ptr.is_null() {
+                String::new()
+            } else {
+                unsafe { CStr::from_ptr(ptr) }
+                    .to_string_lossy()
+                    .into_owned()
+            }
+        };
+        let event = InterconnectEvent::Notification(NotificationEvent {
+            app: text(app),
+            title: text(title),
+            body: text(body),
+            posted_at_ms,
+        });
+        match write_message(&mut *file, &LinkMessage::Event(event)) {
+            Ok(()) => 0,
+            Err(ChannelError::Protocol(_)) => ERR_PROTOCOL,
+            Err(_) => -5,
+        }
+    }
+
+    /// Send a battery event on a link fd.
+    #[unsafe(no_mangle)]
+    pub unsafe extern "C" fn sglink_link_send_battery(
+        fd: i32,
+        level_percent: u32,
+        charging: u32,
+    ) -> i32 {
+        let Some(mut file) = file_from_fd(fd) else {
+            return ERR_INVALID_ARG;
+        };
+        let event = InterconnectEvent::Battery {
+            level_percent: level_percent.min(100) as u8,
+            charging: charging != 0,
+        };
+        match write_message(&mut *file, &LinkMessage::Event(event)) {
+            Ok(()) => 0,
+            Err(ChannelError::Protocol(_)) => ERR_PROTOCOL,
+            Err(_) => -5,
+        }
+    }
+
+    /// Poll one event from a non-blocking link fd.
+    ///
+    /// Returns 0 with kind filled, 1 when no frame is ready, negative on error.
+    /// kind: 0 clipboard, 1 notification, 2 battery, 3 other.
+    #[unsafe(no_mangle)]
+    pub unsafe extern "C" fn sglink_link_poll(
+        fd: i32,
+        out_kind: *mut u32,
+        out_text: *mut c_char,
+        text_cap: usize,
+        out_number: *mut i32,
+    ) -> i32 {
+        let Some(mut file) = file_from_fd(fd) else {
+            return ERR_INVALID_ARG;
+        };
+        if out_kind.is_null() || out_text.is_null() || text_cap == 0 {
+            return ERR_INVALID_ARG;
+        }
+        match read_message(&mut *file) {
+            Ok(Some(LinkMessage::Event(event))) => {
+                let (kind, text, number) = match event {
+                    InterconnectEvent::ClipboardText(text) => (0u32, text, 0),
+                    InterconnectEvent::Notification(n) => {
+                        (1u32, format!("{}: {} - {}", n.app, n.title, n.body), 0)
+                    }
+                    InterconnectEvent::Battery {
+                        level_percent,
+                        charging,
+                    } => (
+                        2u32,
+                        String::new(),
+                        if charging {
+                            level_percent as i32
+                        } else {
+                            -(level_percent as i32)
+                        },
+                    ),
+                    other => (3u32, format!("{other:?}"), 0),
+                };
+                unsafe {
+                    *out_kind = kind;
+                    if !out_number.is_null() {
+                        *out_number = number;
+                    }
+                }
+                copy_cstr(&text, out_text, text_cap);
+                0
+            }
+            Ok(Some(_)) => 1,
+            Ok(None) => 1,
+            Err(ChannelError::Io(err)) if err.kind() == std::io::ErrorKind::WouldBlock => 1,
+            Err(ChannelError::Protocol(_)) => ERR_PROTOCOL,
+            Err(_) => -5,
+        }
+    }
+}

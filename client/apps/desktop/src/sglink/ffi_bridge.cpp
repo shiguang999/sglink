@@ -36,6 +36,11 @@ using DeviceSeedFn = int32_t (*)(const void*, uint8_t*, size_t);
 using DeviceIdHexFn = int32_t (*)(const void*, char*, size_t);
 using DeviceSignFn = int32_t (*)(const void*, const uint8_t*, size_t, uint8_t*, size_t);
 using DevicePublicKeyFn = int32_t (*)(const void*, uint8_t*, size_t);
+using LinkHandshakeFn = int32_t (*)(int32_t, uint32_t, const char*, const char*);
+using LinkSendClipboardFn = int32_t (*)(int32_t, const char*);
+using LinkSendNotificationFn = int32_t (*)(int32_t, const char*, const char*, const char*, uint64_t);
+using LinkSendBatteryFn = int32_t (*)(int32_t, uint32_t, uint32_t);
+using LinkPollFn = int32_t (*)(int32_t, uint32_t*, char*, size_t, int32_t*);
 using HelloEncodeFn = int32_t (*)(uint32_t, const char*, const char*, uint8_t*, size_t, size_t*);
 using DiscoveryEncodeFn = int32_t (*)(uint32_t, const char*, const char*, uint16_t, uint8_t*, size_t, size_t*);
 using DiscoveryDecodeFn = int32_t (*)(const uint8_t*, size_t, uint32_t*, char*, size_t, char*, size_t, uint16_t*);
@@ -57,6 +62,11 @@ DeviceSeedFn g_device_seed = nullptr;
 DeviceIdHexFn g_device_id_hex = nullptr;
 DeviceSignFn g_device_sign = nullptr;
 DevicePublicKeyFn g_device_public_key = nullptr;
+LinkHandshakeFn g_link_handshake = nullptr;
+LinkSendClipboardFn g_link_send_clipboard = nullptr;
+LinkSendNotificationFn g_link_send_notification = nullptr;
+LinkSendBatteryFn g_link_send_battery = nullptr;
+LinkPollFn g_link_poll = nullptr;
 HelloEncodeFn g_hello_encode = nullptr;
 DiscoveryEncodeFn g_discovery_encode = nullptr;
 DiscoveryDecodeFn g_discovery_decode = nullptr;
@@ -135,6 +145,11 @@ void Load() {
   g_device_id_hex = reinterpret_cast<DeviceIdHexFn>(Symbol(g_handle, "sglink_device_id_hex"));
   g_device_sign = reinterpret_cast<DeviceSignFn>(Symbol(g_handle, "sglink_device_sign"));
   g_device_public_key = reinterpret_cast<DevicePublicKeyFn>(Symbol(g_handle, "sglink_device_public_key"));
+  g_link_handshake = reinterpret_cast<LinkHandshakeFn>(Symbol(g_handle, "sglink_link_handshake"));
+  g_link_send_clipboard = reinterpret_cast<LinkSendClipboardFn>(Symbol(g_handle, "sglink_link_send_clipboard"));
+  g_link_send_notification = reinterpret_cast<LinkSendNotificationFn>(Symbol(g_handle, "sglink_link_send_notification"));
+  g_link_send_battery = reinterpret_cast<LinkSendBatteryFn>(Symbol(g_handle, "sglink_link_send_battery"));
+  g_link_poll = reinterpret_cast<LinkPollFn>(Symbol(g_handle, "sglink_link_poll"));
   g_hello_encode = reinterpret_cast<HelloEncodeFn>(Symbol(g_handle, "sglink_interconnect_encode_hello"));
   g_discovery_encode = reinterpret_cast<DiscoveryEncodeFn>(Symbol(g_handle, "sglink_interconnect_encode_discovery"));
   g_discovery_decode = reinterpret_cast<DiscoveryDecodeFn>(Symbol(g_handle, "sglink_interconnect_decode_discovery"));
@@ -304,6 +319,36 @@ bool VerifyTicketBearer(const std::string& ticket_cbor, uint64_t now_unix,
   if (out_ticket_id_hex != nullptr) out_ticket_id_hex->assign(ticket_id);
   if (out_peer_id_hex != nullptr) out_peer_id_hex->assign(peer_id);
   return true;
+}
+
+int LinkHandshake(int fd, const std::string& device_id_hex, const std::string& name) {
+  if (g_link_handshake == nullptr) return -1;
+  return g_link_handshake(fd, 0 /* PC */, device_id_hex.c_str(), name.c_str());
+}
+
+int LinkSendClipboard(int fd, const std::string& text) {
+  if (g_link_send_clipboard == nullptr) return -1;
+  return g_link_send_clipboard(fd, text.c_str());
+}
+
+int LinkSendNotification(int fd, const std::string& app, const std::string& title,
+                         const std::string& body, uint64_t posted_at_ms) {
+  if (g_link_send_notification == nullptr) return -1;
+  return g_link_send_notification(fd, app.c_str(), title.c_str(), body.c_str(), posted_at_ms);
+}
+
+int LinkSendBattery(int fd, uint32_t level_percent, bool charging) {
+  if (g_link_send_battery == nullptr) return -1;
+  return g_link_send_battery(fd, level_percent, charging ? 1u : 0u);
+}
+
+int LinkPoll(int fd, uint32_t* out_kind, std::string* out_text, int32_t* out_number) {
+  if (g_link_poll == nullptr || out_kind == nullptr || out_text == nullptr) return -1;
+  char buffer[512] = {0};
+  return g_link_poll(fd, out_kind, buffer, sizeof(buffer), out_number)
+      == 0
+      ? (out_text->assign(buffer), 0)
+      : 1;
 }
 
 std::string InterconnectHelloEncode(uint32_t role, const std::string& device_id_hex,

@@ -1,0 +1,117 @@
+// SPDX-License-Identifier: AGPL-3.0-or-later
+// SgLink interconnect link (PC side) over TCP.
+
+#include "sglink/link.h"
+
+#include <atomic>
+#include <chrono>
+#include <cstdlib>
+#include <cstring>
+#include <string>
+#include <thread>
+
+#include "rd_log.h"
+#include "sglink/ffi_bridge.h"
+
+#ifndef _WIN32
+#include <arpa/inet.h>
+#include <fcntl.h>
+#include <netdb.h>
+#include <netinet/in.h>
+#include <sys/socket.h>
+#include <unistd.h>
+#endif
+
+namespace crossdesk::sglink {
+namespace {
+
+std::atomic<bool> g_running{false};
+std::thread g_thread;
+
+#ifndef _WIN32
+int ConnectTcp(const std::string& host, int port) {
+  addrinfo hints{};
+  hints.ai_family = AF_UNSPEC;
+  hints.ai_socktype = SOCK_STREAM;
+  addrinfo* result = nullptr;
+  if (::getaddrinfo(host.c_str(), std::to_string(port).c_str(), &hints, &result) != 0) return -1;
+  int fd = -1;
+  for (addrinfo* it = result; it != nullptr; it = it->ai_next) {
+    fd = ::socket(it->ai_family, it->ai_socktype, it->ai_protocol);
+    if (fd < 0) continue;
+    if (::connect(fd, it->ai_addr, static_cast<socklen_t>(it->ai_addrlen)) == 0) break;
+    ::close(fd);
+    fd = -1;
+  }
+  ::freeaddrinfo(result);
+  return fd;
+}
+
+void RunLink(std::string host, int port) {
+  const int fd = ConnectTcp(host, port);
+  if (fd < 0) {
+    LOG_WARN("SgLink link: cannot connect to {}:{}", host, port);
+    return;
+  }
+  const std::string device_id = LocalDeviceId();
+  if (LinkHandshake(fd, device_id, "sglink-pc") != 0) {
+    LOG_WARN("SgLink link: handshake with {}:{} failed", host, port);
+    ::close(fd);
+    return;
+  }
+  LOG_INFO("SgLink link: connected to {}:{} ({}), handshake ok", host, port, device_id);
+  LinkSendClipboard(fd, "hello from PC");
+  LinkSendNotification(fd, "sglink", "PC linked", "interconnect demo", 0);
+  const int flags = ::fcntl(fd, F_GETFL, 0);
+  ::fcntl(fd, F_SETFL, flags | O_NONBLOCK);
+  int idle = 0;
+  while (g_running.load()) {
+    uint32_t kind = 0;
+    std::string text;
+    int32_t number = 0;
+    const int rc = LinkPoll(fd, &kind, &text, &number);
+    if (rc == 0) {
+      idle = 0;
+      if (kind == 0) LOG_INFO("SgLink link: clipboard from peer: {}", text);
+      else if (kind == 1) LOG_INFO("SgLink link: notification from peer: {}", text);
+      else if (kind == 2) LOG_INFO("SgLink link: battery from peer: level={} charging={}",
+                                   number < 0 ? -number : number, number > 0);
+      else LOG_INFO("SgLink link: event from peer: {}", text);
+    } else if (rc == 1) {
+      if (++idle % 50 == 0) LOG_INFO("SgLink link: waiting for peer events");
+    } else {
+      LOG_WARN("SgLink link: peer closed or error, rc={}", rc);
+      break;
+    }
+    std::this_thread::sleep_for(std::chrono::milliseconds(100));
+  }
+  ::close(fd);
+}
+#endif
+
+}  // namespace
+
+void StartInterconnectLink() {
+#ifndef _WIN32
+  const char* peer = std::getenv("SGLINK_LINK_PEER");
+  if (peer == nullptr || *peer == '\0') return;
+  if (g_running.exchange(true)) return;
+  std::string value(peer);
+  const auto colon = value.rfind(':');
+  std::string host = value.substr(0, colon);
+  int port = 19176;
+  if (colon != std::string::npos) {
+    const int parsed = std::atoi(value.c_str() + colon + 1);
+    if (parsed > 0 && parsed < 65536) port = parsed;
+  }
+  if (host.empty()) host = "127.0.0.1";
+  g_thread = std::thread([host, port] { RunLink(host, port); });
+  g_thread.detach();
+#else
+  LOG_INFO("SgLink link: Windows implementation pending");
+#endif
+}
+
+void StopInterconnectLink() { g_running.store(false); }
+
+}  // namespace crossdesk::sglink
