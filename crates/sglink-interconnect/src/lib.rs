@@ -347,6 +347,57 @@ impl DiscoveryAnnouncement {
     }
 }
 
+/// Minimal UDP discovery socket (sync std; usable from PC shell and Android via FFI).
+///
+/// The caller owns the policy (broadcast interval, multicast group); this type
+/// only encodes/decodes `DiscoveryAnnouncement` frames.
+#[derive(Debug)]
+pub struct DiscoverySocket {
+    socket: std::net::UdpSocket,
+}
+
+impl DiscoverySocket {
+    /// Bind on `0.0.0.0:port` (port 0 = ephemeral) with broadcast enabled.
+    pub fn bind(port: u16) -> std::io::Result<Self> {
+        let socket = std::net::UdpSocket::bind(("0.0.0.0", port))?;
+        socket.set_broadcast(true)?;
+        socket.set_nonblocking(true)?;
+        Ok(Self { socket })
+    }
+
+    /// Local port actually bound.
+    pub fn local_port(&self) -> std::io::Result<u16> {
+        Ok(self.socket.local_addr()?.port())
+    }
+
+    /// Send an announcement to `target` (e.g. `255.255.255.255:1716`).
+    pub fn announce(
+        &self,
+        announcement: &DiscoveryAnnouncement,
+        target: std::net::SocketAddr,
+    ) -> std::io::Result<usize> {
+        let mut cbor = Vec::new();
+        ciborium::into_writer(announcement, &mut cbor)
+            .map_err(|e| std::io::Error::new(std::io::ErrorKind::InvalidData, e.to_string()))?;
+        self.socket.send_to(&cbor, target)
+    }
+
+    /// Non-blocking receive of one announcement.
+    pub fn poll(&self) -> std::io::Result<Option<(DiscoveryAnnouncement, std::net::SocketAddr)>> {
+        let mut buf = [0u8; 2048];
+        match self.socket.recv_from(&mut buf) {
+            Ok((len, from)) => {
+                let announcement = ciborium::from_reader(&buf[..len]).map_err(|e| {
+                    std::io::Error::new(std::io::ErrorKind::InvalidData, e.to_string())
+                })?;
+                Ok(Some((announcement, from)))
+            }
+            Err(err) if err.kind() == std::io::ErrorKind::WouldBlock => Ok(None),
+            Err(err) => Err(err),
+        }
+    }
+}
+
 /// Call state exposed to the peer.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 pub enum CallState {
@@ -450,6 +501,31 @@ mod tests {
         assert!(!PhoneCapabilities::ios().sms);
         assert!(PhoneCapabilities::harmony().photos);
         assert!(PhoneCapabilities::safe_defaults().files);
+    }
+
+    #[test]
+    fn discovery_socket_loopback() {
+        let a = DiscoverySocket::bind(0).expect("bind a");
+        let b = DiscoverySocket::bind(0).expect("bind b");
+        let target = std::net::SocketAddr::from(([127, 0, 0, 1], b.local_port().unwrap()));
+        let announce = DiscoveryAnnouncement::new(
+            LinkRole::Phone,
+            "00112233445566778899aabbccddeeff",
+            "pixel",
+            19176,
+        );
+        a.announce(&announce, target).expect("announce");
+        let mut received = None;
+        for _ in 0..50 {
+            if let Some(pair) = b.poll().expect("poll") {
+                received = Some(pair);
+                break;
+            }
+            std::thread::sleep(std::time::Duration::from_millis(10));
+        }
+        let (decoded, from) = received.expect("announcement received");
+        assert_eq!(decoded, announce);
+        assert_eq!(from.ip(), std::net::Ipv4Addr::LOCALHOST);
     }
 
     #[test]

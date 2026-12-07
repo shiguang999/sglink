@@ -20,6 +20,12 @@
 ### Docs
 - 验收报告补充：协议 golden 向量、控制面 HTTP 测试、交付物清单、多设备验证位置
 
+## [Unreleased] — UDP 发现 Socket（2026-12-07）
+
+### Added
+- `DiscoverySocket`：bind/announce/poll（非阻塞），CBOR announcement，loopback 测试通过
+- 互联测试 7 个；verify-all 全绿
+
 ## [Unreleased] — 互联发现与 FFI 暴露（2026-12-07）
 
 ### Added
