@@ -21,7 +21,8 @@ fn main() {
     // and replies to whoever it hears (broadcast reaches both).
     let socket = DiscoverySocket::bind(0).expect("bind discovery socket");
     let target: SocketAddr = "255.255.255.255:1716".parse().unwrap();
-    let announce = DiscoveryAnnouncement::new(LinkRole::Phone, device_id.clone(), "fake-phone", 19176);
+    let announce =
+        DiscoveryAnnouncement::new(LinkRole::Phone, device_id.clone(), "fake-phone", 19176);
     let started = Instant::now();
     let mut heard = 0;
     println!("discovery peer {device_id} broadcasting on 1716 for {seconds}s");
