@@ -1188,8 +1188,10 @@ dependencies = [
  "napi-build",
  "napi-derive",
  "rand",
+ "serde",
  "sglink-authz",
  "sglink-identity",
+ "sglink-interconnect",
 ]
 
 [[package]]

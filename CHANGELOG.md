@@ -20,6 +20,22 @@
 ### Docs
 - 验收报告补充：协议 golden 向量、控制面 HTTP 测试、交付物清单、多设备验证位置
 
+## [Unreleased] — 断线自动重连（2026-12-07）
+
+### Fixed
+- Rust `sglink_link_poll` 对端关闭时返回 rc=2（原与“无事件”同为 1，导致 PC 侧无法感知断开）
+- PC 侧链路改为 ServeOnce + 退避重连循环（2s→30s）
+
+### Verified
+- 假手机 12s 后断开 → PC 自动重连成功并恢复收电量/剪贴板/通知/文件
+
+## [Unreleased] — PC 链路断线重连 + 鸿蒙工程壳（2026-12-07）
+
+### Added
+- PC 侧链路自动重连：`ServeOnce` + 指数退避（2s→30s），断线后自动恢复
+- `bindings/harmony/app/` DevEco Stage 工程骨架（AppScope/entry/EntryAbility/Index.ets/资源）
+- `bindings/harmony/README.md` 构建与验证说明
+
 ## [Unreleased] — 鸿蒙 NAPI 互联 API + ArkTS 示例（2026-12-07）
 
 ### Added

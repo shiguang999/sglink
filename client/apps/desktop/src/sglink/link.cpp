@@ -54,20 +54,18 @@ int ConnectTcp(const std::string& host, int port) {
   return fd;
 }
 
-void RunLink(std::string host, int port) {
-  if (g_link_busy.exchange(true)) return;
+// One connect/handshake/serve cycle. Returns false when the peer is gone.
+bool ServeOnce(const std::string& host, int port) {
   const int fd = ConnectTcp(host, port);
   if (fd < 0) {
     LOG_WARN("SgLink link: cannot connect to {}:{}", host, port);
-    g_link_busy.store(false);
-    return;
+    return false;
   }
   const std::string device_id = LocalDeviceId();
   if (LinkHandshake(fd, device_id, "sglink-pc") != 0) {
     LOG_WARN("SgLink link: handshake with {}:{} failed", host, port);
     ::close(fd);
-    g_link_busy.store(false);
-    return;
+    return false;
   }
   LOG_INFO("SgLink link: connected to {}:{} ({}), handshake ok", host, port, device_id);
   {
@@ -78,22 +76,22 @@ void RunLink(std::string host, int port) {
   LinkSendNotification(fd, "sglink", "PC linked", "interconnect demo", 0);
   // File transfer is opt-in per direction: the receiving side blocks until a
   // whole file arrives, so only start the receiver when explicitly requested.
-  if (const char* send_path = std::getenv("SGLINK_FILE_SEND"); send_path != nullptr && *send_path != '\0') {
+  if (const char* send_path = std::getenv("SGLINK_FILE_SEND");
+      send_path != nullptr && *send_path != '\0') {
     const int rc = LinkSendFile(fd, send_path);
     LOG_INFO("SgLink link: file send {} -> rc={}", send_path, rc);
   }
-  bool recv_files = false;
-  if (const char* recv_dir = std::getenv("SGLINK_FILE_RECV_DIR"); recv_dir != nullptr && *recv_dir != '\0') {
+  if (const char* recv_dir = std::getenv("SGLINK_FILE_RECV_DIR");
+      recv_dir != nullptr && *recv_dir != '\0') {
     std::string saved;
     uint64_t size = 0;
     const int rc = LinkRecvFile(fd, recv_dir, &saved, &size);
     LOG_INFO("SgLink link: file recv -> rc={} path={} size={}", rc, saved, size);
-    recv_files = rc == 0;
   }
-  (void)recv_files;
   const int flags = ::fcntl(fd, F_GETFL, 0);
   ::fcntl(fd, F_SETFL, flags | O_NONBLOCK);
   int idle = 0;
+  bool peer_alive = true;
   while (g_running.load()) {
     uint32_t kind = 0;
     std::string text;
@@ -110,19 +108,26 @@ void RunLink(std::string host, int port) {
         } else {
           LOG_WARN("SgLink link: clipboard apply failed");
         }
-      }
-      else if (kind == 1) {
+      } else if (kind == 1) {
         LOG_INFO("SgLink link: notification from peer: {}", text);
         ReportSessionAudit("phone_notification", "phone", text);
+      } else if (kind == 2) {
+        LOG_INFO("SgLink link: battery from peer: level={} charging={}",
+                 number < 0 ? -number : number, number > 0);
+      } else if (text.rfind("FileChunk", 0) == 0) {
+        LOG_DEBUG("SgLink link: file chunk");
+      } else {
+        LOG_INFO("SgLink link: event from peer: {}", text.substr(0, 200));
       }
-      else if (kind == 2) LOG_INFO("SgLink link: battery from peer: level={} charging={}",
-                                   number < 0 ? -number : number, number > 0);
-      else if (text.rfind("FileChunk", 0) == 0) LOG_DEBUG("SgLink link: file chunk");
-      else LOG_INFO("SgLink link: event from peer: {}", text.substr(0, 200));
     } else if (rc == 1) {
       if (++idle % 50 == 0) LOG_INFO("SgLink link: waiting for peer events");
+    } else if (rc == 2) {
+      LOG_WARN("SgLink link: peer closed the link");
+      peer_alive = false;
+      break;
     } else {
-      LOG_WARN("SgLink link: peer closed or error, rc={}", rc);
+      LOG_WARN("SgLink link: link error, rc={}", rc);
+      peer_alive = false;
       break;
     }
     PublishLocalClipboardIfChanged();
@@ -133,6 +138,23 @@ void RunLink(std::string host, int port) {
     if (g_active_fd == fd) g_active_fd = -1;
   }
   ::close(fd);
+  return peer_alive && !g_running.load();
+}
+
+void RunLink(std::string host, int port) {
+  if (g_link_busy.exchange(true)) return;
+  g_running.store(true);
+  int attempt = 0;
+  while (g_running.load()) {
+    const bool clean_exit = ServeOnce(host, port);
+    if (!g_running.load() || clean_exit) break;
+    ++attempt;
+    const int delay = std::min(30, 2 * attempt);
+    LOG_INFO("SgLink link: disconnected, reconnecting in {}s (attempt {})", delay, attempt);
+    for (int waited = 0; waited < delay * 10 && g_running.load(); ++waited) {
+      std::this_thread::sleep_for(std::chrono::milliseconds(100));
+    }
+  }
   g_link_busy.store(false);
 }
 #endif

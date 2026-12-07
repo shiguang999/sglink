@@ -2036,7 +2036,7 @@ mod link_abi {
                 0
             }
             Ok(Some(_)) => 1,
-            Ok(None) => 1,
+            Ok(None) => 2, // peer closed the link
             Err(ChannelError::Io(err)) if err.kind() == std::io::ErrorKind::WouldBlock => 1,
             Err(ChannelError::Protocol(_)) => ERR_PROTOCOL,
             Err(_) => -5,

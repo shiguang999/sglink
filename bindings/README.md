@@ -6,7 +6,7 @@ Rust 核心通过 `crates/sglink-ffi` 的 **C ABI**（[sglink.h](../crates/sglin
 | 端 | 方案 | 目录 | 状态 |
 |---|---|---|---|
 | Android | JNI（Kotlin → C ABI） | `android/` | **已实编验证**（NDK r26d，aarch64 `libsglink_jni.so`） |
-| 鸿蒙 | NAPI（ArkTS → Rust，`crates/sglink-napi`） | `harmony/` | **已在 OpenHarmony SDK 7.0-Release 交叉编译验证**（aarch64 ELF） |
+| 鸿蒙 | NAPI（ArkTS → Rust，`crates/sglink-napi`） | `harmony/` | **SDK 7.0 交叉编译 ✅；NAPI 互联 API + ArkTS 示例 + Node E2E ✅；DevEco 工程壳（未构建 HAP）** |
 | Flutter | 后续统一走 `sglink-ffi` 的 C ABI（FFI 插件） | — | 规划 |
 
 ## 构建顺序（通用）

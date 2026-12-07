@@ -40,7 +40,20 @@ fn main() {
         });
     }
 
-    let listener = TcpListener::bind(("0.0.0.0", port)).expect("bind tcp");
+    let listener = {
+        let mut attempts = 0;
+        loop {
+            match TcpListener::bind(("0.0.0.0", port)) {
+                Ok(listener) => break listener,
+                Err(err) if attempts < 70 => {
+                    println!("bind {port} failed ({err}), retrying");
+                    attempts += 1;
+                    std::thread::sleep(Duration::from_millis(500));
+                }
+                Err(err) => panic!("bind tcp: {err}"),
+            }
+        }
+    };
     listener.set_nonblocking(true).expect("nonblocking");
     println!("tcp phone peer listening on {port} for {seconds}s");
     let started = Instant::now();
@@ -94,8 +107,30 @@ fn main() {
                             Err(err) => println!("file send failed: {err}"),
                         }
                         let mut receiver: Option<FileReceiver> = None;
+                        let connected_at = Instant::now();
+                        stream
+                            .set_read_timeout(Some(Duration::from_millis(200)))
+                            .ok();
                         loop {
+                            if connected_at.elapsed() > Duration::from_secs(seconds) {
+                                println!("lifetime reached, closing link");
+                                break;
+                            }
                             match read_message(&mut stream) {
+                                Err(err) => {
+                                    if let sglink_interconnect::channel::ChannelError::Io(ref io) =
+                                        err
+                                        && matches!(
+                                            io.kind(),
+                                            std::io::ErrorKind::WouldBlock
+                                                | std::io::ErrorKind::TimedOut
+                                        )
+                                    {
+                                        continue;
+                                    }
+                                    println!("link error: {err}");
+                                    break;
+                                }
                                 Ok(Some(LinkMessage::Event(InterconnectEvent::FileStart {
                                     transfer_id,
                                     name,
@@ -141,10 +176,6 @@ fn main() {
                                 Ok(Some(LinkMessage::Event(event))) => println!("event: {event:?}"),
                                 Ok(Some(_)) => {}
                                 Ok(None) => break,
-                                Err(err) => {
-                                    println!("link error: {err}");
-                                    break;
-                                }
                             }
                         }
                     }

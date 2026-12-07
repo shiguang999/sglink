@@ -20,8 +20,10 @@ data-encoding.workspace = true
 rand.workspace = true
 sglink-authz.workspace = true
 sglink-identity.workspace = true
-sglink-interconnect.workspace = true
 thiserror.workspace = true
 
 [lints]
 workspace = true
+
+[dev-dependencies]
+sglink-interconnect.workspace = true
