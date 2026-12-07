@@ -29,11 +29,11 @@ fn main() {
     while started.elapsed() < Duration::from_secs(seconds) {
         let _ = socket.announce(&announce, target);
         for _ in 0..20 {
-            if let Ok(Some((remote, from))) = socket.poll() {
-                if remote.device_id != device_id {
-                    println!("heard {:?} {} from {from}", remote.role, remote.device_id);
-                    heard += 1;
-                }
+            if let Ok(Some((remote, from))) = socket.poll()
+                && remote.device_id != device_id
+            {
+                println!("heard {:?} {} from {from}", remote.role, remote.device_id);
+                heard += 1;
             }
             std::thread::sleep(Duration::from_millis(50));
         }
