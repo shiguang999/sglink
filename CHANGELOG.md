@@ -15,6 +15,13 @@
 ### Changed
 - 技术决策确认：AGPL-3.0 开源、个人多设备优先、Android 被控进首版、先自签名、开源优先/最新稳定版
 
+## [Unreleased] — Golden 协议向量（2026-12-07）
+
+### Added
+- `docs/protocol/golden/v0.json`：分帧/envelope/视频包头跨实现测试向量
+- `crates/sglink-proto/examples/golden.rs` 生成器 + `tests/golden.rs` 逐字节校验
+- verify-all 全绿
+
 ## [Unreleased] — 细粒度能力位门控（文件/剪贴板）（2026-12-07）
 
 ### Added

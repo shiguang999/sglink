@@ -1,0 +1,19 @@
+{
+  "envelope_hello": {
+    "cbor_hex": "a261746568656c6c6f6162a56c6361706162696c69746965738264686f73746673637265656e6a6465766963655f6b6579982000000000000000000000000000000000000000000000000000000000000000006b6465766963655f6e616d6566676f6c64656e6c6d696e5f70726f746f636f6c006870726f746f636f6c00"
+  },
+  "envelope_ping": {
+    "cbor_hex": "a261746470696e676162a1656e6f6e6365182a"
+  },
+  "frame": {
+    "payload_hex": "68656c6c6f",
+    "wire_hex": "0568656c6c6f"
+  },
+  "note": "SgLink wire vectors v0: frame = uleb128(len)||payload; envelope = CBOR map; video = u32be(len)||u8 kind||u64be time_us||data",
+  "version": 0,
+  "video_keyframe_header": {
+    "header_hex": "000000090200000000075bcd15",
+    "kind": 2,
+    "time_us": 123456789
+  }
+}
