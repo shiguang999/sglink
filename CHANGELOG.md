@@ -15,6 +15,12 @@
 ### Changed
 - 技术决策确认：AGPL-3.0 开源、个人多设备优先、Android 被控进首版、先自签名、开源优先/最新稳定版
 
+## [Unreleased] — 多设备端到端验证（2026-12-07）
+
+### Verified
+- 第二台虚拟被控设备 964051121（容器 sglink-test）与主机同时在线，Web 控制端成功观看（1280x800@30fps）
+- 新增 scripts/e2e/second-device.sh 复现脚本
+
 ## [Unreleased] — v0.1.0-m1 已发布（2026-12-07）
 
 ### Released
