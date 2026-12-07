@@ -112,10 +112,10 @@ fn main() {
                                     data,
                                 }))) => {
                                     let _ = transfer_id;
-                                    if let Some(active) = receiver.as_mut() {
-                                        if let Err(err) = active.push(1, offset, &data) {
-                                            println!("chunk error: {err}");
-                                        }
+                                    if let Some(active) = receiver.as_mut()
+                                        && let Err(err) = active.push(1, offset, &data)
+                                    {
+                                        println!("chunk error: {err}");
                                     }
                                 }
                                 Ok(Some(LinkMessage::Event(InterconnectEvent::FileEnd {
