@@ -30,15 +30,35 @@ public class MainActivity extends Activity {
         identity.setOnClickListener(v -> runIdentity());
 
         Button link = new Button(this);
-        link.setText("连接 PC (互联测试)");
+        link.setText("启动链路 (PC 19222)");
         link.setOnClickListener(v -> runLink());
+
+        Button clipboard = new Button(this);
+        clipboard.setText("发送剪贴板");
+        clipboard.setOnClickListener(v -> {
+            android.content.ClipboardManager manager =
+                    (android.content.ClipboardManager) getSystemService(CLIPBOARD_SERVICE);
+            if (manager != null && manager.getPrimaryClip() != null
+                    && manager.getPrimaryClip().getItemCount() > 0) {
+                LinkService.sendClipboard(manager.getPrimaryClip().getItemAt(0).coerceToText(this).toString());
+                append("sent clipboard");
+            }
+        });
+
+        Button file = new Button(this);
+        file.setText("发送测试文件");
+        file.setOnClickListener(v -> append("sendFile rc=" + LinkService.sendTestFile(this)));
 
         output = new TextView(this);
         ScrollView scroll = new ScrollView(this);
         scroll.addView(output);
         root.addView(identity);
         root.addView(link);
+        root.addView(clipboard);
+        root.addView(file);
         root.addView(scroll);
+        LinkService.setSink(this::append);
+        listenLocalClipboard();
         setContentView(root);
 
         append("SgLink Android shell ready");
@@ -66,25 +86,24 @@ public class MainActivity extends Activity {
 
     private void runLink() {
         new Thread(() -> {
-            int fd = -1;
-            try {
-                fd = SgLinkNative.linkOpen("10.0.2.2", LINK_PORT);
-                append("linkOpen fd=" + fd);
-                if (fd < 0) return;
-                int rc = SgLinkNative.linkHandshake(fd, 1, "00112233445566778899aabbccddeeff", "android-shell");
-                append("handshake rc=" + rc);
-                SgLinkNative.linkSendBattery(fd, 77, true);
-                SgLinkNative.linkSendClipboard(fd, "hello from android shell");
-                for (int i = 0; i < 20; ++i) {
-                    String event = SgLinkNative.linkPoll(fd);
-                    if (event != null) append("event " + event);
-                    Thread.sleep(200);
-                }
-            } catch (Throwable err) {
-                append("link error: " + err);
-            } finally {
-                if (fd >= 0) SgLinkNative.linkClose(fd);
-            }
+            int fd = LinkService.start(this, "10.0.2.2", LINK_PORT,
+                    "00112233445566778899aabbccddeeff", "android-shell");
+            append("link fd=" + fd);
+            if (fd < 0) return;
+            LinkService.sendBattery(77, true);
+            LinkService.sendClipboard("hello from android shell");
         }).start();
+    }
+
+    private void listenLocalClipboard() {
+        android.content.ClipboardManager manager =
+                (android.content.ClipboardManager) getSystemService(CLIPBOARD_SERVICE);
+        if (manager == null) return;
+        manager.addPrimaryClipChangedListener(() -> {
+            if (manager.getPrimaryClip() != null && manager.getPrimaryClip().getItemCount() > 0) {
+                String text = manager.getPrimaryClip().getItemAt(0).coerceToText(this).toString();
+                LinkService.sendClipboard(text);
+            }
+        });
     }
 }

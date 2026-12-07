@@ -33,6 +33,12 @@ final class SgLinkNative {
     /** Send a battery event on a link fd. */
     static native int linkSendBattery(int fd, int level, boolean charging);
 
+    /** Send a notification event on a link fd. */
+    static native int linkSendNotification(int fd, String app, String title, String body, long postedAtMs);
+
+    /** Send a local file over a link fd. */
+    static native int linkSendFile(int fd, String path);
+
     /** Poll one event: "kind|number|text" or null. */
     static native String linkPoll(int fd);
 

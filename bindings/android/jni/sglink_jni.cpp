@@ -221,3 +221,21 @@ Java_com_sglink_shell_SgLinkNative_sign(JNIEnv* env, jobject /*self*/, jstring s
   if (rc != 0) return nullptr;
   return env->NewStringUTF(HexOf(signature, sizeof(signature)).c_str());
 }
+
+extern "C" JNIEXPORT jint JNICALL
+Java_com_sglink_shell_SgLinkNative_linkSendNotification(JNIEnv* env, jobject /*self*/, jint fd,
+                                                        jstring app, jstring title, jstring body,
+                                                        jlong posted_at_ms) {
+  const std::string app_text = JStringToStd(env, app);
+  const std::string title_text = JStringToStd(env, title);
+  const std::string body_text = JStringToStd(env, body);
+  return sglink_link_send_notification(fd, app_text.c_str(), title_text.c_str(), body_text.c_str(),
+                                       static_cast<uint64_t>(posted_at_ms));
+}
+
+extern "C" JNIEXPORT jint JNICALL
+Java_com_sglink_shell_SgLinkNative_linkSendFile(JNIEnv* env, jobject /*self*/, jint fd,
+                                                jstring path) {
+  const std::string path_text = JStringToStd(env, path);
+  return sglink_link_send_file(fd, path_text.c_str());
+}

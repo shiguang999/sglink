@@ -20,6 +20,17 @@
 ### Docs
 - 验收报告补充：协议 golden 向量、控制面 HTTP 测试、交付物清单、多设备验证位置
 
+## [Unreleased] — Android 壳通知镜像/剪贴板/文件（2026-12-07）
+
+### Added
+- `LinkService`：单例后台链路 + 轮询线程；系统剪贴板双向
+- `SgLinkNotificationListener`：通知监听 → 镜像到 PC（需 adb 授权通知访问）
+- 文件发送按钮（`sglink_link_send_file`）
+- JNI：linkSendNotification / linkSendFile；header 补 send_file/recv_file 声明
+
+### Verified
+- 模拟器实测：PC 收到安卓电量 77%、剪贴板、通知（Shell | SgLinkTest）、文件 android_demo.txt(38B)
+
 ## [Unreleased] — Android 壳 APK + JNI 最小闭环（2026-12-07）
 
 ### Added

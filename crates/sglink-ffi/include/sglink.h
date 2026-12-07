@@ -26,6 +26,9 @@ int32_t sglink_link_send_notification(int32_t fd, const char *app, const char *t
 int32_t sglink_link_send_battery(int32_t fd, uint32_t level_percent, uint32_t charging);
 int32_t sglink_link_poll(int32_t fd, uint32_t *out_kind, char *out_text, size_t text_cap,
                          int32_t *out_number);
+int32_t sglink_link_send_file(int32_t fd, const char *path);
+int32_t sglink_link_recv_file(int32_t fd, const char *save_dir, char *out_path,
+                              size_t path_cap, uint64_t *out_size);
 
 typedef struct SglinkDevice SglinkDevice;
 typedef struct SglinkSession SglinkSession;
