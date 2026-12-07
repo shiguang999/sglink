@@ -25,6 +25,34 @@
 - Swift↔Rust 运行时互通（macOS 宿主同 ABI）：身份创建成功、`link_open` 连接 PC 监听端口成功、
   收到 `battery/clipboard/notification` 事件；PC 侧收到 Swift 发的 `battery 42%` 与 `swift clipboard`
 
+## iOS 模拟器实机运行（2026-12-07 实测）
+
+```bash
+# 1) 先构建 xcframework 与 App
+./bindings/ios/build.sh
+./bindings/ios/build-app.sh
+
+# 2) 宿主起 PC 监听（同一 ABI）
+./target/release/examples/link_probe listen 22600 /tmp/ios-recv   # 或任意 SgLink PC 端
+
+# 3) 模拟器安装并运行（iPhone 11 / iOS 15.5）
+./bindings/ios/run-simulator.sh
+```
+
+模拟器内 App 日志：
+
+```
+[SgLink] device=9788a018dd216b667f397bf48f107167
+[SgLink] connect=1
+[SgLink] event kind=2 text=            # 电量
+[SgLink] event kind=0 text=clipboard from phone
+[SgLink] event kind=1 text=wechat: new message - hello from android
+[SgLink] event kind=3 text=FileStart { ... size: 100000 ... }
+```
+
+PC 侧同时收到：`battery: 66% charging=true`、`clipboard: clipboard from iOS simulator`、
+`notification: iOS | SgLink | hello from iOS app`。
+
 ## 限制
 
 - iOS **App 打包/真机运行**需要 Xcode 工程与签名（个人自签可离线）；本仓库未建 Xcode 工程

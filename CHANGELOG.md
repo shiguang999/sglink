@@ -20,6 +20,15 @@
 ### Docs
 - 验收报告补充：协议 golden 向量、控制面 HTTP 测试、交付物清单、多设备验证位置
 
+## [Unreleased] — iOS 模拟器真机运行（2026-12-07）
+
+### Added
+- `bindings/ios/app`（UIKit 最小 App：身份/链路/剪贴板/电量/通知）、`build-app.sh`、`run-simulator.sh`
+
+### Verified
+- iPhone 11 / iOS 15.5 模拟器：App 启动即 `connect=1`，收到电量/剪贴板/通知/文件事件；
+  PC 侧收到 iOS App 的 `battery 66%`、`clipboard from iOS simulator`、`notification iOS|SgLink`
+
 ## [Unreleased] — iOS 绑定落地验证（2026-12-07）
 
 ### Added
