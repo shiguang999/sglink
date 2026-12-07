@@ -7,6 +7,8 @@
 //! for sensitive items.
 
 use serde::{Deserialize, Serialize};
+pub mod channel;
+
 use sglink_identity::DeviceId;
 use thiserror::Error;
 

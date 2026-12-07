@@ -20,6 +20,13 @@
 ### Docs
 - 验收报告补充：协议 golden 向量、控制面 HTTP 测试、交付物清单、多设备验证位置
 
+## [Unreleased] — 互联链路通道 + TCP 端到端（2026-12-07）
+
+### Added
+- `channel` 模块：LEB128+CBOR 帧、`LinkMessage`、`Link::handshake/handshake_responder`、按能力门控发事件
+- `tests/tcp_link.rs`：真实 TCP 客户端/服务端握手，剪贴板/文件/电量/通知事件双向往返
+- 互联测试 10 个（含 TCP E2E）
+
 ## [Unreleased] — PC 侧 LAN 发现服务与互通实测（2026-12-07）
 
 ### Added
