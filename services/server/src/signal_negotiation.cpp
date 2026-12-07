@@ -742,6 +742,22 @@ bool SignalNegotiation::join_transmission(websocketpp::connection_hdl hdl,
     return false;
   }
 
+  // SgLink: optional host-signed invite ticket (base64 CBOR), forwarded as-is
+  // to the host. The server does not interpret it; the host verifies the
+  // signature and revocation state before admitting the controller.
+  std::string ticket;
+  if (j.contains("ticket")) {
+    if (!j["ticket"].is_string()) {
+      LOG_ERROR("join_transmission invalid ticket field");
+      return false;
+    }
+    ticket = j["ticket"].get<std::string>();
+    if (ticket.size() > 8192) {
+      LOG_ERROR("join_transmission ticket too large");
+      return false;
+    }
+  }
+
   json failure = {{"type", "user_join_transmission"},
                   {"transmission_id", transmission_id},
                   {"status", "failed"}};
@@ -786,7 +802,7 @@ bool SignalNegotiation::join_transmission(websocketpp::connection_hdl hdl,
   AuthenticateDevice(
       hdl, source_address, transmission_id, password, failure,
       DeviceAuthLimiter::Operation::RemoteConnection, dispatch,
-      [this, hdl, transmission_id, user_id, request_id] {
+      [this, hdl, transmission_id, user_id, request_id, ticket] {
         std::string host_id =
             transmission_manager_->GetHostIdOfTransmission(transmission_id);
         websocketpp::connection_hdl host_hdl =
@@ -829,6 +845,10 @@ bool SignalNegotiation::join_transmission(websocketpp::connection_hdl hdl,
           message["delivery_id"] = id;
         }
         if (!generation.empty()) message["route_generation"] = generation;
+        if (!ticket.empty()) {
+          message["ticket"] = ticket;
+          LOG_INFO("Forwarding join with invite ticket to host, size={}", ticket.size());
+        }
         if (recovery_) recovery_->Issue(transmission_id, host_id, user_id, hdl);
         AddConnectionIceConfig(message, host_id);
         send_msg_(host_hdl, message);

@@ -15,6 +15,16 @@
 ### Changed
 - 技术决策确认：AGPL-3.0 开源、个人多设备优先、Android 被控进首版、先自签名、开源优先/最新稳定版
 
+## [Unreleased] — 邀请票据透传（2026-12-07）
+
+### Added
+- 服务端 `join_transmission` 接受可选 `ticket` 并原样转发给宿主（≤8192 字节，含转发日志）
+- Web 控制端新增"邀请票据（可选）"输入并随 join 发送
+- 服务端 C++ 测试：在线宿主 join 转发保留 ticket（test_rc=0）
+
+### Verified
+- Web 携带 528 字节票据 → 服务端日志 `Forwarding join with invite ticket to host, size=528`，连接正常（active_connection=1）
+
 ## [Unreleased] — 撤销下发与客户端缓存（2026-12-07）
 
 ### Added

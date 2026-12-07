@@ -419,3 +419,25 @@ ALL CHECKS PASSED
   - `(revocation checked)`：缓存未就绪时回落实时查询
   - `(revocation unchecked)`：未配置控制面
 - 目的：宿端接受票据前的撤销校验不依赖阻塞式 HTTP，可在离线/弱网下用最近快照判定。
+
+
+## 22. 邀请票据透传：控制端 → 服务端 → 宿主（2026-12-07）
+
+第一步（透传链路）已完成：
+
+- **服务端**：`join_transmission` 接受可选 `ticket`（base64 CBOR，≤8192 字节），
+  校验为字符串后**原样转发**给宿主消息（`message["ticket"]`），并记录
+  `Forwarding join with invite ticket to host, size=<n>`。服务端不解释票据。
+- **Web 控制端**：连接表单新增"邀请票据（可选）"输入；`sendJoinRequest()` 在非空时携带 `ticket`。
+- **C++ 服务端测试**：`services/server/tests/signal_negotiation_test.cpp` 新增在线宿主用例，
+  断言转发消息 `status=success` 且 `ticket` 原样保留、`user_id` 正确（test_rc=0）。
+
+实测（Web 客户端连接 621359144）：
+
+```
+服务端日志: Forwarding join with invite ticket to host, size=528
+信令 /stats: online_device=1, active_connection_count=1
+```
+
+第二步（宿主侧强制）待做：minirtc 增加 join 准入回调 → 宿主用 Rust FFI 验签 +
+控制面撤销缓存校验，不通过则拒绝建立会话；通过后把 Scope 写入会话审计。

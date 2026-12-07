@@ -7,6 +7,7 @@ const elements = {
   connectionForm: document.getElementById("connection-form"),
   transmissionIdInput: document.getElementById("transmission-id"),
   transmissionPwdInput: document.getElementById("transmission-pwd"),
+  transmissionTicketInput: document.getElementById("transmission-ticket"),
   connectionFeedback: document.getElementById("connection-feedback"),
   displaySelect: document.getElementById("display-id"),
   connectBtn: document.getElementById("connect"),
@@ -1624,6 +1625,10 @@ function getTransmissionId() {
   return normalizedId;
 }
 
+function getTransmissionTicket() {
+  return elements.transmissionTicketInput?.value.trim() || "";
+}
+
 function getTransmissionPwd() {
   return getNormalizedTransmissionPwd();
 }
@@ -1635,6 +1640,7 @@ function sendJoinRequest() {
       ...(joinDeliveryEnabled ? { request_id: String(connectionSession.id) } : {}),
       user_id: clientId,
       transmission_id: `${getTransmissionId()}@${getTransmissionPwd()}`,
+      ...(getTransmissionTicket() ? { ticket: getTransmissionTicket() } : {}),
     },
     { label: "join_transmission" }
   );
