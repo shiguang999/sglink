@@ -172,6 +172,11 @@ class GuiRuntime : protected gui_detail::GuiState {
   // SgLink: per-controller capability scope from the accepted invite ticket
   // (bit0 view, bit1 control, bit2 files, bit3 clipboard, bit4 audio).
   void SetControllerSgLinkScope(const std::string& remote_id, uint32_t scope_bits);
+
+  // SgLink: whether the accepted ticket scope for this controller includes
+  // `bit` (bit0 view, bit1 control, bit2 files, bit3 clipboard, bit4 audio).
+  // Controllers without a recorded scope (legacy/unticketed) keep full access.
+  bool SgLinkAllows(const std::string& remote_id, uint32_t bit);
   void InitializeTrustedDevices(const std::filesystem::path& directory);
   bool PublishSharedIdentity(bool include_config = false);
 #ifdef _WIN32

@@ -155,7 +155,8 @@ void ClipboardController::Shutdown() {
 bool ClipboardController::WebSessionActive(
     const std::string& remote_id, const std::shared_ptr<WebSession>& session) {
   if (!session || !events_enabled_.load(std::memory_order_acquire) ||
-      !owner_.IsAuthorizedController(remote_id)) return false;
+      !owner_.IsAuthorizedController(remote_id) ||
+      !owner_.SgLinkAllows(remote_id, 8u)) return false;
   const auto events = session->events.lock();
   if (!events || events != owner_.ControllerEvents(remote_id) ||
       !events->DataAllowed()) return false;
@@ -174,7 +175,7 @@ void ClipboardController::ReceiveWeb(const char* data, size_t size,
                                       PeerEventHandler* source) {
   namespace clip = web_clipboard;
   if (!events_enabled_.load(std::memory_order_acquire) || owner_.unattended_host_ ||
-      !owner_.IsAuthorizedController(remote_id) || !data ||
+      !owner_.IsAuthorizedController(remote_id) || !owner_.SgLinkAllows(remote_id, 8u) || !data ||
       size < clip::kHeaderBytes || size > clip::kHeaderBytes + clip::kChunkBytes)
     return;
   const auto events = owner_.ControllerEvents(remote_id);

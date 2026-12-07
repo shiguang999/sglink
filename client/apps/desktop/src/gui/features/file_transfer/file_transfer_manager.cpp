@@ -148,7 +148,8 @@ void FileTransferManager::ProcessQueue(std::shared_ptr<RemoteSession> props) {
     auto session = std::make_shared<file_transfer::Session>(
         [this, peer, events, file, props](const char*, const char* data, size_t size) {
           if (!peer || !events || (props && (props->closing_ || props->view_only_)) ||
-              (!props && !owner_.IsAuthorizedController(file.remote_id))) return -1;
+              (!props && !owner_.IsAuthorizedController(file.remote_id)) ||
+              !owner_.SgLinkAllows(file.remote_id, 4u)) return -1;
           auto callback = events->EnterCallback();
           if (!callback || !events->DataAllowed()) return -1;
           const auto wire_id = events->WireId(file.remote_id);
@@ -560,7 +561,8 @@ bool FileTransferManager::OpenBrowser(const std::string& remote) {
   auto events = props ? props->peer_events_ : owner_.ControllerEvents(remote);
   if (!events || !events->DataAllowed() || owner_.unattended_host_ ||
       (props ? props->view_only_ || props->closing_ || !props->connection_established_
-             : !owner_.IsAuthorizedController(remote))) return false;
+             : !owner_.IsAuthorizedController(remote)) ||
+      !owner_.SgLinkAllows(remote, 4u)) return false;
   std::lock_guard lock(browser_mutex_);
   if (const auto previous = browser_peers_.find(remote);
       previous != browser_peers_.end() && previous->second != events) {
@@ -748,7 +750,8 @@ bool FileTransferManager::BrowserConnected(const std::string& remote) {
   auto events = props ? props->peer_events_ : owner_.ControllerEvents(remote);
   if (!events || !events->DataAllowed() || owner_.unattended_host_ ||
       (props ? props->view_only_ || props->closing_ || !props->connection_established_
-             : !owner_.IsAuthorizedController(remote))) return false;
+             : !owner_.IsAuthorizedController(remote)) ||
+      !owner_.SgLinkAllows(remote, 4u)) return false;
   std::lock_guard lock(browser_mutex_);
   const auto it = browser_peers_.find(remote);
   return it != browser_peers_.end() && it->second == events;

@@ -42,6 +42,13 @@ void GuiRuntime::SetControllerSgLinkScope(const std::string& remote_id,
   sglink_scopes_[remote_id] = scope_bits;
 }
 
+bool GuiRuntime::SgLinkAllows(const std::string& remote_id, uint32_t bit) {
+  std::lock_guard lock(sglink_scope_mutex_);
+  const auto it = sglink_scopes_.find(remote_id);
+  if (it == sglink_scopes_.end()) return true;  // no ticket scope recorded
+  return (it->second & bit) != 0;
+}
+
 void GuiRuntime::SetControllerPrivacySupport(const std::string& remote_id,
                                            bool supported) {
   std::unique_lock lock(connection_status_mutex_);

@@ -506,3 +506,15 @@ view-only 票据 -> admission accepted (scope_bits=1) + view-only ticket, input 
   最近 20 条审计（register/heartbeat/ticket/session_start/…），每 15s 自动刷新。
 - 可直接在浏览器打开 `http://<control-host>:9191/` 使用；接口与 CLI 完全一致。
 - 实测：页面正常渲染设备与审计数据（见截图证据）；撤销按钮走 `POST /v1/{devices,tickets}/{id}/revoke`。
+
+
+## 27. 细粒度能力位（文件/剪贴板）（2026-12-07）
+
+在 ticket scope 基础上增加按能力位的门控：
+
+- `GuiRuntime::SgLinkAllows(remote_id, bit)`：无该位则拒绝；未记录 scope（旧连接/无票）保持全权（兼容）。
+- 位定义：bit0 view、bit1 control、bit2 files、bit3 clipboard、bit4 audio。
+- 已接入门控：
+  - 文件传输入口（`OpenBrowser`/`BrowserConnected`/发送回调）检查 bit2
+  - 剪贴板远端读写（`WebSessionActive` 与 Data 处理）检查 bit3
+- 回归：view-only 票据连接仍正常（active=1，输入被屏蔽）；两设备同时在线。

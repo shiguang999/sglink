@@ -15,6 +15,13 @@
 ### Changed
 - 技术决策确认：AGPL-3.0 开源、个人多设备优先、Android 被控进首版、先自签名、开源优先/最新稳定版
 
+## [Unreleased] — 细粒度能力位门控（文件/剪贴板）（2026-12-07）
+
+### Added
+- `GuiRuntime::SgLinkAllows(remote, bit)`：按 ticket scope 门控
+- 文件传输检查 bit2、剪贴板检查 bit3；无票/旧连接保持兼容
+- 回归：view-only 票据连接正常（active=1，输入屏蔽）
+
 ## [Unreleased] — 多设备端到端验证（2026-12-07）
 
 ### Verified
