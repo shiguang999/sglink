@@ -141,3 +141,168 @@ pub fn issue_ticket(
         expires_at: ticket.body.expires_at as f64,
     })
 }
+
+// --- Interconnect link over TCP (ArkTS / Node) ---------------------------
+//
+// Links are addressed by a small integer id (not an OS fd) so the JS side never
+// owns a raw file descriptor; streams live in a process-wide registry.
+
+use std::collections::HashMap;
+use std::net::TcpStream;
+use std::sync::atomic::{AtomicU32, Ordering};
+use std::sync::{LazyLock, Mutex};
+
+use sglink_interconnect::channel::{
+    Inbound, Link, LinkMessage, receive_inbound, send_file_raw, write_message,
+};
+use sglink_interconnect::{
+    InterconnectEvent, InterconnectHello, LinkRole, NotificationEvent, PhoneCapabilities,
+};
+
+fn links() -> &'static Mutex<HashMap<u32, TcpStream>> {
+    static LINKS: LazyLock<Mutex<HashMap<u32, TcpStream>>> =
+        LazyLock::new(|| Mutex::new(HashMap::new()));
+    &LINKS
+}
+
+fn next_link_id() -> u32 {
+    static NEXT: AtomicU32 = AtomicU32::new(1);
+    NEXT.fetch_add(1, Ordering::Relaxed)
+}
+
+/// Open a TCP interconnect link; returns a link id (positive) or negative on error.
+#[napi]
+pub fn link_open(host: String, port: u16) -> i32 {
+    match TcpStream::connect((host.as_str(), port)) {
+        Ok(stream) => {
+            // Poll must not block forever: 100 ms read timeout maps to "idle".
+            let _ = stream.set_read_timeout(Some(std::time::Duration::from_millis(100)));
+            let id = next_link_id();
+            links().lock().expect("link registry").insert(id, stream);
+            id as i32
+        }
+        Err(_) => -1,
+    }
+}
+
+/// Close a link id.
+#[napi]
+pub fn link_close(id: i32) -> i32 {
+    if id <= 0 {
+        return -1;
+    }
+    links().lock().expect("link registry").remove(&(id as u32));
+    0
+}
+
+fn with_stream<R>(id: i32, action: impl FnOnce(&mut TcpStream) -> R, fallback: R) -> R {
+    if id <= 0 {
+        return fallback;
+    }
+    let mut guard = links().lock().expect("link registry");
+    match guard.get_mut(&(id as u32)) {
+        Some(stream) => action(stream),
+        None => fallback,
+    }
+}
+
+/// Perform the handshake (role 0=PC, 1=phone); returns 0 on success.
+#[napi]
+pub fn link_handshake(id: i32, role: u32, device_id_hex: String, name: String) -> i32 {
+    let role = if role == 0 {
+        LinkRole::Pc
+    } else {
+        LinkRole::Phone
+    };
+    let mut hello = InterconnectHello::new(role, device_id_hex, name);
+    hello.phone = PhoneCapabilities::android();
+    with_stream(
+        id,
+        |stream| match Link::handshake(stream, &hello) {
+            Ok(_) => 0,
+            Err(_) => -2,
+        },
+        -1,
+    )
+}
+
+fn send_event(id: i32, event: InterconnectEvent) -> i32 {
+    with_stream(
+        id,
+        |stream| match write_message(stream, &LinkMessage::Event(event)) {
+            Ok(()) => 0,
+            Err(_) => -2,
+        },
+        -1,
+    )
+}
+
+/// Send clipboard text.
+#[napi]
+pub fn link_send_clipboard(id: i32, text: String) -> i32 {
+    send_event(id, InterconnectEvent::ClipboardText(text))
+}
+
+/// Send a notification event.
+#[napi]
+pub fn link_send_notification(id: i32, app: String, title: String, body: String) -> i32 {
+    send_event(
+        id,
+        InterconnectEvent::Notification(NotificationEvent {
+            app,
+            title,
+            body,
+            posted_at_ms: 0,
+        }),
+    )
+}
+
+/// Send battery state.
+#[napi]
+pub fn link_send_battery(id: i32, level_percent: u32, charging: bool) -> i32 {
+    send_event(
+        id,
+        InterconnectEvent::Battery {
+            level_percent: level_percent.min(100) as u8,
+            charging,
+        },
+    )
+}
+
+/// Send a local file.
+#[napi]
+pub fn link_send_file(id: i32, path: String) -> i32 {
+    with_stream(
+        id,
+        |stream| match send_file_raw(stream, std::path::Path::new(&path), 21) {
+            Ok(_) => 0,
+            Err(_) => -2,
+        },
+        -1,
+    )
+}
+
+/// Poll one inbound item: "event:<debug>" / "file:<path>:<size>", or null when idle.
+#[napi]
+pub fn link_poll(id: i32, save_dir: String) -> Option<String> {
+    with_stream(
+        id,
+        |stream| match receive_inbound(stream, Some(std::path::Path::new(&save_dir))) {
+            Ok(Some(Inbound::Event(event))) => Some(format!("event:{event:?}")),
+            Ok(Some(Inbound::File { path, size, .. })) => {
+                Some(format!("file:{}:{size}", path.display()))
+            }
+            Ok(None) => None,
+            Err(sglink_interconnect::channel::ChannelError::Io(err))
+                if matches!(
+                    err.kind(),
+                    std::io::ErrorKind::WouldBlock | std::io::ErrorKind::TimedOut
+                ) =>
+            {
+                None
+            }
+            Err(_) => None,
+        },
+        None,
+    )
+}

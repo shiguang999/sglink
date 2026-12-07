@@ -17,4 +17,9 @@ const ticket = m.issueTicket(host.seedHex, peer.deviceIdHex, 'view,control', 600
 if (!ticket.ticketIdHex || !ticket.ticketCborBase64) throw new Error('bad ticket');
 if (m.deviceFromSeed(host.seedHex).deviceIdHex !== host.deviceIdHex) throw new Error('seed not stable');
 console.log('ticket:', ticket.ticketIdHex, 'cbor b64 len:', ticket.ticketCborBase64.length);
+// 链路 API 存在性（离线：连接失败应返回负数）
+const badLink = m.linkOpen('127.0.0.1', 1);
+if (!(badLink < 0)) throw new Error('expected linkOpen failure');
+if (m.linkPoll(999, '/tmp') !== null) throw new Error('bad fd poll should be null');
+console.log('link API: ok');
 console.log('NAPI smoke test: ok');

@@ -12,6 +12,8 @@ license.workspace = true
 crate-type = ["cdylib"]
 
 [dependencies]
+serde.workspace = true
+sglink-interconnect.workspace = true
 ciborium.workspace = true
 data-encoding.workspace = true
 napi = { workspace = true }

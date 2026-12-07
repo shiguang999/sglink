@@ -20,6 +20,16 @@
 ### Docs
 - 验收报告补充：协议 golden 向量、控制面 HTTP 测试、交付物清单、多设备验证位置
 
+## [Unreleased] — 鸿蒙 NAPI 互联 API + ArkTS 示例（2026-12-07）
+
+### Added
+- `sglink-napi`：linkOpen/linkHandshake/linkSendClipboard/linkSendNotification/linkSendBattery/linkSendFile/linkPoll/linkClose（链路用整数 id 注册表，不暴露 OS fd）
+- ArkTS 示例 `bindings/harmony/Index.ets`、类型 `index.d.ts`
+- 本机 Node E2E 脚本 `bindings/harmony/test-link.js`
+
+### Verified
+- OHOS 7.0 aarch64 NAPI 交叉编译通过；Node E2E：握手 + 电量/剪贴板/通知/文件双向互通
+
 ## [Unreleased] — Android 壳通知镜像/剪贴板/文件（2026-12-07）
 
 ### Added
