@@ -20,6 +20,15 @@
 ### Docs
 - 验收报告补充：协议 golden 向量、控制面 HTTP 测试、交付物清单、多设备验证位置
 
+## [Unreleased] — Android 模拟器 ↔ PC 双向互通（事件+文件）（2026-12-07）
+
+### Added
+- `channel::receive_inbound`：统一收包（文件自动组装/校验，跳过控制消息）
+- `link_probe` 支持发文件/收文件/两种角色
+
+### Verified
+- Android 模拟器 ↔ PC：剪贴板、通知、电量、文件（25B/30B/100KB）双向互通，文件内容核对一致
+
 ## [Unreleased] — 文件互传实测 + 控制面互联视图（2026-12-07）
 
 ### Added

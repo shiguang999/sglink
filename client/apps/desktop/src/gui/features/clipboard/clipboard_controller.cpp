@@ -13,6 +13,7 @@
 #include "runtime/gui_runtime.h"
 #include "web_clipboard_protocol.h"
 #include "clipboard.h"
+#include "sglink/link.h"  // SgLink: PC <-> phone interconnect
 
 namespace crossdesk {
 namespace {
@@ -600,6 +601,7 @@ int ClipboardController::SendToViewer(const gui_detail::RemoteSession& viewer,
 }
 
 void ClipboardController::SendToPeers(const std::string& text) {
+  crossdesk::sglink::PublishClipboardToPeers(text);
   std::shared_lock lock(owner_.remote_sessions_mutex_);
   for (const auto &[remote_id, props] : owner_.remote_sessions_) {
     if (!props || !props->clipboard_sync_enabled_ || !ConnectedViewer(*props)) {
