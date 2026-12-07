@@ -152,10 +152,30 @@ int PeerEventHandler::CheckSglinkAdmission(GuiRuntime& runtime, const nlohmann::
     sglink::ReportSessionAudit("ticket_rejected", guest, "invalid ticket");
     return RejectJoin(guest, response, capacity);
   }
-  if (sglink::RevocationCacheReady() && sglink::IsTicketRevokedCached(ticket_id)) {
-    LOG_WARN("SgLink admission: revoked ticket {} for {}", ticket_id, guest);
-    sglink::ReportSessionAudit("ticket_rejected", guest, "revoked ticket");
-    return RejectJoin(guest, response, capacity);
+  // Fail closed: with a control plane configured, revocation state must be
+  // known before admitting. Use the cache when ready, otherwise a live check;
+  // an unreachable control plane rejects the join instead of admitting blind.
+  const char* control_url = std::getenv("SGLINK_CONTROL_URL");
+  const bool control_configured = control_url != nullptr && *control_url != '\0';
+  if (sglink::RevocationCacheReady()) {
+    if (sglink::IsTicketRevokedCached(ticket_id)) {
+      LOG_WARN("SgLink admission: revoked ticket {} for {}", ticket_id, guest);
+      sglink::ReportSessionAudit("ticket_rejected", guest, "revoked ticket");
+      return RejectJoin(guest, response, capacity);
+    }
+  } else if (control_configured) {
+    const int revoked = sglink::CheckTicketRevoked(control_url, ticket_id);
+    if (revoked == 1) {
+      LOG_WARN("SgLink admission: revoked ticket {} for {}", ticket_id, guest);
+      sglink::ReportSessionAudit("ticket_rejected", guest, "revoked ticket");
+      return RejectJoin(guest, response, capacity);
+    }
+    if (revoked < 0) {
+      LOG_WARN("SgLink admission: revocation state unavailable, rejecting ticket {} for {}",
+               ticket_id, guest);
+      sglink::ReportSessionAudit("ticket_rejected", guest, "revocation unavailable");
+      return RejectJoin(guest, response, capacity);
+    }
   }
   runtime.SetControllerSgLinkScope(guest, scope_bits);
   LOG_INFO("SgLink admission: ticket {} accepted for {} (scope_bits={}, expires={})", ticket_id,

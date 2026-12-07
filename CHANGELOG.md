@@ -15,6 +15,14 @@
 ### Changed
 - 技术决策确认：AGPL-3.0 开源、个人多设备优先、Android 被控进首版、先自签名、开源优先/最新稳定版
 
+## [Unreleased] — 准入撤销校验 fail-closed（2026-12-07）
+
+### Changed
+- 控制面配置存在但撤销缓存未就绪时，实时查询；不可达即拒绝（audit: revocation unavailable），不再盲放行
+
+### Verified
+- 控制面停止 → 票据被拒（active=0）；恢复后同一票据放行（active=1，view-only）
+
 ## [Unreleased] — 票据 Scope 强制执行（2026-12-07）
 
 ### Added

@@ -482,3 +482,18 @@ view-only 票据 -> admission accepted (scope_bits=1) + view-only ticket, input 
 过期票据       -> invalid ticket（过期被拒，active=0）
 全权票据       -> scope_bits=3（此前已验证）
 ```
+
+
+## 25. 准入的撤销校验改为 fail-closed（2026-12-07）
+
+- 配置了 `SGLINK_CONTROL_URL` 时，未就绪撤销缓存 → 实时查询 `GET /v1/tickets/{id}`：
+  - 已撤销 → 拒绝（`revoked ticket`）
+  - 查询失败/控制面不可达 → **拒绝**（`revocation state unavailable`），不再"盲放行"
+- 缓存就绪后走本地缓存（无阻塞 HTTP）。
+
+实测（同一条 view-only 票据）：
+
+```
+控制面停止 -> SgLink admission: revocation state unavailable, rejecting ticket a2712d80... (active=0)
+控制面恢复 -> SgLink admission: ticket a2712d80... accepted (scope_bits=1) + view-only input disabled (active=1)
+```
