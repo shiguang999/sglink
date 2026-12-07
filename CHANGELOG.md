@@ -15,6 +15,12 @@
 ### Changed
 - 技术决策确认：AGPL-3.0 开源、个人多设备优先、Android 被控进首版、先自签名、开源优先/最新稳定版
 
+## [Unreleased] — v0.1.0-m1 已发布（2026-12-07）
+
+### Released
+- Gitee Release `v0.1.0-m1`：Linux x86_64 包 + sha256 已上传
+- README 增加下载入口；发布记录写入 docs/发布流程.md
+
 ## [Unreleased] — M1 预览发行包（2026-12-07）
 
 ### Added

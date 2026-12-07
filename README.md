@@ -45,6 +45,12 @@ CARGO_HOME=/tmp/cargo-home cargo test --workspace   # 12 个测试套件全绿
 
 详见 [docs/M1-Rust核心.md](docs/M1-Rust核心.md)。
 
+## 下载 / 发行版
+
+- 最新预览：**[SgLink M1 预览 v0.1.0-m1](https://gitee.com/weixy0719/sglink/releases/tag/v0.1.0-m1)**
+  （Linux x86_64 包：客户端/CLI/服务端/控制面/票据工具/FFI 库，含 sha256）
+- 打包：`./scripts/package-release.sh v0.1.0-m1`；发布流程见 [docs/发布流程.md](docs/发布流程.md)
+
 ## 仓库结构
 
 ```
