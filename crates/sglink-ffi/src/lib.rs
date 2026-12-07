@@ -2117,3 +2117,49 @@ mod link_file_abi {
         }
     }
 }
+
+#[cfg(unix)]
+mod link_open_abi {
+    use std::ffi::{CStr, c_char};
+    use std::net::TcpStream;
+    use std::os::fd::IntoRawFd;
+
+    use super::ERR_INVALID_ARG;
+
+    /// Connect to `host:port`; returns a socket fd (caller owns it) or negative on error.
+    #[unsafe(no_mangle)]
+    pub unsafe extern "C" fn sglink_link_open(host: *const c_char, port: u16) -> i32 {
+        if host.is_null() {
+            return ERR_INVALID_ARG;
+        }
+        let host = unsafe { CStr::from_ptr(host) }
+            .to_string_lossy()
+            .into_owned();
+        match TcpStream::connect((host.as_str(), port)) {
+            Ok(stream) => stream.into_raw_fd(),
+            Err(err) => {
+                eprintln!("sglink_link_open failed: {err}");
+                -5
+            }
+        }
+    }
+
+    /// Close a socket fd opened by `sglink_link_open`.
+    #[unsafe(no_mangle)]
+    pub extern "C" fn sglink_link_close(fd: i32) -> i32 {
+        if fd < 0 {
+            return ERR_INVALID_ARG;
+        }
+        // SAFETY: fd came from `sglink_link_open` (or dup) and is closed once.
+        unsafe { libc_close(fd) }
+    }
+
+    unsafe fn libc_close(fd: i32) -> i32 {
+        // Avoid a libc dependency: `File::from_raw_fd` closes on drop.
+        let file = unsafe { std::fs::File::from_raw_fd(fd) };
+        drop(file);
+        0
+    }
+
+    use std::os::fd::FromRawFd;
+}

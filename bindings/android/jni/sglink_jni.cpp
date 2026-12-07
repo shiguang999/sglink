@@ -85,3 +85,139 @@ Java_com_sglink_ffi_SgLinkFfi_sign(JNIEnv* env, jobject /*self*/, jstring device
   env->SetByteArrayRegion(out, 0, 64, reinterpret_cast<const jbyte*>(signature));
   return out;
 }
+
+// --- Interconnect link (Rust fd ABI) -------------------------------------
+
+extern "C" JNIEXPORT jint JNICALL
+Java_com_sglink_shell_SgLinkNative_linkOpen(JNIEnv* env, jobject /*self*/, jstring host, jint port) {
+  const std::string host_text = JStringToStd(env, host);
+  return sglink_link_open(host_text.c_str(), static_cast<uint16_t>(port));
+}
+
+extern "C" JNIEXPORT jint JNICALL
+Java_com_sglink_shell_SgLinkNative_linkHandshake(JNIEnv* env, jobject /*self*/, jint fd,
+                                                jint role, jstring device_id, jstring name) {
+  const std::string id = JStringToStd(env, device_id);
+  const std::string dev_name = JStringToStd(env, name);
+  return sglink_link_handshake(fd, static_cast<uint32_t>(role), id.c_str(), dev_name.c_str());
+}
+
+extern "C" JNIEXPORT jint JNICALL
+Java_com_sglink_shell_SgLinkNative_linkSendClipboard(JNIEnv* env, jobject /*self*/, jint fd,
+                                                     jstring text) {
+  const std::string value = JStringToStd(env, text);
+  return sglink_link_send_clipboard(fd, value.c_str());
+}
+
+extern "C" JNIEXPORT jint JNICALL
+Java_com_sglink_shell_SgLinkNative_linkSendBattery(JNIEnv* /*env*/, jobject /*self*/, jint fd,
+                                                   jint level, jboolean charging) {
+  return sglink_link_send_battery(fd, static_cast<uint32_t>(level), charging ? 1u : 0u);
+}
+
+extern "C" JNIEXPORT jstring JNICALL
+Java_com_sglink_shell_SgLinkNative_linkPoll(JNIEnv* env, jobject /*self*/, jint fd) {
+  uint32_t kind = 0;
+  char text[512] = {0};
+  int32_t number = 0;
+  const int rc = sglink_link_poll(fd, &kind, text, sizeof(text), &number);
+  if (rc != 0) return nullptr;
+  char buffer[640];
+  std::snprintf(buffer, sizeof(buffer), "%u|%d|%s", kind, number, text);
+  return env->NewStringUTF(buffer);
+}
+
+extern "C" JNIEXPORT jint JNICALL
+Java_com_sglink_shell_SgLinkNative_linkClose(JNIEnv* /*env*/, jobject /*self*/, jint fd) {
+  return sglink_link_close(fd);
+}
+
+// --- Shell facade (com.sglink.shell.SgLinkNative) ------------------------
+
+namespace {
+std::string HexOf(const uint8_t* data, size_t len) {
+  static const char* kChars = "0123456789abcdef";
+  std::string out(len * 2, '\0');
+  for (size_t i = 0; i < len; ++i) {
+    out[2 * i] = kChars[data[i] >> 4];
+    out[2 * i + 1] = kChars[data[i] & 0x0f];
+  }
+  return out;
+}
+
+bool BytesOf(const std::string& hex, uint8_t* out, size_t out_len) {
+  if (hex.size() != out_len * 2) return false;
+  auto nibble = [](char c) -> int {
+    if (c >= '0' && c <= '9') return c - '0';
+    if (c >= 'a' && c <= 'f') return c - 'a' + 10;
+    if (c >= 'A' && c <= 'F') return c - 'A' + 10;
+    return -1;
+  };
+  for (size_t i = 0; i < out_len; ++i) {
+    const int hi = nibble(hex[2 * i]);
+    const int lo = nibble(hex[2 * i + 1]);
+    if (hi < 0 || lo < 0) return false;
+    out[i] = static_cast<uint8_t>((hi << 4) | lo);
+  }
+  return true;
+}
+
+std::string DescribeDevice(SglinkDevice* device) {
+  char id[33] = {0};
+  uint8_t pubkey[32] = {0};
+  uint8_t seed[32] = {0};
+  if (sglink_device_id_hex(device, id, sizeof(id)) != 0) return {};
+  if (sglink_device_public_key(device, pubkey, sizeof(pubkey)) != 0) return {};
+  if (sglink_device_seed(device, seed, sizeof(seed)) != 0) return {};
+  return std::string(id) + ":" + HexOf(pubkey, sizeof(pubkey)) + ":" + HexOf(seed, sizeof(seed));
+}
+}  // namespace
+
+extern "C" JNIEXPORT jstring JNICALL
+Java_com_sglink_shell_SgLinkNative_version(JNIEnv* env, jobject /*self*/) {
+  return env->NewStringUTF(sglink_ffi_version());
+}
+
+extern "C" JNIEXPORT jstring JNICALL
+Java_com_sglink_shell_SgLinkNative_createDevice(JNIEnv* env, jobject /*self*/) {
+  SglinkDevice* device = sglink_device_create();
+  if (device == nullptr) return nullptr;
+  const std::string description = DescribeDevice(device);
+  sglink_device_destroy(device);
+  if (description.empty()) return nullptr;
+  return env->NewStringUTF(description.c_str());
+}
+
+extern "C" JNIEXPORT jstring JNICALL
+Java_com_sglink_shell_SgLinkNative_deviceFromSeed(JNIEnv* env, jobject /*self*/, jstring seed_hex) {
+  uint8_t seed[32];
+  if (!BytesOf(JStringToStd(env, seed_hex), seed, sizeof(seed))) return nullptr;
+  SglinkDevice* device = sglink_device_from_seed(seed);
+  if (device == nullptr) return nullptr;
+  const std::string description = DescribeDevice(device);
+  sglink_device_destroy(device);
+  if (description.empty()) return nullptr;
+  return env->NewStringUTF(description.c_str());
+}
+
+extern "C" JNIEXPORT jstring JNICALL
+Java_com_sglink_shell_SgLinkNative_sign(JNIEnv* env, jobject /*self*/, jstring seed_hex,
+                                        jstring message_hex) {
+  uint8_t seed[32];
+  if (!BytesOf(JStringToStd(env, seed_hex), seed, sizeof(seed))) return nullptr;
+  SglinkDevice* device = sglink_device_from_seed(seed);
+  if (device == nullptr) return nullptr;
+  const std::string message_text = JStringToStd(env, message_hex);
+  std::string message;
+  message.resize(message_text.size() / 2);
+  if (!BytesOf(message_text, reinterpret_cast<uint8_t*>(message.data()), message.size())) {
+    sglink_device_destroy(device);
+    return nullptr;
+  }
+  uint8_t signature[64] = {0};
+  const int rc = sglink_device_sign(device, reinterpret_cast<const uint8_t*>(message.data()),
+                                    message.size(), signature, sizeof(signature));
+  sglink_device_destroy(device);
+  if (rc != 0) return nullptr;
+  return env->NewStringUTF(HexOf(signature, sizeof(signature)).c_str());
+}

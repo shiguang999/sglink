@@ -16,6 +16,8 @@ extern "C" {
 #endif
 
 /* Interconnect link over a caller-owned connected socket fd (Unix). */
+int32_t sglink_link_open(const char *host, uint16_t port); /* returns fd or <0 */
+int32_t sglink_link_close(int32_t fd);
 int32_t sglink_link_handshake(int32_t fd, uint32_t role, const char *device_id_hex,
                               const char *name);
 int32_t sglink_link_send_clipboard(int32_t fd, const char *text);

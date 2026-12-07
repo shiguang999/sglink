@@ -20,6 +20,17 @@
 ### Docs
 - 验收报告补充：协议 golden 向量、控制面 HTTP 测试、交付物清单、多设备验证位置
 
+## [Unreleased] — Android 壳 APK + JNI 最小闭环（2026-12-07）
+
+### Added
+- `apps/android-shell`：Java 壳（身份/签名 + 互联链路按钮）+ JNI facade
+- JNI 新增 linkOpen/linkHandshake/linkSendClipboard/linkSendBattery/linkPoll/linkClose
+- Rust FFI 新增 `sglink_link_open/close`
+- `scripts/build-android-shell.sh`：无 Gradle 构建 APK（Rust+JNI+javac/d8/aapt2/apksigner）
+
+### Verified
+- 模拟器安装运行：JNI 身份 0.2.0、linkOpen fd=96、handshake rc=0；收电量/剪贴板/通知/文件；PC 侧收到安卓电量与剪贴板
+
 ## [Unreleased] — Android 模拟器 ↔ PC 双向互通（事件+文件）（2026-12-07）
 
 ### Added
