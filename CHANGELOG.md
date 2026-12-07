@@ -20,6 +20,16 @@
 ### Docs
 - 验收报告补充：协议 golden 向量、控制面 HTTP 测试、交付物清单、多设备验证位置
 
+## [Unreleased] — iOS 绑定落地验证（2026-12-07）
+
+### Added
+- `bindings/ios/`：SgLinkCore-Bridging-Header.h、SgLinkDemo.swift（身份/链路/剪贴板/电量/通知）、build.sh、README
+- `xcodebuild -create-xcframework` 双切片（arm64 设备 + x86_64 模拟器）
+
+### Verified
+- Xcode 13.4.1 / iOS SDK 15.5：静态库编译、xcframework 生成、Swift 对模拟器切片编译链接成功
+- macOS 宿主 Swift↔Rust 运行时互通：身份创建、连接 PC 监听端口、双向电量/剪贴板/通知
+
 ## [Unreleased] — 互联能力总览（2026-12-07 收尾）
 
 ### Docs

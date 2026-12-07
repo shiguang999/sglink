@@ -1,6 +1,11 @@
 # SgLink iOS 绑定方案（设计稿，未实施）
 
-> 状态：**设计稿**。本仓库所在机器无 Xcode，尚未构建 iOS 产物；本文给出可执行的落地路径与平台边界。
+> 状态：**已构建并验证静态库/xcframework（2026-12-07）**。
+> 本机 Xcode 13.4.1 / iOS SDK 15.5（macOS 12.6.9 Intel）：
+> `aarch64-apple-ios` 与 `x86_64-apple-ios` 静态库编译通过，`xcodebuild -create-xcframework`
+> 生成双切片 xcframework；Swift 对模拟器切片编译链接成功，并在 macOS 宿主完成 Swift↔Rust 运行时互通
+> （身份、链路握手、剪贴板/电量/通知收发）。
+> iOS App 工程与真机签名仍需在 Xcode 内完成（本仓库未建工程）。
 
 ## 1. 目标
 
@@ -103,7 +108,32 @@ final class SgLinkLink {
 4. 查找手机/响铃
 5. （视审核策略）后台保活与通知变通方案
 
-## 7. 当前阻塞
+## 7. 实测结果（2026-12-07）
 
-- 本机无 Xcode / iOS SDK：`xcodebuild -create-xcframework` 与 Swift 编译无法验证
-- 需要用户提供 macOS + Xcode 环境（系统级安装，需确认）后才能推进到「可构建」状态
+```bash
+$ ./bindings/ios/build.sh
+>> create xcframework
+xcframework successfully written out to: .../bindings/ios/SgLinkCore.xcframework
+  .../ios-arm64/libsglink_ffi.a: arm64
+  .../ios-x86_64-simulator/libsglink_ffi.a: x86_64
+
+$ swiftc -target x86_64-apple-ios15.5-simulator -import-objc-header SgLinkCore-Bridging-Header.h     -L SgLinkCore.xcframework/ios-x86_64-simulator -lsglink_ffi SgLinkDemo.swift
+（编译+链接成功）
+
+# macOS 宿主上跑同一份 Swift 代码验证运行时互通：
+$ /tmp/swifttest/sglink_swift_test
+device: d628941f4448e4c7cbe639e8c3b18f5a
+connect: true
+event kind=2 text=            # 电量
+event kind=0 text=clipboard from phone
+event kind=1 text=wechat: new message - hello from android
+swift interop: ok
+```
+
+PC 侧 listener 同时记录：`battery: 42% charging=false`、`clipboard: swift clipboard`。
+
+## 8. 剩余工作
+
+- Xcode 工程（App target + Info.plist + 签名）与真机运行
+- 后台保活策略、通知镜像变通方案
+- iOS 真机文件互传/剪贴板真机行为复测

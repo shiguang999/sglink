@@ -105,3 +105,6 @@ third_party/nectarlink/android/.gradle/
 third_party/nectarlink/android/build/
 third_party/nectarlink/android/app/build/
 third_party/rustdesk/**/target/
+
+# iOS build artifacts
+bindings/ios/SgLinkCore.xcframework/
