@@ -13,6 +13,7 @@
 
 #include "rd_log.h"
 #include "sglink/ffi_bridge.h"
+#include "sglink/link.h"
 
 #ifndef _WIN32
 #include <arpa/inet.h>
@@ -76,7 +77,10 @@ void RunDiscovery(unsigned port) {
     }
     char buffer[2048];
     for (int i = 0; i < 8; ++i) {
-      const ssize_t len = ::recv(fd, buffer, sizeof(buffer), 0);
+      sockaddr_in from{};
+      socklen_t from_len = sizeof(from);
+      const ssize_t len = ::recvfrom(fd, buffer, sizeof(buffer), 0,
+                                     reinterpret_cast<sockaddr*>(&from), &from_len);
       if (len <= 0) break;
       uint32_t role = 0;
       uint16_t peer_port = 0;
@@ -88,8 +92,15 @@ void RunDiscovery(unsigned port) {
       }
       if (peer_id == device_id) continue;
       if (seen.insert(peer_id).second) {
-        LOG_INFO("SgLink discovery: found {} '{}' (role={}, port={})", peer_id, peer_name,
-                 role == 0 ? "pc" : "phone", peer_port);
+        char addr_text[INET_ADDRSTRLEN] = {0};
+        ::inet_ntop(AF_INET, &from.sin_addr, addr_text, sizeof(addr_text));
+        LOG_INFO("SgLink discovery: found {} '{}' (role={}, port={}, addr={})", peer_id,
+                 peer_name, role == 0 ? "pc" : "phone", peer_port, addr_text);
+        const char* autolink = std::getenv("SGLINK_AUTOLINK");
+        if (role == 1 && peer_port > 0 && autolink != nullptr && std::string(autolink) == "1") {
+          LOG_INFO("SgLink discovery: auto-connecting to phone {}:{}", addr_text, peer_port);
+          ConnectToPeer(addr_text, peer_port);
+        }
       }
     }
     std::this_thread::sleep_for(std::chrono::milliseconds(100));

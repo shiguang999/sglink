@@ -20,6 +20,17 @@
 ### Docs
 - 验收报告补充：协议 golden 向量、控制面 HTTP 测试、交付物清单、多设备验证位置
 
+## [Unreleased] — 发现自动建链 + 通知镜像（2026-12-07）
+
+### Added
+- `SGLINK_AUTOLINK=1`：发现手机后自动 TCP 建链（用 announcement.port/addr）
+- 手机通知事件 → PC 日志 + 控制面审计 `phone_notification`
+- 剪贴板回环抑制（应用远端文本作为本地基线）
+- 假手机 tcp_phone 现在广播发现并发送电量/剪贴板/通知
+
+### Verified
+- 实测：PC 发现→自动连接→握手→电量/剪贴板/通知全部到达；审计记录 phone_notification
+
 ## [Unreleased] — 互联一键演示脚本（2026-12-07）
 
 ### Added

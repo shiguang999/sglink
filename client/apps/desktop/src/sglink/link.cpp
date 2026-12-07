@@ -7,10 +7,13 @@
 #include <chrono>
 #include <cstdlib>
 #include <cstring>
+#include <mutex>
+#include <string>
 #include <string>
 #include <thread>
 
 #include "rd_log.h"
+#include "sglink/control_plane.h"
 #include "sglink/ffi_bridge.h"
 
 #ifndef _WIN32
@@ -27,6 +30,10 @@ namespace {
 
 std::atomic<bool> g_running{false};
 std::thread g_thread;
+std::mutex g_fd_mutex;
+int g_active_fd = -1;
+std::atomic<bool> g_link_busy{false};
+std::string g_last_clipboard;
 
 #ifndef _WIN32
 int ConnectTcp(const std::string& host, int port) {
@@ -48,18 +55,25 @@ int ConnectTcp(const std::string& host, int port) {
 }
 
 void RunLink(std::string host, int port) {
+  if (g_link_busy.exchange(true)) return;
   const int fd = ConnectTcp(host, port);
   if (fd < 0) {
     LOG_WARN("SgLink link: cannot connect to {}:{}", host, port);
+    g_link_busy.store(false);
     return;
   }
   const std::string device_id = LocalDeviceId();
   if (LinkHandshake(fd, device_id, "sglink-pc") != 0) {
     LOG_WARN("SgLink link: handshake with {}:{} failed", host, port);
     ::close(fd);
+    g_link_busy.store(false);
     return;
   }
   LOG_INFO("SgLink link: connected to {}:{} ({}), handshake ok", host, port, device_id);
+  {
+    std::lock_guard<std::mutex> lock(g_fd_mutex);
+    g_active_fd = fd;
+  }
   LinkSendClipboard(fd, "hello from PC");
   LinkSendNotification(fd, "sglink", "PC linked", "interconnect demo", 0);
   const int flags = ::fcntl(fd, F_GETFL, 0);
@@ -72,8 +86,20 @@ void RunLink(std::string host, int port) {
     const int rc = LinkPoll(fd, &kind, &text, &number);
     if (rc == 0) {
       idle = 0;
-      if (kind == 0) LOG_INFO("SgLink link: clipboard from peer: {}", text);
-      else if (kind == 1) LOG_INFO("SgLink link: notification from peer: {}", text);
+      if (kind == 0) {
+        LOG_INFO("SgLink link: clipboard from peer: {}", text);
+        if (ApplySystemClipboardText(text)) {
+          // Suppress the echo: the applied text becomes the new local baseline.
+          g_last_clipboard = text;
+          LOG_INFO("SgLink link: clipboard applied to system clipboard");
+        } else {
+          LOG_WARN("SgLink link: clipboard apply failed");
+        }
+      }
+      else if (kind == 1) {
+        LOG_INFO("SgLink link: notification from peer: {}", text);
+        ReportSessionAudit("phone_notification", "phone", text);
+      }
       else if (kind == 2) LOG_INFO("SgLink link: battery from peer: level={} charging={}",
                                    number < 0 ? -number : number, number > 0);
       else LOG_INFO("SgLink link: event from peer: {}", text);
@@ -83,13 +109,31 @@ void RunLink(std::string host, int port) {
       LOG_WARN("SgLink link: peer closed or error, rc={}", rc);
       break;
     }
-    std::this_thread::sleep_for(std::chrono::milliseconds(100));
+    PublishLocalClipboardIfChanged();
+    std::this_thread::sleep_for(std::chrono::milliseconds(500));
+  }
+  {
+    std::lock_guard<std::mutex> lock(g_fd_mutex);
+    if (g_active_fd == fd) g_active_fd = -1;
   }
   ::close(fd);
+  g_link_busy.store(false);
 }
 #endif
 
 }  // namespace
+
+void ConnectToPeer(const std::string& host, int port) {
+#ifndef _WIN32
+  if (g_link_busy.load()) return;
+  g_running.store(true);
+  g_thread = std::thread([host, port] { RunLink(host, port); });
+  g_thread.detach();
+#else
+  (void)host;
+  (void)port;
+#endif
+}
 
 void StartInterconnectLink() {
 #ifndef _WIN32
@@ -105,11 +149,32 @@ void StartInterconnectLink() {
     if (parsed > 0 && parsed < 65536) port = parsed;
   }
   if (host.empty()) host = "127.0.0.1";
-  g_thread = std::thread([host, port] { RunLink(host, port); });
-  g_thread.detach();
+  ConnectToPeer(host, port);
 #else
   LOG_INFO("SgLink link: Windows implementation pending");
 #endif
+}
+
+void PublishLocalClipboardIfChanged() {
+  std::string current;
+  if (!ReadSystemClipboardText(current)) return;
+  if (current == g_last_clipboard) return;
+  const bool first = g_last_clipboard.empty();
+  g_last_clipboard = current;
+  if (current.empty()) return;  // never push an empty/cleared clipboard
+  std::lock_guard<std::mutex> lock(g_fd_mutex);
+  if (g_active_fd < 0) return;
+  if (LinkSendClipboard(g_active_fd, current) != 0) return;
+  LOG_INFO("SgLink link: {} clipboard to peer ({} bytes)",
+           first ? "published initial" : "published changed", current.size());
+}
+
+void PublishClipboardToPeers(const std::string& text) {
+  std::lock_guard<std::mutex> lock(g_fd_mutex);
+  if (g_active_fd < 0) return;
+  if (LinkSendClipboard(g_active_fd, text) != 0) {
+    LOG_WARN("SgLink link: failed to publish clipboard ({} bytes)", text.size());
+  }
 }
 
 void StopInterconnectLink() { g_running.store(false); }
