@@ -20,6 +20,13 @@
 ### Docs
 - 验收报告补充：协议 golden 向量、控制面 HTTP 测试、交付物清单、多设备验证位置
 
+## [Unreleased] — 鸿蒙 OHOS 交叉编译验证（2026-12-07）
+
+### Added
+- `bindings/harmony/build.sh`：用 OpenHarmony SDK 7.0-Release 交叉编译 Rust 核心与 NAPI 模块
+- 产物：`libsglink_ffi.so`、`libsglink_napi.so`（ELF64 AArch64，后者导出 napi_register_module_v1）
+- SDK 校验：sha256 `391d76cb...` 一致
+
 ## [Unreleased] — 控制面 HTTP 层测试（2026-12-07）
 
 ### Added

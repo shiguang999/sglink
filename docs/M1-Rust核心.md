@@ -531,3 +531,20 @@ view-only 票据 -> admission accepted (scope_bits=1) + view-only ticket, input 
 - 未知票据 `GET /v1/tickets/{id}` → 404
 
 `cargo test -p sglink-control`：逻辑 6 + HTTP 3 全过；`verify-all` 全绿。
+
+
+## 29. 鸿蒙 OHOS 交叉编译验证（2026-12-07）
+
+- SDK：OpenHarmony **7.0-Release** 公开包（`repo.huaweicloud.com/harmonyos/os/7.0-Release/ohos-sdk-mac-public.tar.gz`，
+  1.35 GB，sha256 `391d76cb...` 校验通过；解开后 native 包 26.0.0.38）。
+- 工具链：`native/native/llvm/bin/aarch64-unknown-linux-ohos-clang` + SDK sysroot。
+- 产物（`target/aarch64-unknown-linux-ohos/release/`）：
+
+```
+libsglink_ffi.so   1.2 MB  ELF64 AArch64 DYN（Rust 核心 C ABI）
+libsglink_napi.so  1.1 MB  ELF64 AArch64 DYN，导出 napi_register_module_v1（ArkTS NAPI）
+libsglink_ffi.a    32 MB  静态库（供 C++/JNI 链接）
+```
+
+- 复现脚本：`bindings/harmony/build.sh`（`OHOS_SDK_NATIVE` 指向 SDK native 目录）。
+- 至此三端绑定均有真实产物：Android JNI（NDK r26d）、鸿蒙 NAPI（OHOS 7.0-Release）、桌面 FFI（Linux）。

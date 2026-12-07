@@ -6,7 +6,7 @@ Rust 核心通过 `crates/sglink-ffi` 的 **C ABI**（[sglink.h](../crates/sglin
 | 端 | 方案 | 目录 | 状态 |
 |---|---|---|---|
 | Android | JNI（Kotlin → C ABI） | `android/` | **已实编验证**（NDK r26d，aarch64 `libsglink_jni.so`） |
-| 鸿蒙 | NAPI（ArkTS → Rust，`crates/sglink-napi`） | `harmony/` | **NAPI 模块已实编并在 Node 验证**；鸿蒙侧待 DevEco/OH SDK 交叉编译 |
+| 鸿蒙 | NAPI（ArkTS → Rust，`crates/sglink-napi`） | `harmony/` | **已在 OpenHarmony SDK 7.0-Release 交叉编译验证**（aarch64 ELF） |
 | Flutter | 后续统一走 `sglink-ffi` 的 C ABI（FFI 插件） | — | 规划 |
 
 ## 构建顺序（通用）
@@ -68,3 +68,18 @@ NAPI smoke test: ok
 `issueTicket(seedHex, peerIdHex, scopeCsv, ttlSeconds, label)`（返回 ticket id / CBOR base64 / 过期时间）。
 鸿蒙编译：安装 DevEco/OHOS SDK 后用 `cargo build -p sglink-napi --target aarch64-unknown-linux-ohos`，
 本机缺 SDK sysroot 暂未交叉编译。
+
+
+## 鸿蒙交叉编译（2026-12-07 验证）
+
+SDK：OpenHarmony **7.0-Release**（`ohos-sdk-mac-public.tar.gz`，sha256 校验通过，native 包 26.0.0.38）
+
+```bash
+export OHOS_SDK_NATIVE=/path/to/sdk/packages/ohos-sdk/.../native/native
+./bindings/harmony/build.sh
+# -> bindings/harmony/libs/arm64-v8a/libsglink_ffi.so    (ELF64 AArch64)
+#    bindings/harmony/libs/arm64-v8a/libsglink_napi.so   (ELF64 AArch64, 导出 napi_register_module_v1)
+```
+
+说明：`crates/sglink-ffi` 与 `crates/sglink-napi` 均已成功交叉编译；clang 使用 SDK 自带
+`aarch64-unknown-linux-ohos-clang`，sysroot 为 SDK 内 OpenHarmony sysroot。
