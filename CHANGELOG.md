@@ -20,6 +20,12 @@
 ### Docs
 - 验收报告补充：协议 golden 向量、控制面 HTTP 测试、交付物清单、多设备验证位置
 
+## [Unreleased] — 互联一键演示脚本（2026-12-07）
+
+### Added
+- `scripts/e2e/interconnect-demo.sh`：启动假手机、PC 建链、改系统剪贴板、打印双端日志
+- 文档补充「如何自己看/复现」与 VNC/日志查看方式
+
 ## [Unreleased] — PC↔手机互联链路实测（2026-12-07）
 
 ### Added
