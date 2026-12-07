@@ -106,6 +106,117 @@ pub enum InterconnectEvent {
     DismissNotification { id: String },
     /// Simple reachability ping (both directions).
     Ping { message: String },
+    /// Start of a file transfer: name/size/hash.
+    FileStart {
+        /// Sender-assigned transfer id.
+        transfer_id: u32,
+        /// Sanitized file name.
+        name: String,
+        /// Total size in bytes.
+        size: u64,
+        /// BLAKE3 hash of the whole file, hex (optional for small streams).
+        blake3: Option<String>,
+    },
+    /// One chunk of a file transfer.
+    FileChunk {
+        /// Transfer id from FileStart.
+        transfer_id: u32,
+        /// Byte offset of this chunk.
+        offset: u64,
+        /// Chunk payload (<= 64 KiB in practice).
+        data: Vec<u8>,
+    },
+    /// End of a file transfer.
+    FileEnd {
+        /// Transfer id from FileStart.
+        transfer_id: u32,
+    },
+    /// Cancel a transfer.
+    FileCancel {
+        /// Transfer id to cancel.
+        transfer_id: u32,
+    },
+}
+
+/// Incremental BLAKE3 hasher state for a single incoming transfer.
+#[derive(Debug)]
+pub struct FileReceiver {
+    name: String,
+    expected_size: u64,
+    expected_hash: Option<String>,
+    received: u64,
+    hasher: blake3::Hasher,
+    bytes: Vec<u8>,
+}
+
+/// Errors while receiving a file.
+#[derive(Debug, thiserror::Error)]
+pub enum FileError {
+    /// A chunk arrived out of order or for the wrong transfer.
+    #[error("unexpected file chunk")]
+    UnexpectedChunk,
+    /// Final size does not match FileStart.
+    #[error("size mismatch: expected {expected}, got {received}")]
+    SizeMismatch {
+        /// Declared size.
+        expected: u64,
+        /// Received bytes.
+        received: u64,
+    },
+    /// Hash does not match FileStart.
+    #[error("hash mismatch")]
+    HashMismatch,
+}
+
+impl FileReceiver {
+    /// Start receiving a transfer.
+    pub fn new(name: String, size: u64, blake3: Option<String>) -> Self {
+        Self {
+            name,
+            expected_size: size,
+            expected_hash: blake3,
+            received: 0,
+            hasher: blake3::Hasher::new(),
+            bytes: Vec::new(),
+        }
+    }
+
+    /// Feed one chunk; chunks must arrive in increasing offset order.
+    pub fn push(&mut self, transfer_id: u32, offset: u64, data: &[u8]) -> Result<(), FileError> {
+        let _ = transfer_id;
+        if offset != self.received {
+            return Err(FileError::UnexpectedChunk);
+        }
+        self.hasher.update(data);
+        self.received += data.len() as u64;
+        self.bytes.extend_from_slice(data);
+        Ok(())
+    }
+
+    /// Finish and verify; returns the complete file bytes.
+    pub fn finish(mut self) -> Result<(String, Vec<u8>), FileError> {
+        if self.received != self.expected_size {
+            return Err(FileError::SizeMismatch {
+                expected: self.expected_size,
+                received: self.received,
+            });
+        }
+        let actual = self.hasher.finalize();
+        let actual_hex = data_encoding::HEXLOWER.encode(actual.as_bytes());
+        if let Some(expected) = &self.expected_hash
+            && !expected.eq_ignore_ascii_case(&actual_hex)
+        {
+            return Err(FileError::HashMismatch);
+        }
+        let bytes = std::mem::take(&mut self.bytes);
+        let name = std::mem::take(&mut self.name);
+        Ok((name, bytes))
+    }
+
+    /// Bytes received so far.
+    pub fn received(&self) -> u64 {
+        self.received
+    }
 }
 
 /// Which side of a PC <-> phone interconnect link this device is.
@@ -471,6 +582,10 @@ impl InterconnectLink {
             InterconnectEvent::ShareUrl(_) => self.settings.files,
             InterconnectEvent::DismissNotification { .. } => self.settings.notifications,
             InterconnectEvent::Ping { .. } => true,
+            InterconnectEvent::FileStart { .. }
+            | InterconnectEvent::FileChunk { .. }
+            | InterconnectEvent::FileEnd { .. }
+            | InterconnectEvent::FileCancel { .. } => self.settings.files,
         };
         if ok {
             Ok(())

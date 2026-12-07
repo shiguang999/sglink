@@ -24,6 +24,13 @@ Rust 核心通过 `crates/sglink-ffi` 的 **C ABI**（[sglink.h](../crates/sglin
 绑定代码与 Rust 核心一致：AGPL-3.0-or-later。
 
 
+## 实测记录（2026-12-07：Android 模拟器）
+
+- 本机 SDK `~/Library/Android/sdk`（NDK 26.1.10909125、android-34、AVD `Pixel_3a_API_34_...`）
+- `rustup target add x86_64-linux-android` → `libsglink_ffi.so`（x86_64）交叉编译成功
+- Rust link 探针交叉编译后在模拟器运行，与 PC 对端完成握手 + 剪贴板/电量/通知事件互通
+- JNI 桥 `libsglink_jni.so`（x86_64）也已用 NDK clang++ 链接 Rust 静态库成功
+
 ## 实测记录（2026-12-06）
 
 Android（NDK r26d + rustup `aarch64-linux-android`）：

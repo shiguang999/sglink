@@ -211,6 +211,10 @@ impl Link {
             InterconnectEvent::ShareUrl(_) => self.peer.phone.files,
             InterconnectEvent::DismissNotification { .. } => self.peer.phone.notifications,
             InterconnectEvent::Ping { .. } => true,
+            InterconnectEvent::FileStart { .. }
+            | InterconnectEvent::FileChunk { .. }
+            | InterconnectEvent::FileEnd { .. }
+            | InterconnectEvent::FileCancel { .. } => self.peer.phone.files,
         };
         if !allowed {
             return Err(ChannelError::NotPermitted);
@@ -302,5 +306,143 @@ mod tests {
             ),
             Err(ChannelError::NotPermitted)
         ));
+    }
+}
+
+// ---------------------------------------------------------------------------
+// File transfer helpers over an established link
+// ---------------------------------------------------------------------------
+
+/// Chunk size used for FileChunk events (fits the 256 KiB frame limit).
+pub const FILE_CHUNK_SIZE: usize = 64 * 1024;
+
+/// Send a file as FileStart + FileChunk* + FileEnd.
+pub fn send_file<S: Write>(
+    link: &Link,
+    stream: &mut S,
+    path: &std::path::Path,
+    transfer_id: u32,
+) -> Result<u64, ChannelError> {
+    let data = std::fs::read(path)?;
+    let hash = data_encoding::HEXLOWER.encode(blake3::hash(&data).as_bytes());
+    let name = path
+        .file_name()
+        .and_then(|n| n.to_str())
+        .unwrap_or("file.bin")
+        .to_string();
+    link.send_event(
+        stream,
+        &InterconnectEvent::FileStart {
+            transfer_id,
+            name,
+            size: data.len() as u64,
+            blake3: Some(hash),
+        },
+    )
+    .map_err(|e| match e {
+        ChannelError::NotPermitted => ChannelError::NotPermitted,
+        other => other,
+    })?;
+    for (index, chunk) in data.chunks(FILE_CHUNK_SIZE).enumerate() {
+        link.send_event(
+            stream,
+            &InterconnectEvent::FileChunk {
+                transfer_id,
+                offset: (index * FILE_CHUNK_SIZE) as u64,
+                data: chunk.to_vec(),
+            },
+        )?;
+    }
+    link.send_event(stream, &InterconnectEvent::FileEnd { transfer_id })?;
+    Ok(data.len() as u64)
+}
+
+/// Receive one file (until FileEnd) and write it into `save_dir`; returns the path and size.
+pub fn receive_file<S: Read>(
+    stream: &mut S,
+    save_dir: &std::path::Path,
+) -> Result<(std::path::PathBuf, u64), ChannelError> {
+    let mut receiver: Option<crate::FileReceiver> = None;
+    let mut transfer_id: Option<u32> = None;
+    loop {
+        let Some(message) = read_message(stream)? else {
+            return Err(ChannelError::Closed);
+        };
+        match message {
+            LinkMessage::Event(InterconnectEvent::FileStart {
+                transfer_id: id,
+                name,
+                size,
+                blake3,
+            }) => {
+                receiver = Some(crate::FileReceiver::new(name, size, blake3));
+                transfer_id = Some(id);
+            }
+            LinkMessage::Event(InterconnectEvent::FileChunk {
+                transfer_id: id,
+                offset,
+                data,
+            }) => {
+                if transfer_id != Some(id) {
+                    return Err(ChannelError::Protocol("chunk for unknown transfer".into()));
+                }
+                if let Some(active) = receiver.as_mut() {
+                    active
+                        .push(id, offset, &data)
+                        .map_err(|e| ChannelError::Protocol(e.to_string()))?;
+                }
+            }
+            LinkMessage::Event(InterconnectEvent::FileEnd { transfer_id: id }) => {
+                if transfer_id != Some(id) {
+                    return Err(ChannelError::Protocol("end for unknown transfer".into()));
+                }
+                let (name, bytes) = receiver
+                    .take()
+                    .ok_or_else(|| ChannelError::Protocol("end without start".into()))?
+                    .finish()
+                    .map_err(|e| ChannelError::Protocol(e.to_string()))?;
+                std::fs::create_dir_all(save_dir)?;
+                let safe_name = std::path::Path::new(&name)
+                    .file_name()
+                    .and_then(|n| n.to_str())
+                    .unwrap_or("received.bin");
+                let target = save_dir.join(safe_name);
+                std::fs::write(&target, &bytes)?;
+                return Ok((target, bytes.len() as u64));
+            }
+            LinkMessage::Event(InterconnectEvent::FileCancel { .. }) => {
+                return Err(ChannelError::Protocol("transfer cancelled".into()));
+            }
+            _ => {}
+        }
+    }
+}
+
+#[cfg(test)]
+mod file_tests {
+    use super::*;
+    use crate::{InterconnectHello, LinkRole, PhoneCapabilities};
+
+    #[test]
+    fn file_receiver_verifies_size_and_hash() {
+        let data = vec![7u8; 1000];
+        let hash = data_encoding::HEXLOWER.encode(blake3::hash(&data).as_bytes());
+        let mut receiver = crate::FileReceiver::new("a.bin".into(), data.len() as u64, Some(hash));
+        receiver.push(1, 0, &data[..500]).unwrap();
+        receiver.push(1, 500, &data[500..]).unwrap();
+        let (name, bytes) = receiver.finish().unwrap();
+        assert_eq!(name, "a.bin");
+        assert_eq!(bytes, data);
+
+        let mut bad = crate::FileReceiver::new("b.bin".into(), 4, Some("00".into()));
+        bad.push(1, 0, b"abcd").unwrap();
+        assert!(bad.finish().is_err());
+    }
+
+    #[test]
+    fn hello_carries_file_capability() {
+        let hello = InterconnectHello::new(LinkRole::Phone, "aa", "p");
+        assert_eq!(hello.phone, PhoneCapabilities::safe_defaults());
+        assert!(hello.phone.files);
     }
 }

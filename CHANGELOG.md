@@ -20,6 +20,14 @@
 ### Docs
 - 验收报告补充：协议 golden 向量、控制面 HTTP 测试、交付物清单、多设备验证位置
 
+## [Unreleased] — 文件传输事件 + Android 模拟器互通（2026-12-07）
+
+### Added
+- 互联事件：FileStart/FileChunk/FileEnd/FileCancel + `FileReceiver`（BLAKE3/大小校验）
+- `channel::send_file` / `receive_file` 助手 + 测试
+- `crates/sglink-cli/examples/link_probe`（PC/手机两种角色的链路探针）
+- Android 模拟器（Android 14 x86_64，已有 AVD）运行探针，与 PC 完成握手/剪贴板/电量/通知互通
+
 ## [Unreleased] — 发现自动建链 + 通知镜像（2026-12-07）
 
 ### Added

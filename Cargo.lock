@@ -1115,6 +1115,7 @@ dependencies = [
  "serde_json",
  "sglink-authz",
  "sglink-identity",
+ "sglink-interconnect",
  "thiserror",
  "ureq",
 ]
@@ -1143,6 +1144,7 @@ dependencies = [
  "ciborium",
  "data-encoding",
  "rand",
+ "serde",
  "sglink-authz",
  "sglink-identity",
  "sglink-interconnect",
@@ -1168,6 +1170,9 @@ dependencies = [
 name = "sglink-interconnect"
 version = "0.1.0"
 dependencies = [
+ "blake3",
+ "ciborium",
+ "data-encoding",
  "serde",
  "sglink-identity",
  "thiserror",
