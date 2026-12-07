@@ -456,3 +456,150 @@ mod file_tests {
         assert!(hello.phone.files);
     }
 }
+
+/// One decoded inbound item from a link.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum Inbound {
+    /// A ready-to-deliver interconnect event (notification/clipboard/battery/...).
+    Event(crate::InterconnectEvent),
+    /// A whole file that was received and persisted.
+    File {
+        /// Saved path on disk.
+        path: std::path::PathBuf,
+        /// File name as sent.
+        name: String,
+        /// Size in bytes.
+        size: u64,
+    },
+}
+
+/// Receive the next deliverable item, assembling file transfers internally.
+///
+/// Control messages (hello/pong/discovery) are skipped. Returns `Ok(None)` when
+/// the peer closed.
+pub fn receive_inbound<S: Read>(
+    stream: &mut S,
+    save_dir: Option<&std::path::Path>,
+) -> Result<Option<Inbound>, ChannelError> {
+    let mut active: Option<(crate::FileReceiver, String, std::path::PathBuf)> = None;
+    loop {
+        let Some(message) = read_message(stream)? else {
+            return Ok(None);
+        };
+        match message {
+            LinkMessage::Event(crate::InterconnectEvent::FileStart {
+                name, size, blake3, ..
+            }) => {
+                let dir = save_dir
+                    .map(|d| d.to_path_buf())
+                    .unwrap_or_else(|| std::env::temp_dir().join("sglink-files"));
+                active = Some((
+                    crate::FileReceiver::new(name.clone(), size, blake3),
+                    name,
+                    dir,
+                ));
+            }
+            LinkMessage::Event(crate::InterconnectEvent::FileChunk {
+                transfer_id,
+                offset,
+                data,
+            }) => {
+                if let Some((receiver, _, _)) = active.as_mut() {
+                    receiver
+                        .push(transfer_id, offset, &data)
+                        .map_err(|e| ChannelError::Protocol(e.to_string()))?;
+                }
+            }
+            LinkMessage::Event(crate::InterconnectEvent::FileEnd { .. }) => {
+                let Some((receiver, name, dir)) = active.take() else {
+                    return Err(ChannelError::Protocol("file end without start".into()));
+                };
+                let (file_name, bytes) = receiver
+                    .finish()
+                    .map_err(|e| ChannelError::Protocol(e.to_string()))?;
+                std::fs::create_dir_all(&dir)?;
+                let safe_name = std::path::Path::new(&file_name)
+                    .file_name()
+                    .and_then(|n| n.to_str())
+                    .unwrap_or(&name);
+                let path = dir.join(safe_name);
+                std::fs::write(&path, &bytes)?;
+                let size = bytes.len() as u64;
+                return Ok(Some(Inbound::File {
+                    path,
+                    name: file_name,
+                    size,
+                }));
+            }
+            LinkMessage::Event(crate::InterconnectEvent::FileCancel { .. }) => {
+                active = None;
+            }
+            LinkMessage::Event(event) => return Ok(Some(Inbound::Event(event))),
+            _ => {}
+        }
+    }
+}
+
+#[cfg(test)]
+mod inbound_tests {
+    use super::*;
+    use crate::InterconnectEvent;
+
+    #[test]
+    fn inbound_assembles_file_and_skips_control() {
+        let data = vec![9u8; 150_000];
+        let hash = data_encoding::HEXLOWER.encode(blake3::hash(&data).as_bytes());
+        let mut wire = Vec::new();
+        write_message(&mut wire, &LinkMessage::Pong("keepalive".into())).unwrap();
+        write_message(
+            &mut wire,
+            &LinkMessage::Event(InterconnectEvent::FileStart {
+                transfer_id: 3,
+                name: "big.bin".into(),
+                size: data.len() as u64,
+                blake3: Some(hash),
+            }),
+        )
+        .unwrap();
+        for (index, chunk) in data.chunks(FILE_CHUNK_SIZE).enumerate() {
+            write_message(
+                &mut wire,
+                &LinkMessage::Event(InterconnectEvent::FileChunk {
+                    transfer_id: 3,
+                    offset: (index * FILE_CHUNK_SIZE) as u64,
+                    data: chunk.to_vec(),
+                }),
+            )
+            .unwrap();
+        }
+        write_message(
+            &mut wire,
+            &LinkMessage::Event(InterconnectEvent::FileEnd { transfer_id: 3 }),
+        )
+        .unwrap();
+        write_message(
+            &mut wire,
+            &LinkMessage::Event(InterconnectEvent::ClipboardText("after file".into())),
+        )
+        .unwrap();
+
+        let dir = std::env::temp_dir().join(format!("sglink-inbound-test-{}", std::process::id()));
+        let mut cursor = std::io::Cursor::new(wire);
+        let first = receive_inbound(&mut cursor, Some(&dir)).unwrap().unwrap();
+        match first {
+            Inbound::File { path, name, size } => {
+                assert_eq!(name, "big.bin");
+                assert_eq!(size, data.len() as u64);
+                assert_eq!(std::fs::read(&path).unwrap(), data);
+                std::fs::remove_file(path).ok();
+            }
+            other => panic!("expected file, got {other:?}"),
+        }
+        let second = receive_inbound(&mut cursor, Some(&dir)).unwrap().unwrap();
+        assert_eq!(
+            second,
+            Inbound::Event(InterconnectEvent::ClipboardText("after file".into()))
+        );
+        std::fs::remove_dir_all(dir).ok();
+    }
+}
