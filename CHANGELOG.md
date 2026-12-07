@@ -20,6 +20,12 @@
 ### Docs
 - 验收报告补充：协议 golden 向量、控制面 HTTP 测试、交付物清单、多设备验证位置
 
+## [Unreleased] — iOS 绑定方案 + NAPI 平台探测（2026-12-07）
+
+### Added
+- `docs/iOS-绑定方案.md`：FFI 静态库/xcframework 构建步骤、Swift 接口草案、iOS 通道能力边界（通知镜像受限）、里程碑与当前阻塞（无 Xcode）
+- `sglink-napi`：`showPlatform()`（ohos/android/ios/desktop）
+
 ## [Unreleased] — PC 监听模式（手机主动连入）（2026-12-07）
 
 ### Added
