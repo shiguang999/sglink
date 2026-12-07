@@ -15,6 +15,13 @@
 ### Changed
 - 技术决策确认：AGPL-3.0 开源、个人多设备优先、Android 被控进首版、先自签名、开源优先/最新稳定版
 
+## [Unreleased] — M1 预览发行包（2026-12-07）
+
+### Added
+- `scripts/package-release.sh`：Linux 发行包（客户端/CLI/服务端/控制面/票据工具/FFI 库/文档）
+- `docs/发布流程.md`：构建→打包→打标签→Gitee Releases 流程
+- 产物 `dist/sglink-v0.1.0-m1-linux-x86_64.tar.gz`（51 MB，含 sha256）
+
 ## [Unreleased] — 控制面内置管理台（2026-12-07）
 
 ### Added
