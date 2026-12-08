@@ -24,6 +24,7 @@ WinTray::WinTray(std::function<void()> show_window,
       show_window_(std::move(show_window)),
       hide_window_(std::move(hide_window)),
       open_settings_(std::move(open_settings)),
+      open_interconnect_(std::move(open_interconnect)),
       exit_app_(std::move(exit_app)),
       icon_host_(icon, tooltip, [this](MSG* msg) { HandleTrayMessage(msg); }) {}
 
@@ -54,6 +55,10 @@ void WinTray::ShowApplicationWindow() {
     ShowWindow(app_hwnd_, SW_SHOW);
     SetForegroundWindow(app_hwnd_);
   }
+}
+
+void WinTray::OpenInterconnect() {
+  if (open_interconnect_) open_interconnect_();
 }
 
 void WinTray::OpenSettings() {
@@ -89,6 +94,7 @@ bool WinTray::HandleTrayMessage(MSG* msg) {
 
       AppendMenuW(menu, MF_STRING, 1002,
                   localization::GetShowMainWindowLabel(language_index_));
+      AppendMenuW(menu, MF_STRING, 1004, L"互联");
       AppendMenuW(menu, MF_STRING, 1003,
                   localization::GetSettingsLabel(language_index_));
       AppendMenuW(menu, MF_SEPARATOR, 0, nullptr);
@@ -115,6 +121,10 @@ bool WinTray::HandleTrayMessage(MSG* msg) {
         }
       } else if (cmd == 1002) {
         ShowApplicationWindow();
+      } else if (cmd == 1004) {
+        if (open_interconnect_) {
+          open_interconnect_();
+        }
       } else if (cmd == 1003) {
         OpenSettings();
       }

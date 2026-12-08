@@ -62,6 +62,7 @@ private:
   void InitializeSystemTray();
   void PresentInitialMainWindow();
   void ShowMainWindow(const std::string& activation_token = {});
+  void OpenInterconnectWindow();
   bool MinimizeMainWindowToTray();
   void BindMainCallbacks(bool gallery_window = false);
   void BindTrustedDeviceCallbacks(bool gallery_window = false);

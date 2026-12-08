@@ -27,6 +27,7 @@ class LinuxTray {
   LinuxTray(std::function<void()> show_window,
             std::function<void()> hide_window,
             std::function<void()> open_settings,
+            std::function<void()> open_interconnect,
             std::function<void()> exit_app,
             const std::string& tooltip, int language_index);
   ~LinuxTray();

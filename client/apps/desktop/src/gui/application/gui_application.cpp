@@ -1625,35 +1625,11 @@ int GuiApplication::Run(bool login_launch) {
 #else
   const bool tray_supported = false;
 #endif
-  // SgLink 互联窗口：独立窗口，可由托盘菜单/环境变量打开
-  std::optional<slint::ComponentHandle<ui::InterconnectWindow>> interconnect_window;
-  auto open_interconnect = [&]() {
-    if (!interconnect_window.has_value()) {
-      interconnect_window = ui::InterconnectWindow::create();
-      (*interconnect_window)->on_toggle_listen([this]() {
-        const auto status = sglink::GetInterconnectStatus();
-        if (status.listening) {
-          sglink::StopInterconnectLink();
-        } else {
-          sglink::StartInterconnectLink();
-        }
-      });
-      (*interconnect_window)->on_allow_firewall([]() { sglink::EnsureFirewallAllowed(); });
-      (*interconnect_window)->on_open_doc([]() { sglink::AppendInterconnectLog("说明：docs/互联快速上手.md"); });
-    }
-    const auto status = sglink::GetInterconnectStatus();
-    (*interconnect_window)->set_listening(status.listening);
-    (*interconnect_window)->set_listen_port(status.listen_port);
-    (*interconnect_window)->set_connected(status.connected);
-    (*interconnect_window)->set_event_count(static_cast<int>(status.event_count));
-    (*interconnect_window)->show();
-    (*interconnect_window)->window().set_minimized(false);
-  };
-  ui_->main->on_open_interconnect([&]() { open_interconnect(); });
-  ui_->wall->on_open_interconnect([&]() { open_interconnect(); });
+  ui_->main->on_open_interconnect([this]() { OpenInterconnectWindow(); });
+  ui_->wall->on_open_interconnect([this]() { OpenInterconnectWindow(); });
   if (const char* open_env = std::getenv("SGLINK_OPEN_INTERCONNECT");
       open_env != nullptr && std::string(open_env) == "1") {
-    open_interconnect();
+    OpenInterconnectWindow();
   }
 
   const bool minimized_to_tray =
@@ -2020,11 +1996,13 @@ void GuiApplication::InitializeSystemTray() {
   auto exit_app = [this] {
     exit_ = true;
   };
+  auto open_interconnect = [this] { OpenInterconnectWindow(); };
 #if _WIN32
   ui_->tray = std::make_unique<WinTray>(
       std::move(show_window), std::move(hide_window),
-      std::move(open_settings), std::move(exit_app), LoadSlintTrayIcon(),
-      L"SgLink", localization_language_index_);
+      std::move(open_settings), std::move(open_interconnect),
+      std::move(exit_app), LoadSlintTrayIcon(), L"SgLink",
+      localization_language_index_);
 #elif defined(__APPLE__)
   ui_->tray = std::make_unique<MacTray>(
       std::move(show_window), std::move(hide_window), std::move(open_settings),
@@ -2036,10 +2014,34 @@ void GuiApplication::InitializeSystemTray() {
 #elif (defined(__linux__) && !defined(__OHOS__))
   ui_->tray = std::make_unique<LinuxTray>(
       std::move(show_window), std::move(hide_window),
-      std::move(open_settings), std::move(exit_app), "SgLink",
-      localization_language_index_);
+      std::move(open_settings), std::move(open_interconnect),
+      std::move(exit_app), "SgLink", localization_language_index_);
 #endif
 #endif
+}
+
+void GuiApplication::OpenInterconnectWindow() {
+  static std::optional<slint::ComponentHandle<ui::InterconnectWindow>> window;
+  if (!window.has_value()) {
+    window = ui::InterconnectWindow::create();
+    (*window)->on_toggle_listen([this]() {
+      const auto status = sglink::GetInterconnectStatus();
+      if (status.listening) {
+        sglink::StopInterconnectLink();
+      } else {
+        sglink::StartInterconnectLink();
+      }
+    });
+    (*window)->on_allow_firewall([]() { sglink::EnsureFirewallAllowed(); });
+    (*window)->on_open_doc([]() { sglink::AppendInterconnectLog("说明：docs/互联快速上手.md"); });
+  }
+  const auto status = sglink::GetInterconnectStatus();
+  (*window)->set_listening(status.listening);
+  (*window)->set_listen_port(status.listen_port);
+  (*window)->set_connected(status.connected);
+  (*window)->set_event_count(static_cast<int>(status.event_count));
+  (*window)->show();
+  (*window)->window().set_minimized(false);
 }
 
 bool GuiApplication::MinimizeMainWindowToTray() {

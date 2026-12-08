@@ -35,7 +35,7 @@ namespace {
 
 constexpr int kTrayIconSize = 24;
 constexpr int kMenuItemHeight = 28;
-constexpr int kMenuItemCount = 3;
+constexpr int kMenuItemCount = 4;
 constexpr int kMenuVerticalPadding = 4;
 constexpr int kMenuHeight =
     kMenuItemHeight * kMenuItemCount + kMenuVerticalPadding * 2;
@@ -406,11 +406,13 @@ struct LinuxTrayImpl {
   explicit LinuxTrayImpl(std::function<void()> show_window_callback,
                          std::function<void()> hide_window_callback,
                          std::function<void()> open_settings_callback,
+                         std::function<void()> open_interconnect_callback,
                          std::function<void()> exit_callback,
                          std::string tray_tooltip, int language_index_value)
       : show_window(std::move(show_window_callback)),
         hide_window(std::move(hide_window_callback)),
         open_settings(std::move(open_settings_callback)),
+        open_interconnect(std::move(open_interconnect_callback)),
         exit_app(std::move(exit_callback)),
         tooltip(std::move(tray_tooltip)),
         language_index(language_index_value) {
@@ -923,8 +925,10 @@ struct LinuxTrayImpl {
       if (selected_item == 0) {
         ShowWindow();
       } else if (selected_item == 1) {
-        OpenSettings();
+        OpenInterconnect();
       } else if (selected_item == 2) {
+        OpenSettings();
+      } else if (selected_item == 3) {
         RequestExit();
       }
       return;
@@ -1349,9 +1353,9 @@ struct LinuxTrayImpl {
     }
     XSetForeground(display, gc, hover_pixel);
     XDrawLine(display, menu_window, gc, kMenuSeparatorHorizontalInset,
-              kMenuVerticalPadding + kMenuItemHeight * 2,
+              kMenuVerticalPadding + kMenuItemHeight * 3,
               menu_width - kMenuSeparatorHorizontalInset,
-              kMenuVerticalPadding + kMenuItemHeight * 2);
+              kMenuVerticalPadding + kMenuItemHeight * 3);
     XSetForeground(display, gc, black_pixel);
 
     XftDraw* xft_draw = menu_font && menu_text_color_allocated
@@ -1398,8 +1402,9 @@ struct LinuxTrayImpl {
       }
     };
     draw_label(0, show_menu_label);
-    draw_label(1, settings_menu_label);
-    draw_label(2, exit_menu_label);
+    draw_label(1, interconnect_menu_label);
+    draw_label(2, settings_menu_label);
+    draw_label(3, exit_menu_label);
     if (xft_draw) {
       XftDrawDestroy(xft_draw);
     }
@@ -1415,6 +1420,12 @@ struct LinuxTrayImpl {
       SDL_ShowWindow(app_window);
       SDL_RestoreWindow(app_window);
       SDL_RaiseWindow(app_window);
+    }
+  }
+
+  void OpenInterconnect() {
+    if (open_interconnect) {
+      open_interconnect();
     }
   }
 
@@ -1443,12 +1454,14 @@ struct LinuxTrayImpl {
   std::function<void()> show_window;
   std::function<void()> hide_window;
   std::function<void()> open_settings;
+  std::function<void()> open_interconnect;
   std::function<void()> exit_app;
   std::string tooltip;
   int language_index = 0;
   uint32_t exit_event_type = 0;
   TrayMenuLabel show_menu_label{localization::show_main_window[language_index],
                                "Show Main Window"};
+  TrayMenuLabel interconnect_menu_label{"互联", "Interconnect"};
   TrayMenuLabel settings_menu_label{localization::settings[language_index],
                                    "Settings"};
   TrayMenuLabel exit_menu_label{localization::exit_program[language_index], "Exit"};
@@ -1505,12 +1518,13 @@ LinuxTray::LinuxTray(::SDL_Window* app_window, const std::string& tooltip,
 LinuxTray::LinuxTray(std::function<void()> show_window,
                      std::function<void()> hide_window,
                      std::function<void()> open_settings,
+                     std::function<void()> open_interconnect,
                      std::function<void()> exit_app,
                      const std::string& tooltip, int language_index)
     : impl_(std::make_unique<LinuxTrayImpl>(
           std::move(show_window), std::move(hide_window),
-          std::move(open_settings), std::move(exit_app), tooltip,
-          language_index)) {}
+          std::move(open_settings), std::move(open_interconnect),
+          std::move(exit_app), tooltip, language_index)) {}
 
 LinuxTray::~LinuxTray() = default;
 
