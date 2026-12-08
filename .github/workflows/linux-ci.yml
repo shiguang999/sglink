@@ -41,7 +41,14 @@ jobs:
       - name: Control-plane smoke
         run: |
           cargo build -p sglink-control
-          ./target/debug/sglink-control --help 2>/dev/null || true
+          SGLINK_CONTROL_ADDR=127.0.0.1:19191 SGLINK_CONTROL_DATA=/tmp/ci-control.json \
+            ./target/debug/sglink-control >/tmp/control.log 2>&1 &
+          for i in $(seq 1 30); do
+            if curl -fsS http://127.0.0.1:19191/health >/tmp/health.json 2>/dev/null; then break; fi
+            sleep 1
+          done
+          cat /tmp/health.json
+          pkill -f sglink-control || true
 
       - name: Linux client build (Docker)
         if: github.event_name == 'workflow_dispatch'

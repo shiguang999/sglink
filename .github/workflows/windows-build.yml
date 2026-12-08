@@ -35,6 +35,10 @@ jobs:
       - name: Build desktop client
         shell: pwsh
         run: |
+          # xmake 安装其 rustup 包时会把已有 CARGO_HOME 用 ';' 拼接，导致 cargo 报错；
+          # 这里清掉环境变量，让它只用包内 .cargo
+          Remove-Item Env:\CARGO_HOME -ErrorAction SilentlyContinue
+          Remove-Item Env:\RUSTUP_HOME -ErrorAction SilentlyContinue
           cd client
           xmake f -m release -a x64 -p windows -y
           xmake build crossdesk
