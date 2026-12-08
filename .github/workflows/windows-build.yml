@@ -57,16 +57,15 @@ jobs:
           New-Item -ItemType Directory -Force "$dir/docs" | Out-Null
           Copy-Item scripts/windows/enable-firewall.ps1 "$dir/scripts/windows/" -Force
           Copy-Item docs/互联快速上手.md "$dir/docs/" -Force -ErrorAction SilentlyContinue
-          @"
-SgLink Windows 包使用说明
-========================
-1) 解压后运行 crossdesk.exe
-2) 首次使用互联：右键「以管理员身份运行 PowerShell」，执行
-   powershell -ExecutionPolicy Bypass -File scripts\windows\enable-firewall.ps1
-   （放行 TCP 19222 / UDP 1716 / UDP 19223）
-3) 手机安装 sglink-android-arm64.apk，填 PC 的局域网 IP:19222，点「启动链路」
-4) 详细说明见 docs\互联快速上手.md
-"@ | Set-Content -Path "$dir/使用说明.txt" -Encoding UTF8
+          $lines = @(
+            'SgLink Windows 包使用说明',
+            '========================',
+            '1) 解压后运行 crossdesk.exe',
+            '2) 首次使用互联：管理员 PowerShell 执行 scripts\windows\enable-firewall.ps1',
+            '3) 手机安装 sglink-android-arm64.apk，填 PC 的局域网 IP:19222，点「启动链路」',
+            '4) 详细说明见 docs\互联快速上手.md'
+          )
+          $lines | Set-Content -Path "$dir/使用说明.txt" -Encoding UTF8
           New-Item -ItemType Directory -Force dist/windows | Out-Null
           Compress-Archive -Path "$dir/*" -DestinationPath "dist/windows/sglink-win-x64.zip" -Force
           Get-ChildItem $dir | Select-Object Name, Length | Format-Table
