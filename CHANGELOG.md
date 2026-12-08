@@ -20,6 +20,12 @@
 ### Docs
 - 验收报告补充：协议 golden 向量、控制面 HTTP 测试、交付物清单、多设备验证位置
 
+## [Unreleased] — 托盘「互联」入口（2026-12-08）
+
+### Added
+- 托盘右键菜单新增「互联 / Interconnect」，与主界面按钮共用 `GuiApplication::OpenInterconnectWindow()`
+- Windows（WinTray）与 Linux（LinuxTray）同步支持
+
 ## [Unreleased] — Windows 互联 GUI 实证（2026-12-08）
 
 ### Fixed
