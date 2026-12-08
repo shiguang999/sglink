@@ -29,6 +29,18 @@ int32_t sglink_link_send_battery(int32_t fd, uint32_t level_percent, uint32_t ch
 int32_t sglink_link_poll(int32_t fd, uint32_t *out_kind, char *out_text, size_t text_cap,
                          int32_t *out_number);
 int32_t sglink_link_send_file(int32_t fd, const char *path);
+
+/* QUIC link (id-based registry). */
+int32_t sglink_quic_open(const char *host, uint16_t port);
+int32_t sglink_quic_handshake(int32_t id, uint32_t role, const char *device_id_hex, const char *name);
+int32_t sglink_quic_accept(uint16_t port, uint32_t role, const char *device_id_hex, const char *name);
+int32_t sglink_quic_send_clipboard(int32_t id, const char *text);
+int32_t sglink_quic_send_battery(int32_t id, uint32_t level, uint32_t charging);
+int32_t sglink_quic_send_notification(int32_t id, const char *app, const char *title,
+                                      const char *body, uint64_t posted_at_ms);
+int32_t sglink_quic_poll(int32_t id, uint32_t *out_kind, char *out_text, size_t text_cap,
+                         int32_t *out_number);
+int32_t sglink_quic_close(int32_t id);
 int32_t sglink_link_recv_file(int32_t fd, const char *save_dir, char *out_path,
                               size_t path_cap, uint64_t *out_size);
 

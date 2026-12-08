@@ -239,3 +239,58 @@ Java_com_sglink_shell_SgLinkNative_linkSendFile(JNIEnv* env, jobject /*self*/, j
   const std::string path_text = JStringToStd(env, path);
   return sglink_link_send_file(fd, path_text.c_str());
 }
+
+// --- QUIC link (Rust id-based registry) ----------------------------------
+
+extern "C" JNIEXPORT jint JNICALL
+Java_com_sglink_shell_SgLinkNative_linkQuicOpen(JNIEnv* env, jobject /*self*/, jstring host, jint port) {
+  const std::string host_text = JStringToStd(env, host);
+  return sglink_quic_open(host_text.c_str(), static_cast<uint16_t>(port));
+}
+
+extern "C" JNIEXPORT jint JNICALL
+Java_com_sglink_shell_SgLinkNative_linkQuicHandshake(JNIEnv* env, jobject /*self*/, jint id,
+                                                     jint role, jstring device_id, jstring name) {
+  const std::string id_hex = JStringToStd(env, device_id);
+  const std::string dev_name = JStringToStd(env, name);
+  return sglink_quic_handshake(id, static_cast<uint32_t>(role), id_hex.c_str(), dev_name.c_str());
+}
+
+extern "C" JNIEXPORT jint JNICALL
+Java_com_sglink_shell_SgLinkNative_linkQuicSendClipboard(JNIEnv* env, jobject /*self*/, jint id,
+                                                         jstring text) {
+  const std::string value = JStringToStd(env, text);
+  return sglink_quic_send_clipboard(id, value.c_str());
+}
+
+extern "C" JNIEXPORT jint JNICALL
+Java_com_sglink_shell_SgLinkNative_linkQuicSendBattery(JNIEnv* /*env*/, jobject /*self*/, jint id,
+                                                       jint level, jboolean charging) {
+  return sglink_quic_send_battery(id, static_cast<uint32_t>(level), charging ? 1u : 0u);
+}
+
+extern "C" JNIEXPORT jint JNICALL
+Java_com_sglink_shell_SgLinkNative_linkQuicSendNotification(JNIEnv* env, jobject /*self*/, jint id,
+                                                             jstring app, jstring title, jstring body) {
+  const std::string app_text = JStringToStd(env, app);
+  const std::string title_text = JStringToStd(env, title);
+  const std::string body_text = JStringToStd(env, body);
+  return sglink_quic_send_notification(id, app_text.c_str(), title_text.c_str(), body_text.c_str(), 0);
+}
+
+extern "C" JNIEXPORT jstring JNICALL
+Java_com_sglink_shell_SgLinkNative_linkQuicPoll(JNIEnv* env, jobject /*self*/, jint id) {
+  uint32_t kind = 0;
+  char text[512] = {0};
+  int32_t number = 0;
+  const int rc = sglink_quic_poll(id, &kind, text, sizeof(text), &number);
+  if (rc != 0) return nullptr;
+  char buffer[640];
+  std::snprintf(buffer, sizeof(buffer), "%u|%d|%s", kind, number, text);
+  return env->NewStringUTF(buffer);
+}
+
+extern "C" JNIEXPORT jint JNICALL
+Java_com_sglink_shell_SgLinkNative_linkQuicClose(JNIEnv* /*env*/, jobject /*self*/, jint id) {
+  return sglink_quic_close(id);
+}

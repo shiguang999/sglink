@@ -159,6 +159,17 @@ impl Link {
         Self::accept_hello(stream, local_hello)
     }
 
+    /// Placeholder link used by shells that store a link handle before the
+    /// handshake completes (replaced right after `handshake`).
+    pub fn handshake_view_for_registry() -> Self {
+        let hello = InterconnectHello::new(LinkRole::Pc, "pending", "pending");
+        Self {
+            local: LinkRole::Pc,
+            peer_role: LinkRole::Pc,
+            peer: hello,
+        }
+    }
+
     /// Responder side: read the peer hello first, then send ours.
     pub fn handshake_responder<S: Read + Write>(
         stream: &mut S,

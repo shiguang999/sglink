@@ -120,7 +120,7 @@ pub fn client_endpoint() -> Result<Endpoint, TransportError> {
         QuicClientConfig::try_from(tls).map_err(|e| TransportError::Cert(e.to_string()))?,
     ));
     let mut endpoint =
-        Endpoint::client("127.0.0.1:0".parse().expect("addr")).map_err(TransportError::Io)?;
+        Endpoint::client("0.0.0.0:0".parse().expect("addr")).map_err(TransportError::Io)?;
     endpoint.set_default_client_config(client_config);
     Ok(endpoint)
 }

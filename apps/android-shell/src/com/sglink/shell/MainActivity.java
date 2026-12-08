@@ -38,6 +38,10 @@ public class MainActivity extends Activity {
         link.setText("启动链路 (PC 19222)");
         link.setOnClickListener(v -> runLink(pcHost.getText().toString().trim()));
 
+        Button quic = new Button(this);
+        quic.setText("QUIC 连接 (UDP 19223)");
+        quic.setOnClickListener(v -> runQuic(pcHost.getText().toString().trim()));
+
         Button clipboard = new Button(this);
         clipboard.setText("发送剪贴板");
         clipboard.setOnClickListener(v -> {
@@ -60,6 +64,7 @@ public class MainActivity extends Activity {
         root.addView(identity);
         root.addView(pcHost);
         root.addView(link);
+        root.addView(quic);
         root.addView(clipboard);
         root.addView(file);
         root.addView(scroll);
@@ -99,6 +104,19 @@ public class MainActivity extends Activity {
             if (fd < 0) return;
             LinkService.sendBattery(77, true);
             LinkService.sendClipboard("hello from android shell");
+        }).start();
+    }
+
+    private void runQuic(String host) {
+        new Thread(() -> {
+            String target = host == null || host.isEmpty() ? "10.0.2.2" : host;
+            int id = LinkService.startQuic(this, target, 19223,
+                    "00112233445566778899aabbccddeeff", "android-shell-quic");
+            append("quic link " + target + ":19223 id=" + id);
+            if (id > 0) {
+                LinkService.sendBattery(88, false);
+                LinkService.sendClipboard("hello over QUIC from android");
+            }
         }).start();
     }
 

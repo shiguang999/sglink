@@ -26,11 +26,29 @@ build_abi() {
   upper=$(echo "$triple" | tr 'a-z-' 'A-Z_')
   echo ">> rust ffi $triple"
   local target_dir="/tmp/sglink-android-target"
-  env CARGO_TARGET_DIR="$target_dir" \
-      CARGO_HOME="${CARGO_HOME:-/tmp/cargo-home}" \
-      "CC_$upper=$TC/$clang" "CXX_${upper}=$TC/$clang++" "AR_$upper=$TC/llvm-ar" \
-      "CARGO_TARGET_${upper}_LINKER=$TC/$clang" \
+  # cc-rs（ring 等）会直接 exec `<triple>-clang`，NDK 只有带 API 级别的名字，
+  # 因此做临时软链并把它放到 PATH 最前面（在子 shell 内生效）。
+  (
+    fake_bin=$(mktemp -d)
+    # 包装器脚本（NDK 的 *-clang 是相对路径的 shell 包装，不能直接软链）
+    printf '#!/bin/sh\nexec "%s" "$@"\n' "$TC/$clang" > "$fake_bin/$triple-clang"
+    printf '#!/bin/sh\nexec "%s" "$@"\n' "$TC/${clang}++" > "$fake_bin/$triple-clang++"
+    printf '#!/bin/sh\nexec "%s" "$@"\n' "$TC/llvm-ar" > "$fake_bin/$triple-ar"
+    printf '#!/bin/sh\nexec "%s" "$@"\n' "$TC/llvm-ranlib" > "$fake_bin/$triple-ranlib" 2>/dev/null || \
+      printf '#!/bin/sh\nexec "%s" "$@"\n' "$TC/llvm-ar" > "$fake_bin/$triple-ranlib"
+    chmod +x "$fake_bin/$triple-clang" "$fake_bin/$triple-clang++" "$fake_bin/$triple-ar" "$fake_bin/$triple-ranlib"
+    (
+      export PATH="$fake_bin:$PATH"
+      export CARGO_TARGET_DIR="$target_dir"
+      export CARGO_HOME="${CARGO_HOME:-/tmp/cargo-home}"
+      export "CC_$upper=$TC/$clang"
+      export "CXX_${upper}=$TC/$clang++"
+      export "AR_$upper=$TC/llvm-ar"
+      export "CARGO_TARGET_${upper}_LINKER=$TC/$clang"
       cargo build --release -p sglink-ffi --target "$triple" >/tmp/android-ffi-$abi.log 2>&1
+    )
+    rm -rf "$fake_bin"
+  )
   echo ">> jni $abi"
   "$TC/${clang}++" -shared -fPIC -std=c++17 -O2 \
     -I "$ROOT/crates/sglink-ffi/include" -I "$ROOT/bindings/android/jni" \

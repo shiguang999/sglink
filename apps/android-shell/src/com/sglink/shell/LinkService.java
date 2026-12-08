@@ -34,6 +34,55 @@ public final class LinkService {
         sSink = sink;
     }
 
+    private static volatile boolean sUseQuic = false;
+    private static volatile int sLinkId = -1;
+
+    /** Start a QUIC link (id-based) and poll it; returns the link id or negative. */
+    public static int startQuic(Context context, String host, int port, String deviceId, String name) {
+        synchronized (LOCK) {
+            if (sLinkId > 0) return sLinkId;
+            int id = SgLinkNative.linkQuicOpen(host, port);
+            if (id <= 0) return id;
+            int rc = SgLinkNative.linkQuicHandshake(id, 1, deviceId, name);
+            if (rc != 0) {
+                SgLinkNative.linkQuicClose(id);
+                return -100 + rc;
+            }
+            sLinkId = id;
+            sUseQuic = true;
+            final Context app = context.getApplicationContext();
+            Thread poller = new Thread(() -> quicPollLoop(app, id), "sglink-quic-poll");
+            poller.setDaemon(true);
+            poller.start();
+            sPoller = poller;
+            return id;
+        }
+    }
+
+    private static void quicPollLoop(Context context, int id) {
+        while (sLinkId == id) {
+            String event = SgLinkNative.linkQuicPoll(id);
+            if (event == null) {
+                try {
+                    Thread.sleep(150);
+                } catch (InterruptedException interrupted) {
+                    break;
+                }
+                continue;
+            }
+            String[] parts = event.split("\\|", 3);
+            int kind = Integer.parseInt(parts[0]);
+            String text = parts.length > 2 ? parts[2] : "";
+            if (kind == 0) {
+                applyClipboard(context, text);
+            }
+            String summary = event.length() > 120 ? event.substring(0, 120) + "..." : event;
+            EventSink sink = sSink;
+            if (sink != null) sink.onEvent("quic " + summary);
+            Log.i(TAG, "quic event " + summary);
+        }
+    }
+
     /** Open the link and start the poll loop; returns the fd (or negative). */
     public static int start(Context context, String host, int port, String deviceId, String name) {
         synchronized (LOCK) {
@@ -52,6 +101,16 @@ public final class LinkService {
             poller.start();
             sPoller = poller;
             return fd;
+        }
+    }
+
+    public static void stopQuic() {
+        synchronized (LOCK) {
+            if (sPoller != null) sPoller.interrupt();
+            if (sLinkId > 0) SgLinkNative.linkQuicClose(sLinkId);
+            sLinkId = -1;
+            sUseQuic = false;
+            sPoller = null;
         }
     }
 
@@ -100,11 +159,19 @@ public final class LinkService {
     }
 
     public static void sendClipboard(String text) {
-        if (sFd >= 0) SgLinkNative.linkSendClipboard(sFd, text);
+        if (sUseQuic && sLinkId > 0) {
+            SgLinkNative.linkQuicSendClipboard(sLinkId, text);
+        } else if (sFd >= 0) {
+            SgLinkNative.linkSendClipboard(sFd, text);
+        }
     }
 
     public static void sendBattery(int level, boolean charging) {
-        if (sFd >= 0) SgLinkNative.linkSendBattery(sFd, level, charging);
+        if (sUseQuic && sLinkId > 0) {
+            SgLinkNative.linkQuicSendBattery(sLinkId, level, charging);
+        } else if (sFd >= 0) {
+            SgLinkNative.linkSendBattery(sFd, level, charging);
+        }
     }
 
     public static void sendNotification(String app, String title, String body) {

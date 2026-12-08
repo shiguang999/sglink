@@ -2200,3 +2200,394 @@ mod link_open_abi {
 
     use std::os::fd::FromRawFd;
 }
+
+// ---------------------------------------------------------------------------
+// QUIC link ABI (id-based registry; used by shells that want QUIC instead of TCP)
+// ---------------------------------------------------------------------------
+
+#[cfg(unix)]
+mod quic_abi {
+    use std::collections::HashMap;
+    use std::ffi::{CStr, c_char};
+    use std::net::SocketAddr;
+    use std::sync::atomic::{AtomicU32, Ordering};
+    use std::sync::{LazyLock, Mutex};
+
+    use sglink_interconnect::channel::{Inbound, Link};
+    use sglink_interconnect::{
+        InterconnectEvent, InterconnectHello, LinkRole, NotificationEvent, PhoneCapabilities,
+    };
+    use sglink_transport::{
+        QuicStream, accept, client_endpoint, connect, handshake_initiator, handshake_responder,
+        server_endpoint,
+    };
+
+    use super::{ERR_INVALID_ARG, ERR_PROTOCOL, copy_cstr};
+
+    struct QuicLink {
+        stream: QuicStream,
+        link: Link,
+    }
+
+    fn links() -> &'static Mutex<HashMap<u32, QuicLink>> {
+        static LINKS: LazyLock<Mutex<HashMap<u32, QuicLink>>> =
+            LazyLock::new(|| Mutex::new(HashMap::new()));
+        &LINKS
+    }
+
+    fn next_id() -> u32 {
+        static NEXT: AtomicU32 = AtomicU32::new(1000);
+        NEXT.fetch_add(1, Ordering::Relaxed)
+    }
+
+    fn with_link<R>(id: i32, f: impl FnOnce(&mut QuicLink) -> R, fallback: R) -> R {
+        if id <= 0 {
+            return fallback;
+        }
+        let mut guard = links().lock().expect("quic registry");
+        match guard.get_mut(&(id as u32)) {
+            Some(link) => f(link),
+            None => fallback,
+        }
+    }
+
+    /// Open a QUIC connection to `host:port`; returns a link id (>0) or negative.
+    #[unsafe(no_mangle)]
+    pub unsafe extern "C" fn sglink_quic_open(host: *const c_char, port: u16) -> i32 {
+        if host.is_null() {
+            return ERR_INVALID_ARG;
+        }
+        let host = unsafe { CStr::from_ptr(host) }
+            .to_string_lossy()
+            .into_owned();
+        let addr: SocketAddr = match format!("{host}:{port}").parse() {
+            Ok(addr) => addr,
+            Err(_) => return ERR_INVALID_ARG,
+        };
+        let endpoint = match client_endpoint() {
+            Ok(endpoint) => endpoint,
+            Err(_) => return -6,
+        };
+        match connect(&endpoint, addr) {
+            Ok((_connection, stream)) => {
+                let id = next_id();
+                // 占位 link：握手成功后替换（握手需要 &mut stream 与 hello）。
+                let placeholder = Link::handshake_view_for_registry();
+                links().lock().expect("quic registry").insert(
+                    id,
+                    QuicLink {
+                        stream,
+                        link: placeholder,
+                    },
+                );
+                id as i32
+            }
+            Err(_) => -7,
+        }
+    }
+
+    /// Handshake over an opened QUIC link (role 0=PC, 1=phone).
+    #[unsafe(no_mangle)]
+    pub unsafe extern "C" fn sglink_quic_handshake(
+        id: i32,
+        role: u32,
+        device_id_hex: *const c_char,
+        name: *const c_char,
+    ) -> i32 {
+        if device_id_hex.is_null() {
+            return ERR_INVALID_ARG;
+        }
+        let role = if role == 0 {
+            LinkRole::Pc
+        } else {
+            LinkRole::Phone
+        };
+        let device_id = unsafe { CStr::from_ptr(device_id_hex) }
+            .to_string_lossy()
+            .into_owned();
+        let name = if name.is_null() {
+            String::new()
+        } else {
+            unsafe { CStr::from_ptr(name) }
+                .to_string_lossy()
+                .into_owned()
+        };
+        let mut hello = InterconnectHello::new(role, device_id, name);
+        hello.phone = PhoneCapabilities::android();
+        with_link(
+            id,
+            |entry| match handshake_initiator(&mut entry.stream, &hello) {
+                Ok(link) => {
+                    entry.link = link;
+                    0
+                }
+                Err(_) => -2,
+            },
+            -1,
+        )
+    }
+
+    fn send(id: i32, event: InterconnectEvent) -> i32 {
+        with_link(
+            id,
+            |entry| match entry.link.send_event(&mut entry.stream, &event) {
+                Ok(()) => 0,
+                Err(_) => -2,
+            },
+            -1,
+        )
+    }
+
+    /// Send clipboard text over QUIC.
+    #[unsafe(no_mangle)]
+    pub unsafe extern "C" fn sglink_quic_send_clipboard(id: i32, text: *const c_char) -> i32 {
+        if text.is_null() {
+            return ERR_INVALID_ARG;
+        }
+        let value = unsafe { CStr::from_ptr(text) }
+            .to_string_lossy()
+            .into_owned();
+        send(id, InterconnectEvent::ClipboardText(value))
+    }
+
+    /// Send battery state over QUIC.
+    #[unsafe(no_mangle)]
+    pub unsafe extern "C" fn sglink_quic_send_battery(id: i32, level: u32, charging: u32) -> i32 {
+        send(
+            id,
+            InterconnectEvent::Battery {
+                level_percent: level.min(100) as u8,
+                charging: charging != 0,
+            },
+        )
+    }
+
+    /// Send a notification over QUIC.
+    #[unsafe(no_mangle)]
+    pub unsafe extern "C" fn sglink_quic_send_notification(
+        id: i32,
+        app: *const c_char,
+        title: *const c_char,
+        body: *const c_char,
+        posted_at_ms: u64,
+    ) -> i32 {
+        if app.is_null() {
+            return ERR_INVALID_ARG;
+        }
+        let text = |ptr: *const c_char| -> String {
+            if ptr.is_null() {
+                String::new()
+            } else {
+                unsafe { CStr::from_ptr(ptr) }
+                    .to_string_lossy()
+                    .into_owned()
+            }
+        };
+        send(
+            id,
+            InterconnectEvent::Notification(NotificationEvent {
+                app: text(app),
+                title: text(title),
+                body: text(body),
+                posted_at_ms,
+            }),
+        )
+    }
+
+    /// Poll one inbound item over QUIC.
+    ///
+    /// Returns 0 (event or file, see out_kind), 1 (nothing available), negative on error.
+    /// out_kind: 0 clipboard, 1 notification, 2 battery, 3 other, 4 file.
+    #[unsafe(no_mangle)]
+    pub unsafe extern "C" fn sglink_quic_poll(
+        id: i32,
+        out_kind: *mut u32,
+        out_text: *mut c_char,
+        text_cap: usize,
+        out_number: *mut i32,
+    ) -> i32 {
+        if out_kind.is_null() || out_text.is_null() || text_cap == 0 {
+            return ERR_INVALID_ARG;
+        }
+        with_link(
+            id,
+            |entry| {
+                let save_dir = std::env::temp_dir().join("sglink-quic-abi");
+                match sglink_interconnect::channel::receive_inbound(
+                    &mut entry.stream,
+                    Some(&save_dir),
+                ) {
+                    Ok(Some(Inbound::Event(event))) => {
+                        let (kind, text, number) = match event {
+                            InterconnectEvent::ClipboardText(value) => (0u32, value, 0),
+                            InterconnectEvent::Notification(n) => {
+                                (1u32, format!("{}: {} - {}", n.app, n.title, n.body), 0)
+                            }
+                            InterconnectEvent::Battery {
+                                level_percent,
+                                charging,
+                            } => (
+                                2u32,
+                                String::new(),
+                                if charging {
+                                    level_percent as i32
+                                } else {
+                                    -(level_percent as i32)
+                                },
+                            ),
+                            other => (3u32, format!("{other:?}"), 0),
+                        };
+                        unsafe {
+                            *out_kind = kind;
+                            if !out_number.is_null() {
+                                *out_number = number;
+                            }
+                        }
+                        copy_cstr(&text, out_text, text_cap);
+                        0
+                    }
+                    Ok(Some(Inbound::File { path, size, .. })) => {
+                        unsafe { *out_kind = 4 };
+                        if !out_number.is_null() {
+                            unsafe { *out_number = size as i32 };
+                        }
+                        copy_cstr(&path.to_string_lossy(), out_text, text_cap);
+                        0
+                    }
+                    Ok(None) => 1,
+                    Err(_) => 1,
+                }
+            },
+            -1,
+        )
+    }
+
+    /// Listener side: accept one QUIC peer and handshake as responder.
+    ///
+    /// Returns a link id (>0) or negative. `port` 0 is invalid.
+    #[unsafe(no_mangle)]
+    pub unsafe extern "C" fn sglink_quic_accept(
+        port: u16,
+        role: u32,
+        device_id_hex: *const c_char,
+        name: *const c_char,
+    ) -> i32 {
+        if device_id_hex.is_null() || port == 0 {
+            return ERR_INVALID_ARG;
+        }
+        let role = if role == 0 {
+            LinkRole::Pc
+        } else {
+            LinkRole::Phone
+        };
+        let device_id = unsafe { CStr::from_ptr(device_id_hex) }
+            .to_string_lossy()
+            .into_owned();
+        let name = if name.is_null() {
+            String::new()
+        } else {
+            unsafe { CStr::from_ptr(name) }
+                .to_string_lossy()
+                .into_owned()
+        };
+        let endpoint = match server_endpoint(SocketAddr::from(([0, 0, 0, 0], port))) {
+            Ok(endpoint) => endpoint,
+            Err(_) => return -5,
+        };
+        let hello = InterconnectHello::new(role, device_id, name);
+        match accept(&endpoint) {
+            Ok((_connection, mut stream)) => match handshake_responder(&mut stream, &hello) {
+                Ok(link) => {
+                    let id = next_id();
+                    links()
+                        .lock()
+                        .expect("quic registry")
+                        .insert(id, QuicLink { stream, link });
+                    id as i32
+                }
+                Err(_) => ERR_PROTOCOL,
+            },
+            Err(_) => -5,
+        }
+    }
+
+    /// Close a QUIC link id.
+    #[unsafe(no_mangle)]
+    pub extern "C" fn sglink_quic_close(id: i32) -> i32 {
+        if id <= 0 {
+            return ERR_INVALID_ARG;
+        }
+        links().lock().expect("quic registry").remove(&(id as u32));
+        0
+    }
+}
+
+#[cfg(all(test, unix))]
+mod quic_abi_tests {
+    use std::ffi::CStr;
+    use std::thread;
+
+    use super::quic_abi::{
+        sglink_quic_accept, sglink_quic_close, sglink_quic_handshake, sglink_quic_open,
+        sglink_quic_poll, sglink_quic_send_clipboard,
+    };
+
+    #[test]
+    fn quic_abi_roundtrip() {
+        let port: u16 = 19333;
+        let accept_thread = thread::spawn(move || unsafe {
+            sglink_quic_accept(
+                port,
+                1,
+                c"00112233445566778899aabbccddeeff".as_ptr(),
+                c"quic-phone".as_ptr(),
+            )
+        });
+
+        // Give the listener a moment to bind.
+        thread::sleep(std::time::Duration::from_millis(300));
+        let id = unsafe { sglink_quic_open(c"127.0.0.1".as_ptr(), port) };
+        assert!(id > 0, "open failed: {id}");
+        let rc = unsafe {
+            sglink_quic_handshake(
+                id,
+                0,
+                c"ffeeddccbbaa99887766554433221100".as_ptr(),
+                c"quic-pc".as_ptr(),
+            )
+        };
+        assert_eq!(rc, 0, "handshake failed");
+        let server_id = accept_thread.join().expect("accept thread");
+        assert!(server_id > 0, "accept failed: {server_id}");
+
+        let send_rc = unsafe { sglink_quic_send_clipboard(id, c"hello over quic abi".as_ptr()) };
+        assert_eq!(send_rc, 0);
+
+        let mut kind = 9u32;
+        let mut number = 0i32;
+        let mut text = [0i8; 256];
+        let mut rc = 1;
+        for _ in 0..50 {
+            rc = unsafe {
+                sglink_quic_poll(
+                    server_id,
+                    &mut kind,
+                    text.as_mut_ptr(),
+                    text.len(),
+                    &mut number,
+                )
+            };
+            if rc == 0 {
+                break;
+            }
+            thread::sleep(std::time::Duration::from_millis(50));
+        }
+        assert_eq!(rc, 0, "no event received");
+        assert_eq!(kind, 0);
+        let received = unsafe { CStr::from_ptr(text.as_ptr()) }.to_str().unwrap();
+        assert_eq!(received, "hello over quic abi");
+
+        sglink_quic_close(id);
+        sglink_quic_close(server_id);
+    }
+}

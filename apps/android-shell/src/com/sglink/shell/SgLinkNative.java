@@ -44,4 +44,25 @@ final class SgLinkNative {
 
     /** Close a link fd. */
     static native int linkClose(int fd);
+
+    /** QUIC 变体：打开连接，返回链路 id。 */
+    static native int linkQuicOpen(String host, int port);
+
+    /** QUIC 握手（role 0=PC 1=phone）。 */
+    static native int linkQuicHandshake(int id, int role, String deviceId, String name);
+
+    /** QUIC 发送剪贴板文本。 */
+    static native int linkQuicSendClipboard(int id, String text);
+
+    /** QUIC 发送电量。 */
+    static native int linkQuicSendBattery(int id, int level, boolean charging);
+
+    /** QUIC 发送通知。 */
+    static native int linkQuicSendNotification(int id, String app, String title, String body);
+
+    /** QUIC 轮询事件："kind|number|text" 或 null。 */
+    static native String linkQuicPoll(int id);
+
+    /** 关闭 QUIC 链路。 */
+    static native int linkQuicClose(int id);
 }
