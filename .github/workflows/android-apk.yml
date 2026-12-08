@@ -23,10 +23,12 @@ jobs:
         with:
           packages: "platform-tools platforms;android-34 build-tools;34.0.0 ndk;26.1.10909125"
 
-      - name: Setup Rust targets
-        uses: dtolnay/rust-toolchain@stable
-        with:
-          targets: aarch64-linux-android, x86_64-linux-android
+      - name: Setup Rust (repo pinned toolchain)
+        run: |
+          # 仓库 rust-toolchain.toml 固定 1.100.1；直接用 rustup 添加目标，
+          # 避免 action 与 rust-toolchain.toml 冲突（exit 101）
+          rustup target add aarch64-linux-android x86_64-linux-android
+          rustup show
 
       - name: Cache cargo
         uses: Swatinem/rust-cache@v2
