@@ -20,6 +20,16 @@
 ### Docs
 - 验收报告补充：协议 golden 向量、控制面 HTTP 测试、交付物清单、多设备验证位置
 
+## [Unreleased] — Windows 互联窗口与主界面入口（2026-12-08）
+
+### Added
+- 独立「SgLink 互联」窗口（`interconnect_window.slint`）：监听状态 / 端口 / 已连接 / 事件计数 / 最近 50 条日志 / 启动停止监听 / 一键放行防火墙 / 使用说明
+- 主窗口工具栏新增「互联」按钮（ID mode / IP mode / DeskHub 同一行），与「远程」并列
+- `gui_application.cpp`：互联窗口生命周期与回调绑定；`SGLINK_OPEN_INTERCONNECT=1` 可启动即打开
+
+### Verified
+- Linux 构建通过，容器内窗口渲染正常（截图 `dist/ui-interconnect-panel.png`）
+
 ## [Unreleased] — 互联/远程双入口起步（2026-12-08）
 
 ### Added
