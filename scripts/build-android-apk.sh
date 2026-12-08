@@ -13,7 +13,13 @@ JBR="${JAVA_HOME:-$HOME/Applications/Android Studio.app/Contents/jbr/Contents/Ho
 BT="$SDK/build-tools/34.0.0"
 RES="$SDK/platforms/android-34/android.jar"
 NDK="${ANDROID_NDK_HOME:-$(ls -d "$SDK"/ndk/* 2>/dev/null | sort -V | tail -1)}"
-TC="$NDK/toolchains/llvm/prebuilt/darwin-x86_64/bin"
+case "$(uname -s)" in
+  Darwin) HOST_TAG="darwin-x86_64" ;;
+  Linux) HOST_TAG="linux-x86_64" ;;
+  MINGW*|MSYS*|CYGWIN*) HOST_TAG="windows-x86_64" ;;
+  *) HOST_TAG="linux-x86_64" ;;
+esac
+TC="$NDK/toolchains/llvm/prebuilt/$HOST_TAG/bin"
 export PATH="$HOME/.cargo/bin:$JBR/bin:$PATH" JAVA_HOME="$JBR"
 
 APK_DIR="$ROOT/apps/android-shell"
@@ -55,7 +61,7 @@ build_abi() {
     -o "$STAGE/lib/$abi/libsglink_jni.so" \
     "$ROOT/bindings/android/jni/sglink_jni.cpp" \
     "$target_dir/$triple/release/libsglink_ffi.a" -llog -landroid -lc++_shared
-  cp "$NDK/toolchains/llvm/prebuilt/darwin-x86_64/sysroot/usr/lib/$triple/libc++_shared.so" \
+  cp "$NDK/toolchains/llvm/prebuilt/$HOST_TAG/sysroot/usr/lib/$triple/libc++_shared.so" \
     "$STAGE/lib/$abi/"
 }
 

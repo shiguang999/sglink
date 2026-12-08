@@ -1,0 +1,47 @@
+# SgLink macOS 桌面客户端（macos runner：xmake + Xcode 工具链）
+name: macos-app
+
+on:
+  workflow_dispatch:
+  push:
+    tags: ["v*"]
+
+jobs:
+  build-macos:
+    runs-on: macos-14
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Setup Rust
+        uses: dtolnay/rust-toolchain@stable
+
+      - name: Cache cargo
+        uses: Swatinem/rust-cache@v2
+
+      - name: Setup xmake
+        uses: xmake-io/github-action-setup-xmake@v1
+        with:
+          xmake-version: 3.1.3
+
+      - name: Build Rust core (libsglink_ffi.dylib)
+        run: cargo build --release -p sglink-ffi
+
+      - name: Build macOS client
+        run: |
+          cd client
+          xmake f -m release -a arm64 -p macosx -y
+          xmake build crossdesk
+
+      - name: Stage artifact
+        run: |
+          RELEASE_DIR="client/build/macosx/arm64/release"
+          ls -la "$RELEASE_DIR" | head -20
+          cp target/release/libsglink_ffi.dylib "$RELEASE_DIR/" 2>/dev/null || true
+          mkdir -p dist/macos
+          ditto -c -k --sequesterRsrc --keepParent "$RELEASE_DIR" "dist/macos/sglink-macos-arm64.zip"
+          ls -lh dist/macos
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: sglink-macos-arm64
+          path: dist/macos/sglink-macos-arm64.zip
