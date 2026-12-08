@@ -1,6 +1,7 @@
 [workspace]
 resolver = "2"
 members = [
+    "crates/sglink-transport",
     "crates/sglink-proto",
     "crates/sglink-identity",
     "crates/sglink-authz",
@@ -21,6 +22,8 @@ repository = "https://gitee.com/weixy0719/sglink"
 license = "AGPL-3.0-or-later"
 
 [workspace.dependencies]
+quinn = "0.11"
+rustls = { version = "0.23", default-features = false, features = ["ring"] }
 http-body-util = "0.1"
 tower = { version = "0.5", features = ["util"] }
 napi = { version = "3", features = ["napi8"] }

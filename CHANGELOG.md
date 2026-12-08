@@ -20,6 +20,16 @@
 ### Docs
 - 验收报告补充：协议 golden 向量、控制面 HTTP 测试、交付物清单、多设备验证位置
 
+## [Unreleased] — QUIC 传输（2026-12-08）
+
+### Added
+- `crates/sglink-transport`：quinn 0.11 + rustls 0.23 端点、`QuicStream`（QUIC 流适配 Read/Write）、握手助手
+- `examples/quic_probe.rs`（listen/connect 手动验证）
+- `tests/quic_link.rs`：QUIC 握手 + 剪贴板 + 64KB 文件 + 回电量/通知，端到端通过
+
+### Notes
+- PC/Android/鸿蒙壳仍走 TCP；QUIC 已验证协议层可替换，接入壳为下一步
+
 ## [Unreleased] — 鸿蒙 HAP 命令行构建打通（2026-12-08）
 
 ### Added

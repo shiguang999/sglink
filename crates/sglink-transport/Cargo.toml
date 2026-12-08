@@ -1,0 +1,17 @@
+[package]
+name = "sglink-transport"
+version = "0.1.0"
+edition = "2024"
+rust-version = "1.85"
+publish = false
+
+[dependencies]
+sglink-interconnect = { path = "../sglink-interconnect" }
+quinn.workspace = true
+rustls.workspace = true
+thiserror.workspace = true
+rcgen = "0.14"
+tokio = { version = "1", features = ["rt-multi-thread", "time", "net"] }
+
+[lints]
+workspace = true
