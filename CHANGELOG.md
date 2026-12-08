@@ -20,6 +20,12 @@
 ### Docs
 - 验收报告补充：协议 golden 向量、控制面 HTTP 测试、交付物清单、多设备验证位置
 
+## [Unreleased] — Windows CI 工作流 + 参考 RustDesk 结论（2026-12-08）
+
+### Added
+- `.github/workflows/windows-build.yml`：windows-2022 runner 构建 exe + DLL，上传 artifact
+- 文档记录：RustDesk 的 Windows 客户端同样在 Windows runner 构建（Docker 只用于 Linux）
+
 ## [Unreleased] — 鸿蒙自签脚本 + Windows 构建指南（2026-12-08）
 
 ### Added
