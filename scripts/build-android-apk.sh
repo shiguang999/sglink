@@ -63,7 +63,7 @@ build_abi aarch64-linux-android arm64-v8a aarch64-linux-android24-clang
 build_abi x86_64-linux-android x86_64 x86_64-linux-android24-clang
 
 echo ">> java + dex"
-"$JBR/bin/javac" -source 17 -target 17 -classpath "$RES" -d "$STAGE/classes" \
+"$JBR/bin/javac" -source 8 -target 8 -classpath "$RES" -d "$STAGE/classes" \
   $(find "$APK_DIR/src" -name '*.java') 2>/dev/null
 "$BT/d8" --lib "$RES" --min-api 24 --output "$STAGE/" --release \
   $(find "$STAGE/classes" -name '*.class') 2>/dev/null

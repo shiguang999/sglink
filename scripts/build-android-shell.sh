@@ -44,7 +44,7 @@ echo ">> java + dex + apk"
 cd "$ROOT/apps/android-shell"
 rm -rf build/classes build/stage build/sglink-app-signed.apk
 mkdir -p build/classes build/stage/lib/"$ABI"
-"$JBR/bin/javac" -source 17 -target 17 -classpath "$RES" -d build/classes \
+"$JBR/bin/javac" -source 8 -target 8 -classpath "$RES" -d build/classes \
   $(find src -name '*.java') 2>/dev/null
 "$BT/d8" --lib "$RES" --min-api 24 --output build/ --release \
   $(find build/classes -name '*.class') 2>/dev/null
