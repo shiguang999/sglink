@@ -20,6 +20,17 @@
 ### Docs
 - 验收报告补充：协议 golden 向量、控制面 HTTP 测试、交付物清单、多设备验证位置
 
+## [Unreleased] — QUIC 接入 Android 壳（2026-12-08）
+
+### Added
+- FFI QUIC id 注册表 ABI：`sglink_quic_open/accept/handshake/send_clipboard/send_battery/send_notification/poll/close`
+- JNI：`linkQuicOpen/Handshake/Send*/Poll/Close`；Android 壳「QUIC 连接 (UDP 19223)」按钮
+- `scripts/build-android-apk.sh`：双 ABI APK + NDK 编译器包装（cc-rs 需要 `<triple>-clang/ar`）
+
+### Verified
+- 模拟器实测：Android ↔ macOS QUIC 握手成功，双向电量/剪贴板/通知互通
+- `sglink-ffi` 新增 QUIC ABI 往返测试；verify-all 全绿
+
 ## [Unreleased] — QUIC 传输（2026-12-08）
 
 ### Added
