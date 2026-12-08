@@ -20,6 +20,18 @@
 ### Docs
 - 验收报告补充：协议 golden 向量、控制面 HTTP 测试、交付物清单、多设备验证位置
 
+## [Unreleased] — 互联/远程双入口起步（2026-12-08）
+
+### Added
+- PC：启动时自动尝试放行 Windows 防火墙 TCP 19222（失败则写入日志提示）；默认监听 19222
+- PC：新增 `InterconnectStatus` / `GetInterconnectLog()` / `EnsureFirewallAllowed()` 供 UI 使用
+- Android：顶部「互联 | 远程」双 Tab（互联可用；远程页说明完整客户端需求与端口）
+- Windows CI 打包内附 `scripts/windows/enable-firewall.ps1`、`docs/互联快速上手.md`、`使用说明.txt`
+
+### Fixed
+- Windows workflow PowerShell 这里字符串破坏 YAML（改用数组写文件）
+- Android APK 构建：d8 对匿名内部类崩溃（改为普通 TextView）
+
 ## [Unreleased] — GitHub Actions 全平台工作流（2026-12-08）
 
 ### Added
