@@ -1,0 +1,48 @@
+# SgLink macOS/iOS（macos runner：iOS 静态库 + xcframework + Swift 模拟器编译）
+name: macos-ios
+
+on:
+  workflow_dispatch:
+  push:
+    tags: ["v*"]
+
+jobs:
+  ios-xcframework:
+    runs-on: macos-14
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Setup Rust iOS targets
+        uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: aarch64-apple-ios, x86_64-apple-ios, aarch64-apple-ios-sim
+
+      - name: Build iOS static libraries
+        run: |
+          cargo build --release -p sglink-ffi --target aarch64-apple-ios
+          cargo build --release -p sglink-ffi --target aarch64-apple-ios-sim
+
+      - name: Create xcframework
+        run: |
+          mkdir -p bindings/ios
+          xcodebuild -create-xcframework \
+            -library target/aarch64-apple-ios/release/libsglink_ffi.a \
+            -library target/aarch64-apple-ios-sim/release/libsglink_ffi.a \
+            -output bindings/ios/SgLinkCore.xcframework
+          find bindings/ios/SgLinkCore.xcframework -name '*.a' -exec sh -c 'echo "$1: $(lipo -archs "$1")"' _ {} \;
+
+      - name: Compile Swift demo for iOS Simulator
+        run: |
+          SDK=$(xcrun --sdk iphonesimulator --show-sdk-path)
+          xcrun --sdk iphonesimulator swiftc -target arm64-apple-ios15.5-simulator -sdk "$SDK" \
+            -import-objc-header bindings/ios/SgLinkCore-Bridging-Header.h \
+            -I crates/sglink-ffi/include \
+            -L bindings/ios/SgLinkCore.xcframework/ios-arm64_x86_64-simulator \
+            -lsglink_ffi -framework UIKit \
+            -o /tmp/SgLinkDemo bindings/ios/app/main.swift bindings/ios/SgLinkDemo.swift
+
+      - name: Upload xcframework
+        uses: actions/upload-artifact@v4
+        with:
+          name: SgLinkCore.xcframework
+          path: bindings/ios/SgLinkCore.xcframework

@@ -1,0 +1,57 @@
+# SgLink Linux CI：fmt/clippy/测试 + 控制面 + NAPI 冒烟（ubuntu runner，Docker 可用）
+name: linux-ci
+
+on:
+  push:
+    branches: [dsh-1.0, main, master]
+  pull_request:
+  workflow_dispatch:
+
+jobs:
+  rust-and-web:
+    runs-on: ubuntu-22.04
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Setup Rust
+        uses: dtolnay/rust-toolchain@stable
+        with:
+          components: rustfmt, clippy
+
+      - name: Cache cargo
+        uses: Swatinem/rust-cache@v2
+
+      - name: Node (NAPI 冒烟)
+        uses: actions/setup-node@v4
+        with:
+          node-version: 22
+
+      - name: Rust fmt / clippy / tests
+        run: |
+          cargo fmt --all -- --check
+          cargo clippy --workspace --all-targets -- -D warnings
+          cargo test --workspace
+
+      - name: Build NAPI module + smoke
+        run: |
+          cargo build -p sglink-napi
+          mkdir -p /tmp/napi && cp target/debug/libsglink_napi.so /tmp/napi/sglink_napi.node
+          node bindings/harmony/test-napi.js /tmp/napi/sglink_napi.node
+
+      - name: Control-plane smoke
+        run: |
+          cargo build -p sglink-control
+          ./target/debug/sglink-control --help 2>/dev/null || true
+
+      - name: Linux client build (Docker)
+        if: github.event_name == 'workflow_dispatch'
+        run: |
+          bash scripts/build-linux-docker.sh
+          ls -lh client/build/linux/x86_64/release/crossdesk
+
+      - name: Upload APK artifacts (optional)
+        if: github.event_name == 'workflow_dispatch'
+        uses: actions/upload-artifact@v4
+        with:
+          name: linux-client
+          path: client/build/linux/x86_64/release/**

@@ -20,6 +20,14 @@
 ### Docs
 - 验收报告补充：协议 golden 向量、控制面 HTTP 测试、交付物清单、多设备验证位置
 
+## [Unreleased] — GitHub Actions 全平台工作流（2026-12-08）
+
+### Added
+- `.github/workflows/linux-ci.yml`：fmt/clippy/测试 + NAPI 冒烟（+手动 Linux Docker 构建）
+- `.github/workflows/android-apk.yml`：ubuntu + Android SDK/NDK + Rust 双目标 → APK artifact
+- `.github/workflows/macos-ios.yml`：macos-14 + iOS 静态库 → xcframework + Swift 编译
+- `docs/GitHub-Actions指南.md`：免费额度、Gitee→GitHub 镜像步骤、触发与下载、注意点
+
 ## [Unreleased] — Windows 全平台构建指南 + PowerShell 版 Android 构建（2026-12-08）
 
 ### Added
