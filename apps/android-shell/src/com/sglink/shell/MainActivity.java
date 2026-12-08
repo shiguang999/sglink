@@ -8,6 +8,7 @@ import android.os.Looper;
 import android.util.Log;
 import android.widget.Button;
 import android.widget.EditText;
+import android.widget.TextView;
 import android.widget.LinearLayout;
 import android.widget.ScrollView;
 import android.widget.TextView;
@@ -26,6 +27,22 @@ public class MainActivity extends Activity {
         LinearLayout root = new LinearLayout(this);
         root.setOrientation(LinearLayout.VERTICAL);
         root.setPadding(24, 24, 24, 24);
+
+        // 顶部 Tab：互联 / 远程
+        LinearLayout tabs = new LinearLayout(this);
+        tabs.setOrientation(LinearLayout.HORIZONTAL);
+        Button tabInterconnect = new Button(this);
+        tabInterconnect.setText("互联");
+        Button tabRemote = new Button(this);
+        tabRemote.setText("远程");
+        tabs.addView(tabInterconnect, new LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f));
+        tabs.addView(tabRemote, new LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f));
+
+        LinearLayout interconnectPane = new LinearLayout(this);
+        interconnectPane.setOrientation(LinearLayout.VERTICAL);
+        LinearLayout remotePane = new LinearLayout(this);
+        remotePane.setOrientation(LinearLayout.VERTICAL);
+        remotePane.setVisibility(LinearLayout.GONE);
 
         Button identity = new Button(this);
         identity.setText("Rust 身份 (JNI)");
@@ -62,13 +79,33 @@ public class MainActivity extends Activity {
         output = new TextView(this);
         ScrollView scroll = new ScrollView(this);
         scroll.addView(output);
-        root.addView(identity);
-        root.addView(pcHost);
-        root.addView(link);
-        root.addView(quic);
-        root.addView(clipboard);
-        root.addView(file);
-        root.addView(scroll);
+        TextView remoteHint = new TextView(this);
+        remoteHint.setText("远程控制（CrossDesk 通道）\n\n"
+                + "· PC 主控手机 / 手机主控 PC 需要完整版客户端（开发中）\n"
+                + "· 当前精简壳仅提供「互联」：通知镜像 / 剪贴板 / 文件 / 电量\n"
+                + "· 互联端口：TCP 19222 / QUIC 19223 / 发现 UDP 1716");
+        remoteHint.setPadding(24, 24, 24, 24);
+        remotePane.addView(remoteHint);
+        interconnectPane.addView(identity);
+        interconnectPane.addView(pcHost);
+        interconnectPane.addView(link);
+        interconnectPane.addView(quic);
+        interconnectPane.addView(clipboard);
+        interconnectPane.addView(file);
+        interconnectPane.addView(scroll);
+        root.addView(tabs);
+        root.addView(interconnectPane, new LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.MATCH_PARENT, 0, 1f));
+        root.addView(remotePane, new LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.MATCH_PARENT, 0, 1f));
+        tabInterconnect.setOnClickListener(v -> {
+            interconnectPane.setVisibility(LinearLayout.VISIBLE);
+            remotePane.setVisibility(LinearLayout.GONE);
+        });
+        tabRemote.setOnClickListener(v -> {
+            interconnectPane.setVisibility(LinearLayout.GONE);
+            remotePane.setVisibility(LinearLayout.VISIBLE);
+        });
         LinkService.setSink(this::append);
         listenLocalClipboard();
         setContentView(root);

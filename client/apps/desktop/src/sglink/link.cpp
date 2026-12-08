@@ -7,6 +7,7 @@
 #include <chrono>
 #include <cstdlib>
 #include <cstring>
+#include <deque>
 #include <mutex>
 #include <string>
 #include <string>
@@ -29,6 +30,13 @@ namespace crossdesk::sglink {
 namespace {
 
 std::atomic<bool> g_running{false};
+std::atomic<int> g_listen_port{0};
+std::atomic<bool> g_connected{false};
+std::atomic<unsigned long long> g_event_count{0};
+std::mutex g_status_mutex;
+std::string g_last_event;
+std::string g_last_error;
+std::deque<std::string> g_log_lines;
 std::thread g_thread;
 std::mutex g_fd_mutex;
 int g_active_fd = -1;
@@ -54,6 +62,12 @@ int ConnectTcp(const std::string& host, int port) {
   return fd;
 }
 
+void SetStatus(std::string last_event, std::string last_error) {
+  std::lock_guard<std::mutex> lock(g_status_mutex);
+  if (!last_event.empty()) g_last_event = std::move(last_event);
+  g_last_error = std::move(last_error);
+}
+
 // Serve one established connection: send the initial events/files, then poll.
 // Returns false when the peer dropped (the caller may reconnect/accept again).
 bool ServeConnection(int fd, const std::string& device_id) {
@@ -61,6 +75,9 @@ bool ServeConnection(int fd, const std::string& device_id) {
     std::lock_guard<std::mutex> lock(g_fd_mutex);
     g_active_fd = fd;
   }
+  g_connected.store(true);
+  SetStatus("link established", "");
+  AppendInterconnectLog("已连接对端");
   LinkSendClipboard(fd, "hello from PC");
   LinkSendNotification(fd, "sglink", "PC linked", "interconnect demo", 0);
   if (const char* send_path = std::getenv("SGLINK_FILE_SEND");
@@ -86,8 +103,10 @@ bool ServeConnection(int fd, const std::string& device_id) {
     const int rc = LinkPoll(fd, &kind, &text, &number);
     if (rc == 0) {
       idle = 0;
+      g_event_count.fetch_add(1);
       if (kind == 0) {
         LOG_INFO("SgLink link: clipboard from peer: {}", text);
+        AppendInterconnectLog("收到剪贴板: " + text.substr(0, 60));
         if (ApplySystemClipboardText(text)) {
           g_last_clipboard = text;  // suppress echo
           LOG_INFO("SgLink link: clipboard applied to system clipboard");
@@ -96,10 +115,12 @@ bool ServeConnection(int fd, const std::string& device_id) {
         }
       } else if (kind == 1) {
         LOG_INFO("SgLink link: notification from peer: {}", text);
+        AppendInterconnectLog("收到通知: " + text.substr(0, 60));
         ReportSessionAudit("phone_notification", "phone", text);
       } else if (kind == 2) {
         LOG_INFO("SgLink link: battery from peer: level={} charging={}",
                  number < 0 ? -number : number, number > 0);
+        AppendInterconnectLog("电量: " + std::to_string(number < 0 ? -number : number) + "%");
       } else if (text.rfind("FileChunk", 0) == 0) {
         LOG_DEBUG("SgLink link: file chunk");
       } else {
@@ -123,6 +144,7 @@ bool ServeConnection(int fd, const std::string& device_id) {
     std::lock_guard<std::mutex> lock(g_fd_mutex);
     if (g_active_fd == fd) g_active_fd = -1;
   }
+  g_connected.store(false);
   if (device_id.empty()) LOG_DEBUG("SgLink link: session ended");
   ::close(fd);
   return peer_alive && !g_running.load();
@@ -167,6 +189,9 @@ void RunListener(int port) {
     return;
   }
   LOG_INFO("SgLink link: listening for phones on tcp/{}", port);
+  g_listen_port.store(port);
+  AppendInterconnectLog("互联监听已启动: TCP " + std::to_string(port));
+  EnsureFirewallAllowed();
   const std::string device_id = LocalDeviceId();
   while (g_running.load()) {
     sockaddr_in peer{};
@@ -188,6 +213,7 @@ void RunListener(int port) {
     ServeConnection(fd, device_id);
   }
   ::close(listen_fd);
+  g_listen_port.store(0);
   g_link_busy.store(false);
 }
 
@@ -289,6 +315,61 @@ void PublishClipboardToPeers(const std::string& text) {
   if (LinkSendClipboard(g_active_fd, text) != 0) {
     LOG_WARN("SgLink link: failed to publish clipboard ({} bytes)", text.size());
   }
+}
+
+InterconnectStatus GetInterconnectStatus() {
+  InterconnectStatus status;
+  status.listening = g_listen_port.load() > 0;
+  status.listen_port = g_listen_port.load();
+  status.connected = g_connected.load();
+  status.event_count = g_event_count.load();
+  std::lock_guard<std::mutex> lock(g_status_mutex);
+  status.last_event = g_last_event;
+  status.last_error = g_last_error;
+  return status;
+}
+
+std::vector<std::string> GetInterconnectLog() {
+  std::lock_guard<std::mutex> lock(g_status_mutex);
+  return std::vector<std::string>(g_log_lines.begin(), g_log_lines.end());
+}
+
+void AppendInterconnectLog(const std::string &line) {
+  std::lock_guard<std::mutex> lock(g_status_mutex);
+  g_log_lines.push_back(line);
+  while (g_log_lines.size() > 50) g_log_lines.pop_front();
+  SetStatus(line, "");
+}
+
+bool EnsureFirewallAllowed() {
+#ifdef _WIN32
+  // 以当前用户权限尝试放行（需要管理员；失败时由 UI 提示用户手动操作）
+  STARTUPINFOA startup_info{};
+  startup_info.cb = sizeof(startup_info);
+  PROCESS_INFORMATION process_info{};
+  const char *command =
+      "cmd.exe /c netsh advfirewall firewall add rule name=\"SgLink \xE4\xBA\x92\xE8\x81\x94 TCP 19222\" "
+      "dir=in action=allow protocol=TCP localport=19222 profile=private >nul 2>&1";
+  std::string command_line(command);
+  if (!CreateProcessA(nullptr, command_line.data(), nullptr, nullptr, FALSE, CREATE_NO_WINDOW, nullptr,
+                      nullptr, &startup_info, &process_info)) {
+    AppendInterconnectLog("防火墙放行失败：请以管理员身份手动放行 TCP 19222");
+    return false;
+  }
+  WaitForSingleObject(process_info.hProcess, 5000);
+  DWORD exit_code = 1;
+  GetExitCodeProcess(process_info.hProcess, &exit_code);
+  CloseHandle(process_info.hProcess);
+  CloseHandle(process_info.hThread);
+  if (exit_code == 0) {
+    AppendInterconnectLog("已尝试放行 Windows 防火墙 TCP 19222");
+    return true;
+  }
+  AppendInterconnectLog("防火墙放行失败：请管理员执行 netsh 放行 TCP 19222");
+  return false;
+#else
+  return true;  // Linux/macOS 无此需求
+#endif
 }
 
 void StopInterconnectLink() { g_running.store(false); }

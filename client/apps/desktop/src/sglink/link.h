@@ -4,8 +4,37 @@
 #define SGLINK_DESKTOP_LINK_H_
 
 #include <string>
+#include <vector>
 
 namespace crossdesk::sglink {
+
+/// 互联链路运行状态（供 UI 面板展示）。
+struct InterconnectStatus {
+  /// 监听是否已启动。
+  bool listening = false;
+  /// 监听端口（0 表示未监听）。
+  int listen_port = 0;
+  /// 是否已建立到手机/对端的链路。
+  bool connected = false;
+  /// 最近一次事件摘要（例如 "clipboard 12 bytes"）。
+  std::string last_event;
+  /// 累计收发事件数。
+  unsigned long long event_count = 0;
+  /// 最近错误（空表示正常）。
+  std::string last_error;
+};
+
+/// 读取当前互联状态（线程安全快照）。
+InterconnectStatus GetInterconnectStatus();
+
+/// 最近事件日志（最多 50 条，新的在后）。
+std::vector<std::string> GetInterconnectLog();
+
+/// 尝试自动放行 Windows 防火墙（仅 Windows；返回 true 表示已放行或无需放行）。
+bool EnsureFirewallAllowed();
+
+/// 记录一条 UI 可见的互联日志。
+void AppendInterconnectLog(const std::string &line);
 
 /// Listen for inbound phone links on `port` (PC as server side).
 void StartLinkListener(int port);
