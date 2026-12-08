@@ -20,6 +20,12 @@
 ### Docs
 - 验收报告补充：协议 golden 向量、控制面 HTTP 测试、交付物清单、多设备验证位置
 
+## [Unreleased] — Windows 全平台构建指南 + PowerShell 版 Android 构建（2026-12-08）
+
+### Added
+- `docs/Windows全平台构建指南.md`：Windows 机器从零构建 exe/DLL/APK/（可选）HAP 的完整步骤
+- `scripts/build-android-apk.ps1`：Windows PowerShell 版 Android 双 ABI APK 构建
+
 ## [Unreleased] — Windows CI 工作流 + 参考 RustDesk 结论（2026-12-08）
 
 ### Added
