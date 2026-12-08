@@ -20,6 +20,16 @@
 ### Docs
 - 验收报告补充：协议 golden 向量、控制面 HTTP 测试、交付物清单、多设备验证位置
 
+## [Unreleased] — 鸿蒙 HAP 命令行构建打通（2026-12-08）
+
+### Added
+- `scripts/build-harmony-hap.sh`：用 DevEco Studio 自带 hvigor/node/jbr/SDK 无 IDE 构建 HAP
+- 工程配置对齐 hvigor 6.26（modelVersion 5.0.0、build-profile、ArkTS 严格类型 Index.ets）
+
+### Verified
+- `assembleHap` BUILD SUCCESSFUL；HAP 含 `libs/arm64-v8a/libsglink_napi.so`、`libc++_shared.so`
+- 未签名（无 signingConfigs），设备安装待签名
+
 ## [Unreleased] — iOS 模拟器真机运行（2026-12-07）
 
 ### Added
