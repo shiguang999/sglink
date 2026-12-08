@@ -14,7 +14,6 @@ crate-type = ["cdylib", "staticlib", "rlib"]
 [dependencies]
 serde.workspace = true
 sglink-interconnect.workspace = true
-sglink-transport = { path = "../sglink-transport" }
 data-encoding.workspace = true
 rand.workspace = true
 ciborium.workspace = true
@@ -23,6 +22,11 @@ sglink-identity.workspace = true
 sglink-proto.workspace = true
 sglink-session.workspace = true
 thiserror.workspace = true
+
+# QUIC 传输只在 unix（Linux/macOS/Android/iOS/HarmonyOS）可用；
+# Windows 侧壳暂用 TCP，因此不引入 tokio/quinn。
+[target.'cfg(unix)'.dependencies]
+sglink-transport = { path = "../sglink-transport" }
 
 [lints]
 workspace = true
