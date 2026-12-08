@@ -11,6 +11,7 @@ extern unsigned int fa_solid_900_ttf_len;
 #include "localization.h"
 #include "application/window_geometry.h"
 #include "application/window_presentation.h"
+#include "../../../common/compat_cxx20.h"  // SgLink: compat shim (all platforms)
 #if defined(__APPLE__)
 #include "platform/window_drag.h"
 #elif defined(_WIN32)
@@ -20,7 +21,6 @@ extern unsigned int fa_solid_900_ttf_len;
 #include <windows.h>
 #else
 #include <SDL3/SDL.h>
-#include "../../../common/compat_cxx20.h"  // SgLink: gcc10 compat
 #endif
 
 namespace crossdesk {
