@@ -17,6 +17,7 @@ WinTray::WinTray(HWND app_hwnd, HICON icon, const std::wstring& tooltip,
 WinTray::WinTray(std::function<void()> show_window,
                  std::function<void()> hide_window,
                  std::function<void()> open_settings,
+                 std::function<void()> open_interconnect,
                  std::function<void()> exit_app, HICON icon,
                  const std::wstring& tooltip, int language_index)
     : app_hwnd_(nullptr),
