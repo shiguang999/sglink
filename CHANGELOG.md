@@ -20,6 +20,14 @@
 ### Docs
 - 验收报告补充：协议 golden 向量、控制面 HTTP 测试、交付物清单、多设备验证位置
 
+## [Unreleased] — Windows 互联 GUI 实证（2026-12-08）
+
+### Fixed
+- `link.cpp`：`SetStatus` 被包在 POSIX 守卫内，Windows 编译失败（C3861）
+
+### Verified
+- Windows CI 构建成功（含互联窗口 + 「互联」按钮 + 包内防火墙脚本/使用说明），artifact `sglink-windows-x64`（114.9 MB）
+
 ## [Unreleased] — Windows 互联窗口与主界面入口（2026-12-08）
 
 ### Added
