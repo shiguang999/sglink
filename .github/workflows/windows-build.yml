@@ -46,10 +46,15 @@ jobs:
       - name: Stage artifact
         shell: pwsh
         run: |
-          $dir = "client/build/windows/x86_64/release"
+          # xmake 的输出目录随 -a 参数变化（x64/arm64），这里动态定位 exe
+          $exe = Get-ChildItem client/build -Recurse -Filter crossdesk.exe | Select-Object -First 1
+          if (-not $exe) { throw "crossdesk.exe not found under client/build" }
+          $dir = $exe.Directory.FullName
+          Write-Host "release dir: $dir"
           Copy-Item target/release/sglink_ffi.dll $dir -Force
           New-Item -ItemType Directory -Force dist/windows | Out-Null
           Compress-Archive -Path "$dir/*" -DestinationPath "dist/windows/sglink-win-x64.zip" -Force
+          Get-ChildItem $dir | Select-Object Name, Length | Format-Table
 
       - uses: actions/upload-artifact@v4
         with:
