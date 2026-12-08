@@ -68,6 +68,14 @@ echo ">> java + dex"
 "$BT/d8" --lib "$RES" --min-api 24 --output "$STAGE/" --release \
   $(find "$STAGE/classes" -name '*.class') 2>/dev/null
 
+# CI 环境可能没有 debug keystore，自动生成一个
+if [ ! -f "$HOME/.android/debug.keystore" ]; then
+  mkdir -p "$HOME/.android"
+  "$JBR/bin/keytool" -genkeypair -keystore "$HOME/.android/debug.keystore" -storepass android \
+    -keypass android -alias androiddebugkey -dname "CN=Android Debug,O=Android,C=US" \
+    -keyalg RSA -keysize 2048 -validity 10000 >/dev/null 2>&1
+fi
+
 echo ">> package"
 "$BT/aapt2" link -o "$STAGE/base.apk" -I "$RES" --manifest "$APK_DIR/AndroidManifest.xml" \
   --min-sdk-version 24 --target-sdk-version 34
