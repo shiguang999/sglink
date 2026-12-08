@@ -37,6 +37,13 @@ std::mutex g_status_mutex;
 std::string g_last_event;
 std::string g_last_error;
 std::deque<std::string> g_log_lines;
+
+// 互联状态/日志的写入（平台无关，Windows 也要用）
+void SetStatus(std::string last_event, std::string last_error) {
+  std::lock_guard<std::mutex> lock(g_status_mutex);
+  if (!last_event.empty()) g_last_event = std::move(last_event);
+  g_last_error = std::move(last_error);
+}
 std::thread g_thread;
 std::mutex g_fd_mutex;
 int g_active_fd = -1;
@@ -60,12 +67,6 @@ int ConnectTcp(const std::string& host, int port) {
   }
   ::freeaddrinfo(result);
   return fd;
-}
-
-void SetStatus(std::string last_event, std::string last_error) {
-  std::lock_guard<std::mutex> lock(g_status_mutex);
-  if (!last_event.empty()) g_last_event = std::move(last_event);
-  g_last_error = std::move(last_error);
 }
 
 // Serve one established connection: send the initial events/files, then poll.
