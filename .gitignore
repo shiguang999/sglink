@@ -113,3 +113,6 @@ bindings/ios/SgLinkCore.xcframework/
 bindings/harmony/app/**/build/
 bindings/harmony/app/**/.cxx/
 bindings/harmony/app/**/oh_modules/
+
+# 本地安装包产物（不入库）
+dist/

@@ -7,6 +7,7 @@ import android.os.Handler;
 import android.os.Looper;
 import android.util.Log;
 import android.widget.Button;
+import android.widget.EditText;
 import android.widget.LinearLayout;
 import android.widget.ScrollView;
 import android.widget.TextView;
@@ -29,9 +30,13 @@ public class MainActivity extends Activity {
         identity.setText("Rust 身份 (JNI)");
         identity.setOnClickListener(v -> runIdentity());
 
+        EditText pcHost = new EditText(this);
+        pcHost.setHint("PC IP（局域网，如 192.168.1.10）");
+        pcHost.setText("10.0.2.2");
+
         Button link = new Button(this);
         link.setText("启动链路 (PC 19222)");
-        link.setOnClickListener(v -> runLink());
+        link.setOnClickListener(v -> runLink(pcHost.getText().toString().trim()));
 
         Button clipboard = new Button(this);
         clipboard.setText("发送剪贴板");
@@ -53,6 +58,7 @@ public class MainActivity extends Activity {
         ScrollView scroll = new ScrollView(this);
         scroll.addView(output);
         root.addView(identity);
+        root.addView(pcHost);
         root.addView(link);
         root.addView(clipboard);
         root.addView(file);
@@ -84,11 +90,12 @@ public class MainActivity extends Activity {
         }
     }
 
-    private void runLink() {
+    private void runLink(String host) {
         new Thread(() -> {
-            int fd = LinkService.start(this, "10.0.2.2", LINK_PORT,
+            String target = host == null || host.isEmpty() ? "10.0.2.2" : host;
+            int fd = LinkService.start(this, target, LINK_PORT,
                     "00112233445566778899aabbccddeeff", "android-shell");
-            append("link fd=" + fd);
+            append("link " + target + ":" + LINK_PORT + " fd=" + fd);
             if (fd < 0) return;
             LinkService.sendBattery(77, true);
             LinkService.sendClipboard("hello from android shell");
