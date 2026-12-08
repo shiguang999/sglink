@@ -16,6 +16,7 @@ import android.widget.TextView;
 public class MainActivity extends Activity {
     private static final String TAG = "SgLinkShell";
     private static final int LINK_PORT = 19222;
+    private static final int QUIC_PORT = 19223;
 
     private TextView output;
 
@@ -95,12 +96,31 @@ public class MainActivity extends Activity {
         }
     }
 
+    /** 解析 "192.168.1.10" 或 "192.168.1.10:19222"（默认 19222）。 */
+    private String[] parseHostPort(String input, int defaultPort) {
+        String text = input == null ? "" : input.trim();
+        if (text.isEmpty()) return new String[] {"10.0.2.2", String.valueOf(defaultPort)};
+        int colon = text.lastIndexOf(':');
+        if (colon > 0 && colon < text.length() - 1) {
+            String host = text.substring(0, colon);
+            try {
+                int port = Integer.parseInt(text.substring(colon + 1));
+                if (port > 0 && port < 65536) return new String[] {host, String.valueOf(port)};
+            } catch (NumberFormatException ignored) {
+                // 兼容无端口输入
+            }
+        }
+        return new String[] {text, String.valueOf(defaultPort)};
+    }
+
     private void runLink(String host) {
         new Thread(() -> {
-            String target = host == null || host.isEmpty() ? "10.0.2.2" : host;
-            int fd = LinkService.start(this, target, LINK_PORT,
+            String[] parsed = parseHostPort(host, LINK_PORT);
+            String target = parsed[0];
+            int port = Integer.parseInt(parsed[1]);
+            int fd = LinkService.start(this, target, port,
                     "00112233445566778899aabbccddeeff", "android-shell");
-            append("link " + target + ":" + LINK_PORT + " fd=" + fd);
+            append("link " + target + ":" + port + " fd=" + fd);
             if (fd < 0) return;
             LinkService.sendBattery(77, true);
             LinkService.sendClipboard("hello from android shell");
@@ -109,10 +129,11 @@ public class MainActivity extends Activity {
 
     private void runQuic(String host) {
         new Thread(() -> {
-            String target = host == null || host.isEmpty() ? "10.0.2.2" : host;
-            int id = LinkService.startQuic(this, target, 19223,
+            String[] parsed = parseHostPort(host, LINK_PORT);
+            String target = parsed[0];
+            int id = LinkService.startQuic(this, target, QUIC_PORT,
                     "00112233445566778899aabbccddeeff", "android-shell-quic");
-            append("quic link " + target + ":19223 id=" + id);
+            append("quic link " + target + ":" + QUIC_PORT + " id=" + id);
             if (id > 0) {
                 LinkService.sendBattery(88, false);
                 LinkService.sendClipboard("hello over QUIC from android");

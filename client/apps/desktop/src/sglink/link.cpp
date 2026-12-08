@@ -237,18 +237,22 @@ void ConnectToPeer(const std::string& host, int port) {
 
 void StartInterconnectLink() {
 #ifndef _WIN32
+  // 默认开启“互联监听”（手机可直接连入），无需环境变量；
+  // 设 SGLINK_LINK_LISTEN=0 可关闭（只做外拨 SGLINK_LINK_PEER）。
   const char* listen_env = std::getenv("SGLINK_LINK_LISTEN");
-  if (listen_env != nullptr && std::string(listen_env) == "1") {
-    int port = 19176;
+  const bool listen_disabled = listen_env != nullptr && std::string(listen_env) == "0";
+  const char* peer = std::getenv("SGLINK_LINK_PEER");
+  const bool has_peer = peer != nullptr && *peer != '\0';
+  if (!listen_disabled) {
+    int port = 19222;  // 与手机 App 默认端口一致
     if (const char* configured = std::getenv("SGLINK_LINK_PORT")) {
       const int parsed = std::atoi(configured);
       if (parsed > 0 && parsed < 65536) port = parsed;
     }
     StartLinkListener(port);
-    return;
+    if (!has_peer) return;
   }
-  const char* peer = std::getenv("SGLINK_LINK_PEER");
-  if (peer == nullptr || *peer == '\0') return;
+  if (!has_peer) return;
   if (g_running.exchange(true)) return;
   std::string value(peer);
   const auto colon = value.rfind(':');
