@@ -6,12 +6,14 @@ import sglink from 'libsglink_napi.so';
 @Component
 struct Index {
   @State log: string = '';
+  @State connected: boolean = false;
   private linkId: number = -1;
 
   aboutToAppear(): void {
-    this.log += `version=${sglink.getVersion()}\n`;
-    const device = sglink.createDevice();
-    this.log += `device=${device.deviceIdHex}\n`;
+    const version: string = sglink.getVersion();
+    const device: string = sglink.createDevice().deviceIdHex;
+    this.log += `version=${version}\n`;
+    this.log += `device=${device}\n`;
   }
 
   connect(): void {
@@ -20,21 +22,35 @@ struct Index {
       this.log += 'linkOpen failed\n';
       return;
     }
-    const rc = sglink.linkHandshake(this.linkId, 1,
+    const rc: number = sglink.linkHandshake(this.linkId, 1,
       '00112233445566778899aabbccddeeff', 'harmony-phone');
     this.log += `handshake rc=${rc}\n`;
-    if (rc !== 0) return;
+    if (rc !== 0) {
+      return;
+    }
+    this.connected = true;
     sglink.linkSendBattery(this.linkId, 80, true);
     sglink.linkSendClipboard(this.linkId, 'clipboard from HarmonyOS');
     sglink.linkSendNotification(this.linkId, 'harmony', 'SgLink', 'hello from ArkTS');
-    const item = sglink.linkPoll(this.linkId, getContext().filesDir);
-    this.log += `poll=${item ?? 'null'}\n`;
+    this.pollOnce();
+  }
+
+  pollOnce(): void {
+    if (this.linkId <= 0) {
+      return;
+    }
+    const item: string = sglink.linkPoll(this.linkId, getContext().filesDir);
+    if (item.length > 0) {
+      this.log += `poll=${item}\n`;
+    }
   }
 
   disconnect(): void {
     if (this.linkId > 0) {
       sglink.linkClose(this.linkId);
       this.linkId = -1;
+      this.connected = false;
+      this.log += 'disconnected\n';
     }
   }
 
@@ -45,8 +61,9 @@ struct Index {
   build() {
     Column({ space: 12 }) {
       Text('SgLink 鸿蒙互联').fontSize(22)
-      Button('连接 PC').onClick(() => this.connect())
-      Button('断开').onClick(() => this.disconnect())
+      Button(this.connected ? '已连接' : '连接 PC').onClick(() => this.connect())
+      Button('收取事件').onClick(() => this.pollOnce()).enabled(this.connected)
+      Button('断开').onClick(() => this.disconnect()).enabled(this.connected)
       Scroll() {
         Text(this.log).fontSize(12).width('100%')
       }.layoutWeight(1)

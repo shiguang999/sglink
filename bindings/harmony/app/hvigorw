@@ -1,0 +1,8 @@
+#!/usr/bin/env bash
+# 项目内 hvigor 包装器（使用 DevEco Studio 自带的 hvigor/node）
+set -euo pipefail
+DEVECO="${DEVECO_HOME:-$HOME/Applications/DevEco-Studio.app/Contents}"
+HVIGOR="$DEVECO/tools/hvigor/bin/hvigorw.js"
+NODE="$DEVECO/tools/node/bin/node"
+[ -f "$HVIGOR" ] || { echo "hvigor not found at $HVIGOR"; exit 2; }
+exec "$NODE" "$HVIGOR" "$@"
