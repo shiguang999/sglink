@@ -20,6 +20,18 @@
 ### Docs
 - 验收报告补充：协议 golden 向量、控制面 HTTP 测试、交付物清单、多设备验证位置
 
+## [Unreleased] — 鸿蒙自签脚本 + Windows 构建指南（2026-12-08）
+
+### Added
+- `scripts/sign-harmony-hap.sh`：免华为账号的 HAP 自签（generate-keypair → CSR → app cert → profile → sign-app → verify）
+- `docs/鸿蒙签名步骤.md`：命令行自签 + DevEco 自动签名两条路径、UDID 获取、常见问题
+- `scripts/build-windows.ps1` + `docs/Windows构建指南.md`：Windows 客户端/Rust DLL/NSIS 打包一条命令
+- `dist/mobile` 新增签名 HAP（`sglink-harmony-signed.hap`，verify-app success）
+
+### Notes
+- Windows 产物需在 Windows 机器上构建（macOS 无法交叉编译 MSVC/Slint 桌面）
+- 鸿蒙 debug profile 绑定 UDID，换设备需重新签名
+
 ## [Unreleased] — QUIC 接入 Android 壳（2026-12-08）
 
 ### Added
