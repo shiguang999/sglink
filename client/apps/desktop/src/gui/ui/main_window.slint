@@ -544,6 +544,7 @@ export component MainWindow inherits Window {
     in property <int> gallery-recent-available: 0;
     in property <string> gallery-import-group;
     callback open-gallery();
+    callback open-interconnect();
     callback toggle-gallery-fullscreen();
     callback gallery-action(string, string);
     callback gallery-swap(string, string) -> bool;
@@ -1549,6 +1550,17 @@ export component MainWindow inherits Window {
             text: GalleryStrings.texts[54];
             z: 8;
             clicked => { root.open-gallery(); }
+        }
+        interconnect-button := WorkbenchButton {
+            visible: !root.gallery-mode;
+            x: open-gallery-button.x + open-gallery-button.width + 8px;
+            y: open-gallery-button.y;
+            width: 64px; height: 28px;
+            normal-background: white;
+            text: "互联";
+            tooltip: "PC ↔ 手机 互联（通知 / 剪贴板 / 文件）";
+            z: 8;
+            clicked => { root.open-interconnect(); }
         }
         controlled-button := WorkbenchButton {
             visible: !root.gallery-mode && root.controllers.length > 0;

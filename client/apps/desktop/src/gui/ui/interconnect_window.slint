@@ -1,0 +1,128 @@
+// SPDX-License-Identifier: AGPL-3.0-or-later
+// SgLink 互联窗口：监听状态 / 端口 / 事件日志 / 一键放行防火墙。
+import { VerticalBox, HorizontalBox, Button, ScrollView } from "std-widgets.slint";
+
+export struct InterconnectLine {
+    text: string,
+}
+
+export component InterconnectWindow inherits Window {
+    title: "SgLink 互联";
+    width: 620px;
+    height: 560px;
+    background: #f5f7fb;
+
+    in-out property <bool> listening: false;
+    in-out property <int> listen-port: 0;
+    in-out property <bool> connected: false;
+    in-out property <int> event-count: 0;
+    in-out property <string> firewall-hint: "";
+    in-out property <[InterconnectLine]> log-lines: [];
+
+    callback toggle-listen();
+    callback allow-firewall();
+    callback open-doc();
+
+    VerticalBox {
+        padding: 16px;
+        spacing: 12px;
+
+        Text {
+            text: "互联（PC ↔ 手机）";
+            font-size: 20px;
+            font-weight: 700;
+            color: #1c2940;
+        }
+        Text {
+            text: "通知镜像 / 剪贴板 / 文件 / 电量。与「远程控制」是两条独立通道。";
+            font-size: 12px;
+            color: #69788e;
+            wrap: word-wrap;
+        }
+
+        Rectangle {
+            background: white;
+            border-radius: 8px;
+            height: 132px;
+            VerticalBox {
+                padding: 12px;
+                spacing: 8px;
+                Text {
+                    text: root.listening
+                        ? "监听中 · TCP " + root.listen-port
+                        : "未监听 · 点击右侧按钮启动";
+                    font-size: 14px;
+                    color: root.listening ? #18835a : #8b8f95;
+                }
+                Text {
+                    text: root.connected ? "已连接：手机已接入" : "暂无已连接设备";
+                    font-size: 12px;
+                    color: root.connected ? #18835a : #8b8f95;
+                }
+                Text {
+                    text: "已接收事件数：" + root.event-count;
+                    font-size: 12px;
+                    color: #69788e;
+                }
+                Text {
+                    text: "端口：TCP 19222（互联）· UDP 19223（QUIC）· UDP 1716（发现）";
+                    font-size: 11px;
+                    color: #9ca3af;
+                    wrap: word-wrap;
+                }
+            }
+        }
+
+        HorizontalBox {
+            spacing: 8px;
+            Button {
+                text: root.listening ? "停止互联监听" : "启动互联监听";
+                clicked => { root.toggle-listen(); }
+            }
+            Button {
+                text: "放行防火墙";
+                clicked => { root.allow-firewall(); }
+            }
+            Button {
+                text: "使用说明";
+                clicked => { root.open-doc(); }
+            }
+        }
+
+        if root.firewall-hint != "": Text {
+            text: root.firewall-hint;
+            font-size: 12px;
+            color: #b45309;
+            wrap: word-wrap;
+        }
+
+        Text {
+            text: "互联日志（最近 50 条）";
+            font-size: 13px;
+            font-weight: 600;
+            color: #1c2940;
+        }
+        Rectangle {
+            background: white;
+            border-radius: 8px;
+            vertical-stretch: 1;
+            ScrollView {
+                VerticalBox {
+                    padding: 10px;
+                    spacing: 4px;
+                    for line in root.log-lines: Text {
+                        text: line.text;
+                        font-size: 12px;
+                        color: #374151;
+                        wrap: word-wrap;
+                    }
+                    if root.log-lines.length == 0: Text {
+                        text: "尚无日志；点击「启动互联监听」后显示事件。";
+                        font-size: 12px;
+                        color: #9ca3af;
+                    }
+                }
+            }
+        }
+    }
+}

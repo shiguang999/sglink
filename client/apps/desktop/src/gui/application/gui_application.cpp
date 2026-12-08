@@ -42,6 +42,7 @@
 #include <vector>
 
 #include "crossdesk_ui.h"
+#include "sglink/link.h"  // SgLink 互联窗口状态/防火墙
 #include "fa_solid_900.h"
 #include "features/about/about_catalog.h"
 #include "features/feedback/diagnostic_export.h"
@@ -1624,6 +1625,37 @@ int GuiApplication::Run(bool login_launch) {
 #else
   const bool tray_supported = false;
 #endif
+  // SgLink 互联窗口：独立窗口，可由托盘菜单/环境变量打开
+  std::optional<slint::ComponentHandle<ui::InterconnectWindow>> interconnect_window;
+  auto open_interconnect = [&]() {
+    if (!interconnect_window.has_value()) {
+      interconnect_window = ui::InterconnectWindow::create();
+      (*interconnect_window)->on_toggle_listen([this]() {
+        const auto status = sglink::GetInterconnectStatus();
+        if (status.listening) {
+          sglink::StopInterconnectLink();
+        } else {
+          sglink::StartInterconnectLink();
+        }
+      });
+      (*interconnect_window)->on_allow_firewall([]() { sglink::EnsureFirewallAllowed(); });
+      (*interconnect_window)->on_open_doc([]() { sglink::AppendInterconnectLog("说明：docs/互联快速上手.md"); });
+    }
+    const auto status = sglink::GetInterconnectStatus();
+    (*interconnect_window)->set_listening(status.listening);
+    (*interconnect_window)->set_listen_port(status.listen_port);
+    (*interconnect_window)->set_connected(status.connected);
+    (*interconnect_window)->set_event_count(static_cast<int>(status.event_count));
+    (*interconnect_window)->show();
+    (*interconnect_window)->window().set_minimized(false);
+  };
+  ui_->main->on_open_interconnect([&]() { open_interconnect(); });
+  ui_->wall->on_open_interconnect([&]() { open_interconnect(); });
+  if (const char* open_env = std::getenv("SGLINK_OPEN_INTERCONNECT");
+      open_env != nullptr && std::string(open_env) == "1") {
+    open_interconnect();
+  }
+
   const bool minimized_to_tray =
       login_launch && tray_supported && MinimizeMainWindowToTray();
   if (ui_->login_launch_tray.Begin(login_launch, tray_supported,
