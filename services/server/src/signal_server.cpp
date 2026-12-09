@@ -312,8 +312,15 @@ context_ptr SignalServer::OnTlsInit(websocketpp::connection_hdl) {
 }
 
 void SignalServer::ReloadTlsContext() {
-  const auto cert = certs_dir_ + "/api.crossdesk.cn_bundle.crt";
-  const auto key = certs_dir_ + "/api.crossdesk.cn.key";
+  // 证书文件名可配置（默认对应自建域名 sglink.jdouzi.net）。
+  // 环境变量 SGLINK_TLS_CERT_NAME 只填主机名，不含 _bundle.crt/.key 后缀。
+  std::string cert_name = "sglink.jdouzi.net";
+  if (const char* override_name = std::getenv("SGLINK_TLS_CERT_NAME");
+      override_name != nullptr && *override_name != '\0') {
+    cert_name = override_name;
+  }
+  const auto cert = certs_dir_ + "/" + cert_name + "_bundle.crt";
+  const auto key = certs_dir_ + "/" + cert_name + ".key";
   auto stamp = [](const std::string& path) {
     return std::to_string(
                std::chrono::duration_cast<std::chrono::nanoseconds>(
