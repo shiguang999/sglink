@@ -33,6 +33,9 @@ std::vector<std::string> GetInterconnectLog();
 /// 尝试自动放行 Windows 防火墙（仅 Windows；返回 true 表示已放行或无需放行）。
 bool EnsureFirewallAllowed();
 
+/// 关闭一个链路 socket 句柄（POSIX 为 fd，Windows 为 SOCKET）。
+void LinkCloseHandle(int handle);
+
 /// 记录一条 UI 可见的互联日志。
 void AppendInterconnectLog(const std::string &line);
 

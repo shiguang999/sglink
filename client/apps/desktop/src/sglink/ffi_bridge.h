@@ -9,6 +9,13 @@
 
 namespace crossdesk::sglink {
 
+/// 互联链路的 socket 句柄：POSIX 是 SgLinkSocketHandle fd，Windows 是 64 位 SOCKET。
+#ifdef _WIN32
+using SgLinkSocketHandle = std::uint64_t;
+#else
+using SgLinkSocketHandle = int;
+#endif
+
 /// Whether the Rust FFI library could be loaded.
 bool FfiAvailable();
 
@@ -44,29 +51,29 @@ bool VerifyTicketBearer(const std::string &ticket_cbor, uint64_t now_unix,
 std::string DecodeBase64(const std::string &text);
 
 /// Responder-side handshake on an accepted connection (phone dials PC).
-int LinkHandshakeResponder(int fd, const std::string &device_id_hex, const std::string &name);
+int LinkHandshakeResponder(SgLinkSocketHandle fd, const std::string &device_id_hex, const std::string &name);
 
 /// Send a local file over an established link fd.
-int LinkSendFile(int fd, const std::string &path);
+int LinkSendFile(SgLinkSocketHandle fd, const std::string &path);
 
 /// Receive one file from a link fd into `save_dir`; returns 0 on success.
-int LinkRecvFile(int fd, const std::string &save_dir, std::string *out_path, uint64_t *out_size);
+int LinkRecvFile(SgLinkSocketHandle fd, const std::string &save_dir, std::string *out_path, uint64_t *out_size);
 
 /// Perform the PC-side interconnect handshake on a connected socket fd.
-int LinkHandshake(int fd, const std::string &device_id_hex, const std::string &name);
+int LinkHandshake(SgLinkSocketHandle fd, const std::string &device_id_hex, const std::string &name);
 
 /// Send a clipboard-text event over a link fd.
-int LinkSendClipboard(int fd, const std::string &text);
+int LinkSendClipboard(SgLinkSocketHandle fd, const std::string &text);
 
 /// Send a notification event over a link fd.
-int LinkSendNotification(int fd, const std::string &app, const std::string &title,
+int LinkSendNotification(SgLinkSocketHandle fd, const std::string &app, const std::string &title,
                          const std::string &body, uint64_t posted_at_ms);
 
 /// Send a battery event over a link fd.
-int LinkSendBattery(int fd, uint32_t level_percent, bool charging);
+int LinkSendBattery(SgLinkSocketHandle fd, uint32_t level_percent, bool charging);
 
 /// Poll one event from a non-blocking link fd (kind: 0 clipboard, 1 notification, 2 battery, 3 other).
-int LinkPoll(int fd, uint32_t *out_kind, std::string *out_text, int32_t *out_number);
+int LinkPoll(SgLinkSocketHandle fd, uint32_t *out_kind, std::string *out_text, int32_t *out_number);
 
 /// Encode an interconnect hello (role 0=PC 1=phone) as CBOR bytes.
 std::string InterconnectHelloEncode(uint32_t role, const std::string &device_id_hex,

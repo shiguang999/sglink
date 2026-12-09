@@ -13,7 +13,12 @@
 #include <string>
 #include <thread>
 
+#include <filesystem>
+#include <fstream>
+
 #ifdef _WIN32
+#include <winsock2.h>
+#include <ws2tcpip.h>
 #include <windows.h>
 #include <shellapi.h>
 #endif
@@ -51,7 +56,7 @@ void SetStatus(std::string last_event, std::string last_error) {
 }
 std::thread g_thread;
 std::mutex g_fd_mutex;
-int g_active_fd = -1;
+SgLinkSocketHandle g_active_fd = static_cast<SgLinkSocketHandle>(-1);
 std::atomic<bool> g_link_busy{false};
 std::string g_last_clipboard;
 
@@ -148,7 +153,7 @@ bool ServeConnection(int fd, const std::string& device_id) {
   }
   {
     std::lock_guard<std::mutex> lock(g_fd_mutex);
-    if (g_active_fd == fd) g_active_fd = -1;
+    if (g_active_fd == fd) g_active_fd = static_cast<SgLinkSocketHandle>(-1);
   }
   g_connected.store(false);
   if (device_id.empty()) LOG_DEBUG("SgLink link: session ended");
@@ -240,35 +245,210 @@ void RunLink(std::string host, int port) {
   g_link_busy.store(false);
 }
 
-#endif
+
+#else  // _WIN32: Winsock 实现（与 POSIX 版行为一致）
+
+SgLinkSocketHandle ConnectTcp(const std::string& host, int port) {
+  addrinfoW hints{};
+  hints.ai_family = AF_UNSPEC;
+  hints.ai_socktype = SOCK_STREAM;
+  addrinfoW* result = nullptr;
+  const std::wstring whost(host.begin(), host.end());
+  const std::wstring wport = std::to_wstring(port);
+  if (GetAddrInfoW(whost.c_str(), wport.c_str(), &hints, &result) != 0 || result == nullptr) {
+    return static_cast<SgLinkSocketHandle>(-1);
+  }
+  SgLinkSocketHandle sock = static_cast<SgLinkSocketHandle>(-1);
+  for (addrinfoW* it = result; it != nullptr; it = it->ai_next) {
+    SOCKET candidate = ::socket(it->ai_family, it->ai_socktype, it->ai_protocol);
+    if (candidate == INVALID_SOCKET) continue;
+    if (::connect(candidate, it->ai_addr, static_cast<int>(it->ai_addrlen)) == 0) {
+      sock = static_cast<SgLinkSocketHandle>(candidate);
+      break;
+    }
+    ::closesocket(candidate);
+  }
+  FreeAddrInfoW(result);
+  return sock;
+}
+
+bool ServeConnection(SgLinkSocketHandle handle, const std::string& device_id) {
+  SOCKET sock = static_cast<SOCKET>(handle);
+  {
+    std::lock_guard<std::mutex> lock(g_fd_mutex);
+    g_active_fd = handle;
+  }
+  g_connected.store(true);
+  SetStatus("link established", "");
+  AppendInterconnectLog("已连接对端");
+  LinkSendClipboard(static_cast<SgLinkSocketHandle>(handle), "hello from PC");
+  LinkSendNotification(static_cast<SgLinkSocketHandle>(handle), "sglink", "PC linked", "interconnect demo", 0);
+  if (const char* send_path = std::getenv("SGLINK_FILE_SEND");
+      send_path != nullptr && *send_path != '\0') {
+    const int rc = LinkSendFile(static_cast<SgLinkSocketHandle>(handle), send_path);
+    LOG_INFO("SgLink link: file send {} -> rc={}", send_path, rc);
+  }
+  u_long nonblocking = 1;
+  ::ioctlsocket(sock, FIONBIO, &nonblocking);
+  int idle = 0;
+  bool peer_alive = true;
+  while (g_running.load()) {
+    uint32_t kind = 0;
+    std::string text;
+    int32_t number = 0;
+    const int rc = LinkPoll(static_cast<SgLinkSocketHandle>(handle), &kind, &text, &number);
+    if (rc == 0) {
+      idle = 0;
+      g_event_count.fetch_add(1);
+      if (kind == 0) {
+        LOG_INFO("SgLink link: clipboard from peer: {}", text);
+        AppendInterconnectLog("收到剪贴板: " + text.substr(0, 60));
+        if (ApplySystemClipboardText(text)) {
+          g_last_clipboard = text;
+        }
+      } else if (kind == 1) {
+        LOG_INFO("SgLink link: notification from peer: {}", text);
+        AppendInterconnectLog("收到通知: " + text.substr(0, 60));
+        ReportSessionAudit("phone_notification", "phone", text);
+      } else if (kind == 2) {
+        LOG_INFO("SgLink link: battery from peer: level={} charging={}",
+                 number < 0 ? -number : number, number > 0);
+        AppendInterconnectLog("电量: " + std::to_string(number < 0 ? -number : number) + "%");
+      } else {
+        LOG_INFO("SgLink link: event from peer: {}", text.substr(0, 200));
+      }
+    } else if (rc == 1) {
+      if (++idle % 50 == 0) LOG_DEBUG("SgLink link: waiting for peer events");
+    } else if (rc == 2) {
+      LOG_WARN("SgLink link: peer closed the link");
+      peer_alive = false;
+      break;
+    } else {
+      LOG_WARN("SgLink link: link error, rc={}", rc);
+      peer_alive = false;
+      break;
+    }
+    PublishLocalClipboardIfChanged();
+    std::this_thread::sleep_for(std::chrono::milliseconds(500));
+  }
+  {
+    std::lock_guard<std::mutex> lock(g_fd_mutex);
+    if (g_active_fd == handle) g_active_fd = static_cast<SgLinkSocketHandle>(-1);
+  }
+  g_connected.store(false);
+  if (device_id.empty()) LOG_DEBUG("SgLink link: session ended");
+  LinkCloseHandle(static_cast<int>(handle));
+  return peer_alive && !g_running.load();
+}
+
+void RunListener(int port) {
+  SOCKET listen_sock = ::socket(AF_INET, SOCK_STREAM, IPPROTO_TCP);
+  if (listen_sock == INVALID_SOCKET) {
+    LOG_WARN("SgLink link: listener socket() failed");
+    g_link_busy.store(false);
+    return;
+  }
+  BOOL reuse = TRUE;
+  ::setsockopt(listen_sock, SOL_SOCKET, SO_REUSEADDR, reinterpret_cast<const char*>(&reuse), sizeof(reuse));
+  sockaddr_in addr{};
+  addr.sin_family = AF_INET;
+  addr.sin_port = htons(static_cast<u_short>(port));
+  addr.sin_addr.s_addr = htonl(INADDR_ANY);
+  if (::bind(listen_sock, reinterpret_cast<sockaddr*>(&addr), sizeof(addr)) != 0 ||
+      ::listen(listen_sock, 4) != 0) {
+    LOG_WARN("SgLink link: listener bind/listen on {} failed (WSA {})", port, WSAGetLastError());
+    ::closesocket(listen_sock);
+    AppendInterconnectLog("启动监听失败：端口 " + std::to_string(port) + " 被占用或无权限");
+    g_link_busy.store(false);
+    return;
+  }
+  LOG_INFO("SgLink link: listening for phones on tcp/{}", port);
+  g_listen_port.store(port);
+  AppendInterconnectLog("互联监听已启动: TCP " + std::to_string(port));
+  EnsureFirewallAllowed();
+  const std::string device_id = LocalDeviceId();
+  while (g_running.load()) {
+    sockaddr_in peer{};
+    int peer_len = sizeof(peer);
+    SOCKET client = ::accept(listen_sock, reinterpret_cast<sockaddr*>(&peer), &peer_len);
+    if (client == INVALID_SOCKET) {
+      if (g_running.load()) std::this_thread::sleep_for(std::chrono::milliseconds(200));
+      continue;
+    }
+    char text[INET_ADDRSTRLEN] = {0};
+    ::inet_ntop(AF_INET, &peer.sin_addr, text, sizeof(text));
+    LOG_INFO("SgLink link: incoming link from {}:{}", text, ntohs(peer.sin_port));
+    if (LinkHandshakeResponder(static_cast<SgLinkSocketHandle>(client), device_id, "sglink-pc") != 0) {
+      LOG_WARN("SgLink link: responder handshake with {} failed", text);
+      ::closesocket(client);
+      continue;
+    }
+    LOG_INFO("SgLink link: inbound handshake ok ({})", text);
+    ServeConnection(static_cast<SgLinkSocketHandle>(client), device_id);
+  }
+  ::closesocket(listen_sock);
+  g_listen_port.store(0);
+  g_link_busy.store(false);
+}
+
+void RunLink(std::string host, int port) {
+  if (g_link_busy.exchange(true)) return;
+  g_running.store(true);
+  int attempt = 0;
+  while (g_running.load()) {
+    SgLinkSocketHandle sock = ConnectTcp(host, port);
+    if (sock == static_cast<SgLinkSocketHandle>(-1)) {
+      LOG_WARN("SgLink link: cannot connect to {}:{}", host, port);
+      AppendInterconnectLog("连接 " + host + ":" + std::to_string(port) + " 失败");
+    } else {
+      const std::string device_id = LocalDeviceId();
+      if (LinkHandshake(static_cast<SgLinkSocketHandle>(sock), device_id, "sglink-pc") == 0) {
+        LOG_INFO("SgLink link: connected to {}:{} ({})", host, port, device_id);
+        const bool clean = ServeConnection(sock, device_id);
+        if (clean || !g_running.load()) break;
+      } else {
+        LOG_WARN("SgLink link: handshake with {}:{} failed", host, port);
+        LinkCloseHandle(static_cast<int>(sock));
+      }
+    }
+    ++attempt;
+    const int delay = std::min(30, 2 * attempt);
+    for (int waited = 0; waited < delay * 10 && g_running.load(); ++waited) {
+      std::this_thread::sleep_for(std::chrono::milliseconds(100));
+    }
+  }
+  g_link_busy.store(false);
+}
+
+#endif  // _WIN32
 
 }  // namespace
 
 void StartLinkListener(int port) {
-#ifndef _WIN32
   if (g_link_busy.exchange(true)) return;
   g_running.store(true);
   g_thread = std::thread([port] { RunListener(port); });
   g_thread.detach();
-#else
-  (void)port;
-#endif
 }
 
 void ConnectToPeer(const std::string& host, int port) {
-#ifndef _WIN32
   if (g_link_busy.load()) return;
   g_running.store(true);
   g_thread = std::thread([host, port] { RunLink(host, port); });
   g_thread.detach();
-#else
-  (void)host;
-  (void)port;
-#endif
 }
 
 void StartInterconnectLink() {
-#ifndef _WIN32
+#ifdef _WIN32
+  static std::once_flag wsa_once;
+  std::call_once(wsa_once, []() {
+    WSADATA data{};
+    if (WSAStartup(MAKEWORD(2, 2), &data) != 0) {
+      LOG_ERROR("SgLink link: WSAStartup failed");
+      AppendInterconnectLog("Winsock 初始化失败");
+    }
+  });
+#endif
   // 默认开启“互联监听”（手机可直接连入），无需环境变量；
   // 设 SGLINK_LINK_LISTEN=0 可关闭（只做外拨 SGLINK_LINK_PEER）。
   const char* listen_env = std::getenv("SGLINK_LINK_LISTEN");
@@ -296,9 +476,6 @@ void StartInterconnectLink() {
   }
   if (host.empty()) host = "127.0.0.1";
   ConnectToPeer(host, port);
-#else
-  LOG_INFO("SgLink link: Windows implementation pending");
-#endif
 }
 
 void PublishLocalClipboardIfChanged() {
@@ -309,7 +486,7 @@ void PublishLocalClipboardIfChanged() {
   g_last_clipboard = current;
   if (current.empty()) return;  // never push an empty/cleared clipboard
   std::lock_guard<std::mutex> lock(g_fd_mutex);
-  if (g_active_fd < 0) return;
+  if (g_active_fd == static_cast<SgLinkSocketHandle>(-1)) return;
   if (LinkSendClipboard(g_active_fd, current) != 0) return;
   LOG_INFO("SgLink link: {} clipboard to peer ({} bytes)",
            first ? "published initial" : "published changed", current.size());
@@ -317,7 +494,7 @@ void PublishLocalClipboardIfChanged() {
 
 void PublishClipboardToPeers(const std::string& text) {
   std::lock_guard<std::mutex> lock(g_fd_mutex);
-  if (g_active_fd < 0) return;
+  if (g_active_fd == static_cast<SgLinkSocketHandle>(-1)) return;
   if (LinkSendClipboard(g_active_fd, text) != 0) {
     LOG_WARN("SgLink link: failed to publish clipboard ({} bytes)", text.size());
   }
@@ -340,36 +517,128 @@ std::vector<std::string> GetInterconnectLog() {
   return std::vector<std::string>(g_log_lines.begin(), g_log_lines.end());
 }
 
-void AppendInterconnectLog(const std::string &line) {
-  std::lock_guard<std::mutex> lock(g_status_mutex);
-  g_log_lines.push_back(line);
-  while (g_log_lines.size() > 50) g_log_lines.pop_front();
-  SetStatus(line, "");
+namespace {
+// 互联日志目录：Windows=%LOCALAPPDATA%\SgLink\logs，其它=~/.cache/SgLink/logs
+std::string InterconnectLogFilePath() {
+#ifdef _WIN32
+  if (const char *local = std::getenv("LOCALAPPDATA")) {
+    return std::string(local) + "\\SgLink\\logs\\interconnect.log";
+  }
+  return "interconnect.log";
+#else
+  if (const char *home = std::getenv("HOME")) {
+    return std::string(home) + "/.cache/SgLink/logs/interconnect.log";
+  }
+  return "interconnect.log";
+#endif
 }
+
+void AppendInterconnectLogToFile(const std::string &line) {
+  std::error_code ec;
+  const std::string path = InterconnectLogFilePath();
+  const std::filesystem::path file_path(path);
+  if (file_path.has_parent_path()) {
+    std::filesystem::create_directories(file_path.parent_path(), ec);
+  }
+  std::ofstream out(path, std::ios::app);
+  if (out) {
+    out << line << '\n';
+  }
+}
+}  // namespace
+
+void AppendInterconnectLog(const std::string &line) {
+  {
+    std::lock_guard<std::mutex> lock(g_status_mutex);
+    g_log_lines.push_back(line);
+    while (g_log_lines.size() > 50) g_log_lines.pop_front();
+    SetStatus(line, "");
+  }
+  AppendInterconnectLogToFile(line);
+}
+
+#ifdef _WIN32
+namespace {
+// 查询规则是否已存在（无需管理员权限）
+bool FirewallRuleExists(const std::wstring &rule_name) {
+  SECURITY_ATTRIBUTES attrs{};
+  attrs.nLength = sizeof(attrs);
+  attrs.bInheritHandle = TRUE;
+  HANDLE read_pipe = nullptr;
+  HANDLE write_pipe = nullptr;
+  if (!CreatePipe(&read_pipe, &write_pipe, &attrs, 0)) return false;
+
+  STARTUPINFOW startup{};
+  startup.dwFlags = STARTF_USESTDHANDLES;
+  startup.hStdOutput = write_pipe;
+  startup.hStdError = write_pipe;
+  startup.hStdInput = nullptr;
+  PROCESS_INFORMATION process{};
+  std::wstring command = L"cmd.exe /c netsh advfirewall firewall show rule name=\"" + rule_name + L"\"";
+  const BOOL created = CreateProcessW(nullptr, command.data(), nullptr, nullptr, TRUE,
+                                      CREATE_NO_WINDOW, nullptr, nullptr, &startup, &process);
+  CloseHandle(write_pipe);
+  if (!created) {
+    CloseHandle(read_pipe);
+    return false;
+  }
+  std::string output;
+  char buffer[512];
+  DWORD available = 0;
+  while (ReadFile(read_pipe, buffer, sizeof(buffer) - 1, &available, nullptr) && available > 0) {
+    buffer[available] = '\0';
+    output.append(buffer, available);
+  }
+  WaitForSingleObject(process.hProcess, 5000);
+  CloseHandle(process.hProcess);
+  CloseHandle(process.hThread);
+  CloseHandle(read_pipe);
+  return output.find("19222") != std::string::npos || output.find("SgLink") != std::string::npos;
+}
+}  // namespace
+#endif
 
 bool EnsureFirewallAllowed() {
 #ifdef _WIN32
-  // 弹出 UAC 提权窗口执行 netsh（用户点「是」后生效）；不再使用 CreateProcess+A 版本
-  // （中文规则名在 ANSI 转换后可能产生非法参数，且无法提权）。
-  AppendInterconnectLog("正在请求管理员权限以放行防火墙 TCP 19222 ...");
-  HINSTANCE result = ShellExecuteW(nullptr, L"runas", L"cmd.exe",
-                                   L"/c netsh advfirewall firewall add rule name=\"SgLink TCP 19222\" "
-                                   L"dir=in action=allow protocol=TCP localport=19222 profile=any",
-                                   nullptr, SW_HIDE);
+  static std::atomic<bool> once{false};
+  if (once.exchange(true)) {
+    return true;  // 本次运行已处理过，避免重复弹 UAC
+  }
+  if (FirewallRuleExists(L"SgLink TCP 19222") && FirewallRuleExists(L"SgLink UDP 1716")) {
+    AppendInterconnectLog("防火墙规则已存在（无需放行）");
+    return true;
+  }
+  AppendInterconnectLog("首次使用：正在请求管理员权限放行防火墙（TCP 19222 / UDP 1716 / UDP 19223）");
+  HINSTANCE result = ShellExecuteW(
+      nullptr, L"runas", L"cmd.exe",
+      L"/c netsh advfirewall firewall add rule name=\"SgLink TCP 19222\" dir=in action=allow "
+      L"protocol=TCP localport=19222 profile=any && netsh advfirewall firewall add rule "
+      L"name=\"SgLink UDP 1716\" dir=in action=allow protocol=UDP localport=1716 profile=any && "
+      L"netsh advfirewall firewall add rule name=\"SgLink UDP 19223\" dir=in action=allow "
+      L"protocol=UDP localport=19223 profile=any",
+      nullptr, SW_HIDE);
   const INT_PTR code = reinterpret_cast<INT_PTR>(result);
   if (code <= 32) {
     if (code == SE_ERR_ACCESSDENIED || code == 5) {
-      AppendInterconnectLog("已取消管理员授权：请右键「以管理员身份运行」客户端，或手动执行 netsh 放行 TCP 19222");
+      AppendInterconnectLog("已取消管理员授权：请右键「以管理员身份运行」SgLink，或手动执行 enable-firewall.ps1");
     } else {
       AppendInterconnectLog("防火墙放行失败（错误码 " + std::to_string(static_cast<long long>(code)) +
-                            "）：请手动以管理员 PowerShell 执行 netsh 放行 TCP 19222");
+                            "）：请用管理员 PowerShell 运行 enable-firewall.ps1");
     }
     return false;
   }
-  AppendInterconnectLog("已提交防火墙放行请求（UAC），若已点「是」则 TCP 19222 已放行");
+  AppendInterconnectLog("已提交防火墙放行请求（UAC 点「是」后生效；之后无需重复执行）");
   return true;
 #else
   return true;  // Linux/macOS 无此需求
+#endif
+}
+
+void LinkCloseHandle(int handle) {
+#ifdef _WIN32
+  ::closesocket(static_cast<SOCKET>(handle));
+#else
+  ::close(handle);
 #endif
 }
 

@@ -28,6 +28,14 @@
 namespace crossdesk::sglink {
 namespace {
 
+// Rust FFI 的链路句柄：POSIX=int fd，Windows=u64 SOCKET（见 crates/sglink-ffi win_link_abi）
+#ifdef _WIN32
+using SgLinkFfiHandle = std::uint64_t;
+#else
+using SgLinkFfiHandle = int32_t;
+#endif
+
+
 using VersionFn = const char* (*)();
 using DeviceCreateFn = void* (*)();
 using DeviceFromSeedFn = void* (*)(const uint8_t*);
@@ -36,14 +44,14 @@ using DeviceSeedFn = int32_t (*)(const void*, uint8_t*, size_t);
 using DeviceIdHexFn = int32_t (*)(const void*, char*, size_t);
 using DeviceSignFn = int32_t (*)(const void*, const uint8_t*, size_t, uint8_t*, size_t);
 using DevicePublicKeyFn = int32_t (*)(const void*, uint8_t*, size_t);
-using LinkSendFileFn = int32_t (*)(int32_t, const char*);
-using LinkRecvFileFn = int32_t (*)(int32_t, const char*, char*, size_t, uint64_t*);
-using LinkHandshakeFn = int32_t (*)(int32_t, uint32_t, const char*, const char*);
-using LinkHandshakeResponderFn = int32_t (*)(int32_t, uint32_t, const char*, const char*);
-using LinkSendClipboardFn = int32_t (*)(int32_t, const char*);
-using LinkSendNotificationFn = int32_t (*)(int32_t, const char*, const char*, const char*, uint64_t);
-using LinkSendBatteryFn = int32_t (*)(int32_t, uint32_t, uint32_t);
-using LinkPollFn = int32_t (*)(int32_t, uint32_t*, char*, size_t, int32_t*);
+using LinkSendFileFn = int32_t (*)(SgLinkFfiHandle, const char*);
+using LinkRecvFileFn = int32_t (*)(SgLinkFfiHandle, const char*, char*, size_t, uint64_t*);
+using LinkHandshakeFn = int32_t (*)(SgLinkFfiHandle, uint32_t, const char*, const char*);
+using LinkHandshakeResponderFn = int32_t (*)(SgLinkFfiHandle, uint32_t, const char*, const char*);
+using LinkSendClipboardFn = int32_t (*)(SgLinkFfiHandle, const char*);
+using LinkSendNotificationFn = int32_t (*)(SgLinkFfiHandle, const char*, const char*, const char*, uint64_t);
+using LinkSendBatteryFn = int32_t (*)(SgLinkFfiHandle, uint32_t, uint32_t);
+using LinkPollFn = int32_t (*)(SgLinkFfiHandle, uint32_t*, char*, size_t, int32_t*);
 using HelloEncodeFn = int32_t (*)(uint32_t, const char*, const char*, uint8_t*, size_t, size_t*);
 using DiscoveryEncodeFn = int32_t (*)(uint32_t, const char*, const char*, uint16_t, uint8_t*, size_t, size_t*);
 using DiscoveryDecodeFn = int32_t (*)(const uint8_t*, size_t, uint32_t*, char*, size_t, char*, size_t, uint16_t*);
@@ -330,49 +338,49 @@ bool VerifyTicketBearer(const std::string& ticket_cbor, uint64_t now_unix,
   return true;
 }
 
-int LinkSendFile(int fd, const std::string& path) {
+int LinkSendFile(SgLinkSocketHandle fd, const std::string& path) {
   if (g_link_send_file == nullptr) return -1;
-  return g_link_send_file(fd, path.c_str());
+  return g_link_send_file(static_cast<SgLinkFfiHandle>(fd), path.c_str());
 }
 
-int LinkRecvFile(int fd, const std::string& save_dir, std::string* out_path, uint64_t* out_size) {
+int LinkRecvFile(SgLinkSocketHandle fd, const std::string& save_dir, std::string* out_path, uint64_t* out_size) {
   if (g_link_recv_file == nullptr || out_path == nullptr) return -1;
   char buffer[1024] = {0};
-  const int rc = g_link_recv_file(fd, save_dir.c_str(), buffer, sizeof(buffer), out_size);
+  const int rc = g_link_recv_file(static_cast<SgLinkFfiHandle>(fd), save_dir.c_str(), buffer, sizeof(buffer), out_size);
   if (rc == 0) out_path->assign(buffer);
   return rc;
 }
 
-int LinkHandshakeResponder(int fd, const std::string& device_id_hex, const std::string& name) {
+int LinkHandshakeResponder(SgLinkSocketHandle fd, const std::string& device_id_hex, const std::string& name) {
   if (g_link_handshake_responder == nullptr) return -1;
-  return g_link_handshake_responder(fd, 0 /* PC */, device_id_hex.c_str(), name.c_str());
+  return g_link_handshake_responder(static_cast<SgLinkFfiHandle>(fd), 0 /* PC */, device_id_hex.c_str(), name.c_str());
 }
 
-int LinkHandshake(int fd, const std::string& device_id_hex, const std::string& name) {
+int LinkHandshake(SgLinkSocketHandle fd, const std::string& device_id_hex, const std::string& name) {
   if (g_link_handshake == nullptr) return -1;
-  return g_link_handshake(fd, 0 /* PC */, device_id_hex.c_str(), name.c_str());
+  return g_link_handshake(static_cast<SgLinkFfiHandle>(fd), 0 /* PC */, device_id_hex.c_str(), name.c_str());
 }
 
-int LinkSendClipboard(int fd, const std::string& text) {
+int LinkSendClipboard(SgLinkSocketHandle fd, const std::string& text) {
   if (g_link_send_clipboard == nullptr) return -1;
-  return g_link_send_clipboard(fd, text.c_str());
+  return g_link_send_clipboard(static_cast<SgLinkFfiHandle>(fd), text.c_str());
 }
 
-int LinkSendNotification(int fd, const std::string& app, const std::string& title,
+int LinkSendNotification(SgLinkSocketHandle fd, const std::string& app, const std::string& title,
                          const std::string& body, uint64_t posted_at_ms) {
   if (g_link_send_notification == nullptr) return -1;
-  return g_link_send_notification(fd, app.c_str(), title.c_str(), body.c_str(), posted_at_ms);
+  return g_link_send_notification(static_cast<SgLinkFfiHandle>(fd), app.c_str(), title.c_str(), body.c_str(), posted_at_ms);
 }
 
-int LinkSendBattery(int fd, uint32_t level_percent, bool charging) {
+int LinkSendBattery(SgLinkSocketHandle fd, uint32_t level_percent, bool charging) {
   if (g_link_send_battery == nullptr) return -1;
-  return g_link_send_battery(fd, level_percent, charging ? 1u : 0u);
+  return g_link_send_battery(static_cast<SgLinkFfiHandle>(fd), level_percent, charging ? 1u : 0u);
 }
 
-int LinkPoll(int fd, uint32_t* out_kind, std::string* out_text, int32_t* out_number) {
+int LinkPoll(SgLinkSocketHandle fd, uint32_t* out_kind, std::string* out_text, int32_t* out_number) {
   if (g_link_poll == nullptr || out_kind == nullptr || out_text == nullptr) return -1;
   char buffer[512] = {0};
-  return g_link_poll(fd, out_kind, buffer, sizeof(buffer), out_number)
+  return g_link_poll(static_cast<SgLinkFfiHandle>(fd), out_kind, buffer, sizeof(buffer), out_number)
       == 0
       ? (out_text->assign(buffer), 0)
       : 1;

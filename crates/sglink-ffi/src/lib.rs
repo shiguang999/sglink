@@ -2591,3 +2591,309 @@ mod quic_abi_tests {
         sglink_quic_close(server_id);
     }
 }
+
+// ---------------------------------------------------------------------------
+// Windows link ABI（SOCKET 句柄版，std::net::TcpStream；无需 tokio/quinn）
+// 与 unix 版同名同语义，句柄为 u64（Win64 SOCKET）。
+// ---------------------------------------------------------------------------
+
+#[cfg(windows)]
+mod win_link_abi {
+    use std::ffi::c_char;
+    use std::mem::ManuallyDrop;
+    use std::net::TcpStream;
+    use std::os::windows::io::{FromRawSocket, IntoRawSocket, RawSocket};
+
+    use sglink_interconnect::channel::{
+        ChannelError, Link, LinkMessage, read_message, write_message,
+    };
+    use sglink_interconnect::{InterconnectEvent, InterconnectHello, LinkRole, NotificationEvent};
+
+    use super::{CStr, ERR_INVALID_ARG, ERR_PROTOCOL, copy_cstr};
+
+    fn stream_from_handle(handle: u64) -> Option<ManuallyDrop<TcpStream>> {
+        if handle == 0 {
+            return None;
+        }
+        // SAFETY: caller guarantees the socket stays open for the call duration.
+        Some(ManuallyDrop::new(unsafe {
+            TcpStream::from_raw_socket(handle as RawSocket)
+        }))
+    }
+
+    fn hello_from_args(
+        role: u32,
+        device_id_hex: *const c_char,
+        name: *const c_char,
+    ) -> Option<InterconnectHello> {
+        if device_id_hex.is_null() {
+            return None;
+        }
+        let role = if role == 0 {
+            LinkRole::Pc
+        } else {
+            LinkRole::Phone
+        };
+        let device_id = unsafe { CStr::from_ptr(device_id_hex) }
+            .to_string_lossy()
+            .into_owned();
+        let name = if name.is_null() {
+            String::new()
+        } else {
+            unsafe { CStr::from_ptr(name) }
+                .to_string_lossy()
+                .into_owned()
+        };
+        Some(InterconnectHello::new(role, device_id, name))
+    }
+
+    #[unsafe(no_mangle)]
+    pub unsafe extern "C" fn sglink_link_handshake(
+        handle: u64,
+        role: u32,
+        device_id_hex: *const c_char,
+        name: *const c_char,
+    ) -> i32 {
+        let Some(mut stream) = stream_from_handle(handle) else {
+            return ERR_INVALID_ARG;
+        };
+        let Some(hello) = hello_from_args(role, device_id_hex, name) else {
+            return ERR_INVALID_ARG;
+        };
+        match Link::handshake(&mut *stream, &hello) {
+            Ok(_) => 0,
+            Err(ChannelError::Protocol(_)) => ERR_PROTOCOL,
+            Err(_) => -5,
+        }
+    }
+
+    #[unsafe(no_mangle)]
+    pub unsafe extern "C" fn sglink_link_handshake_responder(
+        handle: u64,
+        role: u32,
+        device_id_hex: *const c_char,
+        name: *const c_char,
+    ) -> i32 {
+        let Some(mut stream) = stream_from_handle(handle) else {
+            return ERR_INVALID_ARG;
+        };
+        let Some(hello) = hello_from_args(role, device_id_hex, name) else {
+            return ERR_INVALID_ARG;
+        };
+        match Link::handshake_responder(&mut *stream, &hello) {
+            Ok(_) => 0,
+            Err(ChannelError::Protocol(_)) => ERR_PROTOCOL,
+            Err(_) => -5,
+        }
+    }
+
+    #[unsafe(no_mangle)]
+    pub unsafe extern "C" fn sglink_link_send_clipboard(handle: u64, text: *const c_char) -> i32 {
+        let Some(mut stream) = stream_from_handle(handle) else {
+            return ERR_INVALID_ARG;
+        };
+        if text.is_null() {
+            return ERR_INVALID_ARG;
+        }
+        let value = unsafe { CStr::from_ptr(text) }
+            .to_string_lossy()
+            .into_owned();
+        match write_message(
+            &mut *stream,
+            &LinkMessage::Event(InterconnectEvent::ClipboardText(value)),
+        ) {
+            Ok(()) => 0,
+            Err(ChannelError::Protocol(_)) => ERR_PROTOCOL,
+            Err(_) => -5,
+        }
+    }
+
+    #[unsafe(no_mangle)]
+    pub unsafe extern "C" fn sglink_link_send_notification(
+        handle: u64,
+        app: *const c_char,
+        title: *const c_char,
+        body: *const c_char,
+        posted_at_ms: u64,
+    ) -> i32 {
+        let Some(mut stream) = stream_from_handle(handle) else {
+            return ERR_INVALID_ARG;
+        };
+        if app.is_null() {
+            return ERR_INVALID_ARG;
+        }
+        let text = |ptr: *const c_char| -> String {
+            if ptr.is_null() {
+                String::new()
+            } else {
+                unsafe { CStr::from_ptr(ptr) }
+                    .to_string_lossy()
+                    .into_owned()
+            }
+        };
+        let event = InterconnectEvent::Notification(NotificationEvent {
+            app: text(app),
+            title: text(title),
+            body: text(body),
+            posted_at_ms,
+        });
+        match write_message(&mut *stream, &LinkMessage::Event(event)) {
+            Ok(()) => 0,
+            Err(ChannelError::Protocol(_)) => ERR_PROTOCOL,
+            Err(_) => -5,
+        }
+    }
+
+    #[unsafe(no_mangle)]
+    pub unsafe extern "C" fn sglink_link_send_battery(
+        handle: u64,
+        level_percent: u32,
+        charging: u32,
+    ) -> i32 {
+        let Some(mut stream) = stream_from_handle(handle) else {
+            return ERR_INVALID_ARG;
+        };
+        let event = InterconnectEvent::Battery {
+            level_percent: level_percent.min(100) as u8,
+            charging: charging != 0,
+        };
+        match write_message(&mut *stream, &LinkMessage::Event(event)) {
+            Ok(()) => 0,
+            Err(ChannelError::Protocol(_)) => ERR_PROTOCOL,
+            Err(_) => -5,
+        }
+    }
+
+    #[unsafe(no_mangle)]
+    pub unsafe extern "C" fn sglink_link_poll(
+        handle: u64,
+        out_kind: *mut u32,
+        out_text: *mut c_char,
+        text_cap: usize,
+        out_number: *mut i32,
+    ) -> i32 {
+        let Some(mut stream) = stream_from_handle(handle) else {
+            return ERR_INVALID_ARG;
+        };
+        if out_kind.is_null() || out_text.is_null() || text_cap == 0 {
+            return ERR_INVALID_ARG;
+        }
+        match read_message(&mut *stream) {
+            Ok(Some(LinkMessage::Event(event))) => {
+                let (kind, text, number) = match event {
+                    InterconnectEvent::ClipboardText(text) => (0u32, text, 0),
+                    InterconnectEvent::Notification(n) => {
+                        (1u32, format!("{}: {} - {}", n.app, n.title, n.body), 0)
+                    }
+                    InterconnectEvent::Battery {
+                        level_percent,
+                        charging,
+                    } => (
+                        2u32,
+                        String::new(),
+                        if charging {
+                            level_percent as i32
+                        } else {
+                            -(level_percent as i32)
+                        },
+                    ),
+                    other => (3u32, format!("{other:?}"), 0),
+                };
+                unsafe {
+                    *out_kind = kind;
+                    if !out_number.is_null() {
+                        *out_number = number;
+                    }
+                }
+                copy_cstr(&text, out_text, text_cap);
+                0
+            }
+            Ok(Some(_)) => 1,
+            Ok(None) => 2,
+            Err(ChannelError::Io(err)) if err.kind() == std::io::ErrorKind::WouldBlock => 1,
+            Err(ChannelError::Protocol(_)) => ERR_PROTOCOL,
+            Err(_) => -5,
+        }
+    }
+
+    /// Connect to host:port (returns SOCKET handle, 0 on failure).
+    #[unsafe(no_mangle)]
+    pub unsafe extern "C" fn sglink_link_open(host: *const c_char, port: u16) -> u64 {
+        if host.is_null() {
+            return 0;
+        }
+        let host = unsafe { CStr::from_ptr(host) }
+            .to_string_lossy()
+            .into_owned();
+        match TcpStream::connect((host.as_str(), port)) {
+            Ok(stream) => stream.into_raw_socket() as u64,
+            Err(err) => {
+                eprintln!("sglink_link_open failed: {err}");
+                0
+            }
+        }
+    }
+
+    /// Close a SOCKET handle opened by `sglink_link_open` (or accepted by the shell).
+    #[unsafe(no_mangle)]
+    pub extern "C" fn sglink_link_close(handle: u64) -> i32 {
+        if handle == 0 {
+            return ERR_INVALID_ARG;
+        }
+        let stream = unsafe { TcpStream::from_raw_socket(handle as RawSocket) };
+        drop(stream);
+        0
+    }
+
+    #[unsafe(no_mangle)]
+    pub unsafe extern "C" fn sglink_link_send_file(handle: u64, path: *const c_char) -> i32 {
+        use sglink_interconnect::channel::send_file_raw;
+        let Some(mut stream) = stream_from_handle(handle) else {
+            return ERR_INVALID_ARG;
+        };
+        if path.is_null() {
+            return ERR_INVALID_ARG;
+        }
+        let path = unsafe { CStr::from_ptr(path) }
+            .to_string_lossy()
+            .into_owned();
+        match send_file_raw(&mut *stream, std::path::Path::new(&path), 1) {
+            Ok(_) => 0,
+            Err(ChannelError::NotPermitted) => -3,
+            Err(ChannelError::Protocol(_)) => ERR_PROTOCOL,
+            Err(_) => -5,
+        }
+    }
+
+    #[unsafe(no_mangle)]
+    pub unsafe extern "C" fn sglink_link_recv_file(
+        handle: u64,
+        save_dir: *const c_char,
+        out_path: *mut c_char,
+        path_cap: usize,
+        out_size: *mut u64,
+    ) -> i32 {
+        use sglink_interconnect::channel::receive_file;
+        let Some(mut stream) = stream_from_handle(handle) else {
+            return ERR_INVALID_ARG;
+        };
+        if save_dir.is_null() || out_path.is_null() || path_cap == 0 {
+            return ERR_INVALID_ARG;
+        }
+        let dir = unsafe { CStr::from_ptr(save_dir) }
+            .to_string_lossy()
+            .into_owned();
+        match receive_file(&mut *stream, std::path::Path::new(&dir)) {
+            Ok((path, size)) => {
+                copy_cstr(&path.to_string_lossy(), out_path, path_cap);
+                if !out_size.is_null() {
+                    unsafe { *out_size = size };
+                }
+                0
+            }
+            Err(ChannelError::Closed) => 1,
+            Err(ChannelError::Protocol(_)) => ERR_PROTOCOL,
+            Err(_) => -5,
+        }
+    }
+}
