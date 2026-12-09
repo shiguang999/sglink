@@ -204,6 +204,44 @@ location ^~ / {
 > 去掉了 `expires 12h` 与那串 `if ($request_uri ~* ...)`（信令全动态，不需要），
 > `sub_filter_once off` 也可删（没有 sub_filter 规则时无意义）。
 
+## 判定「请求到了源站但 Upgrade 被丢」的证据
+
+直连源站（审计用）：
+```bash
+# 普通 GET / → 404 且带 CORS 头、body {"error":"not_found"}（21 字节）
+curl -k -I https://127.0.0.1:9090/
+
+# 带 Upgrade 头 → 101 Switching Protocols
+KEY=$(openssl rand -base64 16)
+curl -sk -i -N --http1.1 -H "Connection: Upgrade" -H "Upgrade: websocket" \
+  -H "Sec-WebSocket-Version: 13" -H "Sec-WebSocket-Key: $KEY" https://127.0.0.1:9090/
+```
+
+经 nginx：
+```bash
+KEY=$(openssl rand -base64 16)
+curl -s -i -N --http1.1 -H "Connection: Upgrade" -H "Upgrade: websocket" \
+  -H "Sec-WebSocket-Version: 13" -H "Sec-WebSocket-Key: $KEY" http://nginx:9090/
+```
+- 若返回 **与源站「普通 GET /」完全一样的 404**（同 body、同 CORS 头）→ 请求确实到了源站，只是 **Upgrade 头被 nginx 丢掉**
+- 若返回 nginx 自己的 404 页面 → 请求根本没转发（location 不匹配）
+
+## 确认 nginx 实际加载了什么配置（关键）
+
+改完必须确认**运行中的**配置包含 Upgrade：
+
+```bash
+# Windows：在 nginx 目录下
+D:\BtSoft\nginx\nginx.exe -T > nginx_dump.txt
+findstr /n "Upgrade" nginx_dump.txt
+findstr /n "location ^~ /" nginx_dump.txt
+```
+- 没有 `Upgrade` 行 → 改的文件没被 include，或改错了文件
+- 有多个 `location ^~ /` → 只有一个生效，检查哪个 include 先加载
+
+宝塔常见情况：反代配置在 `conf/proxy/<站点>/default.conf`，但该路径由面板生成；
+若你同时手工建了 `extension/<站点>/*.conf`，会出现重复 location 报错或前者覆盖。
+
 ## 常见错误对照
 
 | 现象 | 原因 |
