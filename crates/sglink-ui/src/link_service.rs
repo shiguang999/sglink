@@ -76,17 +76,36 @@ impl LinkService {
         };
         let spawn_log = log.clone();
         let handle = std::thread::spawn(move || {
-            let listener = match TcpListener::bind(("0.0.0.0", port)) {
-                Ok(listener) => listener,
-                Err(error) => {
-                    spawn_log(format!("启动监听失败：端口 {port} 不可用（{error}）"));
-                    running.store(false, Ordering::SeqCst);
-                    bound_port.store(0, Ordering::SeqCst);
-                    return;
+            // 端口被占用时自动向后找可用端口（方便用户点一下就能起来）
+            let mut listener = None;
+            let mut last_error = String::new();
+            for candidate in port..=port.saturating_add(10) {
+                match TcpListener::bind(("0.0.0.0", candidate)) {
+                    Ok(found) => {
+                        if candidate != port {
+                            spawn_log(format!(
+                                "端口 {port} 被占用，已自动改用 {candidate}（手机端请填此端口）"
+                            ));
+                        }
+                        bound_port.store(candidate, Ordering::SeqCst);
+                        listener = Some(found);
+                        break;
+                    }
+                    Err(error) => last_error = error.to_string(),
                 }
+            }
+            let Some(listener) = listener else {
+                spawn_log(format!(
+                    "启动监听失败：端口 {port}-{} 都不可用（{last_error}）",
+                    port.saturating_add(10)
+                ));
+                running.store(false, Ordering::SeqCst);
+                bound_port.store(0, Ordering::SeqCst);
+                return;
             };
+            let actual_port = bound_port.load(Ordering::SeqCst);
             let _ = listener.set_nonblocking(true);
-            spawn_log(format!("互联监听已启动: TCP {port}"));
+            spawn_log(format!("互联监听已启动: TCP {actual_port}"));
             while running.load(Ordering::SeqCst) {
                 match listener.accept() {
                     Ok((mut stream, addr)) => {
