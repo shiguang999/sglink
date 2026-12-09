@@ -20,6 +20,18 @@
 ### Docs
 - 验收报告补充：协议 golden 向量、控制面 HTTP 测试、交付物清单、多设备验证位置
 
+## [Unreleased] — 镜像媒体帧链路（协议 + PC 接收）（2026-12-10）
+
+### Added
+- `sglink-interconnect`：新增 `MediaPacket` 与 `LinkMessage::Media`、`Inbound::Media`、`send_media()`，媒体帧走现有帧通道（CBOR，≤256KB/帧）
+- `sglink-ui`：`LinkService` 增加媒体帧槽位与 `take_media()`；镜像窗口优先显示网络收到的帧（解码后上屏），无网络帧时回退本地测试图案
+- `sglink-ui` 拆分为 lib + bin，便于测试；新增 `examples/media_probe.rs`（模拟手机推流）
+- 新增两项测试：`media_link`（协议帧投递）、`link_service_media`（服务接收并取出帧，payload 一致）
+
+### Verified
+- `cargo test -p sglink-ui`：5 个测试全绿（含 openh264 编解码闭环）
+- `linux-ci`（d904fdd，含 openh264 源码编译）✅
+
 ## [Unreleased] — 新界面 Rust + Slint 骨架跑通（2026-12-09）
 
 ### Added

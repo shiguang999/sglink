@@ -6,6 +6,10 @@ rust-version.workspace = true
 license.workspace = true
 description = "SgLink 桌面界面（Rust + Slint）：设备首页 / 互联 / 镜像"
 
+[lib]
+name = "sglink_ui"
+path = "src/lib.rs"
+
 [[bin]]
 name = "sglink-ui"
 path = "src/main.rs"

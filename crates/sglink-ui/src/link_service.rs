@@ -32,6 +32,15 @@ pub struct ReceivedFile {
     pub size: u64,
 }
 
+/// 收到的一帧镜像媒体数据（供 UI 线程解码上屏）。
+#[derive(Clone)]
+pub struct MediaFrame {
+    pub codec: u8,
+    pub width: u16,
+    pub height: u16,
+    pub payload: Vec<u8>,
+}
+
 pub struct LinkService {
     running: Arc<AtomicBool>,
     port: Arc<AtomicU16>,
@@ -39,7 +48,14 @@ pub struct LinkService {
     events: Arc<AtomicU64>,
     logs: Arc<Mutex<Vec<String>>>,
     files: Arc<Mutex<Vec<ReceivedFile>>>,
+    media: Arc<Mutex<Option<MediaFrame>>>,
     handle: Mutex<Option<std::thread::JoinHandle<()>>>,
+}
+
+impl Default for LinkService {
+    fn default() -> Self {
+        Self::new()
+    }
 }
 
 impl LinkService {
@@ -51,6 +67,7 @@ impl LinkService {
             events: Arc::new(AtomicU64::new(0)),
             logs: Arc::new(Mutex::new(Vec::new())),
             files: Arc::new(Mutex::new(Vec::new())),
+            media: Arc::new(Mutex::new(None)),
             handle: Mutex::new(None),
         }
     }
@@ -76,6 +93,7 @@ impl LinkService {
         let events = self.events.clone();
         let logs = self.logs.clone();
         let files = self.files.clone();
+        let media = self.media.clone();
         let bound_port = self.port.clone();
         let log = move |text: String| {
             if let Ok(mut logs) = logs.lock() {
@@ -88,6 +106,7 @@ impl LinkService {
         };
         let spawn_log = log.clone();
         let files_for_thread = files.clone();
+        let media_for_thread = media.clone();
         let save_dir = default_save_dir();
         let handle = std::thread::spawn(move || {
             // 端口被占用时自动向后找可用端口（方便用户点一下就能起来）
@@ -136,6 +155,7 @@ impl LinkService {
                                     &mut stream,
                                     &events,
                                     &files_for_thread,
+                                    &media_for_thread,
                                     &save_dir,
                                     &log,
                                     &running,
@@ -188,6 +208,11 @@ impl LinkService {
         }
     }
 
+    /// 取出最新一帧镜像数据（供 UI 解码上屏）。
+    pub fn take_media(&self) -> Option<MediaFrame> {
+        self.media.lock().ok().and_then(|mut slot| slot.take())
+    }
+
     pub fn log(&self, text: impl Into<String>) {
         self.push_log(text);
     }
@@ -197,6 +222,7 @@ fn serve_connection(
     stream: &mut TcpStream,
     events: &AtomicU64,
     files: &Mutex<Vec<ReceivedFile>>,
+    media: &Mutex<Option<MediaFrame>>,
     save_dir: &std::path::Path,
     log: &impl Fn(String),
     running: &AtomicBool,
@@ -226,6 +252,17 @@ fn serve_connection(
                         ));
                     }
                     other => log(format!("收到事件：{other:?}")),
+                }
+            }
+            Ok(Some(Inbound::Media(packet))) => {
+                events.fetch_add(1, Ordering::SeqCst);
+                if let Ok(mut slot) = media.lock() {
+                    *slot = Some(MediaFrame {
+                        codec: packet.codec,
+                        width: packet.width,
+                        height: packet.height,
+                        payload: packet.payload,
+                    });
                 }
             }
             Ok(Some(Inbound::File { path, name, size })) => {

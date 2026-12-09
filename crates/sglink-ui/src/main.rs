@@ -11,13 +11,11 @@
 
 slint::include_modules!();
 
-mod frame;
-mod link_service;
-mod video;
+use sglink_ui::frame;
+use sglink_ui::link_service::LinkService;
+use sglink_ui::video;
 
 use std::sync::Arc;
-
-use link_service::LinkService;
 
 fn main() -> Result<(), slint::PlatformError> {
     // 设备身份：用固定种子生成稳定 ID（P1 尚未接 sglink-ffi 的持久化身份）
@@ -96,6 +94,8 @@ fn main() -> Result<(), slint::PlatformError> {
             }
         });
     }
+    // 网络收到的镜像帧优先于本地测试图案
+    let service_for_mirror = service.clone();
     // 镜像窗口：验证完整编解码链路（YUV420 → H.264 编码 → 解码 → RGBA → Slint 图像）。
     // 真实链路（Android MediaProjection 采集）接入后，把「生成帧」换成「接收帧」即可。
     {
@@ -122,7 +122,26 @@ fn main() -> Result<(), slint::PlatformError> {
                 let current = tick.get().wrapping_add(1);
                 tick.set(current);
                 let yuv = video::YuvFrame::test_pattern(320, 568, current);
+                let _ = current;
 
+                // 1) 优先使用对端通过链路上传的 H.264 帧
+                if let Some(frame) = service_for_mirror.take_media() {
+                    m.set_stat(format!("{}x{} · H.264", frame.width, frame.height).into());
+                    let _ = frame.codec;
+                    let mut guard = decoder.borrow_mut();
+                    let Some(dec) = guard.as_mut() else { return };
+                    if let Ok(Some(decoded)) = video::decode_frame(dec, &frame.payload) {
+                        m.set_frame(frame::to_image(
+                            &decoded.rgba,
+                            decoded.width,
+                            decoded.height,
+                        ));
+                        if let Some(fps) = fps_counter.borrow_mut().tick() {
+                            m.set_fps(format!("{fps:.0} fps · 网络镜像").into());
+                        }
+                    }
+                    return;
+                }
                 let bitstream = {
                     let mut guard = encoder.borrow_mut();
                     let Some(enc) = guard.as_mut() else { return };

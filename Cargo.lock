@@ -4685,6 +4685,7 @@ dependencies = [
  "ciborium",
  "data-encoding",
  "serde",
+ "serde_bytes",
  "sglink-identity",
  "thiserror 2.0.21",
 ]

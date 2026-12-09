@@ -34,6 +34,31 @@ pub enum ChannelError {
     Closed,
 }
 
+/// 一帧媒体数据（镜像用的视频帧；当前 codec 1 = H.264 Annex-B）。
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct MediaPacket {
+    /// 编码格式：1 = H.264 Annex-B。
+    pub codec: u8,
+    /// 标志位：bit0 = 关键帧。
+    pub flags: u8,
+    /// 宽（像素）。
+    pub width: u16,
+    /// 高（像素）。
+    pub height: u16,
+    /// 时间戳（毫秒）。
+    pub pts_ms: u64,
+    /// 编码后的码流。
+    #[serde(with = "serde_bytes")]
+    pub payload: Vec<u8>,
+}
+
+impl MediaPacket {
+    /// 是否关键帧。
+    pub fn is_keyframe(&self) -> bool {
+        self.flags & 0b1 != 0
+    }
+}
+
 /// One message on an interconnect link.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(tag = "t", content = "b")]
@@ -48,6 +73,8 @@ pub enum LinkMessage {
     Discovery(DiscoveryAnnouncement),
     /// Acknowledged keepalive.
     Pong(String),
+    /// 镜像媒体帧（视频码流）。
+    Media(MediaPacket),
 }
 
 impl LinkMessage {
@@ -328,6 +355,11 @@ mod tests {
 pub const FILE_CHUNK_SIZE: usize = 64 * 1024;
 
 /// Send a file without capability checking (caller already negotiated access).
+/// 发送一帧媒体数据（镜像视频）。
+pub fn send_media<S: Write>(stream: &mut S, packet: &MediaPacket) -> Result<(), ChannelError> {
+    write_message(stream, &LinkMessage::Media(packet.clone()))
+}
+
 pub fn send_file_raw<S: Write>(
     stream: &mut S,
     path: &std::path::Path,
@@ -473,6 +505,8 @@ mod file_tests {
 pub enum Inbound {
     /// A ready-to-deliver interconnect event (notification/clipboard/battery/...).
     Event(crate::InterconnectEvent),
+    /// 一帧媒体数据（镜像视频帧）。
+    Media(MediaPacket),
     /// A whole file that was received and persisted.
     File {
         /// Saved path on disk.
@@ -498,6 +532,7 @@ pub fn receive_inbound<S: Read>(
             return Ok(None);
         };
         match message {
+            LinkMessage::Media(packet) => return Ok(Some(Inbound::Media(packet))),
             LinkMessage::Event(crate::InterconnectEvent::FileStart {
                 name, size, blake3, ..
             }) => {
