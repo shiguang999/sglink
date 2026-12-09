@@ -20,6 +20,12 @@
 ### Docs
 - 验收报告补充：协议 golden 向量、控制面 HTTP 测试、交付物清单、多设备验证位置
 
+## [Unreleased] — macOS 本地构建尝试（2026-12-09）
+
+### Notes
+- 本机 Intel Mac + Xcode 13.4.1：`xmake f -a arm64 -p macosx` 不支持（系统包交叉编译受限）；改 `-a x86_64` 可配置
+- 依赖编译踩坑与绕过（meson 找不到、ninja 不在 PATH、cargo 镜像不可达），glib 已手工编译成功
+- 未产出 macOS 包：glib 安装路径落到 `/usr/local`，xmake 包缓存路径需修复后再重试
 ## [Unreleased] — 托盘「互联」入口（2026-12-08）
 
 ### Added
