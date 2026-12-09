@@ -202,7 +202,8 @@ void RunListener(int port) {
   LOG_INFO("SgLink link: listening for phones on tcp/{}", port);
   g_listen_port.store(port);
   AppendInterconnectLog("互联监听已启动: TCP " + std::to_string(port));
-  EnsureFirewallAllowed();
+  EnsureFirewallAllowed(false);
+  LOG_INFO("SgLink link: listener ready, waiting for phones");
   const std::string device_id = LocalDeviceId();
   while (g_running.load()) {
     sockaddr_in peer{};
@@ -365,7 +366,8 @@ void RunListener(int port) {
   LOG_INFO("SgLink link: listening for phones on tcp/{}", port);
   g_listen_port.store(port);
   AppendInterconnectLog("互联监听已启动: TCP " + std::to_string(port));
-  EnsureFirewallAllowed();
+  EnsureFirewallAllowed(false);
+  LOG_INFO("SgLink link: listener ready, waiting for phones");
   const std::string device_id = LocalDeviceId();
   while (g_running.load()) {
     sockaddr_in peer{};
@@ -427,18 +429,39 @@ void RunLink(std::string host, int port) {
 void StartLinkListener(int port) {
   if (g_link_busy.exchange(true)) return;
   g_running.store(true);
-  g_thread = std::thread([port] { RunListener(port); });
+  g_thread = std::thread([port] {
+    try {
+      RunListener(port);
+    } catch (const std::exception& error) {
+      LOG_ERROR("SgLink link: listener crashed: {}", error.what());
+      AppendInterconnectLog(std::string("互联监听异常退出: ") + error.what());
+      g_link_busy.store(false);
+    } catch (...) {
+      LOG_ERROR("SgLink link: listener crashed (unknown)");
+      AppendInterconnectLog("互联监听异常退出（未知错误）");
+      g_link_busy.store(false);
+    }
+  });
   g_thread.detach();
 }
 
 void ConnectToPeer(const std::string& host, int port) {
   if (g_link_busy.load()) return;
   g_running.store(true);
-  g_thread = std::thread([host, port] { RunLink(host, port); });
+  g_thread = std::thread([host, port] {
+    try {
+      RunLink(host, port);
+    } catch (const std::exception& error) {
+      LOG_ERROR("SgLink link: dialer crashed: {}", error.what());
+    } catch (...) {
+      LOG_ERROR("SgLink link: dialer crashed (unknown)");
+    }
+  });
   g_thread.detach();
 }
 
 void StartInterconnectLink() {
+  LOG_INFO("SgLink link: StartInterconnectLink begin");
 #ifdef _WIN32
   static std::once_flag wsa_once;
   std::call_once(wsa_once, []() {
@@ -476,6 +499,7 @@ void StartInterconnectLink() {
   }
   if (host.empty()) host = "127.0.0.1";
   ConnectToPeer(host, port);
+  LOG_INFO("SgLink link: StartInterconnectLink end");
 }
 
 void PublishLocalClipboardIfChanged() {
@@ -598,15 +622,21 @@ bool FirewallRuleExists(const std::wstring &rule_name) {
 }  // namespace
 #endif
 
-bool EnsureFirewallAllowed() {
+namespace {
+bool EnsureFirewallAllowedImpl(bool interactive) {
 #ifdef _WIN32
   static std::atomic<bool> once{false};
-  if (once.exchange(true)) {
-    return true;  // 本次运行已处理过，避免重复弹 UAC
+  if (once.exchange(true) && !interactive) {
+    return true;  // 本次运行已检测过，避免重复
   }
   if (FirewallRuleExists(L"SgLink TCP 19222") && FirewallRuleExists(L"SgLink UDP 1716")) {
     AppendInterconnectLog("防火墙规则已存在（无需放行）");
     return true;
+  }
+  if (!interactive) {
+    // 启动阶段不弹 UAC（避免“点了没反应/看不到窗口”的错觉），只提示
+    AppendInterconnectLog("防火墙规则缺失：请在「互联」窗口点「放行防火墙」，或以管理员运行 enable-firewall.ps1");
+    return false;
   }
   AppendInterconnectLog("首次使用：正在请求管理员权限放行防火墙（TCP 19222 / UDP 1716 / UDP 19223）");
   HINSTANCE result = ShellExecuteW(
@@ -632,6 +662,17 @@ bool EnsureFirewallAllowed() {
 #else
   return true;  // Linux/macOS 无此需求
 #endif
+}
+}  // namespace
+
+bool EnsureFirewallAllowed(bool interactive) {
+  if (!interactive) {
+    // 启动阶段：不弹 UAC（避免“UAC 弹完没反应”的错觉），只在日志提示规则缺失
+    return EnsureFirewallAllowedImpl(false);
+  }
+  // 用户显式点击：后台线程跑，UAC 弹窗不阻塞 UI 线程
+  std::thread([]() { EnsureFirewallAllowedImpl(true); }).detach();
+  return true;
 }
 
 void LinkCloseHandle(int handle) {

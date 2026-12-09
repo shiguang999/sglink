@@ -31,7 +31,7 @@ InterconnectStatus GetInterconnectStatus();
 std::vector<std::string> GetInterconnectLog();
 
 /// 尝试自动放行 Windows 防火墙（仅 Windows；返回 true 表示已放行或无需放行）。
-bool EnsureFirewallAllowed();
+bool EnsureFirewallAllowed(bool interactive = true);
 
 /// 关闭一个链路 socket 句柄（POSIX 为 fd，Windows 为 SOCKET）。
 void LinkCloseHandle(int handle);
