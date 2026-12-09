@@ -19,12 +19,12 @@ mkdir -p "$OUTPUT_DIR"
 cd "$OUTPUT_DIR"
 
 # 文件名（使用完整路径）
-ROOT_KEY="$OUTPUT_DIR/api.crossdesk.cn_root.key"
-ROOT_CERT="$OUTPUT_DIR/api.crossdesk.cn_root.crt"
-SERVER_KEY="$OUTPUT_DIR/api.crossdesk.cn.key"
-SERVER_CSR="$OUTPUT_DIR/api.crossdesk.cn.csr"
-SERVER_CERT="$OUTPUT_DIR/api.crossdesk.cn_bundle.crt"
-FULLCHAIN_CERT="$OUTPUT_DIR/api.crossdesk.cn_fullchain.crt"
+ROOT_KEY="$OUTPUT_DIR/sglink.jdouzi.net_root.key"
+ROOT_CERT="$OUTPUT_DIR/sglink.jdouzi.net_root.crt"
+SERVER_KEY="$OUTPUT_DIR/sglink.jdouzi.net.key"
+SERVER_CSR="$OUTPUT_DIR/sglink.jdouzi.net.csr"
+SERVER_CERT="$OUTPUT_DIR/sglink.jdouzi.net_bundle.crt"
+FULLCHAIN_CERT="$OUTPUT_DIR/sglink.jdouzi.net_fullchain.crt"
 SAN_CONF="$OUTPUT_DIR/san.cnf"
 
 # 证书主题

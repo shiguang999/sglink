@@ -41,7 +41,7 @@ services:
     healthcheck:
       test:
         - CMD-SHELL
-        - test -s /var/lib/crossdesk/certs/api.crossdesk.cn.key && test -s /var/lib/crossdesk/certs/api.crossdesk.cn_bundle.crt
+        - test -s /var/lib/crossdesk/certs/sglink.jdouzi.net.key && test -s /var/lib/crossdesk/certs/sglink.jdouzi.net_bundle.crt
       interval: 5s
       timeout: 3s
       retries: 12
@@ -82,8 +82,8 @@ services:
       - "--static-auth-secret=${COTURN_AUTH_SECRET:?Set COTURN_AUTH_SECRET in .env}"
       - "--realm=${COTURN_REALM:-crossdesk}"
       - "--stateless-nonce-secret=${COTURN_STATELESS_NONCE_SECRET:?Set COTURN_STATELESS_NONCE_SECRET in .env}"
-      - --cert=/certs/api.crossdesk.cn_bundle.crt
-      - --pkey=/certs/api.crossdesk.cn.key
+      - --cert=/certs/sglink.jdouzi.net_bundle.crt
+      - --pkey=/certs/sglink.jdouzi.net.key
       - --log-file=/var/log/coturn/turn.log
       - --no-stdout-log
       - "--log-min-level=${COTURN_LOG_LEVEL:-warning}"

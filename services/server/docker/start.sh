@@ -31,9 +31,9 @@ done
 CERT_DIR="/var/lib/crossdesk/certs"
 DB_DIR="/var/lib/crossdesk/db"
 LOG_DIR="/var/log/crossdesk"
-CERT_KEY="$CERT_DIR/api.crossdesk.cn.key"
-CERT_BUNDLE="$CERT_DIR/api.crossdesk.cn_bundle.crt"
-CERT_ROOT="$CERT_DIR/api.crossdesk.cn_root.crt"
+CERT_KEY="$CERT_DIR/sglink.jdouzi.net.key"
+CERT_BUNDLE="$CERT_DIR/sglink.jdouzi.net_bundle.crt"
+CERT_ROOT="$CERT_DIR/sglink.jdouzi.net_root.crt"
 
 mkdir -p "$CERT_DIR" "$DB_DIR" "$LOG_DIR"
 # Coturn drops to nobody:nogroup (65534:65534 in the pinned Debian image).
