@@ -20,6 +20,16 @@
 ### Docs
 - 验收报告补充：协议 golden 向量、控制面 HTTP 测试、交付物清单、多设备验证位置
 
+## [Unreleased] — 公网 DDNS 端口探测（2026-12-11）
+
+### Findings
+- `shiguang512.x3322.net` 解析到 `124.126.140.59`（典型家宽动态 IP，非本地/机房地址）
+- 该主机 9090/80/443/22/9080/9091/8443 全部 TCP 可连，但 9090 上的 HTTP/TLS 握手异常：
+  - `https://`: curl 报 `SSL_ERROR_SYSCALL`，openssl 报 `unexpected eof while reading`
+  - `http://`: 连接建立但 3.5s 无响应（code=000）
+  - → 结论：**该端口上不是 SgLink 信令服务**，或中间设备只做了端口转发而无有效服务
+- 本地 SgLink 服务器仍在 `192.168.1.238:9090`（容器 sglink-server），`/stats`、`/admin` 正常
+
 ## [Unreleased] — 默认信令域名切换到自建服务（2026-12-09）
 
 ### Changed
