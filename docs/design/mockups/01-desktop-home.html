@@ -1,0 +1,122 @@
+<!doctype html><html><head><meta charset="utf-8"><style>
+html,body{margin:0;padding:0;background:#fff}
+svg{display:block;width:1280px;height:800px}
+</style></head><body>
+<svg xmlns="http://www.w3.org/2000/svg" width="1280" height="800" viewBox="0 0 1280 800">  <defs>
+    <linearGradient id="bg" x1="0" y1="0" x2="1" y2="1">
+      <stop offset="0" stop-color="#F6F8FC"/><stop offset="1" stop-color="#EDF2FA"/>
+    </linearGradient>
+    <filter id="sh" x="-20%" y="-20%" width="140%" height="140%">
+      <feDropShadow dx="0" dy="6" stdDeviation="12" flood-color="#0F172A" flood-opacity="0.08"/>
+    </filter>
+  </defs>
+  <rect width="1280" height="800" fill="url(#bg)"/>
+
+  <!-- sidebar -->
+  <rect x="0" y="0" width="216" height="800" fill="#0F172A"/>
+  <rect x="20" y="22" width="30" height="30" rx="9" fill="#2563EB"/>
+  <text x="35" y="43" font-family="Helvetica" font-size="15" font-weight="700" fill="#fff" text-anchor="middle">sg</text>
+  <text x="62" y="43" font-family="Helvetica" font-size="16" font-weight="700" fill="#F8FAFC">SgLink</text>
+
+  <g font-family="Helvetica" font-size="13.5" fill="#94A3B8">
+    <rect x="12" y="86" width="192" height="36" rx="9" fill="#1E293B"/>
+    <text x="46" y="109" fill="#FFFFFF" font-weight="600">设备</text>
+    <circle cx="30" cy="104" r="4" fill="#38BDF8"/>
+    <text x="46" y="150">互联</text>
+    <circle cx="30" cy="145" r="4" fill="#64748B"/>
+    <text x="46" y="191">文件</text>
+    <circle cx="30" cy="186" r="4" fill="#64748B"/>
+    <text x="46" y="232">相册</text>
+    <circle cx="30" cy="227" r="4" fill="#64748B"/>
+    <text x="46" y="273">设置</text>
+    <circle cx="30" cy="268" r="4" fill="#64748B"/>
+  </g>
+  <line x1="20" y1="700" x2="196" y2="700" stroke="#1E293B"/>
+  <text x="20" y="726" font-family="Helvetica" font-size="11" fill="#64748B">传输方式</text>
+  <circle cx="26" cy="748" r="4" fill="#22C55E"/>
+  <text x="38" y="752" font-family="Helvetica" font-size="11.5" fill="#94A3B8">局域网 · 已加密</text>
+  <text x="20" y="776" font-family="Helvetica" font-size="11" fill="#475569">SgLink 0.2.0</text>
+
+  <!-- top bar -->
+  <text x="248" y="52" font-family="Helvetica" font-size="22" font-weight="700" fill="#0F172A">我的设备</text>
+  <text x="248" y="76" font-family="Helvetica" font-size="12.5" fill="#64748B">手机与电脑已经配对，可直接镜像或互联</text>
+  <rect x="1012" y="30" width="112" height="34" rx="10" fill="#FFFFFF" stroke="#E2E8F0"/>
+  <text x="1030" y="52" font-family="Helvetica" font-size="12.5" fill="#334155">＋ 添加设备</text>
+  <rect x="1136" y="30" width="112" height="34" rx="10" fill="#2563EB"/>
+  <text x="1154" y="52" font-family="Helvetica" font-size="12.5" fill="#fff">扫码配对</text>
+
+  <!-- device cards -->
+  <g filter="url(#sh)">
+    <rect x="248" y="104" width="470" height="250" rx="18" fill="#fff"/>
+  </g>
+  <circle cx="292" cy="152" r="22" fill="#DBEAFE"/>
+  <text x="292" y="158" font-family="Helvetica" font-size="16" text-anchor="middle" fill="#2563EB">📱</text>
+  <text x="326" y="148" font-family="Helvetica" font-size="16.5" font-weight="700" fill="#0F172A">我的手机 · Pixel 8</text>
+  <text x="326" y="170" font-family="Helvetica" font-size="12" fill="#16A34A">● 已连接 · 局域网 5 GHz</text>
+  <rect x="326" y="184" width="120" height="22" rx="11" fill="#ECFDF5"/>
+  <text x="336" y="199" font-family="Helvetica" font-size="11" fill="#059669">电量 86% · 充电中</text>
+
+  <rect x="272" y="226" width="128" height="96" rx="12" fill="#F1F5F9"/>
+  <text x="336" y="266" font-family="Helvetica" font-size="12" text-anchor="middle" fill="#334155">镜像画面</text>
+  <text x="336" y="286" font-family="Helvetica" font-size="10.5" text-anchor="middle" fill="#94A3B8">看手机屏幕</text>
+
+  <rect x="412" y="226" width="128" height="96" rx="12" fill="#F1F5F9"/>
+  <text x="476" y="266" font-family="Helvetica" font-size="12" text-anchor="middle" fill="#334155">远控手机</text>
+  <text x="476" y="286" font-family="Helvetica" font-size="10.5" text-anchor="middle" fill="#94A3B8">触控 + 键鼠</text>
+
+  <rect x="552" y="226" width="128" height="96" rx="12" fill="#F1F5F9"/>
+  <text x="616" y="266" font-family="Helvetica" font-size="12" text-anchor="middle" fill="#334155">互联</text>
+  <text x="616" y="286" font-family="Helvetica" font-size="10.5" text-anchor="middle" fill="#94A3B8">通知/剪贴板</text>
+
+  <!-- second card -->
+  <g filter="url(#sh)">
+    <rect x="742" y="104" width="506" height="250" rx="18" fill="#fff"/>
+  </g>
+  <circle cx="786" cy="152" r="22" fill="#E0E7FF"/>
+  <text x="786" y="158" font-family="Helvetica" font-size="16" text-anchor="middle" fill="#4F46E5">💻</text>
+  <text x="820" y="148" font-family="Helvetica" font-size="16.5" font-weight="700" fill="#0F172A">公司电脑 · Win11</text>
+  <text x="820" y="170" font-family="Helvetica" font-size="12" fill="#64748B">● 待连接 · 上次 2 小时前</text>
+
+  <rect x="766" y="196" width="222" height="44" rx="12" fill="#F8FAFC" stroke="#E2E8F0"/>
+  <text x="782" y="223" font-family="Helvetica" font-size="12" fill="#334155">ID  621 359 144</text>
+  <rect x="1004" y="196" width="222" height="44" rx="12" fill="#F8FAFC" stroke="#E2E8F0"/>
+  <text x="1020" y="223" font-family="Helvetica" font-size="12" fill="#334155">密码  Ab12Cd</text>
+
+  <rect x="766" y="256" width="460" height="70" rx="12" fill="#EFF6FF"/>
+  <text x="784" y="282" font-family="Helvetica" font-size="12.5" font-weight="600" fill="#1D4ED8">从这台电脑控制它</text>
+  <text x="784" y="302" font-family="Helvetica" font-size="11.5" fill="#3B82F6">输入 ID 或 IP 直连；移动网下自动走加密中继</text>
+
+  <!-- interconnect summary -->
+  <g filter="url(#sh)">
+    <rect x="248" y="378" width="1000" height="182" rx="18" fill="#fff"/>
+  </g>
+  <text x="272" y="412" font-family="Helvetica" font-size="15.5" font-weight="700" fill="#0F172A">互联</text>
+  <text x="312" y="412" font-family="Helvetica" font-size="12" fill="#64748B">最近同步</text>
+
+  <rect x="272" y="430" width="232" height="110" rx="14" fill="#F8FAFC"/>
+  <text x="288" y="456" font-family="Helvetica" font-size="12" font-weight="600" fill="#0F172A">通知</text>
+  <text x="288" y="478" font-family="Helvetica" font-size="11" fill="#64748B">3 条未读 · 微信 / 短信</text>
+  <text x="288" y="500" font-family="Helvetica" font-size="11" fill="#94A3B8">一条验证码可一键复制</text>
+
+  <rect x="520" y="430" width="232" height="110" rx="14" fill="#F8FAFC"/>
+  <text x="536" y="456" font-family="Helvetica" font-size="12" font-weight="600" fill="#0F172A">剪贴板</text>
+  <text x="536" y="478" font-family="Helvetica" font-size="11" fill="#64748B">已同步文本（含历史）</text>
+  <text x="536" y="500" font-family="Helvetica" font-size="11" fill="#94A3B8">密码类默认不同步</text>
+
+  <rect x="768" y="430" width="232" height="110" rx="14" fill="#F8FAFC"/>
+  <text x="784" y="456" font-family="Helvetica" font-size="12" font-weight="600" fill="#0F172A">文件</text>
+  <text x="784" y="478" font-family="Helvetica" font-size="11" fill="#64748B">拖拽即传 · 断点续传</text>
+  <text x="784" y="500" font-family="Helvetica" font-size="11" fill="#94A3B8">双向 · 局域网全速</text>
+
+  <rect x="1016" y="430" width="208" height="110" rx="14" fill="#F8FAFC"/>
+  <text x="1032" y="456" font-family="Helvetica" font-size="12" font-weight="600" fill="#0F172A">远程</text>
+  <text x="1032" y="478" font-family="Helvetica" font-size="11" fill="#64748B">画面 + 声音 + 键鼠</text>
+  <text x="1032" y="500" font-family="Helvetica" font-size="11" fill="#94A3B8">最高 120 fps</text>
+
+  <!-- footer status -->
+  <rect x="248" y="582" width="1000" height="60" rx="14" fill="#FFFFFF"/>
+  <circle cx="276" cy="612" r="5" fill="#22C55E"/>
+  <text x="292" y="617" font-family="Helvetica" font-size="12" fill="#334155">局域网直连 · QUIC / TLS 1.3 · 端到端加密</text>
+  <text x="1000" y="617" font-family="Helvetica" font-size="12" fill="#64748B">备用：移动网中继 · 蓝牙（近距离控制）</text>
+</svg>
+</body></html>

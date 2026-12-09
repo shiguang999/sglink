@@ -1,0 +1,81 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1280" height="800" viewBox="0 0 1280 800">
+  <rect width="1280" height="800" fill="#F6F8FC"/>
+  <rect x="0" y="0" width="216" height="800" fill="#0F172A"/>
+  <rect x="20" y="22" width="30" height="30" rx="9" fill="#2563EB"/>
+  <text x="35" y="43" font-family="Helvetica" font-size="15" font-weight="700" fill="#fff" text-anchor="middle">sg</text>
+  <text x="62" y="43" font-family="Helvetica" font-size="16" font-weight="700" fill="#F8FAFC">SgLink</text>
+  <g font-family="Helvetica" font-size="13.5" fill="#94A3B8">
+    <text x="46" y="150">设备</text><text x="46" y="191" fill="#FFFFFF" font-weight="600">互联</text>
+    <text x="46" y="232">文件</text><text x="46" y="273">设置</text>
+  </g>
+  <circle cx="30" cy="186" r="4" fill="#38BDF8"/>
+
+  <text x="248" y="52" font-family="Helvetica" font-size="22" font-weight="700" fill="#0F172A">互联</text>
+  <text x="248" y="76" font-family="Helvetica" font-size="12.5" fill="#64748B">Pixel 8 · 局域网 5 GHz · 端到端加密</text>
+  <rect x="1080" y="30" width="168" height="34" rx="10" fill="#FFFFFF" stroke="#E2E8F0"/>
+  <text x="1098" y="52" font-family="Helvetica" font-size="12" fill="#334155">暂停互联</text>
+
+  <g font-family="Helvetica">
+    <!-- tabs -->
+    <rect x="248" y="100" width="1000" height="44" rx="12" fill="#E8EEF8"/>
+    <rect x="252" y="104" width="128" height="36" rx="9" fill="#FFFFFF"/>
+    <text x="286" y="127" font-size="12.5" font-weight="600" fill="#0F172A">通知</text>
+    <text x="404" y="127" font-size="12.5" fill="#64748B">消息</text>
+    <text x="478" y="127" font-size="12.5" fill="#64748B">剪贴板</text>
+    <text x="560" y="127" font-size="12.5" fill="#64748B">文件</text>
+    <text x="628" y="127" font-size="12.5" fill="#64748B">通话</text>
+
+    <!-- notifications list -->
+    <rect x="248" y="160" width="640" height="580" rx="16" fill="#FFFFFF"/>
+    <text x="272" y="192" font-size="13" font-weight="700" fill="#0F172A">最近通知</text>
+    <text x="800" y="192" font-size="11" fill="#94A3B8">按时间</text>
+
+    <rect x="272" y="208" width="592" height="86" rx="12" fill="#F8FAFC"/>
+    <circle cx="298" cy="238" r="12" fill="#DCFCE7"/><text x="298" y="243" font-size="10" text-anchor="middle" fill="#15803D">微</text>
+    <text x="320" y="234" font-size="12" font-weight="600" fill="#0F172A">微信</text>
+    <text x="320" y="254" font-size="11.5" fill="#475569">张三：晚上一起吃饭吗？</text>
+    <text x="320" y="274" font-size="10.5" fill="#94A3B8">3 分钟前 · 在手机上已读</text>
+
+    <rect x="272" y="306" width="592" height="86" rx="12" fill="#F8FAFC"/>
+    <circle cx="298" cy="336" r="12" fill="#E0E7FF"/><text x="298" y="341" font-size="10" text-anchor="middle" fill="#4338CA">信</text>
+    <text x="320" y="332" font-size="12" font-weight="600" fill="#0F172A">短信 · 10086</text>
+    <text x="320" y="352" font-size="11.5" fill="#475569">您的验证码是 482913，5 分钟内有效</text>
+    <rect x="756" y="358" width="88" height="24" rx="7" fill="#2563EB"/>
+    <text x="774" y="374" font-size="11" fill="#fff">复制验证码</text>
+
+    <rect x="272" y="404" width="592" height="86" rx="12" fill="#F8FAFC"/>
+    <circle cx="298" cy="434" r="12" fill="#FEF3C7"/><text x="298" y="439" font-size="10" text-anchor="middle" fill="#B45309">通</text>
+    <text x="320" y="430" font-size="12" font-weight="600" fill="#0F172A">来电 · 李四</text>
+    <text x="320" y="450" font-size="11.5" fill="#475569">正在响铃，可在电脑接听/挂断</text>
+    <rect x="700" y="456" width="64" height="24" rx="7" fill="#16A34A"/><text x="716" y="472" font-size="11" fill="#fff">接听</text>
+    <rect x="772" y="456" width="64" height="24" rx="7" fill="#DC2626"/><text x="788" y="472" font-size="11" fill="#fff">挂断</text>
+
+    <!-- clipboard side -->
+    <rect x="904" y="160" width="344" height="270" rx="16" fill="#FFFFFF"/>
+    <text x="928" y="192" font-size="13" font-weight="700" fill="#0F172A">剪贴板</text>
+    <text x="1150" y="192" font-size="11" fill="#94A3B8">双向同步</text>
+    <rect x="928" y="208" width="296" height="64" rx="10" fill="#F1F5F9"/>
+    <text x="942" y="232" font-size="11" fill="#334155">https://sglink.jdouzi.net</text>
+    <text x="942" y="252" font-size="10" fill="#94A3B8">来自电脑 · 刚刚</text>
+    <rect x="928" y="284" width="296" height="64" rx="10" fill="#F1F5F9"/>
+    <text x="942" y="308" font-size="11" fill="#334155">会议纪要 12/9.docx 路径…</text>
+    <text x="942" y="328" font-size="10" fill="#94A3B8">来自手机 · 5 分钟前</text>
+    <rect x="928" y="364" width="296" height="40" rx="10" fill="#EFF6FF"/>
+    <text x="944" y="389" font-size="11" fill="#1D4ED8">密码类内容默认不同步 · 设置</text>
+
+    <!-- transfer queue -->
+    <rect x="904" y="446" width="344" height="294" rx="16" fill="#FFFFFF"/>
+    <text x="928" y="478" font-size="13" font-weight="700" fill="#0F172A">传输</text>
+    <text x="1160" y="478" font-size="11" fill="#94A3B8">2 个进行中</text>
+    <rect x="928" y="494" width="296" height="72" rx="10" fill="#F8FAFC"/>
+    <text x="942" y="518" font-size="11.5" fill="#0F172A">IMG_20261128_0912.jpg</text>
+    <text x="942" y="536" font-size="10.5" fill="#64748B">手机 → 电脑 · 8.4 MB / 12.1 MB</text>
+    <rect x="942" y="546" width="268" height="6" rx="3" fill="#E2E8F0"/>
+    <rect x="942" y="546" width="186" height="6" rx="3" fill="#2563EB"/>
+    <rect x="928" y="576" width="296" height="72" rx="10" fill="#F8FAFC"/>
+    <text x="942" y="600" font-size="11.5" fill="#0F172A">setup.exe</text>
+    <text x="942" y="618" font-size="10.5" fill="#64748B">电脑 → 手机 · 已完成</text>
+    <rect x="928" y="660" width="296" height="40" rx="10" fill="#2563EB"/>
+    <text x="1000" y="685" font-size="12" fill="#fff">发送文件…</text>
+  </g>
+</svg>
