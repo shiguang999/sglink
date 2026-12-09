@@ -1,0 +1,114 @@
+# 宝塔面板 nginx 反代 SgLink 信令（含 WebSocket）
+
+> 适用：你用宝塔（D:/BtSoft）建站点 `sglink.sg.com`，监听 9090/80，想反代到源站 `https://<源站IP>:9090`（信令服务，TLS-only）。
+
+## 宝塔的坑（你的配置为什么不行）
+
+宝塔会把站点切成多个 include 文件：
+
+| include | 作用 | 对反代的影响 |
+|---|---|---|
+| `include proxy/sglink.sg.com/*.conf;` | **反向代理配置**（宝塔「反向代理」功能生成） | 反代只在这个文件里，**改主配置没用** |
+| `include php/00.conf;` | PHP 处理 | 与信令无关，但 `location ~ \.php$` 可能抢占路径 |
+| `include static_cache/...` | 静态缓存 | 可能对 `/` 命中缓存，需排除 |
+| `include rewrite/...` | 伪静态 | 可能改写路径 |
+
+你贴的主配置里 **没有** `location /`、也没有 `Upgrade` 头，所以 `/` 的 WebSocket 请求根本没被代理 → 返回源站/面板的 404。
+
+## 正确做法（两步）
+
+### 第 1 步：主配置里删掉冲突项
+
+宝塔 → 网站 → `sglink.sg.com` → 设置 → **配置文件**，把这两行注释掉（用 `#`）：
+
+```nginx
+# include php/00.conf;              # 信令服务不是 PHP，去掉避免抢占
+# include static_cache/sglink.sg.com/*.conf;   # 避免 / 被静态缓存
+```
+
+> `include proxy/sglink.sg.com/*.conf;` 保留，第 2 步写它。
+
+### 第 2 步：写反代文件（关键）
+
+编辑（没有就新建）：
+
+```
+D:/BtSoft/nginx/conf/vhost/extension/sglink.sg.com/000-sglink-signal.conf
+```
+
+内容：
+
+```nginx
+# SgLink 信令反代：路径 /（WebSocket）+ /stats + /admin + /api
+location / {
+    # 源站是 TLS-only 的 9090（自签证书 → 关闭校验）
+    proxy_pass https://源站IP:9090;
+    proxy_ssl_verify off;
+    proxy_ssl_server_name on;
+
+    proxy_http_version 1.1;                    # ★ WebSocket 必需
+    proxy_set_header Upgrade $http_upgrade;    # ★
+    proxy_set_header Connection $connection_upgrade;  # ★ 见下方 map
+    proxy_set_header Host $host;
+    proxy_set_header X-Real-IP $remote_addr;
+    proxy_set_header X-Forwarded-For $proxy_add_x_forwarded_for;
+    proxy_set_header X-Forwarded-Proto $scheme;
+
+    proxy_read_timeout 3600s;   # 长连接别断
+    proxy_send_timeout 3600s;
+    proxy_buffering off;
+    proxy_cache off;            # /stats /admin 必须实时
+}
+
+# WebSocket 连接头（宝塔默认没有这个 map，写上更稳）
+map $http_upgrade $connection_upgrade {
+    default upgrade;
+    ''      close;
+}
+```
+
+> `map` 若报「duplicate map」说明已有同名变量，删掉你自己的 `map` 块，直接用 `$connection_upgrade` 或改成 `proxy_set_header Connection "upgrade";`（简单粗暴但会强制所有请求 upgrade）。
+
+### 第 3 步：重载
+
+宝塔面板 → 软件商店 → Nginx → **重载配置**（或命令行 `nginx -t && nginx -s reload`，Windows：在 nginx 目录执行 `nginx.exe -t` 后 `nginx.exe -s reload`）。
+
+## 自检（必须看到 101）
+
+```bash
+# 1) 普通接口
+curl -k https://sglink.sg.com/stats          # 期望 200 JSON
+curl -k https://sglink.sg.com/admin -o /dev/null -w '%{http_code}\n'   # 期望 200
+
+# 2) WebSocket 升级（关键）
+KEY=$(openssl rand -base64 16)
+curl -s -i -N --http1.1 \
+  -H "Connection: Upgrade" -H "Upgrade: websocket" \
+  -H "Sec-WebSocket-Version: 13" -H "Sec-WebSocket-Key: $KEY" \
+  https://sglink.sg.com/
+# 期望：HTTP/1.1 101 Switching Protocols
+# 若还是 404：说明 include 顺序里别的 location 抢了 / （多半是 php 或 rewrite），
+#             或者你的 proxy include 文件没被加载（路径/文件名不对）
+```
+
+## 客户端配置
+
+```ini
+# %APPDATA%\SgLink\config.ini
+[settings]
+signal_server_host = sglink.sg.com
+signal_server_port = 443        # 若站点有 SSL；只用 80 则填 80（但客户端强制 wss，必须 HTTPS）
+enable_self_hosted = 1
+```
+
+> **注意**：客户端信令固定 `wss://`，所以站点必须有 **SSL（443）**。宝塔里给 `sglink.sg.com` 申请 Let's Encrypt 证书即可，不需要碰 9090 的自签证书。
+
+## 常见错误对照
+
+| 现象 | 原因 |
+|---|---|
+| `/` 返回 404 | 没有 `location /` 或 include 未被加载 |
+| `/` 返回 502 | `proxy_pass` 写成了 `http://`（源站只认 https） |
+| 101 握手后立刻断开 | 缺 `proxy_http_version 1.1` 或 `Connection` 头 |
+| `/stats` 数据不更新 | `proxy_cache` / static_cache 命中缓存，需 `proxy_cache off` |
+| `/admin` 登录后立即失效 | 没走 HTTPS（Secure Cookie 被丢弃）或 Host 头被改 |
