@@ -1854,7 +1854,7 @@ mod link_abi {
     use std::os::fd::FromRawFd;
 
     use sglink_interconnect::channel::{
-        ChannelError, Link, LinkMessage, read_message, write_message,
+        ChannelError, Link, LinkMessage, MediaPacket, read_message, send_media, write_message,
     };
     use sglink_interconnect::{InterconnectEvent, InterconnectHello, LinkRole, NotificationEvent};
 
@@ -1944,7 +1944,40 @@ mod link_abi {
         }
     }
 
-    /// Send a clipboard-text event on a link fd.
+    /// 发送一帧镜像媒体数据（H.264 Annex-B）。
+    #[unsafe(no_mangle)]
+    pub unsafe extern "C" fn sglink_link_send_media(
+        fd: i32,
+        codec: u32,
+        flags: u32,
+        width: u16,
+        height: u16,
+        pts_ms: u64,
+        payload: *const u8,
+        payload_len: usize,
+    ) -> i32 {
+        let Some(mut file) = file_from_fd(fd) else {
+            return ERR_INVALID_ARG;
+        };
+        if payload.is_null() || payload_len == 0 {
+            return ERR_INVALID_ARG;
+        }
+        let bytes = unsafe { std::slice::from_raw_parts(payload, payload_len) };
+        let packet = MediaPacket {
+            codec: codec as u8,
+            flags: flags as u8,
+            width,
+            height,
+            pts_ms,
+            payload: bytes.to_vec(),
+        };
+        match send_media(&mut *file, &packet) {
+            Ok(()) => 0,
+            Err(ChannelError::Protocol(_)) => ERR_PROTOCOL,
+            Err(_) => -5,
+        }
+    }
+
     #[unsafe(no_mangle)]
     pub unsafe extern "C" fn sglink_link_send_clipboard(fd: i32, text: *const c_char) -> i32 {
         let Some(mut file) = file_from_fd(fd) else {
@@ -2417,6 +2450,7 @@ mod quic_abi {
                     &mut entry.stream,
                     Some(&save_dir),
                 ) {
+                    Ok(Some(Inbound::Media(_))) => 1, // QUIC ABI 暂不消费媒体帧
                     Ok(Some(Inbound::Event(event))) => {
                         let (kind, text, number) = match event {
                             InterconnectEvent::ClipboardText(value) => (0u32, value, 0),
@@ -2605,7 +2639,7 @@ mod win_link_abi {
     use std::os::windows::io::{FromRawSocket, IntoRawSocket, RawSocket};
 
     use sglink_interconnect::channel::{
-        ChannelError, Link, LinkMessage, read_message, write_message,
+        ChannelError, Link, LinkMessage, MediaPacket, read_message, send_media, write_message,
     };
     use sglink_interconnect::{InterconnectEvent, InterconnectHello, LinkRole, NotificationEvent};
 
@@ -2689,6 +2723,39 @@ mod win_link_abi {
 
     #[unsafe(no_mangle)]
     pub unsafe extern "C" fn sglink_link_send_clipboard(handle: u64, text: *const c_char) -> i32 {
+        #[unsafe(no_mangle)]
+        pub unsafe extern "C" fn sglink_link_send_media(
+            handle: u64,
+            codec: u32,
+            flags: u32,
+            width: u16,
+            height: u16,
+            pts_ms: u64,
+            payload: *const u8,
+            payload_len: usize,
+        ) -> i32 {
+            let Some(mut stream) = stream_from_handle(handle) else {
+                return ERR_INVALID_ARG;
+            };
+            if payload.is_null() || payload_len == 0 {
+                return ERR_INVALID_ARG;
+            }
+            let bytes = unsafe { std::slice::from_raw_parts(payload, payload_len) };
+            let packet = MediaPacket {
+                codec: codec as u8,
+                flags: flags as u8,
+                width,
+                height,
+                pts_ms,
+                payload: bytes.to_vec(),
+            };
+            match send_media(&mut *stream, &packet) {
+                Ok(()) => 0,
+                Err(ChannelError::Protocol(_)) => ERR_PROTOCOL,
+                Err(_) => -5,
+            }
+        }
+
         let Some(mut stream) = stream_from_handle(handle) else {
             return ERR_INVALID_ARG;
         };

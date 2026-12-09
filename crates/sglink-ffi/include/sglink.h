@@ -23,6 +23,17 @@ int32_t sglink_link_handshake(int32_t fd, uint32_t role, const char *device_id_h
 int32_t sglink_link_handshake_responder(int32_t fd, uint32_t role, const char *device_id_hex,
                                         const char *name);
 int32_t sglink_link_send_clipboard(int32_t fd, const char *text);
+
+/* 发送一帧镜像媒体数据（H.264 Annex-B，codec=1，flags bit0=关键帧）。 */
+#if defined(_WIN32)
+int32_t sglink_link_send_media(uint64_t handle, uint32_t codec, uint32_t flags,
+                               uint16_t width, uint16_t height, uint64_t pts_ms,
+                               const uint8_t *payload, size_t payload_len);
+#else
+int32_t sglink_link_send_media(int32_t fd, uint32_t codec, uint32_t flags,
+                               uint16_t width, uint16_t height, uint64_t pts_ms,
+                               const uint8_t *payload, size_t payload_len);
+#endif
 int32_t sglink_link_send_notification(int32_t fd, const char *app, const char *title,
                                       const char *body, uint64_t posted_at_ms);
 int32_t sglink_link_send_battery(int32_t fd, uint32_t level_percent, uint32_t charging);

@@ -109,6 +109,25 @@ Java_com_sglink_shell_SgLinkNative_linkSendClipboard(JNIEnv* env, jobject /*self
   return sglink_link_send_clipboard(fd, value.c_str());
 }
 
+// 发送一帧镜像媒体数据（H.264 Annex-B）
+extern "C" JNIEXPORT jint JNICALL
+Java_com_sglink_shell_LinkService_sendMediaNative(
+    JNIEnv *env, jobject /*thiz*/, jint fd, jint codec, jint flags, jint width,
+    jint height, jlong pts_ms, jbyteArray payload) {
+  if (payload == nullptr) return -1;
+  const jsize length = env->GetArrayLength(payload);
+  if (length <= 0) return -1;
+  jbyte *bytes = env->GetByteArrayElements(payload, nullptr);
+  if (bytes == nullptr) return -1;
+  const int32_t rc = sglink_link_send_media(
+      fd, static_cast<uint32_t>(codec), static_cast<uint32_t>(flags),
+      static_cast<uint16_t>(width), static_cast<uint16_t>(height),
+      static_cast<uint64_t>(pts_ms), reinterpret_cast<const uint8_t *>(bytes),
+      static_cast<size_t>(length));
+  env->ReleaseByteArrayElements(payload, bytes, JNI_ABORT);
+  return rc;
+}
+
 extern "C" JNIEXPORT jint JNICALL
 Java_com_sglink_shell_SgLinkNative_linkSendBattery(JNIEnv* /*env*/, jobject /*self*/, jint fd,
                                                    jint level, jboolean charging) {

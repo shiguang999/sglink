@@ -31,6 +31,8 @@ final class SgLinkNative {
     static native int linkSendClipboard(int fd, String text);
 
     /** Send a battery event on a link fd. */
+    static native int sendMediaNative(int fd, int codec, int flags, int width, int height, long ptsMs, byte[] payload);
+
     static native int linkSendBattery(int fd, int level, boolean charging);
 
     /** Send a notification event on a link fd. */

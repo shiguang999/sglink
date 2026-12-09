@@ -166,6 +166,12 @@ public final class LinkService {
         }
     }
 
+    /** 发送一帧镜像媒体数据（H.264 Annex-B）；返回底层发送结果，0 成功。 */
+    public static int sendMedia(int codec, int flags, int width, int height, long ptsMs, byte[] payload) {
+        if (sFd < 0) return -1;
+        return SgLinkNative.sendMediaNative(sFd, codec, flags, width, height, ptsMs, payload);
+    }
+
     public static void sendBattery(int level, boolean charging) {
         if (sUseQuic && sLinkId > 0) {
             SgLinkNative.linkQuicSendBattery(sLinkId, level, charging);
