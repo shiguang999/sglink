@@ -20,7 +20,18 @@
 ### Docs
 - 验收报告补充：协议 golden 向量、控制面 HTTP 测试、交付物清单、多设备验证位置
 
-## [Unreleased] — macOS 本地构建尝试（2026-12-09）
+## [Unreleased] — macOS 本地构建（方案 A）进展（2026-12-09）
+
+### Fixed（本机构建环境）
+- cargo 镜像不可达：xmake/slint 编译改用 `CARGO_HOME=/tmp/cargo-home`
+- xmake 内置 meson 缺 `mesonbuild`：设置 `PYTHONPATH` 指向 xmake meson 包
+- ninja 不在 PATH：加入 PATH
+- glib 2.84.1 手工 `ninja install` 到 xmake 包 prefix（1049 targets 全过），xmake 后续依赖已能识别
+
+### Status
+- 依赖链继续推进中：glib ✅ → gssdp/gupnp/libnice/libdatachannel/slint/SDL3 …
+- 未产出 macOS 包
+
 
 ### Notes
 - 本机 Intel Mac + Xcode 13.4.1：`xmake f -a arm64 -p macosx` 不支持（系统包交叉编译受限）；改 `-a x86_64` 可配置
