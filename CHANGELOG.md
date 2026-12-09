@@ -20,6 +20,17 @@
 ### Docs
 - 验收报告补充：协议 golden 向量、控制面 HTTP 测试、交付物清单、多设备验证位置
 
+## [Unreleased] — 新界面 Rust + Slint 骨架跑通（2026-12-09）
+
+### Added
+- 新增 `crates/sglink-ui`（Rust + Slint 1.17）：设备首页 / 互联页两屏，按 `docs/design/mockups` 设计稿实现
+- 真实设备 ID 由 `sglink-identity` 生成并展示；「启动/停止互联」「放行防火墙」按钮已接回调（P1 先做状态与日志）
+- Linux 容器内实测渲染通过，截图 `dist/design/05-rust-ui-live.png`
+
+### Notes
+- 容器 rust 1.92 不支持 Slint 1.19（MSRV 1.95），已在容器安装 rust 1.100.1 工具链；crate 侧统一 Slint 1.17
+- 下一步 P2：把「镜像画面」接 Android 采集 → H.264 → QUIC → PC 解码显示
+
 ## [Unreleased] — 公网 DDNS 端口探测（2026-12-11）
 
 ### Findings

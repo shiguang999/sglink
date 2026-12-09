@@ -95,7 +95,8 @@
 
 | 阶段 | 内容 | 产出 |
 |---|---|---|
-| **P0（本次）** | 设计稿评审 | 4 张 mockup + 本文档 |
+| **P0（完成）** | 设计稿评审 | 4 张 mockup + 本文档 |
+| **P1（进行中）** | Rust + Slint 新壳骨架 | `crates/sglink-ui`：设备首页 + 互联页已可运行（截图 `dist/design/05-rust-ui-live.png`） |
 | P1 | Rust + Slint 新壳：设备首页 + 互联页（复用现有 Rust 核心） | 可运行的 Win/Linux 新界面 |
 | P2 | 手机画面镜像到 PC（Android MediaProjection → H.264 → QUIC → PC 解码显示） | 镜像窗口可用 |
 | P3 | Android Compose 新界面 + 权限引导 | APK |

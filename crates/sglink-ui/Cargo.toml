@@ -1,0 +1,23 @@
+[package]
+name = "sglink-ui"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+description = "SgLink 桌面界面（Rust + Slint）：设备首页 / 互联 / 镜像"
+
+[[bin]]
+name = "sglink-ui"
+path = "src/main.rs"
+
+[dependencies]
+slint = { version = "1.17", default-features = false, features = [
+    "compat-1-2",
+    "backend-winit",
+    "renderer-femtovg",
+    "renderer-software",
+] }
+sglink-identity.workspace = true
+
+[build-dependencies]
+slint-build = "1.17"
