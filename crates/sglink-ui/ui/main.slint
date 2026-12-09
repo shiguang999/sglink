@@ -6,6 +6,10 @@ export struct LogLine {
     text: string,
 }
 
+export struct FileLine {
+    text: string,
+}
+
 export global Theme {
     out property <color> accent: #2563EB;
     out property <color> accent-soft: #DBEAFE;
@@ -101,6 +105,7 @@ export component MainWindow inherits Window {
     in-out property <int> listen-port: 0;
     in-out property <int> event-count: 0;
     in-out property <[LogLine]> logs: [];
+    in-out property <[FileLine]> files: [];
 
     callback toggle-listen();
     callback allow-firewall();

@@ -10,7 +10,7 @@ use std::sync::atomic::{AtomicBool, AtomicU16, AtomicU64, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
-use sglink_interconnect::channel::{Link, LinkMessage, read_message};
+use sglink_interconnect::channel::{Inbound, Link, receive_inbound};
 use sglink_interconnect::{InterconnectEvent, InterconnectHello, LinkRole};
 
 /// UI 可见的互联状态（线程安全快照）。
@@ -21,6 +21,15 @@ pub struct Snapshot {
     pub connected: bool,
     pub event_count: u64,
     pub logs: Vec<String>,
+    pub files: Vec<ReceivedFile>,
+}
+
+/// 收到的文件记录（供 UI 列表展示）。
+#[derive(Clone)]
+pub struct ReceivedFile {
+    pub name: String,
+    pub path: String,
+    pub size: u64,
 }
 
 pub struct LinkService {
@@ -29,6 +38,7 @@ pub struct LinkService {
     connected: Arc<AtomicBool>,
     events: Arc<AtomicU64>,
     logs: Arc<Mutex<Vec<String>>>,
+    files: Arc<Mutex<Vec<ReceivedFile>>>,
     handle: Mutex<Option<std::thread::JoinHandle<()>>>,
 }
 
@@ -40,6 +50,7 @@ impl LinkService {
             connected: Arc::new(AtomicBool::new(false)),
             events: Arc::new(AtomicU64::new(0)),
             logs: Arc::new(Mutex::new(Vec::new())),
+            files: Arc::new(Mutex::new(Vec::new())),
             handle: Mutex::new(None),
         }
     }
@@ -64,6 +75,7 @@ impl LinkService {
         let connected = self.connected.clone();
         let events = self.events.clone();
         let logs = self.logs.clone();
+        let files = self.files.clone();
         let bound_port = self.port.clone();
         let log = move |text: String| {
             if let Ok(mut logs) = logs.lock() {
@@ -75,6 +87,8 @@ impl LinkService {
             }
         };
         let spawn_log = log.clone();
+        let files_for_thread = files.clone();
+        let save_dir = default_save_dir();
         let handle = std::thread::spawn(move || {
             // 端口被占用时自动向后找可用端口（方便用户点一下就能起来）
             let mut listener = None;
@@ -118,7 +132,14 @@ impl LinkService {
                         match Link::handshake_responder(&mut stream, &hello) {
                             Ok(_) => {
                                 spawn_log("握手完成（端到端加密通道已建立）".to_string());
-                                serve_connection(&mut stream, &events, &log, &running);
+                                serve_connection(
+                                    &mut stream,
+                                    &events,
+                                    &files_for_thread,
+                                    &save_dir,
+                                    &log,
+                                    &running,
+                                );
                             }
                             Err(error) => spawn_log(format!("握手失败：{error}")),
                         }
@@ -159,6 +180,11 @@ impl LinkService {
                 .lock()
                 .map(|logs| logs.clone())
                 .unwrap_or_default(),
+            files: self
+                .files
+                .lock()
+                .map(|files| files.clone())
+                .unwrap_or_default(),
         }
     }
 
@@ -170,12 +196,14 @@ impl LinkService {
 fn serve_connection(
     stream: &mut TcpStream,
     events: &AtomicU64,
+    files: &Mutex<Vec<ReceivedFile>>,
+    save_dir: &std::path::Path,
     log: &impl Fn(String),
     running: &AtomicBool,
 ) {
     while running.load(Ordering::SeqCst) {
-        match read_message(stream) {
-            Ok(Some(LinkMessage::Event(event))) => {
+        match receive_inbound(stream, Some(save_dir)) {
+            Ok(Some(Inbound::Event(event))) => {
                 events.fetch_add(1, Ordering::SeqCst);
                 match event {
                     InterconnectEvent::ClipboardText(text) => {
@@ -200,7 +228,21 @@ fn serve_connection(
                     other => log(format!("收到事件：{other:?}")),
                 }
             }
-            Ok(Some(_)) => {}
+            Ok(Some(Inbound::File { path, name, size })) => {
+                events.fetch_add(1, Ordering::SeqCst);
+                log(format!("收到文件：{name}（{size} 字节）"));
+                if let Ok(mut list) = files.lock() {
+                    list.insert(
+                        0,
+                        ReceivedFile {
+                            name,
+                            path: path.display().to_string(),
+                            size,
+                        },
+                    );
+                    list.truncate(50);
+                }
+            }
             Ok(None) => break,
             Err(error) => {
                 // 读超时/暂无数据：继续轮询；其余错误视为断开
@@ -216,6 +258,18 @@ fn serve_connection(
             }
         }
     }
+}
+
+/// 接收文件的保存目录：优先「下载/SgLink」，其次当前目录下的 SgLink-received。
+pub fn default_save_dir() -> std::path::PathBuf {
+    let mut base = std::env::var_os("HOME")
+        .or_else(|| std::env::var_os("USERPROFILE"))
+        .map(std::path::PathBuf::from)
+        .unwrap_or_else(|| std::path::PathBuf::from("."));
+    if std::path::Path::new(&base).join("Downloads").is_dir() {
+        base = base.join("Downloads");
+    }
+    base.join("SgLink")
 }
 
 fn truncate(text: &str, limit: usize) -> String {

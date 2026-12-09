@@ -177,4 +177,14 @@ fn refresh(ui: &MainWindow, service: &LinkService) {
         .collect();
     let model = std::rc::Rc::new(slint::VecModel::from(lines));
     ui.set_logs(model.into());
+
+    let file_lines: Vec<FileLine> = snapshot
+        .files
+        .iter()
+        .map(|file| FileLine {
+            text: format!("{} · {} KB · {}", file.name, file.size / 1024, file.path).into(),
+        })
+        .collect();
+    let file_model = std::rc::Rc::new(slint::VecModel::from(file_lines));
+    ui.set_files(file_model.into());
 }
