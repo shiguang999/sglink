@@ -242,6 +242,47 @@ findstr /n "location ^~ /" nginx_dump.txt
 宝塔常见情况：反代配置在 `conf/proxy/<站点>/default.conf`，但该路径由面板生成；
 若你同时手工建了 `extension/<站点>/*.conf`，会出现重复 location 报错或前者覆盖。
 
+## `expires 12h` 要不要留？（不影响 WebSocket，但污染接口缓存）
+
+宝塔生成的 `location ^~ /` 里带 `expires 12h`，实测它会给**所有**响应加：
+
+```
+Cache-Control: max-age=43200
+Expires: <12h 后>
+```
+
+包括 `/stats` 和 `/admin` —— 这会导致：
+- `/stats` 数据被浏览器/CDN 缓存 12 小时（看起来「在线设备数不更新」）
+- `/admin` 页面可能拿到旧 HTML（升级后台后看不到新功能）
+
+**建议删掉**，信令服务全是动态内容。`if ($request_uri ~* "(php|jsp|cgi|asp|aspx)")` 这段也可以删（本站没有 PHP，纯属宝塔模板残留）。
+
+精简后的最终版：
+
+```nginx
+location ^~ / {
+    proxy_pass https://192.168.1.238:9090;
+    proxy_ssl_verify off;
+    proxy_ssl_server_name on;
+
+    proxy_http_version 1.1;
+    proxy_set_header Upgrade $http_upgrade;
+    proxy_set_header Connection "upgrade";
+    proxy_set_header Host $http_host;
+    proxy_set_header X-Real-IP $remote_addr;
+    proxy_set_header X-Forwarded-For $proxy_add_x_forwarded_for;
+    proxy_set_header X-Forwarded-Proto $scheme;
+
+    proxy_read_timeout 3600s;
+    proxy_send_timeout 3600s;
+    proxy_buffering off;
+    proxy_cache off;
+    add_header Cache-Control "no-store" always;
+}
+```
+
+> 保留 `expires 12h` 也能用（WebSocket 已验证 101），只是接口数据会滞后；是否精简由你决定。
+
 ## 常见错误对照
 
 | 现象 | 原因 |
