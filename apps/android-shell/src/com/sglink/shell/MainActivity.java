@@ -7,6 +7,8 @@ import android.content.ClipboardManager;
 import android.content.Intent;
 import android.graphics.Color;
 import android.os.Bundle;
+import android.media.projection.MediaProjectionManager;
+import android.os.Build;
 import android.os.Handler;
 import android.os.Looper;
 import android.util.Log;
@@ -78,8 +80,12 @@ public class MainActivity extends Activity {
         TextView state = UiTheme.text(this, "● 未连接 · 局域网优先", 12, UiTheme.MUTED, false);
         state.setPadding(0, UiTheme.dp(this, 4), 0, UiTheme.dp(this, 10));
         card.addView(state);
-        card.addView(UiTheme.primaryButton(this, "查看电脑画面（P2 待接入）", v ->
-                append("镜像画面：P2 接入 MediaProjection 后可用")));
+        card.addView(UiTheme.primaryButton(this, "开始镜像（发送手机画面）", v -> startMirror()));
+        TextView stopMirror = UiTheme.text(this, "停止镜像", 12, UiTheme.MUTED, false);
+        stopMirror.setGravity(Gravity.CENTER);
+        stopMirror.setPadding(0, UiTheme.dp(this, 8), 0, 0);
+        stopMirror.setOnClickListener(v -> stopMirror());
+        card.addView(stopMirror);
         return card;
     }
 
@@ -168,6 +174,53 @@ public class MainActivity extends Activity {
         panel.addView(scroll, new LinearLayout.LayoutParams(
                 LinearLayout.LayoutParams.MATCH_PARENT, 0, 1f));
         return panel;
+    }
+
+    private static final int REQUEST_MEDIA_PROJECTION = 9001;
+
+    private void startMirror() {
+        if (!LinkService.isConnected()) {
+            append("请先点击「连接电脑（互联）」，再开始镜像");
+            return;
+        }
+        MediaProjectionManager manager =
+                (MediaProjectionManager) getSystemService(MEDIA_PROJECTION_SERVICE);
+        if (manager == null) {
+            append("当前设备不支持屏幕镜像");
+            return;
+        }
+        try {
+            startActivityForResult(manager.createScreenCaptureIntent(), REQUEST_MEDIA_PROJECTION);
+        } catch (Throwable error) {
+            append("无法请求录屏权限：" + error);
+        }
+    }
+
+    private void stopMirror() {
+        Intent intent = new Intent(this, ScreenCaptureService.class);
+        intent.setAction(ScreenCaptureService.ACTION_STOP);
+        startService(intent);
+        append("已请求停止镜像");
+    }
+
+    @Override
+    protected void onActivityResult(int requestCode, int resultCode, Intent data) {
+        super.onActivityResult(requestCode, resultCode, data);
+        if (requestCode != REQUEST_MEDIA_PROJECTION) return;
+        if (resultCode != RESULT_OK || data == null) {
+            append("录屏权限被拒绝（镜像无法开始）");
+            return;
+        }
+        Intent service = new Intent(this, ScreenCaptureService.class);
+        service.setAction(ScreenCaptureService.ACTION_START);
+        service.putExtra(ScreenCaptureService.EXTRA_RESULT_CODE, resultCode);
+        service.putExtra(ScreenCaptureService.EXTRA_RESULT_DATA, data);
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+            startForegroundService(service);
+        } else {
+            startService(service);
+        }
+        append("已开始镜像：正在把手机画面发送到电脑");
     }
 
     private void openNotificationAccess() {

@@ -20,6 +20,19 @@
 ### Docs
 - 验收报告补充：协议 golden 向量、控制面 HTTP 测试、交付物清单、多设备验证位置
 
+## [Unreleased] — 手机画面镜像到电脑（端到端跑通）（2026-12-10）
+
+### Added
+- Android `ScreenCaptureService`：MediaProjection 采集 → MediaCodec(H.264 硬编，输入 Surface 零拷贝) → `LinkService.sendMedia` 发送
+- Android 界面新增「开始镜像（发送手机画面）」/「停止镜像」，含录屏授权（MediaProjection 回调注册，Android 14 必需）
+- Manifest：`FOREGROUND_SERVICE` / `FOREGROUND_SERVICE_MEDIA_PROJECTION` / `POST_NOTIFICATIONS` + 前台服务声明
+- JNI：`SgLinkNative.sendMediaNative` → Rust `sglink_link_send_media`
+- 新增 `examples/media_sink`（PC 侧接收 → openh264 解码 → 写 PNG，用于链路自检）
+
+### Verified
+- 模拟器（Android 14 x86_64）实测：连接 PC → 开始镜像 → PC 端 `media_sink` 收到关键帧 614x1264、解码出 PNG，**像素内容即手机屏幕**
+- 证据：`docs/design/live/14-android-mirror-received.jpg`
+
 ## [Unreleased] — 镜像媒体帧链路（协议 + PC 接收）（2026-12-10）
 
 ### Added

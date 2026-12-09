@@ -111,7 +111,7 @@ Java_com_sglink_shell_SgLinkNative_linkSendClipboard(JNIEnv* env, jobject /*self
 
 // 发送一帧镜像媒体数据（H.264 Annex-B）
 extern "C" JNIEXPORT jint JNICALL
-Java_com_sglink_shell_LinkService_sendMediaNative(
+Java_com_sglink_shell_SgLinkNative_sendMediaNative(
     JNIEnv *env, jobject /*thiz*/, jint fd, jint codec, jint flags, jint width,
     jint height, jlong pts_ms, jbyteArray payload) {
   if (payload == nullptr) return -1;
