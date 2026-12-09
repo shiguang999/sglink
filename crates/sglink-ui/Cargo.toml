@@ -19,6 +19,7 @@ slint = { version = "1.17", default-features = false, features = [
 ] }
 sglink-identity.workspace = true
 sglink-interconnect.workspace = true
+openh264 = { version = "0.9", features = ["source"] } # P2 视频编解码（BSD-2，源码编译）
 
 [lints]
 workspace = true

@@ -8,36 +8,6 @@ use std::time::Instant;
 
 use slint::{Image, Rgb8Pixel, SharedPixelBuffer};
 
-/// 用测试图案填充 RGBA 缓冲（渐变 + 网格 + 时间条），用于验证渲染链路。
-pub fn test_pattern(width: u32, height: u32, tick: u32) -> Vec<u8> {
-    let mut buffer = vec![0u8; (width * height * 4) as usize];
-    for y in 0..height {
-        for x in 0..width {
-            let index = ((y * width + x) * 4) as usize;
-            // 渐变底色
-            let r = ((x * 255) / width.max(1)) as u8;
-            let g = ((y * 255) / height.max(1)) as u8;
-            let b = 90u8;
-            // 网格线
-            let grid = x % 64 < 2 || y % 64 < 2;
-            // 移动色块（指示帧在刷新）
-            let block = ((x + tick * 8) % width) < 40 && (height / 2..height / 2 + 40).contains(&y);
-            let (r, g, b) = if grid {
-                (255, 255, 255)
-            } else if block {
-                (255, 200, 40)
-            } else {
-                (r, g, b)
-            };
-            buffer[index] = r;
-            buffer[index + 1] = g;
-            buffer[index + 2] = b;
-            buffer[index + 3] = 255;
-        }
-    }
-    buffer
-}
-
 /// RGBA 缓冲 → Slint 图像（Slint 的 RGB8 需要去掉 alpha）。
 pub fn to_image(rgba: &[u8], width: u32, height: u32) -> Image {
     let mut pixels = SharedPixelBuffer::<Rgb8Pixel>::new(width, height);
