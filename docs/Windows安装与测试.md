@@ -76,6 +76,29 @@ Get-Content "$env:LOCALAPPDATA\SgLink\logs\interconnect.log" -Tail 50
 Select-String -Path "$env:LOCALAPPDATA\SgLink\logs\crossdesk.log" -Pattern "SgLink link"
 ```
 
+## 4.6 「弹了 UAC 之后没动静 / 看不到窗口」
+
+**原因**：旧版在启动阶段就尝试放行防火墙，弹出 UAC 提权窗口；提权进程起来后，
+原进程在等待或后续初始化被拖住，看起来像「没反应 / 没有进程」。
+
+**新版（7dbbdae 之后）已修复**：
+- 启动阶段**不再弹 UAC**，只在日志里提示「防火墙规则缺失」
+- 只有你主动点「互联」窗口里的「放行防火墙」按钮时，才在**后台线程**弹 UAC，不影响界面
+- 监听线程加了异常保护，出错也不会杀掉整个进程
+
+**日志确认点**（`%LOCALAPPDATA%\SgLink\logs\crossdesk.log`）：
+```
+SgLink link: StartInterconnectLink begin
+SgLink link: listening for phones on tcp/19222
+SgLink link: listener ready, waiting for phones
+SgLink link: StartInterconnectLink end
+```
+若停在 begin 之后没有下一行，说明监听线程初始化卡住，请把完整日志发出来。
+
+**配置写入失败**（`Failed to write configuration: ...\SgLink\cache\config.ini`）：
+多为杀毒/OneDrive 占用或权限问题，不影响启动，但会导致设置不保存。
+可先关闭杀软实时防护或把 `%LOCALAPPDATA%\SgLink` 加入白名单。
+
 ## 5. 常见问题
 
 | 现象 | 处理 |
