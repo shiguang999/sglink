@@ -2,120 +2,197 @@
 package com.sglink.shell;
 
 import android.app.Activity;
+import android.content.ClipData;
+import android.content.ClipboardManager;
+import android.content.Intent;
+import android.graphics.Color;
 import android.os.Bundle;
 import android.os.Handler;
 import android.os.Looper;
 import android.util.Log;
-import android.widget.Button;
+import android.view.Gravity;
+import android.view.View;
 import android.widget.EditText;
-import android.widget.TextView;
 import android.widget.LinearLayout;
 import android.widget.ScrollView;
 import android.widget.TextView;
 
-/** SgLink Android shell (M1): identity via Rust JNI + PC interconnect link test. */
+/**
+ * SgLink Android 界面（按 docs/design/mockups/04-android-home 重设计）。
+ *
+ * <p>P1 范围：设备卡片 + 链接填写 + 互联（剪贴板/通知/文件/电量）+ 日志面板。
+ * 镜像画面与远控在 P2 接入 MediaProjection 后启用。
+ */
 public class MainActivity extends Activity {
     private static final String TAG = "SgLinkShell";
     private static final int LINK_PORT = 19222;
-    private static final int QUIC_PORT = 19223;
 
-    private TextView output;
+    private TextView statusView;
+    private TextView eventOutput;
+    private EditText hostInput;
 
     @Override
     protected void onCreate(Bundle savedInstanceState) {
         super.onCreate(savedInstanceState);
         LinearLayout root = new LinearLayout(this);
         root.setOrientation(LinearLayout.VERTICAL);
-        root.setPadding(24, 24, 24, 24);
+        root.setBackgroundColor(UiTheme.CANVAS);
 
-        // 顶部 Tab：互联 / 远程
-        LinearLayout tabs = new LinearLayout(this);
-        tabs.setOrientation(LinearLayout.HORIZONTAL);
-        Button tabInterconnect = new Button(this);
-        tabInterconnect.setText("互联");
-        Button tabRemote = new Button(this);
-        tabRemote.setText("远程");
-        tabs.addView(tabInterconnect, new LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f));
-        tabs.addView(tabRemote, new LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f));
-
-        LinearLayout interconnectPane = new LinearLayout(this);
-        interconnectPane.setOrientation(LinearLayout.VERTICAL);
-        LinearLayout remotePane = new LinearLayout(this);
-        remotePane.setOrientation(LinearLayout.VERTICAL);
-        remotePane.setVisibility(LinearLayout.GONE);
-
-        Button identity = new Button(this);
-        identity.setText("Rust 身份 (JNI)");
-        identity.setOnClickListener(v -> runIdentity());
-
-        EditText pcHost = new EditText(this);
-        pcHost.setHint("PC IP（局域网，如 192.168.1.10）");
-        pcHost.setText("10.0.2.2");
-
-        Button link = new Button(this);
-        link.setText("启动链路 (PC 19222)");
-        link.setOnClickListener(v -> runLink(pcHost.getText().toString().trim()));
-
-        Button quic = new Button(this);
-        quic.setText("QUIC 连接 (UDP 19223)");
-        quic.setOnClickListener(v -> runQuic(pcHost.getText().toString().trim()));
-
-        Button clipboard = new Button(this);
-        clipboard.setText("发送剪贴板");
-        clipboard.setOnClickListener(v -> {
-            android.content.ClipboardManager manager =
-                    (android.content.ClipboardManager) getSystemService(CLIPBOARD_SERVICE);
-            if (manager != null && manager.getPrimaryClip() != null
-                    && manager.getPrimaryClip().getItemCount() > 0) {
-                LinkService.sendClipboard(manager.getPrimaryClip().getItemAt(0).coerceToText(this).toString());
-                append("sent clipboard");
-            }
-        });
-
-        Button file = new Button(this);
-        file.setText("发送测试文件");
-        file.setOnClickListener(v -> append("sendFile rc=" + LinkService.sendTestFile(this)));
-
-        output = new TextView(this);
-        ScrollView scroll = new ScrollView(this);
-        scroll.addView(output);
-        TextView remoteHint = new TextView(this);
-        remoteHint.setText("远程控制（CrossDesk 通道）\n\n"
-                + "· PC 主控手机 / 手机主控 PC 需要完整版客户端（开发中）\n"
-                + "· 当前精简壳仅提供「互联」：通知镜像 / 剪贴板 / 文件 / 电量\n"
-                + "· 互联端口：TCP 19222 / QUIC 19223 / 发现 UDP 1716");
-        remoteHint.setPadding(24, 24, 24, 24);
-        remotePane.addView(remoteHint);
-        interconnectPane.addView(identity);
-        interconnectPane.addView(pcHost);
-        interconnectPane.addView(link);
-        interconnectPane.addView(quic);
-        interconnectPane.addView(clipboard);
-        interconnectPane.addView(file);
-        interconnectPane.addView(scroll);
-        root.addView(tabs);
-        root.addView(interconnectPane, new LinearLayout.LayoutParams(
+        root.addView(buildHeader());
+        root.addView(buildDeviceCard());
+        root.addView(buildConnectRow());
+        root.addView(buildActions());
+        root.addView(buildLogPanel(), new LinearLayout.LayoutParams(
                 LinearLayout.LayoutParams.MATCH_PARENT, 0, 1f));
-        root.addView(remotePane, new LinearLayout.LayoutParams(
-                LinearLayout.LayoutParams.MATCH_PARENT, 0, 1f));
-        tabInterconnect.setOnClickListener(v -> {
-            interconnectPane.setVisibility(LinearLayout.VISIBLE);
-            remotePane.setVisibility(LinearLayout.GONE);
-        });
-        tabRemote.setOnClickListener(v -> {
-            interconnectPane.setVisibility(LinearLayout.GONE);
-            remotePane.setVisibility(LinearLayout.VISIBLE);
-        });
+
         LinkService.setSink(this::append);
         listenLocalClipboard();
         setContentView(root);
 
-        append("SgLink Android shell ready");
+        append("SgLink Android 已就绪");
+        runIdentity();
+    }
+
+    private View buildHeader() {
+        LinearLayout header = new LinearLayout(this);
+        header.setOrientation(LinearLayout.VERTICAL);
+        int pad = UiTheme.dp(this, 20);
+        header.setPadding(pad, pad, pad, UiTheme.dp(this, 8));
+        TextView title = UiTheme.text(this, "SgLink", 26, UiTheme.TEXT, true);
+        header.addView(title);
+        statusView = UiTheme.text(this, "我的电脑 · 未连接", 13, UiTheme.MUTED, false);
+        header.addView(statusView);
+        return header;
+    }
+
+    private View buildDeviceCard() {
+        LinearLayout card = UiTheme.card(this, UiTheme.CARD, 18, 18);
+        LinearLayout.LayoutParams params = new LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT);
+        int margin = UiTheme.dp(this, 16);
+        params.setMargins(margin, margin, margin, UiTheme.dp(this, 8));
+        card.setLayoutParams(params);
+
+        TextView name = UiTheme.text(this, "我的电脑 · Windows / Linux", 16, UiTheme.TEXT, true);
+        card.addView(name);
+        TextView state = UiTheme.text(this, "● 未连接 · 局域网优先", 12, UiTheme.MUTED, false);
+        state.setPadding(0, UiTheme.dp(this, 4), 0, UiTheme.dp(this, 10));
+        card.addView(state);
+        card.addView(UiTheme.primaryButton(this, "查看电脑画面（P2 待接入）", v ->
+                append("镜像画面：P2 接入 MediaProjection 后可用")));
+        return card;
+    }
+
+    private View buildConnectRow() {
+        LinearLayout row = new LinearLayout(this);
+        row.setOrientation(LinearLayout.VERTICAL);
+        int pad = UiTheme.dp(this, 16);
+        row.setPadding(pad, 0, pad, UiTheme.dp(this, 8));
+
+        hostInput = new EditText(this);
+        hostInput.setHint("电脑 IP:端口，例如 192.168.1.238:19222");
+        hostInput.setTextColor(UiTheme.TEXT);
+        hostInput.setHintTextColor(UiTheme.FAINT);
+        hostInput.setTextSize(14);
+        hostInput.setBackground(UiTheme.roundedStroke(this, UiTheme.CARD_SOFT, UiTheme.CARD, 12));
+        hostInput.setPadding(UiTheme.dp(this, 12), UiTheme.dp(this, 10),
+                UiTheme.dp(this, 12), UiTheme.dp(this, 10));
+        row.addView(hostInput);
+
+        TextView connect = UiTheme.primaryButton(this, "连接电脑（互联）",
+                v -> runLink(hostInput.getText().toString().trim()));
+        LinearLayout.LayoutParams params = new LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT);
+        params.setMargins(0, UiTheme.dp(this, 10), 0, 0);
+        connect.setLayoutParams(params);
+        row.addView(connect);
+        return row;
+    }
+
+    private View buildActions() {
+        LinearLayout column = new LinearLayout(this);
+        column.setOrientation(LinearLayout.VERTICAL);
+        int pad = UiTheme.dp(this, 16);
+        column.setPadding(pad, 0, pad, 0);
+
+        LinearLayout row1 = new LinearLayout(this);
+        row1.setOrientation(LinearLayout.HORIZONTAL);
+        row1.addView(action("发送剪贴板", "把手机剪贴板发给电脑", v -> sendClipboard()), weight());
+        row1.addView(action("电量", "上报当前电量", v -> {
+            LinkService.sendBattery(88, true);
+            append("已发送电量 88%");
+        }), weight());
+        column.addView(row1);
+
+        LinearLayout row2 = new LinearLayout(this);
+        row2.setOrientation(LinearLayout.HORIZONTAL);
+        row2.addView(action("测试文件", "发送内置测试文件", v ->
+                append("sendFile rc=" + LinkService.sendTestFile(this))), weight());
+        row2.addView(action("通知设置", "开启通知镜像权限", v -> openNotificationAccess()), weight());
+        LinearLayout.LayoutParams row2Params = new LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT);
+        row2Params.setMargins(0, UiTheme.dp(this, 10), 0, UiTheme.dp(this, 10));
+        row2.setLayoutParams(row2Params);
+        column.addView(row2);
+        return column;
+    }
+
+    private View action(String title, String subtitle, View.OnClickListener listener) {
+        LinearLayout tile = UiTheme.actionTile(this, title, subtitle, listener);
+        LinearLayout.LayoutParams params = new LinearLayout.LayoutParams(
+                0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f);
+        params.setMargins(UiTheme.dp(this, 4), 0, UiTheme.dp(this, 4), 0);
+        tile.setLayoutParams(params);
+        return tile;
+    }
+
+    private LinearLayout.LayoutParams weight() {
+        return new LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f);
+    }
+
+    private View buildLogPanel() {
+        LinearLayout panel = UiTheme.card(this, UiTheme.CARD_SOFT, 14, 18);
+        LinearLayout.LayoutParams params = new LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.MATCH_PARENT, 0, 1f);
+        int margin = UiTheme.dp(this, 16);
+        params.setMargins(margin, 0, margin, margin);
+        panel.setLayoutParams(params);
+
+        TextView header = UiTheme.text(this, "互联事件", 13, UiTheme.TEXT, true);
+        header.setPadding(0, 0, 0, UiTheme.dp(this, 6));
+        panel.addView(header);
+
+        eventOutput = UiTheme.text(this, "", 11, UiTheme.MUTED, false);
+        ScrollView scroll = new ScrollView(this);
+        scroll.addView(eventOutput);
+        panel.addView(scroll, new LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.MATCH_PARENT, 0, 1f));
+        return panel;
+    }
+
+    private void openNotificationAccess() {
+        try {
+            startActivity(new Intent("android.settings.ACTION_NOTIFICATION_LISTENER_SETTINGS"));
+        } catch (Throwable error) {
+            append("无法打开通知使用权设置：" + error);
+        }
+    }
+
+    private void setStatus(String text, int color) {
+        new Handler(Looper.getMainLooper()).post(() -> {
+            if (statusView != null) {
+                statusView.setText(text);
+                statusView.setTextColor(color);
+            }
+        });
     }
 
     private void append(String line) {
         new Handler(Looper.getMainLooper()).post(() -> {
-            output.append(line + "\n");
+            if (eventOutput == null) return;
+            CharSequence current = eventOutput.getText();
+            String prefix = current.length() == 0 ? "" : current + "\n";
+            eventOutput.setText(prefix + line);
             Log.i(TAG, line);
         });
     }
@@ -124,16 +201,25 @@ public class MainActivity extends Activity {
         try {
             String version = SgLinkNative.version();
             String device = SgLinkNative.createDevice();
-            append("ffi version: " + version);
-            append("device: " + device);
-            String seed = device.split(":")[2];
-            append("sign: " + SgLinkNative.sign(seed, "73676c696e6b").substring(0, 32) + "...");
-        } catch (Throwable err) {
-            append("identity error: " + err);
+            append("Rust 核心版本：" + version);
+            append("本机设备 ID：" + device.substring(0, 16) + "…");
+        } catch (Throwable error) {
+            append("身份初始化失败：" + error);
         }
     }
 
-    /** 解析 "192.168.1.10" 或 "192.168.1.10:19222"（默认 19222）。 */
+    private void sendClipboard() {
+        ClipboardManager manager = (ClipboardManager) getSystemService(CLIPBOARD_SERVICE);
+        if (manager == null || manager.getPrimaryClip() == null
+                || manager.getPrimaryClip().getItemCount() == 0) {
+            append("剪贴板为空");
+            return;
+        }
+        CharSequence text = manager.getPrimaryClip().getItemAt(0).coerceToText(this);
+        LinkService.sendClipboard(text.toString());
+        append("已发送剪贴板：" + text);
+    }
+
     private String[] parseHostPort(String input, int defaultPort) {
         String text = input == null ? "" : input.trim();
         if (text.isEmpty()) return new String[] {"10.0.2.2", String.valueOf(defaultPort)};
@@ -144,7 +230,7 @@ public class MainActivity extends Activity {
                 int port = Integer.parseInt(text.substring(colon + 1));
                 if (port > 0 && port < 65536) return new String[] {host, String.valueOf(port)};
             } catch (NumberFormatException ignored) {
-                // 兼容无端口输入
+                // 无端口输入时走默认端口
             }
         }
         return new String[] {text, String.valueOf(defaultPort)};
@@ -155,37 +241,28 @@ public class MainActivity extends Activity {
             String[] parsed = parseHostPort(host, LINK_PORT);
             String target = parsed[0];
             int port = Integer.parseInt(parsed[1]);
+            setStatus("连接中 · " + target + ":" + port, UiTheme.WARN);
             int fd = LinkService.start(this, target, port,
                     "00112233445566778899aabbccddeeff", "android-shell");
-            append("link " + target + ":" + port + " fd=" + fd);
-            if (fd < 0) return;
+            if (fd < 0) {
+                setStatus("连接失败 · " + target + ":" + port, Color.parseColor("#DC2626"));
+                append("连接失败 code=" + fd + "（请确认电脑已启动互联监听、防火墙已放行）");
+                return;
+            }
+            setStatus("已连接 · " + target + ":" + port, UiTheme.SUCCESS);
+            append("连接成功 fd=" + fd);
             LinkService.sendBattery(77, true);
             LinkService.sendClipboard("hello from android shell");
         }).start();
     }
 
-    private void runQuic(String host) {
-        new Thread(() -> {
-            String[] parsed = parseHostPort(host, LINK_PORT);
-            String target = parsed[0];
-            int id = LinkService.startQuic(this, target, QUIC_PORT,
-                    "00112233445566778899aabbccddeeff", "android-shell-quic");
-            append("quic link " + target + ":" + QUIC_PORT + " id=" + id);
-            if (id > 0) {
-                LinkService.sendBattery(88, false);
-                LinkService.sendClipboard("hello over QUIC from android");
-            }
-        }).start();
-    }
-
     private void listenLocalClipboard() {
-        android.content.ClipboardManager manager =
-                (android.content.ClipboardManager) getSystemService(CLIPBOARD_SERVICE);
+        ClipboardManager manager = (ClipboardManager) getSystemService(CLIPBOARD_SERVICE);
         if (manager == null) return;
         manager.addPrimaryClipChangedListener(() -> {
-            if (manager.getPrimaryClip() != null && manager.getPrimaryClip().getItemCount() > 0) {
-                String text = manager.getPrimaryClip().getItemAt(0).coerceToText(this).toString();
-                LinkService.sendClipboard(text);
+            ClipData clip = manager.getPrimaryClip();
+            if (clip != null && clip.getItemCount() > 0) {
+                LinkService.sendClipboard(clip.getItemAt(0).coerceToText(this).toString());
             }
         });
     }
