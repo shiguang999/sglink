@@ -11,6 +11,7 @@
 
 slint::include_modules!();
 
+mod frame;
 mod link_service;
 
 use std::sync::Arc;
@@ -93,6 +94,35 @@ fn main() -> Result<(), slint::PlatformError> {
                 let _ = m.show();
             }
         });
+    }
+    // 镜像窗口：P2 阶段先用测试图案验证「帧 → Slint 图像」渲染链路，
+    // 真实链路（Android 采集 → H.264 → QUIC → PC 解码）接入后替换为解码帧。
+    {
+        let mirror_weak = mirror.as_weak();
+        let fps_counter = std::rc::Rc::new(std::cell::RefCell::new(frame::FpsCounter::new()));
+        let tick = std::rc::Rc::new(std::cell::Cell::new(0u32));
+        let timer = slint::Timer::default();
+        timer.start(
+            slint::TimerMode::Repeated,
+            std::time::Duration::from_millis(33),
+            move || {
+                let Some(m) = mirror_weak.upgrade() else {
+                    return;
+                };
+                if !m.get_mirroring() {
+                    return;
+                }
+                let current = tick.get().wrapping_add(1);
+                tick.set(current);
+                let (width, height) = (540u32, 960u32);
+                let rgba = frame::test_pattern(width, height, current);
+                m.set_frame(frame::to_image(&rgba, width, height));
+                if let Some(fps) = fps_counter.borrow_mut().tick() {
+                    m.set_fps(format!("{fps:.0} fps · 测试图案").into());
+                }
+            },
+        );
+        std::mem::forget(timer);
     }
     {
         let mirror_weak = mirror.as_weak();

@@ -506,6 +506,8 @@ export component MirrorWindow inherits Window {
     in-out property <string> stat: "1080p · 60fps";
     in-out property <string> latency: "6.2 ms";
     in-out property <bool> mirroring: true;
+    in-out property <image> frame;
+    in-out property <string> fps: "0 fps";
     callback stop();
 
     HorizontalLayout {
@@ -560,21 +562,20 @@ export component MirrorWindow inherits Window {
                 Text { text: root.device-name + " — 镜像"; font-size: 13px; color: #E2E8F0;
                        horizontal-alignment: TextHorizontalAlignment.center; }
                 Rectangle {
-                    width: 380px; height: 640px; border-radius: 26px;
-                    background: #F8FAFC; border-width: 2px; border-color: #1F2937;
-                    VerticalLayout {
-                        padding: 18px; spacing: 10px;
-                        Text { text: "手机画面（示例）"; font-size: 13px; color: #334155;
-                               horizontal-alignment: TextHorizontalAlignment.center; }
-                        Text { text: "P2 接入 MediaProjection → H.264 → QUIC"; font-size: 11px; color: #94A3B8;
-                               horizontal-alignment: TextHorizontalAlignment.center; wrap: word-wrap; }
-                        Rectangle { vertical-stretch: 1; }
-                        Rectangle { height: 120px; border-radius: 14px; background: #E2E8F0; }
+                    width: 340px; height: 604px; border-radius: 26px;
+                    background: #000; border-width: 2px; border-color: #1F2937;
+                    clip: true;
+                    Image {
+                        source: root.frame;
+                        width: parent.width;
+                        height: parent.height;
+                        image-fit: ImageFit.contain;
                     }
                 }
                 HorizontalLayout {
                     spacing: 12px;
                     Text { text: root.stat; font-size: 11px; color: #93C5FD; vertical-alignment: TextVerticalAlignment.center; }
+                    Text { text: root.fps; font-size: 11px; color: #FCA5A5; vertical-alignment: TextVerticalAlignment.center; }
                     Text { text: "延迟 " + root.latency; font-size: 11px; color: #A7F3D0; vertical-alignment: TextVerticalAlignment.center; }
                 }
             }
