@@ -195,7 +195,7 @@ class ConfigCenter {
   std::string signal_server_host_ = "";
   std::string signal_server_host_default_ = "sglink.jdouzi.net";
   int signal_server_port_ = 0;
-  int server_port_default_ = 9090;
+  int server_port_default_ = 443;
   bool enable_self_hosted_ = false;
   bool enable_autostart_ = false;
   bool enable_daemon_ = false;
