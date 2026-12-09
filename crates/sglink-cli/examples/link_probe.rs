@@ -48,6 +48,15 @@ fn drain(mut stream: TcpStream, save_dir: PathBuf, seconds: u64) {
                 }
                 other => println!("[probe] event: {other:?}"),
             },
+            Ok(Some(Inbound::Media(packet))) => {
+                println!(
+                    "[probe] media frame: codec={} {}x{} {} bytes",
+                    packet.codec,
+                    packet.width,
+                    packet.height,
+                    packet.payload.len()
+                )
+            }
             Ok(Some(Inbound::File { path, name, size })) => {
                 println!(
                     "[probe] file received: {name} ({size} bytes) -> {}",

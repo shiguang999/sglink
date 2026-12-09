@@ -289,6 +289,13 @@ pub fn link_poll(id: i32, save_dir: String) -> Option<String> {
         id,
         |stream| match receive_inbound(stream, Some(std::path::Path::new(&save_dir))) {
             Ok(Some(Inbound::Event(event))) => Some(format!("event:{event:?}")),
+            Ok(Some(Inbound::Media(packet))) => Some(format!(
+                "media:{}:{}x{}:{}",
+                packet.codec,
+                packet.width,
+                packet.height,
+                packet.payload.len()
+            )),
             Ok(Some(Inbound::File { path, size, .. })) => {
                 Some(format!("file:{}:{size}", path.display()))
             }

@@ -31,6 +31,13 @@ fn drain(mut stream: sglink_transport::QuicStream, seconds: u64) {
     while Instant::now() < deadline {
         match sglink_interconnect::channel::receive_inbound(&mut stream, Some(&dir)) {
             Ok(Some(Inbound::Event(event))) => println!("[quic] event: {event:?}"),
+            Ok(Some(Inbound::Media(packet))) => println!(
+                "[quic] media: codec={} {}x{} {} bytes",
+                packet.codec,
+                packet.width,
+                packet.height,
+                packet.payload.len()
+            ),
             Ok(Some(Inbound::File { name, size, .. })) => {
                 println!("[quic] file: {name} ({size} bytes)")
             }
