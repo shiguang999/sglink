@@ -103,6 +103,55 @@ enable_self_hosted = 1
 
 > **注意**：客户端信令固定 `wss://`，所以站点必须有 **SSL（443）**。宝塔里给 `sglink.sg.com` 申请 Let's Encrypt 证书即可，不需要碰 9090 的自签证书。
 
+## 报错 `duplicate location "/"` 怎么改
+
+原因：宝塔「反向代理」功能已经在 `proxy/sglink.sg.com/default.conf` 里写了一个 `location /`，
+你新加的文件里又有 `location /` → nginx 不允许同一 server 出现两个相同 location。
+
+### 正确做法：**改宝塔生成的那个文件，不要新建**
+
+```
+D:/BtSoft/nginx/conf/proxy/sglink.sg.com/default.conf
+```
+
+把它整份替换成：
+
+```nginx
+location / {
+    proxy_pass https://源站IP:9090;
+    proxy_ssl_verify off;
+    proxy_ssl_server_name on;
+
+    proxy_http_version 1.1;
+    proxy_set_header Upgrade $http_upgrade;
+    proxy_set_header Connection "";
+    proxy_set_header Host $host;
+    proxy_set_header X-Real-IP $remote_addr;
+    proxy_set_header X-Forwarded-For $proxy_add_x_forwarded_for;
+    proxy_set_header X-Forwarded-Proto $scheme;
+
+    proxy_read_timeout 3600s;
+    proxy_send_timeout 3600s;
+    proxy_buffering off;
+    proxy_cache off;
+    proxy_set_header Accept-Encoding "";
+}
+```
+
+> 注意 `proxy_set_header Connection "";`：清空 nginx 默认的 `close`，
+> WebSocket 升级时 curl/客户端会带 `Connection: Upgrade`，靠上面那行 `Upgrade` 头透传即可。
+> 若仍握手失败，改成 `proxy_set_header Connection "upgrade";`。
+
+### 或者：删掉宝塔的反代，用你新建的文件
+宝塔 → 网站 → 反向代理 → 删除现有代理（会移除 `proxy/sglink.sg.com/*.conf`），
+再用 `extension/sglink.sg.com/000-sglink-signal.conf`（文件名 000 保证先加载）。
+
+### 校验顺序
+```bash
+D:/BtSoft/nginx/nginx.exe -t        # 必须 configuration file test is successful
+D:/BtSoft/nginx/nginx.exe -s reload
+```
+
 ## 常见错误对照
 
 | 现象 | 原因 |
