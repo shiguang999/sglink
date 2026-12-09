@@ -103,6 +103,11 @@ export component MainWindow inherits Window {
 
     callback toggle-listen();
     callback allow-firewall();
+    callback open-mirror();
+    callback transport-changed(int);
+    in-out property <int> transport-mode: 0;   // 0 局域网 1 中继 2 蓝牙
+    in-out property <bool> clipboard-passwords: false;
+    in-out property <bool> start-minimized: false;
 
     HorizontalLayout {
         // ---------------- sidebar ----------------
@@ -133,7 +138,8 @@ export component MainWindow inherits Window {
                 NavItem { label: "互联"; current: root.page == 1; clicked => { root.page = 1; } }
                 NavItem { label: "文件"; current: false; }
                 NavItem { label: "相册"; current: false; }
-                NavItem { label: "设置"; current: false; }
+                NavItem { label: "镜像"; current: root.page == 2; clicked => { root.open-mirror(); } }
+                NavItem { label: "设置"; current: root.page == 3; clicked => { root.page = 3; } }
                 Rectangle { vertical-stretch: 1; }
                 Rectangle { height: 1px; background: #1E293B; }
                 Text { text: "传输方式"; color: Theme.faint; font-size: 11px; }
@@ -212,7 +218,7 @@ export component MainWindow inherits Window {
                         }
                         HorizontalLayout {
                             spacing: 12px;
-                            ActionCard { title: "镜像画面"; subtitle: "看手机屏幕"; }
+                            ActionCard { title: "镜像画面"; subtitle: "看手机屏幕"; clicked => { root.open-mirror(); } }
                             ActionCard { title: "远控手机"; subtitle: "触控 + 键鼠"; }
                             ActionCard { title: "互联"; subtitle: "通知 / 剪贴板"; clicked => { root.page = 1; } }
                         }
@@ -386,6 +392,218 @@ export component MainWindow inherits Window {
                         Rectangle { vertical-stretch: 1; }
                     }
                 }
+            }
+        }
+
+        // ---------------- settings page ----------------
+        if root.page == 3: Rectangle {
+            background: transparent;
+            VerticalLayout {
+                padding: 28px;
+                spacing: 18px;
+                Text { text: "设置"; font-size: 22px; font-weight: 700; color: Theme.text; }
+                Text { text: "传输、安全与启动行为"; font-size: 12.5px; color: Theme.muted; }
+
+                // 传输方式
+                Rectangle {
+                    height: 210px; border-radius: 16px; background: Theme.card;
+                    VerticalLayout {
+                        padding: 20px; spacing: 12px;
+                        Text { text: "传输方式（按优先级自动选择）"; font-size: 14px; font-weight: 700; color: Theme.text; }
+                        HorizontalLayout {
+                            spacing: 12px;
+                            for item[index] in ["局域网直连", "移动网中继", "蓝牙"]: Rectangle {
+                                horizontal-stretch: 1;
+                                height: 92px;
+                                border-radius: 12px;
+                                background: root.transport-mode == index ? Theme.accent-soft : #F8FAFC;
+                                border-width: root.transport-mode == index ? 2px : 1px;
+                                border-color: root.transport-mode == index ? Theme.accent : Theme.border;
+                                VerticalLayout {
+                                    padding: 14px; spacing: 4px;
+                                    Text { text: item; font-size: 13px; font-weight: 600; color: Theme.text; }
+                                    Text {
+                                        text: index == 0 ? "同 Wi-Fi，全速镜像与文件"
+                                            : index == 1 ? "跨网/移动数据，端到端加密"
+                                            : "配对、唤醒与轻度控制";
+                                        font-size: 10.5px; color: Theme.muted; wrap: word-wrap;
+                                    }
+                                }
+                                TouchArea { clicked => { root.transport-changed(index); } }
+                            }
+                        }
+                        Text {
+                            text: "实际链路按质量自动切换；此处设定优先级。";
+                            font-size: 11px; color: Theme.faint;
+                        }
+                    }
+                }
+
+                // 安全
+                Rectangle {
+                    height: 190px; border-radius: 16px; background: Theme.card;
+                    VerticalLayout {
+                        padding: 20px; spacing: 14px;
+                        Text { text: "安全"; font-size: 14px; font-weight: 700; color: Theme.text; }
+                        HorizontalLayout {
+                            spacing: 12px;
+                            Text { text: "同步密码类剪贴板内容"; font-size: 12.5px; color: #334155; vertical-alignment: TextVerticalAlignment.center; }
+                            Rectangle { horizontal-stretch: 1; }
+                            Rectangle {
+                                width: 92px; height: 30px; border-radius: 15px;
+                                background: root.clipboard-passwords ? Theme.accent : #E2E8F0;
+                                Text {
+                                    text: root.clipboard-passwords ? "已开启" : "关闭";
+                                    color: root.clipboard-passwords ? white : #475569;
+                                    font-size: 11.5px;
+                                    horizontal-alignment: TextHorizontalAlignment.center;
+                                    vertical-alignment: TextVerticalAlignment.center;
+                                }
+                                TouchArea { clicked => { root.clipboard-passwords = !root.clipboard-passwords; } }
+                            }
+                        }
+                        HorizontalLayout {
+                            spacing: 12px;
+                            Text { text: "开机后最小化到托盘"; font-size: 12.5px; color: #334155; vertical-alignment: TextVerticalAlignment.center; }
+                            Rectangle { horizontal-stretch: 1; }
+                            Rectangle {
+                                width: 92px; height: 30px; border-radius: 15px;
+                                background: root.start-minimized ? Theme.accent : #E2E8F0;
+                                Text {
+                                    text: root.start-minimized ? "已开启" : "关闭";
+                                    color: root.start-minimized ? white : #475569;
+                                    font-size: 11.5px;
+                                    horizontal-alignment: TextHorizontalAlignment.center;
+                                    vertical-alignment: TextVerticalAlignment.center;
+                                }
+                                TouchArea { clicked => { root.start-minimized = !root.start-minimized; } }
+                            }
+                        }
+                        Text {
+                            text: "连接全程 QUIC + TLS 1.3 端到端加密；设备身份为 Ed25519 密钥，配对后互信。";
+                            font-size: 11px; color: Theme.faint; wrap: word-wrap;
+                        }
+                    }
+                }
+
+                Rectangle { vertical-stretch: 1; }
+                Text { text: "SgLink 0.2.0 · Rust 核心 + Slint 界面"; font-size: 11px; color: Theme.faint; }
+            }
+        }
+    }
+}
+
+// ---------------- mirror window（手机画面镜像到电脑） ----------------
+export component MirrorWindow inherits Window {
+    title: "SgLink 镜像";
+    width: 1280px;
+    height: 800px;
+    background: #0B1220;
+    default-font-family: "Noto Sans CJK SC";
+
+    in-out property <string> device-name: "我的手机 · Pixel 8";
+    in-out property <string> stat: "1080p · 60fps";
+    in-out property <string> latency: "6.2 ms";
+    in-out property <bool> mirroring: true;
+    callback stop();
+
+    HorizontalLayout {
+        // 左侧控制
+        Rectangle {
+            width: 268px;
+            background: #0F172A;
+            VerticalLayout {
+                padding: 18px; spacing: 14px;
+                Text { text: "镜像控制"; font-size: 14px; font-weight: 700; color: #F1F5F9; }
+                Text { text: "画质"; font-size: 11px; color: #64748B; }
+                Rectangle { height: 8px; border-radius: 4px; background: #1E293B;
+                    Rectangle { width: 70%; height: 8px; border-radius: 4px; background: Theme.accent; } }
+                Text { text: "帧率 60 fps"; font-size: 11px; color: #64748B; }
+                Rectangle { height: 8px; border-radius: 4px; background: #1E293B;
+                    Rectangle { width: 80%; height: 8px; border-radius: 4px; background: Theme.accent; } }
+                Text { text: "编码器"; font-size: 11px; color: #64748B; }
+                HorizontalLayout {
+                    spacing: 8px;
+                    Rectangle { horizontal-stretch: 1; height: 30px; border-radius: 8px; background: #1E293B;
+                        Text { text: "H.264 硬编"; font-size: 11px; color: #93C5FD;
+                               horizontal-alignment: TextHorizontalAlignment.center; vertical-alignment: TextVerticalAlignment.center; } }
+                    Rectangle { horizontal-stretch: 1; height: 30px; border-radius: 8px; background: #111827;
+                        Text { text: "H.265"; font-size: 11px; color: #64748B;
+                               horizontal-alignment: TextHorizontalAlignment.center; vertical-alignment: TextVerticalAlignment.center; } }
+                }
+                for item in ["截图到剪贴板", "录制 MP4", "手机声音 → 电脑", "电脑键盘 → 手机"]: Rectangle {
+                    height: 36px; border-radius: 9px; background: #1E293B;
+                    Text { text: item; font-size: 12px; color: #CBD5E1;
+                           padding-left: 12px; vertical-alignment: TextVerticalAlignment.center; }
+                }
+                Rectangle {
+                    height: 36px; border-radius: 9px; background: Theme.accent;
+                    Text { text: "停止镜像"; font-size: 12px; color: white;
+                           horizontal-alignment: TextHorizontalAlignment.center; vertical-alignment: TextVerticalAlignment.center; }
+                    TouchArea { clicked => { root.stop(); } }
+                }
+                Rectangle { vertical-stretch: 1; }
+                Text { text: "当前链路"; font-size: 11px; color: #64748B; }
+                Text { text: "局域网直连 · 1920×1080"; font-size: 12px; color: #A7F3D0; }
+            }
+        }
+
+        // 中间画面
+        Rectangle {
+            horizontal-stretch: 1;
+            background: #0B1220;
+            VerticalLayout {
+                padding: 18px;
+                spacing: 10px;
+                alignment: LayoutAlignment.center;
+                Text { text: root.device-name + " — 镜像"; font-size: 13px; color: #E2E8F0;
+                       horizontal-alignment: TextHorizontalAlignment.center; }
+                Rectangle {
+                    width: 380px; height: 640px; border-radius: 26px;
+                    background: #F8FAFC; border-width: 2px; border-color: #1F2937;
+                    VerticalLayout {
+                        padding: 18px; spacing: 10px;
+                        Text { text: "手机画面（示例）"; font-size: 13px; color: #334155;
+                               horizontal-alignment: TextHorizontalAlignment.center; }
+                        Text { text: "P2 接入 MediaProjection → H.264 → QUIC"; font-size: 11px; color: #94A3B8;
+                               horizontal-alignment: TextHorizontalAlignment.center; wrap: word-wrap; }
+                        Rectangle { vertical-stretch: 1; }
+                        Rectangle { height: 120px; border-radius: 14px; background: #E2E8F0; }
+                    }
+                }
+                HorizontalLayout {
+                    spacing: 12px;
+                    Text { text: root.stat; font-size: 11px; color: #93C5FD; vertical-alignment: TextVerticalAlignment.center; }
+                    Text { text: "延迟 " + root.latency; font-size: 11px; color: #A7F3D0; vertical-alignment: TextVerticalAlignment.center; }
+                }
+            }
+        }
+
+        // 右侧通知/剪贴板
+        Rectangle {
+            width: 300px;
+            background: #0F172A;
+            VerticalLayout {
+                padding: 18px; spacing: 12px;
+                Text { text: "来自手机"; font-size: 14px; font-weight: 700; color: #F1F5F9; }
+                Rectangle { height: 86px; border-radius: 12px; background: #1E293B;
+                    VerticalLayout { padding: 12px; spacing: 4px;
+                        Text { text: "微信 · 3 分钟前"; font-size: 11px; color: #93C5FD; }
+                        Text { text: "张三：晚上一起吃饭吗？"; font-size: 11.5px; color: #E2E8F0; }
+                    }
+                }
+                Rectangle { height: 86px; border-radius: 12px; background: #1E293B;
+                    VerticalLayout { padding: 12px; spacing: 4px;
+                        Text { text: "短信 · 验证码"; font-size: 11px; color: #93C5FD; }
+                        Text { text: "482913（一键复制）"; font-size: 11.5px; color: #E2E8F0; }
+                    }
+                }
+                Text { text: "剪贴板"; font-size: 11px; color: #64748B; }
+                Rectangle { height: 64px; border-radius: 12px; background: #111827;
+                    Text { text: "https://sglink.jdouzi.net"; font-size: 11px; color: #94A3B8;
+                           padding: 10px; wrap: word-wrap; }
+                }
+                Rectangle { vertical-stretch: 1; }
             }
         }
     }
