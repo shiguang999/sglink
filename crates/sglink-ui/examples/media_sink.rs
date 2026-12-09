@@ -30,10 +30,16 @@ fn main() -> std::io::Result<()> {
     println!("[media_sink] 监听 {port}，等待手机连入…");
     let (mut stream, addr) = listener.accept()?;
     stream.set_nodelay(true).ok();
-    stream.set_read_timeout(Some(Duration::from_millis(500))).ok();
+    stream
+        .set_read_timeout(Some(Duration::from_millis(500)))
+        .ok();
     println!("[media_sink] 手机已连入 {addr}");
 
-    let hello = InterconnectHello::new(LinkRole::Pc, "ffeeddccbbaa99887766554433221100", "media-sink");
+    let hello = InterconnectHello::new(
+        LinkRole::Pc,
+        "ffeeddccbbaa99887766554433221100",
+        "media-sink",
+    );
     Link::handshake_responder(&mut stream, &hello).expect("handshake");
 
     let mut decoder = Decoder::new().expect("decoder");
