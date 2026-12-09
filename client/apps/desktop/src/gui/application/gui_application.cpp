@@ -2020,28 +2020,76 @@ void GuiApplication::InitializeSystemTray() {
 #endif
 }
 
+namespace {
+// 互联窗口单例（同一进程只保留一个实例）
+std::optional<slint::ComponentHandle<crossdesk::ui::InterconnectWindow>>& InterconnectWindowSlot() {
+  static std::optional<slint::ComponentHandle<crossdesk::ui::InterconnectWindow>> slot;
+  return slot;
+}
+}  // namespace
+
 void GuiApplication::OpenInterconnectWindow() {
-  static std::optional<slint::ComponentHandle<ui::InterconnectWindow>> window;
+  auto& window = InterconnectWindowSlot();
   if (!window.has_value()) {
-    window = ui::InterconnectWindow::create();
-    (*window)->on_toggle_listen([this]() {
+    window = crossdesk::ui::InterconnectWindow::create();
+    (*window)->on_toggle_listen([&window]() {
       const auto status = sglink::GetInterconnectStatus();
       if (status.listening) {
         sglink::StopInterconnectLink();
+        sglink::AppendInterconnectLog("已停止互联监听");
       } else {
         sglink::StartInterconnectLink();
+        const auto updated = sglink::GetInterconnectStatus();
+        if (!updated.listening) {
+          sglink::AppendInterconnectLog("启动监听失败：请检查端口 19222 是否被占用");
+        }
+      }
+      if (window.has_value()) {
+        const auto status2 = sglink::GetInterconnectStatus();
+        (*window)->set_listening(status2.listening);
+        (*window)->set_listen_port(status2.listen_port);
+        (*window)->set_connected(status2.connected);
+        (*window)->set_event_count(static_cast<int>(status2.event_count));
+        (*window)->set_last_error(slint::SharedString(status2.last_error));
       }
     });
-    (*window)->on_allow_firewall([]() { sglink::EnsureFirewallAllowed(); });
-    (*window)->on_open_doc([]() { sglink::AppendInterconnectLog("说明：docs/互联快速上手.md"); });
+    (*window)->on_allow_firewall([]() {
+      const bool ok = sglink::EnsureFirewallAllowed();
+      if (ok) {
+        sglink::AppendInterconnectLog("防火墙：已请求放行（或无需放行）");
+      } else {
+        sglink::AppendInterconnectLog("防火墙：放行未完成，请按提示手动操作");
+      }
+    });
+    (*window)->on_open_doc([]() {
+      sglink::AppendInterconnectLog("使用说明见安装目录 docs/互联快速上手.md");
+    });
+  }
+  RefreshInterconnectWindow();
+  (*window)->show();
+  (*window)->window().set_minimized(false);
+}
+
+void GuiApplication::RefreshInterconnectWindow() {
+  auto& window = InterconnectWindowSlot();
+  if (!window.has_value()) {
+    return;
   }
   const auto status = sglink::GetInterconnectStatus();
   (*window)->set_listening(status.listening);
   (*window)->set_listen_port(status.listen_port);
   (*window)->set_connected(status.connected);
   (*window)->set_event_count(static_cast<int>(status.event_count));
-  (*window)->show();
-  (*window)->window().set_minimized(false);
+  (*window)->set_last_error(slint::SharedString(status.last_error));
+  const auto lines = sglink::GetInterconnectLog();
+  auto model = std::make_shared<slint::VectorModel<crossdesk::ui::InterconnectLine>>();
+  const size_t begin = lines.size() > 50 ? lines.size() - 50 : 0;
+  for (size_t i = begin; i < lines.size(); ++i) {
+    crossdesk::ui::InterconnectLine entry;
+    entry.text = slint::SharedString(lines[i]);
+    model->push_back(entry);
+  }
+  (*window)->set_log_lines(model);
 }
 
 bool GuiApplication::MinimizeMainWindowToTray() {
@@ -3305,6 +3353,10 @@ void GuiApplication::Tick() {
     return;
   }
   PollDiagnosticExport();
+  // 互联窗口打开时持续刷新（状态/事件数/日志）
+  if (auto& interconnect = InterconnectWindowSlot(); interconnect.has_value()) {
+    RefreshInterconnectWindow();
+  }
 #ifdef _WIN32
   PollReceiveFolderDialog();
   TickLocalHost();

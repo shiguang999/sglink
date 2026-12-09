@@ -13,6 +13,11 @@
 #include <string>
 #include <thread>
 
+#ifdef _WIN32
+#include <windows.h>
+#include <shellapi.h>
+#endif
+
 #include "rd_log.h"
 #include "sglink/control_plane.h"
 #include "sglink/ffi_bridge.h"
@@ -344,30 +349,25 @@ void AppendInterconnectLog(const std::string &line) {
 
 bool EnsureFirewallAllowed() {
 #ifdef _WIN32
-  // 以当前用户权限尝试放行（需要管理员；失败时由 UI 提示用户手动操作）
-  STARTUPINFOA startup_info{};
-  startup_info.cb = sizeof(startup_info);
-  PROCESS_INFORMATION process_info{};
-  const char *command =
-      "cmd.exe /c netsh advfirewall firewall add rule name=\"SgLink \xE4\xBA\x92\xE8\x81\x94 TCP 19222\" "
-      "dir=in action=allow protocol=TCP localport=19222 profile=private >nul 2>&1";
-  std::string command_line(command);
-  if (!CreateProcessA(nullptr, command_line.data(), nullptr, nullptr, FALSE, CREATE_NO_WINDOW, nullptr,
-                      nullptr, &startup_info, &process_info)) {
-    AppendInterconnectLog("防火墙放行失败：请以管理员身份手动放行 TCP 19222");
+  // 弹出 UAC 提权窗口执行 netsh（用户点「是」后生效）；不再使用 CreateProcess+A 版本
+  // （中文规则名在 ANSI 转换后可能产生非法参数，且无法提权）。
+  AppendInterconnectLog("正在请求管理员权限以放行防火墙 TCP 19222 ...");
+  HINSTANCE result = ShellExecuteW(nullptr, L"runas", L"cmd.exe",
+                                   L"/c netsh advfirewall firewall add rule name=\"SgLink TCP 19222\" "
+                                   L"dir=in action=allow protocol=TCP localport=19222 profile=any",
+                                   nullptr, SW_HIDE);
+  const INT_PTR code = reinterpret_cast<INT_PTR>(result);
+  if (code <= 32) {
+    if (code == SE_ERR_ACCESSDENIED || code == 5) {
+      AppendInterconnectLog("已取消管理员授权：请右键「以管理员身份运行」客户端，或手动执行 netsh 放行 TCP 19222");
+    } else {
+      AppendInterconnectLog("防火墙放行失败（错误码 " + std::to_string(static_cast<long long>(code)) +
+                            "）：请手动以管理员 PowerShell 执行 netsh 放行 TCP 19222");
+    }
     return false;
   }
-  WaitForSingleObject(process_info.hProcess, 5000);
-  DWORD exit_code = 1;
-  GetExitCodeProcess(process_info.hProcess, &exit_code);
-  CloseHandle(process_info.hProcess);
-  CloseHandle(process_info.hThread);
-  if (exit_code == 0) {
-    AppendInterconnectLog("已尝试放行 Windows 防火墙 TCP 19222");
-    return true;
-  }
-  AppendInterconnectLog("防火墙放行失败：请管理员执行 netsh 放行 TCP 19222");
-  return false;
+  AppendInterconnectLog("已提交防火墙放行请求（UAC），若已点「是」则 TCP 19222 已放行");
+  return true;
 #else
   return true;  // Linux/macOS 无此需求
 #endif

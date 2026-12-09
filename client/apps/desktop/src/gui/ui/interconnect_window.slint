@@ -17,6 +17,7 @@ export component InterconnectWindow inherits Window {
     in-out property <bool> connected: false;
     in-out property <int> event-count: 0;
     in-out property <string> firewall-hint: "";
+    in-out property <string> last-error: "";
     in-out property <[InterconnectLine]> log-lines: [];
 
     callback toggle-listen();
@@ -89,6 +90,12 @@ export component InterconnectWindow inherits Window {
             }
         }
 
+        if root.last-error != "": Text {
+            text: root.last-error;
+            font-size: 12px;
+            color: #b91c1c;
+            wrap: word-wrap;
+        }
         if root.firewall-hint != "": Text {
             text: root.firewall-hint;
             font-size: 12px;
