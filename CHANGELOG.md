@@ -20,6 +20,13 @@
 ### Docs
 - 验收报告补充：协议 golden 向量、控制面 HTTP 测试、交付物清单、多设备验证位置
 
+## [Unreleased] — 默认信令域名切换到自建服务（2026-12-09）
+
+### Changed
+- 桌面端（Windows/Linux/macOS）默认信令：`api.crossdesk.cn` → **`sglink.jdouzi.net`**（端口仍 9099）
+- Web 客户端 `config.local.js`：`SGLINK_SIGNALING_URL` → `wss://sglink.jdouzi.net:9099`
+- 文档 `docs/远程与信令配置.md` 重写：明确服务端为 `services/server`（9099，WSS）、TLS 证书要求、配置文件位置、验证命令
+
 ## [Unreleased] — macOS 本地构建（方案 A）进展（2026-12-09）
 
 ### Fixed（本机构建环境）
