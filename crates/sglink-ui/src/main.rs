@@ -11,7 +11,11 @@
 
 slint::include_modules!();
 
-use std::sync::{Arc, Mutex};
+mod link_service;
+
+use std::sync::Arc;
+
+use link_service::LinkService;
 
 fn main() -> Result<(), slint::PlatformError> {
     // 设备身份：用固定种子生成稳定 ID（P1 尚未接 sglink-ffi 的持久化身份）
@@ -28,41 +32,51 @@ fn main() -> Result<(), slint::PlatformError> {
     let window = MainWindow::new()?;
     window.set_local_id(short_id.as_str().into());
 
-    let logs: Arc<Mutex<Vec<String>>> = Arc::new(Mutex::new(Vec::new()));
-
-    // 启动/停止互联监听：P1 仅做状态切换与日志（真实监听在 P2 接 sglink-interconnect）
+    // 互联监听：真正调用 sglink-interconnect（TCP 19222 + 帧通道）
+    let service = Arc::new(LinkService::new());
+    let device_id = id_hex.clone();
     {
         let window_weak = window.as_weak();
-        let logs = logs.clone();
+        let service = service.clone();
         window.on_toggle_listen(move || {
             let Some(ui) = window_weak.upgrade() else {
                 return;
             };
-            let listening = !ui.get_listening();
-            ui.set_listening(listening);
-            if listening {
-                ui.set_listen_port(19222);
-                logs.lock()
-                    .unwrap()
-                    .push("互联监听已启动: TCP 19222".into());
+            if service.snapshot().listening {
+                service.stop();
             } else {
-                ui.set_listen_port(0);
-                logs.lock().unwrap().push("已停止互联监听".into());
+                service.start(19222, device_id.clone());
             }
-            sync_logs(&ui, &logs);
+            refresh(&ui, &service);
         });
     }
     {
         let window_weak = window.as_weak();
-        let logs = logs.clone();
+        let service = service.clone();
         window.on_allow_firewall(move || {
-            logs.lock()
-                .unwrap()
-                .push("防火墙：请在安装目录执行 enable-firewall.ps1（P1 仅提示）".into());
+            service.log(
+                "防火墙：请以管理员执行 enable-firewall.ps1（TCP 19222 / UDP 1716 / UDP 19223）",
+            );
             if let Some(ui) = window_weak.upgrade() {
-                sync_logs(&ui, &logs);
+                refresh(&ui, &service);
             }
         });
+    }
+    // 定时刷新（Slint 属性只能在 UI 线程写，后台线程只更新内部状态）
+    {
+        let window_weak = window.as_weak();
+        let service = service.clone();
+        let timer = slint::Timer::default();
+        timer.start(
+            slint::TimerMode::Repeated,
+            std::time::Duration::from_millis(400),
+            move || {
+                if let Some(ui) = window_weak.upgrade() {
+                    refresh(&ui, &service);
+                }
+            },
+        );
+        std::mem::forget(timer);
     }
 
     // 镜像窗口：P1 先展示骨架（P2 接 MediaProjection → H.264 → QUIC）
@@ -89,10 +103,10 @@ fn main() -> Result<(), slint::PlatformError> {
             }
         });
     }
-    // 传输方式选择（P1 仅记录，实际策略在 P4 接链路管理）
+    // 传输方式选择（P1 记录优先级，实际链路切换在 P4）
     {
         let window_weak = window.as_weak();
-        let logs = logs.clone();
+        let service = service.clone();
         window.on_transport_changed(move |mode| {
             if let Some(ui) = window_weak.upgrade() {
                 ui.set_transport_mode(mode);
@@ -101,11 +115,9 @@ fn main() -> Result<(), slint::PlatformError> {
                     1 => "移动网中继",
                     _ => "蓝牙",
                 };
-                logs.lock()
-                    .unwrap()
-                    .push(format!("传输优先级切换为：{name}"));
+                service.log(format!("传输优先级切换为：{name}"));
                 ui.set_transport(name.into());
-                crate::sync_logs(&ui, &logs);
+                refresh(&ui, &service);
             }
         });
     }
@@ -115,13 +127,23 @@ fn main() -> Result<(), slint::PlatformError> {
     window.run()
 }
 
-fn sync_logs(ui: &MainWindow, logs: &Arc<Mutex<Vec<String>>>) {
-    let lines: Vec<LogLine> = logs
-        .lock()
-        .unwrap()
+fn refresh(ui: &MainWindow, service: &LinkService) {
+    let snapshot = service.snapshot();
+    ui.set_listening(snapshot.listening);
+    ui.set_listen_port(i32::from(snapshot.port));
+    ui.set_connected(snapshot.connected);
+    ui.set_event_count(i32::try_from(snapshot.event_count).unwrap_or(i32::MAX));
+    let lines: Vec<LogLine> = snapshot
+        .logs
         .iter()
-        .cloned()
-        .map(|text| LogLine { text: text.into() })
+        .rev()
+        .take(40)
+        .collect::<Vec<_>>()
+        .into_iter()
+        .rev()
+        .map(|text| LogLine {
+            text: text.as_str().into(),
+        })
         .collect();
     let model = std::rc::Rc::new(slint::VecModel::from(lines));
     ui.set_logs(model.into());

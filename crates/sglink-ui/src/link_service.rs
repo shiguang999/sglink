@@ -1,0 +1,208 @@
+// SPDX-License-Identifier: AGPL-3.0-or-later
+//! 互联监听服务：把 sglink-interconnect 的 TCP/帧通道接到新 UI。
+//!
+//! P1 范围：监听 19222、握手、接收事件（剪贴板/通知/电量）、记录日志。
+//! 文件接收、QUIC、发现广播在后续阶段接入。
+
+use std::io::ErrorKind;
+use std::net::{TcpListener, TcpStream};
+use std::sync::atomic::{AtomicBool, AtomicU16, AtomicU64, Ordering};
+use std::sync::{Arc, Mutex};
+use std::time::Duration;
+
+use sglink_interconnect::channel::{Link, LinkMessage, read_message};
+use sglink_interconnect::{InterconnectEvent, InterconnectHello, LinkRole};
+
+/// UI 可见的互联状态（线程安全快照）。
+#[derive(Clone, Default)]
+pub struct Snapshot {
+    pub listening: bool,
+    pub port: u16,
+    pub connected: bool,
+    pub event_count: u64,
+    pub logs: Vec<String>,
+}
+
+pub struct LinkService {
+    running: Arc<AtomicBool>,
+    port: Arc<AtomicU16>,
+    connected: Arc<AtomicBool>,
+    events: Arc<AtomicU64>,
+    logs: Arc<Mutex<Vec<String>>>,
+    handle: Mutex<Option<std::thread::JoinHandle<()>>>,
+}
+
+impl LinkService {
+    pub fn new() -> Self {
+        Self {
+            running: Arc::new(AtomicBool::new(false)),
+            port: Arc::new(AtomicU16::new(0)),
+            connected: Arc::new(AtomicBool::new(false)),
+            events: Arc::new(AtomicU64::new(0)),
+            logs: Arc::new(Mutex::new(Vec::new())),
+            handle: Mutex::new(None),
+        }
+    }
+
+    fn push_log(&self, text: impl Into<String>) {
+        if let Ok(mut logs) = self.logs.lock() {
+            logs.push(text.into());
+            if logs.len() > 200 {
+                let drop = logs.len() - 200;
+                logs.drain(0..drop);
+            }
+        }
+    }
+
+    /// 启动监听（幂等）。device_id 为十六进制设备 ID。
+    pub fn start(&self, port: u16, device_id: String) {
+        if self.running.swap(true, Ordering::SeqCst) {
+            return;
+        }
+        self.port.store(port, Ordering::SeqCst);
+        let running = self.running.clone();
+        let connected = self.connected.clone();
+        let events = self.events.clone();
+        let logs = self.logs.clone();
+        let bound_port = self.port.clone();
+        let log = move |text: String| {
+            if let Ok(mut logs) = logs.lock() {
+                logs.push(text);
+                if logs.len() > 200 {
+                    let drop = logs.len() - 200;
+                    logs.drain(0..drop);
+                }
+            }
+        };
+        let spawn_log = log.clone();
+        let handle = std::thread::spawn(move || {
+            let listener = match TcpListener::bind(("0.0.0.0", port)) {
+                Ok(listener) => listener,
+                Err(error) => {
+                    spawn_log(format!("启动监听失败：端口 {port} 不可用（{error}）"));
+                    running.store(false, Ordering::SeqCst);
+                    bound_port.store(0, Ordering::SeqCst);
+                    return;
+                }
+            };
+            let _ = listener.set_nonblocking(true);
+            spawn_log(format!("互联监听已启动: TCP {port}"));
+            while running.load(Ordering::SeqCst) {
+                match listener.accept() {
+                    Ok((mut stream, addr)) => {
+                        spawn_log(format!("手机已连入: {addr}"));
+                        connected.store(true, Ordering::SeqCst);
+                        let _ = stream.set_nodelay(true);
+                        let _ = stream.set_read_timeout(Some(Duration::from_millis(500)));
+                        let hello =
+                            InterconnectHello::new(LinkRole::Pc, device_id.clone(), "sglink-pc");
+                        match Link::handshake_responder(&mut stream, &hello) {
+                            Ok(_) => {
+                                spawn_log("握手完成（端到端加密通道已建立）".to_string());
+                                serve_connection(&mut stream, &events, &log, &running);
+                            }
+                            Err(error) => spawn_log(format!("握手失败：{error}")),
+                        }
+                        connected.store(false, Ordering::SeqCst);
+                        spawn_log("设备已断开".to_string());
+                    }
+                    Err(error) if error.kind() == ErrorKind::WouldBlock => {
+                        std::thread::sleep(Duration::from_millis(120));
+                    }
+                    Err(error) => {
+                        spawn_log(format!("监听异常：{error}"));
+                        std::thread::sleep(Duration::from_millis(200));
+                    }
+                }
+            }
+            bound_port.store(0, Ordering::SeqCst);
+            spawn_log("已停止互联监听".to_string());
+        });
+        if let Ok(mut slot) = self.handle.lock() {
+            *slot = Some(handle);
+        }
+    }
+
+    pub fn stop(&self) {
+        self.running.store(false, Ordering::SeqCst);
+        self.port.store(0, Ordering::SeqCst);
+        self.connected.store(false, Ordering::SeqCst);
+    }
+
+    pub fn snapshot(&self) -> Snapshot {
+        Snapshot {
+            listening: self.port.load(Ordering::SeqCst) > 0,
+            port: self.port.load(Ordering::SeqCst),
+            connected: self.connected.load(Ordering::SeqCst),
+            event_count: self.events.load(Ordering::SeqCst),
+            logs: self
+                .logs
+                .lock()
+                .map(|logs| logs.clone())
+                .unwrap_or_default(),
+        }
+    }
+
+    pub fn log(&self, text: impl Into<String>) {
+        self.push_log(text);
+    }
+}
+
+fn serve_connection(
+    stream: &mut TcpStream,
+    events: &AtomicU64,
+    log: &impl Fn(String),
+    running: &AtomicBool,
+) {
+    while running.load(Ordering::SeqCst) {
+        match read_message(stream) {
+            Ok(Some(LinkMessage::Event(event))) => {
+                events.fetch_add(1, Ordering::SeqCst);
+                match event {
+                    InterconnectEvent::ClipboardText(text) => {
+                        log(format!("收到剪贴板：{}", truncate(&text, 80)));
+                    }
+                    InterconnectEvent::Notification(notification) => {
+                        log(format!(
+                            "收到通知：{} — {}",
+                            notification.app,
+                            truncate(&notification.title, 60)
+                        ));
+                    }
+                    InterconnectEvent::Battery {
+                        level_percent,
+                        charging,
+                    } => {
+                        log(format!(
+                            "电量：{level_percent}%{}",
+                            if charging { "（充电中）" } else { "" }
+                        ));
+                    }
+                    other => log(format!("收到事件：{other:?}")),
+                }
+            }
+            Ok(Some(_)) => {}
+            Ok(None) => break,
+            Err(error) => {
+                // 读超时/暂无数据：继续轮询；其余错误视为断开
+                match &error {
+                    sglink_interconnect::channel::ChannelError::Io(io)
+                        if io.kind() == ErrorKind::WouldBlock
+                            || io.kind() == ErrorKind::TimedOut =>
+                    {
+                        continue;
+                    }
+                    _ => break,
+                }
+            }
+        }
+    }
+}
+
+fn truncate(text: &str, limit: usize) -> String {
+    let mut out: String = text.chars().take(limit).collect();
+    if text.chars().count() > limit {
+        out.push('…');
+    }
+    out
+}

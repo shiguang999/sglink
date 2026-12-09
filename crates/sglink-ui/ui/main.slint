@@ -99,6 +99,7 @@ export component MainWindow inherits Window {
     in-out property <string> battery: "未知";
     in-out property <bool> listening: false;
     in-out property <int> listen-port: 0;
+    in-out property <int> event-count: 0;
     in-out property <[LogLine]> logs: [];
 
     callback toggle-listen();
@@ -318,7 +319,7 @@ export component MainWindow inherits Window {
                         Text { text: "互联"; font-size: 22px; font-weight: 700; color: Theme.text; }
                         Text {
                             text: root.listening
-                                ? "监听中 · TCP " + root.listen-port + " · 端到端加密"
+                                ? "监听中 · TCP " + root.listen-port + " · 已收事件 " + root.event-count
                                 : "未监听 · 点右侧按钮启动";
                             font-size: 12.5px;
                             color: root.listening ? Theme.success : Theme.muted;

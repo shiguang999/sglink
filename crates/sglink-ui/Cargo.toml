@@ -18,6 +18,7 @@ slint = { version = "1.17", default-features = false, features = [
     "renderer-software",
 ] }
 sglink-identity.workspace = true
+sglink-interconnect.workspace = true
 
 [lints]
 workspace = true
