@@ -62,6 +62,20 @@ SgLink link: notification from peer: ...
 
 同一客户端内：输入对方设备 ID + 密码 → Connect（与 Linux 端一致；需同一信令服务器）。
 
+## 4.5 日志位置（排查必看）
+
+| 文件 | 路径 |
+|---|---|
+| 主日志 | `%LOCALAPPDATA%\SgLink\logs\crossdesk.log` |
+| **互联日志** | `%LOCALAPPDATA%\SgLink\logs\interconnect.log` |
+| 便携版（exe 目录有 cache/logs） | `<exe目录>\logs\crossdesk.log` |
+
+PowerShell 过滤互联关键字：
+```powershell
+Get-Content "$env:LOCALAPPDATA\SgLink\logs\interconnect.log" -Tail 50
+Select-String -Path "$env:LOCALAPPDATA\SgLink\logs\crossdesk.log" -Pattern "SgLink link"
+```
+
 ## 5. 常见问题
 
 | 现象 | 处理 |
