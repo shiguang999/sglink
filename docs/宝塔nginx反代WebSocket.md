@@ -152,6 +152,58 @@ D:/BtSoft/nginx/nginx.exe -t        # 必须 configuration file test is successf
 D:/BtSoft/nginx/nginx.exe -s reload
 ```
 
+## 宝塔「反向代理」生成版的问题与最小改动
+
+宝塔生成的 `proxy/sglink.sg.com/default.conf` 默认长这样：
+
+```nginx
+location ^~ / {
+    expires 12h;                       # ← 对动态接口也加了过期
+    ...
+    proxy_pass https://192.168.1.238:9090/;
+    proxy_set_header Host $http_host;
+    ...
+    add_header Cache-Control no-cache;
+}
+```
+
+**它缺三样东西，所以 WebSocket 升不上去：**
+
+| 缺失 | 后果 |
+|---|---|
+| `proxy_http_version 1.1` | 默认 HTTP/1.0，`Upgrade` 头被丢弃 → 永远 404/400 |
+| `proxy_set_header Upgrade $http_upgrade` | 不转发 WebSocket 升级请求 |
+| `proxy_set_header Connection "upgrade"` | 同上 |
+| `proxy_ssl_verify off`（源站自签） | 可能 502 `upstream SSL certificate verify error` |
+
+另外 `location ^~ /` 是合法写法，不用改成 `location /`。
+
+### 最小改动版（直接替换文件内容）
+
+```nginx
+location ^~ / {
+    proxy_pass https://192.168.1.238:9090;
+
+    proxy_http_version 1.1;
+    proxy_set_header Upgrade $http_upgrade;
+    proxy_set_header Connection "upgrade";
+    proxy_set_header Host $http_host;
+    proxy_set_header X-Real-IP $remote_addr;
+    proxy_set_header X-Forwarded-For $proxy_add_x_forwarded_for;
+    proxy_set_header X-Forwarded-Proto $scheme;
+
+    proxy_ssl_verify off;
+    proxy_ssl_server_name on;
+    proxy_read_timeout 3600s;
+    proxy_send_timeout 3600s;
+    proxy_buffering off;
+    proxy_cache off;
+    add_header Cache-Control no-cache always;
+}
+```
+> 去掉了 `expires 12h` 与那串 `if ($request_uri ~* ...)`（信令全动态，不需要），
+> `sub_filter_once off` 也可删（没有 sub_filter 规则时无意义）。
+
 ## 常见错误对照
 
 | 现象 | 原因 |
