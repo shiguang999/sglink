@@ -14,6 +14,7 @@
 #include <thread>
 
 #include <filesystem>
+#include <future>
 #include <fstream>
 
 #ifdef _WIN32
@@ -179,7 +180,7 @@ bool ServeOnce(const std::string& host, int port) {
 }
 
 // Listen mode: accept phone-initiated links (PC reachable, phone dials in).
-void RunListener(int port) {
+void RunListener(int port, std::promise<bool>* ready = nullptr) {
   const int listen_fd = ::socket(AF_INET, SOCK_STREAM, 0);
   if (listen_fd < 0) {
     LOG_WARN("SgLink link: listener socket() failed");
@@ -197,10 +198,14 @@ void RunListener(int port) {
     LOG_WARN("SgLink link: listener bind/listen on {} failed", port);
     ::close(listen_fd);
     g_link_busy.store(false);
+    if (ready != nullptr) { try { ready->set_value(false); } catch (...) {} }
     return;
   }
   LOG_INFO("SgLink link: listening for phones on tcp/{}", port);
   g_listen_port.store(port);
+  if (ready != nullptr) {
+    try { ready->set_value(true); } catch (...) {}
+  }
   AppendInterconnectLog("互联监听已启动: TCP " + std::to_string(port));
   EnsureFirewallAllowed(false);
   LOG_INFO("SgLink link: listener ready, waiting for phones");
@@ -342,7 +347,7 @@ bool ServeConnection(SgLinkSocketHandle handle, const std::string& device_id) {
   return peer_alive && !g_running.load();
 }
 
-void RunListener(int port) {
+void RunListener(int port, std::promise<bool>* ready = nullptr) {
   SOCKET listen_sock = ::socket(AF_INET, SOCK_STREAM, IPPROTO_TCP);
   if (listen_sock == INVALID_SOCKET) {
     LOG_WARN("SgLink link: listener socket() failed");
@@ -361,10 +366,14 @@ void RunListener(int port) {
     ::closesocket(listen_sock);
     AppendInterconnectLog("启动监听失败：端口 " + std::to_string(port) + " 被占用或无权限");
     g_link_busy.store(false);
+    if (ready != nullptr) { try { ready->set_value(false); } catch (...) {} }
     return;
   }
   LOG_INFO("SgLink link: listening for phones on tcp/{}", port);
   g_listen_port.store(port);
+  if (ready != nullptr) {
+    try { ready->set_value(true); } catch (...) {}
+  }
   AppendInterconnectLog("互联监听已启动: TCP " + std::to_string(port));
   EnsureFirewallAllowed(false);
   LOG_INFO("SgLink link: listener ready, waiting for phones");
@@ -429,9 +438,32 @@ void RunLink(std::string host, int port) {
 void StartLinkListener(int port) {
   if (g_link_busy.exchange(true)) return;
   g_running.store(true);
+#ifdef _WIN32
+  // Windows: 先在 UI 线程同步完成 WSAStartup + bind/listen，确保监听就绪后再进入 UI 初始化，
+  // 避免「日志停在 listening 之后没有下文」的并发初始化问题。
+  auto ready = std::make_shared<std::promise<bool>>();
+  auto ready_future = ready->get_future();
+  g_thread = std::thread([port, ready] {
+    try {
+      RunListener(port, ready.get());
+    } catch (const std::exception& error) {
+      LOG_ERROR("SgLink link: listener crashed: {}", error.what());
+      AppendInterconnectLog(std::string("互联监听异常退出: ") + error.what());
+      g_link_busy.store(false);
+      try { ready->set_value(false); } catch (...) {}
+    } catch (...) {
+      LOG_ERROR("SgLink link: listener crashed (unknown)");
+      AppendInterconnectLog("互联监听异常退出（未知错误）");
+      g_link_busy.store(false);
+      try { ready->set_value(false); } catch (...) {}
+    }
+  });
+  g_thread.detach();
+  ready_future.wait_for(std::chrono::seconds(3));
+#else
   g_thread = std::thread([port] {
     try {
-      RunListener(port);
+      RunListener(port, nullptr);
     } catch (const std::exception& error) {
       LOG_ERROR("SgLink link: listener crashed: {}", error.what());
       AppendInterconnectLog(std::string("互联监听异常退出: ") + error.what());
@@ -443,6 +475,7 @@ void StartLinkListener(int port) {
     }
   });
   g_thread.detach();
+#endif
 }
 
 void ConnectToPeer(const std::string& host, int port) {
