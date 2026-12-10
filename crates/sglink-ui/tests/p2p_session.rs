@@ -12,6 +12,18 @@ use sglink_p2p::punch::{PunchConfig, PunchOutcome, bind_socket, punch};
 use sglink_p2p::tunnel::P2pTunnel;
 use sglink_relay::Relay;
 
+/// 把绑定在 0.0.0.0 的本地地址转成对端可达的形式。
+fn reachable(addr: std::net::SocketAddr) -> std::net::SocketAddr {
+    if addr.ip().is_unspecified() {
+        std::net::SocketAddr::new(
+            std::net::IpAddr::V4(std::net::Ipv4Addr::LOCALHOST),
+            addr.port(),
+        )
+    } else {
+        addr
+    }
+}
+
 fn signal(address: &str, line: &str) -> String {
     let mut stream = TcpStream::connect(address).expect("connect relay");
     stream.set_read_timeout(Some(Duration::from_secs(3))).ok();
