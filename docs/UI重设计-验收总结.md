@@ -1,7 +1,7 @@
 # SgLink UI 重设计 · 验收总结（Rust 化路线）
 
 > 对应目标：产出可评审设计稿 → 逐屏实现（Slint Rust UI 优先）→ 保持 CI 绿色 → 文档与提交同步 Gitee + GitHub。
-> 更新时间：2026-12-10（第 24 轮）
+> 更新时间：2026-12-11 01:25（第 37 轮，收尾核对）
 
 ## 一、目标五项完成度
 
@@ -70,7 +70,7 @@
 | Rust 工作区 | 13 个 crate（proto / transport / identity / authz / session / interconnect / **relay** / ffi / cli / napi / control / ui） |
 | 测试 | **50 个测试套件全绿**（含 P2P 14 项 / 中继 5 项 / BLE 4 项 / 反向控制 / 聊天 / 缩略图 / 镜像 / P2P 会话端到端） |
 | 静态检查 | `cargo fmt` ✅、`clippy --workspace --all-targets -D warnings` ✅ |
-| CI | linux-ci 绿；windows-build **run 48575553885（head `814a0da`）成功** |
+| CI | **linux-ci 绿（`b365205`）**；windows-build **run 48575553885（head `814a0da`）成功** |
 | Windows 包 | `sglink-win-x64.zip`（40 MB）：`SgLink.exe` 19.9 MB（新 Rust+Slint 界面）+ `SgLink-Legacy.exe` 46.6 MB（旧壳兼容）+ `sglink_ffi.dll` + 防火墙脚本 |
 | 产物下载 | https://github.com/shiguang999/sglink/actions/runs/48575553885 （artifact `sglink-windows-x64`，id 16421894454） |
 | 产物 | Android APK（arm64 + x86_64）、Windows zip（SgLink.exe + SgLink-Legacy.exe） |
