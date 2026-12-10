@@ -4665,6 +4665,7 @@ dependencies = [
  "sglink-authz",
  "sglink-identity",
  "sglink-interconnect",
+ "sglink-p2p",
  "sglink-proto",
  "sglink-session",
  "sglink-transport",
@@ -4717,9 +4718,14 @@ dependencies = [
 name = "sglink-p2p"
 version = "0.1.0"
 dependencies = [
+ "quinn",
+ "rcgen",
+ "rustls",
  "serde",
  "serde_json",
+ "sglink-interconnect",
  "thiserror 2.0.21",
+ "tokio",
 ]
 
 [[package]]
@@ -4777,6 +4783,7 @@ dependencies = [
  "sglink-ble",
  "sglink-identity",
  "sglink-interconnect",
+ "sglink-p2p",
  "sglink-relay",
  "slint",
  "slint-build",
