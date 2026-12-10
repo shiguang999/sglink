@@ -1,0 +1,23 @@
+[package]
+name = "sglink-relay"
+description = "SgLink relay server: pair two devices in a room and pipe frames between them (cross-network)"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+authors.workspace = true
+repository.workspace = true
+license.workspace = true
+
+[dependencies]
+thiserror.workspace = true
+
+[lib]
+name = "sglink_relay"
+path = "src/lib.rs"
+
+[[bin]]
+name = "sglink-relay"
+path = "src/main.rs"
+
+[lints]
+workspace = true

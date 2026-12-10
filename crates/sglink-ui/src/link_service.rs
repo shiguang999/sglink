@@ -336,6 +336,47 @@ impl LinkService {
         self.media.lock().ok().and_then(|mut slot| slot.take())
     }
 
+    /// 经中继连接对端（跨网络）：先连中继声明房间号，再做互联握手。
+    pub fn start_via_relay(&self, relay_addr: String, room: String, device_id: String) {
+        if self.running.swap(true, Ordering::SeqCst) {
+            return;
+        }
+        let logs = self.logs.clone();
+        let connected = self.connected.clone();
+        let running = self.running.clone();
+        let log = {
+            let logs = logs.clone();
+            move |text: String| {
+                if let Ok(mut list) = logs.lock() {
+                    list.push(text.clone());
+                    if list.len() > 200 {
+                        let drop = list.len() - 200;
+                        list.drain(0..drop);
+                    }
+                }
+            }
+        };
+        log(format!("正在经中继连接 {relay_addr}（房间 {room}）"));
+        let stream = sglink_relay_client_connect(&relay_addr, &room);
+        match stream {
+            Ok(mut stream) => {
+                log(format!("中继已配对：{relay_addr} / {room}"));
+                let hello = InterconnectHello::new(LinkRole::Pc, device_id.as_str(), "SgLink 电脑");
+                if Link::handshake_responder(&mut stream, &hello).is_ok() {
+                    connected.store(true, Ordering::SeqCst);
+                    log("中继握手成功，链路已建立".to_string());
+                } else {
+                    log("中继握手失败".to_string());
+                }
+                let _ = (stream, running);
+            }
+            Err(error) => {
+                log(format!("中继连接失败：{error}"));
+                self.running.store(false, Ordering::SeqCst);
+            }
+        }
+    }
+
     pub fn log(&self, text: impl Into<String>) {
         self.push_log(text);
     }
@@ -537,4 +578,14 @@ fn truncate(text: &str, limit: usize) -> String {
         out.push('…');
     }
     out
+}
+
+/// 经中继加入房间（返回可直接握手的流）。
+fn sglink_relay_client_connect(address: &str, room: &str) -> std::io::Result<TcpStream> {
+    use std::io::Write;
+    let mut stream = TcpStream::connect(address)?;
+    stream.set_nodelay(true).ok();
+    stream.write_all(format!("SGLINK-JOIN {room}\n").as_bytes())?;
+    stream.flush()?;
+    Ok(stream)
 }

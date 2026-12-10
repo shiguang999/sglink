@@ -1,0 +1,51 @@
+// SPDX-License-Identifier: AGPL-3.0-or-later
+//! 中继配对与转发测试：两个客户端加入同一房间后，双向数据必须原样转发。
+
+use std::io::{Read, Write};
+use std::sync::Arc;
+use std::time::Duration;
+
+use sglink_relay::{Relay, join_relay};
+
+#[test]
+fn relay_pairs_and_pipes_both_directions() {
+    let relay = Arc::new(Relay::bind("127.0.0.1:0").expect("bind"));
+    let address = relay.local_addr().expect("addr").to_string();
+    let _paired = relay.spawn();
+
+    let mut first = join_relay(&address, "room-42").expect("join first");
+    // 让第一个连接的 accept 线程完成注册后再加入第二个，避免配对时抢到空位
+    std::thread::sleep(Duration::from_millis(400));
+    let mut second = join_relay(&address, "room-42").expect("join second");
+    std::thread::sleep(Duration::from_millis(200));
+
+    first.set_read_timeout(Some(Duration::from_secs(2))).ok();
+    second.set_read_timeout(Some(Duration::from_secs(2))).ok();
+
+    first.write_all(b"hello-from-first").expect("write first");
+    let mut buffer = [0u8; 32];
+    let read = second.read(&mut buffer).expect("read second");
+    assert_eq!(&buffer[..read], b"hello-from-first");
+
+    second
+        .write_all(b"reply-from-second")
+        .expect("write second");
+    let read = first.read(&mut buffer).expect("read first");
+    assert_eq!(&buffer[..read], b"reply-from-second");
+}
+
+#[test]
+fn different_rooms_do_not_pair() {
+    let relay = Arc::new(Relay::bind("127.0.0.1:0").expect("bind"));
+    let address = relay.local_addr().expect("addr").to_string();
+    let _paired = relay.spawn();
+
+    let mut a = join_relay(&address, "room-a").expect("join a");
+    let mut b = join_relay(&address, "room-b").expect("join b");
+    a.set_read_timeout(Some(Duration::from_millis(400))).ok();
+    b.set_read_timeout(Some(Duration::from_millis(400))).ok();
+
+    a.write_all(b"only-a").expect("write a");
+    let mut buffer = [0u8; 16];
+    assert!(b.read(&mut buffer).is_err(), "不同房间不应收到数据");
+}
