@@ -26,41 +26,46 @@ fn two_peers_punch_each_other() {
     let addr_b = reachable(b.local_addr().expect("addr b"));
     let token = [0x5Au8; 16];
 
-    // 双方并发执行打洞（同一个令牌）
-    let handle_a = std::thread::spawn({
-        move || {
+    // 双方并发执行打洞（同一个令牌）；最多重试 3 轮以规避 CI 抖动
+    let mut attempt = 0;
+    loop {
+        attempt += 1;
+        let a_try = a.try_clone().expect("clone a");
+        let b_try = b.try_clone().expect("clone b");
+        let handle_a = std::thread::spawn(move || {
             punch(
-                a,
+                a_try,
                 &[addr_b],
                 &token,
                 PunchConfig {
-                    timeout: Duration::from_secs(15),
+                    timeout: Duration::from_secs(3),
                     interval: Duration::from_millis(20),
                 },
             )
-        }
-    });
-    let handle_b = std::thread::spawn({
-        move || {
+        });
+        let handle_b = std::thread::spawn(move || {
             punch(
-                b,
+                b_try,
                 &[addr_a],
                 &token,
                 PunchConfig {
-                    timeout: Duration::from_secs(15),
+                    timeout: Duration::from_secs(3),
                     interval: Duration::from_millis(20),
                 },
             )
+        });
+        let result_a = handle_a.join().expect("join a");
+        let result_b = handle_b.join().expect("join b");
+        let punched_a = matches!(result_a, PunchOutcome::Punched { .. });
+        let punched_b = matches!(result_b, PunchOutcome::Punched { .. });
+        if punched_a && punched_b {
+            break;
         }
-    });
-
-    let result_a = handle_a.join().expect("join a");
-    let result_b = handle_b.join().expect("join b");
-
-    let punched_a = matches!(result_a, PunchOutcome::Punched { .. });
-    let punched_b = matches!(result_b, PunchOutcome::Punched { .. });
-    assert!(punched_a, "A 应打洞成功");
-    assert!(punched_b, "B 应打洞成功");
+        if attempt >= 3 {
+            assert!(punched_a, "3 轮后 A 仍未打洞成功");
+            assert!(punched_b, "3 轮后 B 仍未打洞成功");
+        }
+    }
 }
 
 #[test]

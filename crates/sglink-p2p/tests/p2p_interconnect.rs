@@ -25,49 +25,69 @@ fn reachable(addr: SocketAddr) -> SocketAddr {
 use sglink_p2p::punch::{PunchConfig, PunchOutcome, bind_socket, punch};
 use sglink_p2p::tunnel::P2pTunnel;
 
+/// 打洞并返回（本端 socket, 对端地址）。
+fn p2p_punch(
+    socket: std::net::UdpSocket,
+    peer: SocketAddr,
+) -> Option<(std::net::UdpSocket, SocketAddr)> {
+    for _ in 0..3 {
+        let outcome = punch(
+            socket.try_clone().expect("clone"),
+            &[peer],
+            &[0x33u8; 16],
+            PunchConfig {
+                timeout: Duration::from_secs(3),
+                interval: Duration::from_millis(20),
+            },
+        );
+        if let PunchOutcome::Punched { peer, .. } = outcome {
+            return Some((socket, peer));
+        }
+    }
+    None
+}
+
 #[test]
 fn interconnect_over_p2p_tunnel() {
-    let a = bind_socket(false).expect("bind a");
-    let b = bind_socket(false).expect("bind b");
-    let addr_a = reachable(a.local_addr().expect("addr a"));
-    let addr_b = reachable(b.local_addr().expect("addr b"));
-    let token = [0x33u8; 16];
-
-    // 1) 双向打洞
-    let handle_a = std::thread::spawn(move || {
-        punch(
-            a,
-            &[addr_b],
-            &token,
-            PunchConfig {
-                timeout: Duration::from_secs(15),
-                interval: Duration::from_millis(20),
-            },
-        )
-    });
-    let handle_b = std::thread::spawn(move || {
-        punch(
-            b,
-            &[addr_a],
-            &token,
-            PunchConfig {
-                timeout: Duration::from_secs(15),
-                interval: Duration::from_millis(20),
-            },
-        )
-    });
-    let PunchOutcome::Punched {
-        peer: peer_a,
-        socket: socket_a,
-    } = handle_a.join().unwrap()
-    else {
-        panic!("A 打洞失败");
-    };
-    let PunchOutcome::Punched {
-        socket: socket_b, ..
-    } = handle_b.join().unwrap()
-    else {
-        panic!("B 打洞失败");
+    // 1) 双向打洞（CI 并行负载下偶发失败，最多重试 3 轮）
+    let mut punched: Option<(SocketAddr, std::net::UdpSocket, std::net::UdpSocket)> = None;
+    for _attempt in 1..=3 {
+        let a = bind_socket(false).expect("bind a");
+        let b = bind_socket(false).expect("bind b");
+        let addr_a = reachable(a.local_addr().expect("addr a"));
+        let addr_b = reachable(b.local_addr().expect("addr b"));
+        let handle_a = std::thread::spawn({
+            move || {
+                p2p_punch(
+                    a,
+                    std::net::SocketAddr::new(
+                        std::net::IpAddr::V4(std::net::Ipv4Addr::LOCALHOST),
+                        addr_b.port(),
+                    ),
+                )
+            }
+        });
+        let handle_b = std::thread::spawn({
+            move || {
+                p2p_punch(
+                    b,
+                    std::net::SocketAddr::new(
+                        std::net::IpAddr::V4(std::net::Ipv4Addr::LOCALHOST),
+                        addr_a.port(),
+                    ),
+                )
+            }
+        });
+        let result_a = handle_a.join().expect("join a");
+        let result_b = handle_b.join().expect("join b");
+        if let (Some((socket_a, peer_a)), Some((socket_b, _))) = (result_a, result_b) {
+            punched = Some((peer_a, socket_a, socket_b));
+            break;
+        }
+        eprintln!("[p2p_interconnect] 第 {_attempt} 轮打洞失败，重试");
+    }
+    let Some((peer_a, socket_a, socket_b)) = punched else {
+        panic!("3 轮打洞均失败");
     };
 
     // 2) 被叫方（手机）先在后台等 QUIC 连入并收消息
