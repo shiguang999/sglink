@@ -8,6 +8,18 @@ use std::io::{Read, Write};
 use std::net::{TcpListener, TcpStream};
 use std::sync::{Arc, Mutex};
 
+/// 设备目录条目默认有效期（秒）。
+pub const DEFAULT_DIRECTORY_TTL_SECONDS: u64 = 180;
+
+/// 目录条目：地址 + 登记时间。
+#[derive(Debug, Clone)]
+pub struct DirectoryEntry {
+    /// 局域网地址（IP:端口）。
+    pub address: String,
+    /// 登记时间。
+    pub registered_at: std::time::Instant,
+}
+
 /// 房间头最大长度。
 pub const MAX_JOIN_HEADER: usize = 256;
 
@@ -32,8 +44,10 @@ struct Room {
 pub struct Relay {
     listener: TcpListener,
     rooms: Arc<Mutex<std::collections::HashMap<String, Room>>>,
-    /// 设备目录：设备 ID → 局域网地址（用于「ID 连接」自动寻址）。
-    directory: Arc<Mutex<std::collections::HashMap<String, String>>>,
+    /// 设备目录：设备 ID → (局域网地址, 登记时间)（用于「ID 连接」自动寻址）。
+    directory: Arc<Mutex<std::collections::HashMap<String, DirectoryEntry>>>,
+    /// 目录条目有效期（秒）；超时后按未登记处理。
+    directory_ttl: Arc<Mutex<u64>>,
 }
 
 impl Relay {
@@ -43,7 +57,15 @@ impl Relay {
             listener: TcpListener::bind(address)?,
             rooms: Arc::new(Mutex::new(std::collections::HashMap::new())),
             directory: Arc::new(Mutex::new(std::collections::HashMap::new())),
+            directory_ttl: Arc::new(Mutex::new(DEFAULT_DIRECTORY_TTL_SECONDS)),
         })
+    }
+
+    /// 设置目录条目有效期（秒）。
+    pub fn set_directory_ttl(&self, seconds: u64) {
+        if let Ok(mut value) = self.directory_ttl.lock() {
+            *value = seconds;
+        }
     }
 
     /// 实际监听地址（`:0` 时用于测试）。
@@ -56,6 +78,7 @@ impl Relay {
         let paired = Arc::new(Mutex::new(Vec::new()));
         let rooms = self.rooms.clone();
         let directory = self.directory.clone();
+        let directory_ttl = self.directory_ttl.clone();
         let listener = self.listener.try_clone().expect("clone listener");
         let paired_for_thread = paired.clone();
         std::thread::spawn(move || {
@@ -63,9 +86,12 @@ impl Relay {
                 let Ok(stream) = stream else { continue };
                 let rooms = rooms.clone();
                 let directory = directory.clone();
+                let directory_ttl = directory_ttl.clone();
                 let paired = paired_for_thread.clone();
                 std::thread::spawn(move || {
-                    if let Err(error) = handle_command(stream, &rooms, &directory, &paired) {
+                    if let Err(error) =
+                        handle_command(stream, &rooms, &directory, &directory_ttl, &paired)
+                    {
                         eprintln!("[relay] 连接处理失败: {error}");
                     }
                 });
@@ -79,7 +105,8 @@ impl Relay {
 fn handle_command(
     mut stream: TcpStream,
     rooms: &Arc<Mutex<std::collections::HashMap<String, Room>>>,
-    directory: &Arc<Mutex<std::collections::HashMap<String, String>>>,
+    directory: &Arc<Mutex<std::collections::HashMap<String, DirectoryEntry>>>,
+    directory_ttl: &Arc<Mutex<u64>>,
     paired: &Arc<Mutex<Vec<std::net::SocketAddr>>>,
 ) -> Result<(), RelayError> {
     let first_line = read_first_line(&mut stream)?;
@@ -91,17 +118,32 @@ fn handle_command(
             return Err(RelayError::BadHeader(first_line));
         }
         if let Ok(mut map) = directory.lock() {
-            map.insert(device.clone(), address.clone());
+            map.insert(
+                device.clone(),
+                DirectoryEntry {
+                    address: address.clone(),
+                    registered_at: std::time::Instant::now(),
+                },
+            );
         }
         println!("[relay] 登记设备 {device} → {address}");
         return Ok(());
     }
     if let Some(rest) = first_line.strip_prefix("SGLINK-LOOKUP ") {
         let device = rest.trim();
-        let found = directory
+        let ttl = directory_ttl
             .lock()
-            .ok()
-            .and_then(|map| map.get(device).cloned());
+            .map(|value| *value)
+            .unwrap_or(DEFAULT_DIRECTORY_TTL_SECONDS);
+        let found = directory.lock().ok().and_then(|map| {
+            map.get(device).and_then(|entry| {
+                if entry.registered_at.elapsed() <= std::time::Duration::from_secs(ttl) {
+                    Some(entry.address.clone())
+                } else {
+                    None
+                }
+            })
+        });
         let reply = match found {
             Some(address) => format!("SGLINK-ADDR {address}\n"),
             None => "SGLINK-NONE\n".to_string(),

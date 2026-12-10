@@ -11,6 +11,7 @@ members = [
     "crates/sglink-cli",
     "crates/sglink-napi",
     "crates/sglink-relay",
+    "crates/sglink-ble",
     "crates/sglink-control",
     "crates/sglink-ui",
 ]

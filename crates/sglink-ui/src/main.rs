@@ -110,6 +110,8 @@ fn main() -> Result<(), slint::PlatformError> {
     let account_name = std::env::var("USER")
         .or_else(|_| std::env::var("USERNAME"))
         .unwrap_or_else(|_| "本地用户".to_string());
+    // 蓝牙可用性（仅用于配对/唤醒提示；蓝牙不承载视频流）
+    window.set_ble_status(sglink_ble::availability().label().into());
     window.set_account_name(account_name.into());
     window.set_account_server("已登录 · sglink.jdouzi.net".into());
 

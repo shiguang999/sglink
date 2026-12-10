@@ -66,3 +66,29 @@ fn directory_register_and_lookup() {
     let found = sglink_relay::lookup_device(&address, "621359144").expect("lookup");
     assert_eq!(found.as_deref(), Some("192.168.1.238:19222"));
 }
+
+#[test]
+fn directory_entries_expire_after_ttl() {
+    let relay = Arc::new(Relay::bind("127.0.0.1:0").expect("bind"));
+    relay.set_directory_ttl(1);
+    let address = relay.local_addr().expect("addr").to_string();
+    let _paired = relay.spawn();
+
+    sglink_relay::register_device(&address, "123456789", "10.0.0.5:19222").expect("register");
+    std::thread::sleep(Duration::from_millis(150));
+    assert_eq!(
+        sglink_relay::lookup_device(&address, "123456789")
+            .expect("lookup")
+            .as_deref(),
+        Some("10.0.0.5:19222")
+    );
+
+    // 超过 TTL 后应视为未登记
+    std::thread::sleep(Duration::from_millis(1600));
+    assert!(
+        sglink_relay::lookup_device(&address, "123456789")
+            .expect("lookup after ttl")
+            .is_none(),
+        "过期条目不应再返回地址"
+    );
+}

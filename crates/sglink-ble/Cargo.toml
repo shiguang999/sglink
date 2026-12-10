@@ -1,0 +1,15 @@
+[package]
+name = "sglink-ble"
+description = "SgLink 蓝牙（BLE）辅助通道：广播编解码、可用性探测、配对码交换（不承载视频流）"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+authors.workspace = true
+repository.workspace = true
+license.workspace = true
+
+[dependencies]
+thiserror.workspace = true
+
+[lints]
+workspace = true

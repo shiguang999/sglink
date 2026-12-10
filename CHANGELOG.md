@@ -1,3 +1,22 @@
+## [Unreleased] — 蓝牙辅助通道（BLE Beacon 编解码 + 可用性探测）（2026-12-10）
+
+### Added
+- 新 crate `sglink-ble`：
+  - `BleBeacon`：24 字节广播载荷（版本/标志/连接码/局域网端口/设备ID前12字节）编解码
+  - 标志位：电脑端 / 手机端 / 请求唤醒 / 已完成配对
+  - `availability()`：Linux（/sys/class/bluetooth）、macOS（system_profiler）、Windows（Get-PnpDevice）轻量探测
+  - `radio` 模块：BLE 广播/扫描后端接入点（README 说明用 btleplug 接入方式）
+- 设置页蓝牙卡片显示真实状态：`可用` / `已关闭` / `不可用（无蓝牙支持）`
+- 传输方式卡片文案改为「自动（优先局域网）/ 仅局域网 / 蓝牙（配对/唤醒）」
+
+### Verified
+- `cargo test -p sglink-ble`：4 项通过（编解码往返、唤醒标志、异常长度/版本、可用性探测）
+- 容器内实测：设置页蓝牙卡片显示「状态 不可用（无蓝牙支持）（不承载视频）」—— 容器无蓝牙，符合预期
+- 证据：`docs/design/live/33-settings-ble.png`
+
+### Not implemented
+- 真实 BLE 广播/扫描 I/O（需 btleplug + 蓝牙硬件，CI 无法验证，留待有硬件的机器接入）
+
 ## [Unreleased] — 设备目录（ID 连接自动寻址）（2026-12-10）
 
 ### Added

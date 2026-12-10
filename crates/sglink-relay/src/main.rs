@@ -18,6 +18,10 @@ fn main() {
     };
     if let Ok(local) = relay.local_addr() {
         println!("[relay] 已监听 {local}（设备发送 SGLINK-JOIN <房间号> 加入）");
+        println!(
+            "[relay] 设备目录 TTL {} 秒（SGLINK-REGISTER / SGLINK-LOOKUP）",
+            sglink_relay::DEFAULT_DIRECTORY_TTL_SECONDS
+        );
     }
     let _paired = relay.spawn();
     loop {

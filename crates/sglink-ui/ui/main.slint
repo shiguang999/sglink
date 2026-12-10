@@ -116,6 +116,7 @@ export component MainWindow inherits Window {
     callback connect-remote();
     callback open-remote-input();
     callback switch-remote-tab(int);
+    in-out property <string> ble-status: "检测中";
     in-out property <int> transport-mode: 0;   // 0=自动（优先局域网） 1=仅局域网 2=仅服务器   // 0 局域网 1 中继 2 蓝牙
     in-out property <int> ic-tab: 0;              // 0 概览 1 通知 2 剪贴板 3 文件 4 相册 5 镜像
     in-out property <bool> overview-edit: false;
@@ -892,7 +893,7 @@ export component MainWindow inherits Window {
                         Text { text: "传输方式（按优先级自动选择）"; font-size: 14px; font-weight: 700; color: Theme.text; }
                         HorizontalLayout {
                             spacing: 12px;
-                            for item[index] in ["局域网直连", "移动网中继", "蓝牙"]: Rectangle {
+                            for item[index] in ["自动（优先局域网）", "仅局域网", "蓝牙（配对/唤醒）"]: Rectangle {
                                 horizontal-stretch: 1;
                                 height: 92px;
                                 border-radius: 12px;
@@ -903,9 +904,9 @@ export component MainWindow inherits Window {
                                     padding: 14px; spacing: 4px;
                                     Text { text: item; font-size: 13px; font-weight: 600; color: Theme.text; }
                                     Text {
-                                        text: index == 0 ? "同 Wi-Fi，全速镜像与文件"
-                                            : index == 1 ? "跨网/移动数据，端到端加密"
-                                            : "配对、唤醒与轻度控制";
+                                        text: index == 0 ? "局域网优先，失败自动走服务器"
+                                            : index == 1 ? "只允许同一 Wi-Fi 内直连"
+                                            : "状态 " + root.ble-status + "（不承载视频）";
                                         font-size: 10.5px; color: Theme.muted; wrap: word-wrap;
                                     }
                                 }
