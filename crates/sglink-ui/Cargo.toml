@@ -17,6 +17,7 @@ path = "src/main.rs"
 [dependencies]
 sglink-ble = { path = "../sglink-ble" }
 sglink-relay = { path = "../sglink-relay" }
+sglink-p2p = { path = "../sglink-p2p" }
 slint = { version = "1.17", default-features = false, features = [
     "compat-1-2",
     "backend-winit",

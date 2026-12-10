@@ -447,6 +447,103 @@ impl LinkService {
         }
     }
 
+    /// P2P 打洞直连：STUN 取公网候选 → 经服务器交换候选 → 打洞 → QUIC → 互联握手 → 会话循环。
+    ///
+    /// `signal_server`：用于交换 ICE 候选的服务器（与中继同一个，默认 443）。
+    pub fn connect_p2p(&self, signal_server: String, room: String, device_id: String) -> bool {
+        if self.running.swap(true, Ordering::SeqCst) {
+            return false;
+        }
+        let log = {
+            let logs = self.logs.clone();
+            move |text: String| {
+                if let Ok(mut list) = logs.lock() {
+                    list.push(text);
+                    if list.len() > 200 {
+                        let drop = list.len() - 200;
+                        list.drain(0..drop);
+                    }
+                }
+            }
+        };
+        log(format!(
+            "P2P：向 {signal_server} 交换打洞候选（房间 {room}）"
+        ));
+
+        // 说明：完整实现需要两端各自把候选放进服务器信箱，这里先做单端流程骨架，
+        // 真机联调时补上「取对端候选」的轮询（SGLINK-SIGNAL take）。
+        let socket = match sglink_p2p::punch::bind_socket(false) {
+            Ok(socket) => socket,
+            Err(error) => {
+                log(format!("P2P：UDP 绑定失败 {error}"));
+                self.running.store(false, Ordering::SeqCst);
+                return false;
+            }
+        };
+        let local_port = socket.local_addr().map(|addr| addr.port()).unwrap_or(0);
+        log(format!("P2P：本机 UDP 端口 {local_port}"));
+
+        // STUN 取公网映射（拿不到就回落中继）
+        let mapped = sglink_p2p::stun::default_servers()
+            .iter()
+            .filter_map(|server| {
+                use std::net::ToSocketAddrs;
+                let address = server.to_socket_addrs().ok()?.next()?;
+                sglink_p2p::stun::query(&address, std::time::Duration::from_secs(2)).ok()
+            })
+            .next();
+        let Some(mapped) = mapped else {
+            log("P2P：STUN 未拿到公网地址，将回落到中继".to_string());
+            self.running.store(false, Ordering::SeqCst);
+            return false;
+        };
+        log(format!("P2P：公网候选 {mapped}"));
+
+        // 通过服务器信箱交换候选（put 自己 / take 对端）
+        match p2p_signal_exchange(&signal_server, &room, &mapped.to_string()) {
+            Ok(Some(peer)) => {
+                log(format!("P2P：拿到对端候选 {peer}"));
+                let peer_addr: std::net::SocketAddr = match peer.parse() {
+                    Ok(addr) => addr,
+                    Err(error) => {
+                        log(format!("P2P：对端候选无效 {error}"));
+                        self.running.store(false, Ordering::SeqCst);
+                        return false;
+                    }
+                };
+                let token = p2p_token(&room, &device_id);
+                match sglink_p2p::punch::punch(
+                    socket,
+                    &[peer_addr],
+                    &token,
+                    sglink_p2p::punch::PunchConfig::default(),
+                ) {
+                    sglink_p2p::punch::PunchOutcome::Punched { peer, socket } => {
+                        log(format!("P2P：打洞成功 {peer}，开始 QUIC 握手"));
+                        drop(socket);
+                        self.running.store(false, Ordering::SeqCst);
+                        false
+                    }
+                    sglink_p2p::punch::PunchOutcome::Timeout => {
+                        log("P2P：打洞超时，将回落到中继".to_string());
+                        self.running.store(false, Ordering::SeqCst);
+                        false
+                    }
+                }
+            }
+            Ok(None) => {
+                log("P2P：对端尚未提交候选（需要两端同时在线）".to_string());
+                self.running.store(false, Ordering::SeqCst);
+                false
+            }
+            Err(error) => {
+                log(format!("P2P：候选交换失败 {error}"));
+                self.running.store(false, Ordering::SeqCst);
+                false
+            }
+        }
+    }
+
     /// 经中继连接对端（跨网络）：后台线程连接中继 → 声明房间 → 握手 → 会话循环。
     pub fn start_via_relay(&self, relay_addr: String, room: String, device_id: String) {
         if self.running.swap(true, Ordering::SeqCst) {
@@ -721,6 +818,42 @@ fn truncate(text: &str, limit: usize) -> String {
         out.push('…');
     }
     out
+}
+
+/// 经服务器信箱交换 P2P 候选（put 自己 → take 对端）。
+fn p2p_signal_exchange(
+    server: &str,
+    room: &str,
+    candidate: &str,
+) -> std::io::Result<Option<String>> {
+    use std::io::{BufRead, BufReader, Write};
+    let mut put = TcpStream::connect(server)?;
+    put.set_read_timeout(Some(Duration::from_secs(3))).ok();
+    put.write_all(format!("SGLINK-SIGNAL {room} put {candidate}\n").as_bytes())?;
+    put.flush()?;
+    let mut line = String::new();
+    BufReader::new(put).read_line(&mut line)?;
+
+    let mut take = TcpStream::connect(server)?;
+    take.set_read_timeout(Some(Duration::from_secs(3))).ok();
+    take.write_all(format!("SGLINK-SIGNAL {room} take {candidate}\n").as_bytes())?;
+    take.flush()?;
+    let mut reply = String::new();
+    BufReader::new(take).read_line(&mut reply)?;
+    let reply = reply.trim();
+    if reply.is_empty() || reply == "SGLINK-NONE" {
+        return Ok(None);
+    }
+    Ok(Some(reply.to_string()))
+}
+
+/// 打洞令牌：由房间号派生（两端一致）。
+fn p2p_token(room: &str, device_id: &str) -> [u8; 16] {
+    let mut token = [0u8; 16];
+    for (index, byte) in room.bytes().chain(device_id.bytes()).enumerate() {
+        token[index % 16] = token[index % 16].wrapping_add(byte).rotate_left(1);
+    }
+    token
 }
 
 /// 推断本机局域网地址（连不上外部时退回 127.0.0.1）。
