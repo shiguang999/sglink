@@ -90,6 +90,15 @@ export component MainWindow inherits Window {
     callback open-remote-input();
     callback switch-remote-tab(int);
     in-out property <int> transport-mode: 0;   // 0 局域网 1 中继 2 蓝牙
+    in-out property <int> ic-tab: 0;              // 0 概览 1 通知 2 剪贴板 3 文件 4 相册 5 镜像
+    in-out property <bool> overview-edit: false;
+    in-out property <[int]> card-order: [0, 1, 2, 3, 4, 5];
+    in-out property <[bool]> card-hidden: [false, false, false, false, false, false];
+    callback ic-switch-tab(int);
+    callback overview-toggle-edit();
+    callback card-move(int, int);                  // (index, delta)
+    callback card-hide(int);
+    callback card-restore(int);
     in-out property <bool> clipboard-passwords: false;
     in-out property <bool> start-minimized: false;
 
@@ -359,7 +368,9 @@ export component MainWindow inherits Window {
             background: transparent;
             VerticalLayout {
                 padding: 28px;
-                spacing: 18px;
+                spacing: 14px;
+
+                // 标题 + 监听状态 + 操作
                 HorizontalLayout {
                     VerticalLayout {
                         spacing: 4px;
@@ -376,66 +387,256 @@ export component MainWindow inherits Window {
                     HorizontalLayout {
                         spacing: 10px;
                         Rectangle {
-                            width: 132px; height: 34px; border-radius: 10px;
+                            width: 120px; height: 34px; border-radius: 10px;
                             background: root.listening ? #E2E8F0 : Theme.accent;
                             Text {
                                 text: root.listening ? "停止互联" : "启动互联";
                                 color: root.listening ? #334155 : white; font-size: 12.5px;
                                 horizontal-alignment: TextHorizontalAlignment.center;
-
-                        }
+                                vertical-alignment: TextVerticalAlignment.center;
+                            }
                             TouchArea { clicked => { root.toggle-listen(); } }
                         }
                         Rectangle {
-                            width: 132px; height: 34px; border-radius: 10px;
+                            width: 120px; height: 34px; border-radius: 10px;
                             background: white; border-width: 1px; border-color: Theme.border;
                             Text { text: "放行防火墙"; font-size: 12.5px; color: #334155;
                                    horizontal-alignment: TextHorizontalAlignment.center;
-
-                        }
+                                   vertical-alignment: TextVerticalAlignment.center; }
                             TouchArea { clicked => { root.allow-firewall(); } }
+                        }
+                        Rectangle {
+                            width: 104px; height: 34px; border-radius: 10px;
+                            background: root.overview-edit ? Theme.accent : white;
+                            border-width: 1px; border-color: root.overview-edit ? Theme.accent : Theme.border;
+                            Text {
+                                text: root.overview-edit ? "完成" : "编辑概览";
+                                font-size: 12.5px;
+                                color: root.overview-edit ? white : #334155;
+                                horizontal-alignment: TextHorizontalAlignment.center;
+                                vertical-alignment: TextVerticalAlignment.center;
+                            }
+                            TouchArea { clicked => { root.overview-toggle-edit(); } }
                         }
                     }
                 }
 
-                // tabs
+                // Tab 栏
                 Rectangle {
                     height: 44px; border-radius: 12px; background: #E8EEF8;
                     HorizontalLayout {
                         padding: 4px; spacing: 6px;
-                        Rectangle {
-                            width: 128px; border-radius: 9px; background: white;
-                            Text { text: "通知"; font-size: 12.5px; font-weight: 600; color: Theme.text;
-                                   horizontal-alignment: TextHorizontalAlignment.center;
-
-                }
-                        }
-                        for label[index] in ["消息", "剪贴板", "文件", "通话"]: Text {
-                            text: label; font-size: 12.5px; color: Theme.muted;
-                            width: 72px; vertical-alignment: TextVerticalAlignment.center; horizontal-alignment: TextHorizontalAlignment.center;
+                        for tab[index] in ["概览", "通知", "剪贴板", "文件", "相册", "镜像"]: Rectangle {
+                            width: 96px; border-radius: 9px;
+                            background: root.ic-tab == index ? white : transparent;
+                            Text {
+                                text: tab; font-size: 12.5px;
+                                font-weight: root.ic-tab == index ? 600 : 400;
+                                color: root.ic-tab == index ? Theme.text : Theme.muted;
+                                horizontal-alignment: TextHorizontalAlignment.center;
+                                vertical-alignment: TextVerticalAlignment.center;
+                            }
+                            TouchArea { clicked => { root.ic-switch-tab(index); } }
                         }
                     }
                 }
 
-                // log / activity area
-                Rectangle {
-                    vertical-stretch: 1;
-                    border-radius: 16px;
-                    background: Theme.card;
+                // ---- 概览：6 张卡片（可编辑：上下移 / 隐藏 / 恢复） ----
+                if root.ic-tab == 0: Rectangle {
+                    vertical-stretch: 1; background: transparent;
                     VerticalLayout {
-                        padding: 18px;
-                        spacing: 8px;
-                        Text { text: "互联事件"; font-size: 13px; font-weight: 700; color: Theme.text; }
-                        Text {
-                            text: root.logs.length == 0
-                                ? "暂无事件：启动互联后，这里显示连接、剪贴板、通知、电量等事件。"
-                                : "";
+                        spacing: 10px;
+                        HorizontalLayout {
+                            spacing: 12px;
+                            for slot in 3: Rectangle {
+                                horizontal-stretch: 1; height: 150px; border-radius: 16px;
+                                background: Theme.card;
+                                property <int> card-index: slot < root.card-order.length ? root.card-order[slot] : -1;
+                                visible: card-index >= 0 && card-index < root.card-hidden.length && !root.card-hidden[card-index];
+                                VerticalLayout {
+                                    padding: 16px; spacing: 6px;
+                                    Text {
+                                        text: card-index == 0 ? "通知镜像" : card-index == 1 ? "剪贴板"
+                                            : card-index == 2 ? "文件传输" : card-index == 3 ? "相册"
+                                            : card-index == 4 ? "镜像画面" : "电量与状态";
+                                        font-size: 14px; font-weight: 700; color: Theme.text;
+                                    }
+                                    Text {
+                                        text: card-index == 0 ? "3 条未读 · 验证码可复制"
+                                            : card-index == 1 ? "双向同步 · 历史"
+                                            : card-index == 2 ? "拖拽 · 断点续传"
+                                            : card-index == 3 ? "手机照片与截图"
+                                            : card-index == 4 ? "手机屏幕 → 电脑"
+                                            : "86% · 充电中";
+                                        font-size: 11px; color: Theme.muted; wrap: word-wrap;
+                                    }
+                                    Rectangle { vertical-stretch: 1; }
+                                    if root.overview-edit: HorizontalLayout {
+                                        spacing: 8px;
+                                        Rectangle {
+                                            width: 30px; height: 26px; border-radius: 8px; background: #E2E8F0;
+                                            Text { text: "↑"; font-size: 12px; horizontal-alignment: TextHorizontalAlignment.center;
+                                                   vertical-alignment: TextVerticalAlignment.center; color: #334155; }
+                                            TouchArea { clicked => { root.card-move(card-index, -1); } }
+                                        }
+                                        Rectangle {
+                                            width: 30px; height: 26px; border-radius: 8px; background: #E2E8F0;
+                                            Text { text: "↓"; font-size: 12px; horizontal-alignment: TextHorizontalAlignment.center;
+                                                   vertical-alignment: TextVerticalAlignment.center; color: #334155; }
+                                            TouchArea { clicked => { root.card-move(card-index, 1); } }
+                                        }
+                                        Rectangle {
+                                            width: 30px; height: 26px; border-radius: 8px; background: #FEE2E2;
+                                            Text { text: "×"; font-size: 13px; color: #B91C1C;
+                                                   horizontal-alignment: TextHorizontalAlignment.center;
+                                                   vertical-alignment: TextVerticalAlignment.center; }
+                                            TouchArea { clicked => { root.card-hide(card-index); } }
+                                        }
+                                        Rectangle { horizontal-stretch: 1; }
+                                    }
+                                    if !root.overview-edit: Rectangle {
+                                        height: 26px; border-radius: 8px; background: #EFF6FF;
+                                        Text {
+                                            text: card-index == 4 ? "打开镜像窗口 →" : "进入 →";
+                                            font-size: 11px; color: #1D4ED8;
+                                            horizontal-alignment: TextHorizontalAlignment.center;
+                                            vertical-alignment: TextVerticalAlignment.center;
+                                        }
+                                        TouchArea { clicked => { root.ic-switch-tab(card-index + 1); } }
+                                    }
+                                }
+                            }
+                        }
+                        HorizontalLayout {
+                            spacing: 12px;
+                            for slot in 3: Rectangle {
+                                horizontal-stretch: 1; height: 150px; border-radius: 16px;
+                                background: Theme.card;
+                                property <int> card-index: (slot + 3) < root.card-order.length ? root.card-order[slot + 3] : -1;
+                                visible: card-index >= 0 && card-index < root.card-hidden.length && !root.card-hidden[card-index];
+                                VerticalLayout {
+                                    padding: 16px; spacing: 6px;
+                                    Text {
+                                        text: card-index == 0 ? "通知镜像" : card-index == 1 ? "剪贴板"
+                                            : card-index == 2 ? "文件传输" : card-index == 3 ? "相册"
+                                            : card-index == 4 ? "镜像画面" : "电量与状态";
+                                        font-size: 14px; font-weight: 700; color: Theme.text;
+                                    }
+                                    Text {
+                                        text: card-index == 0 ? "3 条未读 · 验证码可复制"
+                                            : card-index == 1 ? "双向同步 · 历史"
+                                            : card-index == 2 ? "拖拽 · 断点续传"
+                                            : card-index == 3 ? "手机照片与截图"
+                                            : card-index == 4 ? "手机屏幕 → 电脑"
+                                            : "86% · 充电中";
+                                        font-size: 11px; color: Theme.muted; wrap: word-wrap;
+                                    }
+                                    Rectangle { vertical-stretch: 1; }
+                                    if root.overview-edit: HorizontalLayout {
+                                        spacing: 8px;
+                                        Rectangle {
+                                            width: 30px; height: 26px; border-radius: 8px; background: #E2E8F0;
+                                            Text { text: "↑"; font-size: 12px; horizontal-alignment: TextHorizontalAlignment.center;
+                                                   vertical-alignment: TextVerticalAlignment.center; color: #334155; }
+                                            TouchArea { clicked => { root.card-move(card-index, -1); } }
+                                        }
+                                        Rectangle {
+                                            width: 30px; height: 26px; border-radius: 8px; background: #E2E8F0;
+                                            Text { text: "↓"; font-size: 12px; horizontal-alignment: TextHorizontalAlignment.center;
+                                                   vertical-alignment: TextVerticalAlignment.center; color: #334155; }
+                                            TouchArea { clicked => { root.card-move(card-index, 1); } }
+                                        }
+                                        Rectangle {
+                                            width: 30px; height: 26px; border-radius: 8px; background: #FEE2E2;
+                                            Text { text: "×"; font-size: 13px; color: #B91C1C;
+                                                   horizontal-alignment: TextHorizontalAlignment.center;
+                                                   vertical-alignment: TextVerticalAlignment.center; }
+                                            TouchArea { clicked => { root.card-hide(card-index); } }
+                                        }
+                                        Rectangle { horizontal-stretch: 1; }
+                                    }
+                                    if !root.overview-edit: Rectangle {
+                                        height: 26px; border-radius: 8px; background: #EFF6FF;
+                                        Text {
+                                            text: card-index == 4 ? "打开镜像窗口 →" : "进入 →";
+                                            font-size: 11px; color: #1D4ED8;
+                                            horizontal-alignment: TextHorizontalAlignment.center;
+                                            vertical-alignment: TextVerticalAlignment.center;
+                                        }
+                                        TouchArea { clicked => { root.ic-switch-tab(card-index + 1); } }
+                                    }
+                                }
+                            }
+                        }
+                        // 已隐藏的卡片（编辑模式下显示恢复入口）
+                        if root.overview-edit: HorizontalLayout {
+                            spacing: 8px;
+                            Text { text: "已隐藏："; font-size: 11.5px; color: Theme.muted;
+                                   vertical-alignment: TextVerticalAlignment.center; }
+                            for index in 6: Rectangle {
+                                visible: root.card-hidden[index];
+                                width: 112px; height: 30px; border-radius: 9px;
+                                background: #F1F5F9; border-width: 1px; border-color: Theme.border;
+                                Text {
+                                    text: "+ " + (index == 0 ? "通知" : index == 1 ? "剪贴板" : index == 2 ? "文件"
+                                              : index == 3 ? "相册" : index == 4 ? "镜像" : "电量");
+                                    font-size: 11px; color: #334155;
+                                    horizontal-alignment: TextHorizontalAlignment.center;
+                                    vertical-alignment: TextVerticalAlignment.center;
+                                }
+                                TouchArea { clicked => { root.card-restore(index); } }
+                            }
+                            Rectangle { horizontal-stretch: 1; }
+                        }
+                        Rectangle { vertical-stretch: 1; }
+                    }
+                }
+
+                // ---- 其它 Tab：事件流 / 文件列表 ----
+                if root.ic-tab != 0: Rectangle {
+                    vertical-stretch: 1; border-radius: 16px; background: Theme.card;
+                    VerticalLayout {
+                        padding: 18px; spacing: 8px;
+                        HorizontalLayout {
+                            Text {
+                                text: root.ic-tab == 1 ? "通知" : root.ic-tab == 2 ? "剪贴板"
+                                    : root.ic-tab == 3 ? "文件" : root.ic-tab == 4 ? "相册" : "镜像";
+                                font-size: 14px; font-weight: 700; color: Theme.text;
+                            }
+                            Rectangle { horizontal-stretch: 1; }
+                            if root.ic-tab == 5: Rectangle {
+                                width: 96px; height: 28px; border-radius: 8px; background: Theme.accent;
+                                Text { text: "开始镜像"; font-size: 11.5px; color: white;
+                                       horizontal-alignment: TextHorizontalAlignment.center;
+                                       vertical-alignment: TextVerticalAlignment.center; }
+                                TouchArea { clicked => { root.open-mirror(); } }
+                            }
+                        }
+                        if root.ic-tab == 4: Text {
+                            text: "相册：手机照片与截图浏览（P3 接入 MediaStore 缩略图）";
                             font-size: 12px; color: Theme.faint; wrap: word-wrap;
                         }
+                        if root.files.length > 0 && root.ic-tab == 3: Text {
+                            text: "收到的文件（" + root.files.length + "）";
+                            font-size: 12px; font-weight: 600; color: Theme.text;
+                        }
+                        for entry in root.files: Rectangle {
+                            visible: root.ic-tab == 3;
+                            height: 30px; border-radius: 8px; background: #ECFDF5;
+                            Text { text: entry.text; font-size: 11.5px; color: #065F46;
+                                   padding-left: 12px; vertical-alignment: TextVerticalAlignment.center; }
+                        }
                         for line in root.logs: Rectangle {
+                            visible: root.ic-tab != 3 && root.ic-tab != 4;
                             height: 30px; border-radius: 8px; background: #F8FAFC;
                             Text { text: line.text; font-size: 12px; color: #334155;
                                    padding-left: 12px; vertical-alignment: TextVerticalAlignment.center; }
+                        }
+                        Text {
+                            text: root.logs.length == 0 && root.files.length == 0
+                                ? "暂无数据：启动互联后这里显示事件"
+                                : "";
+                            font-size: 12px; color: Theme.faint;
                         }
                         Rectangle { vertical-stretch: 1; }
                     }

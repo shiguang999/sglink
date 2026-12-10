@@ -32,6 +32,71 @@ fn main() -> Result<(), slint::PlatformError> {
     let window = MainWindow::new()?;
     window.set_local_id(short_id.as_str().into());
 
+    // 互联页：Tab 切换 + 概览卡片排序/隐藏（P2，顺序先存内存，P3 落配置文件）
+    let order = std::rc::Rc::new(std::cell::RefCell::new((0..6).collect::<Vec<i32>>()));
+    let hidden = std::rc::Rc::new(std::cell::RefCell::new(vec![false; 6]));
+    {
+        let window_weak = window.as_weak();
+        window.on_ic_switch_tab(move |tab| {
+            if let Some(ui) = window_weak.upgrade() {
+                ui.set_ic_tab(tab);
+            }
+        });
+    }
+    {
+        let window_weak = window.as_weak();
+        window.on_overview_toggle_edit(move || {
+            if let Some(ui) = window_weak.upgrade() {
+                ui.set_overview_edit(!ui.get_overview_edit());
+            }
+        });
+    }
+    {
+        let window_weak = window.as_weak();
+        let order = order.clone();
+        window.on_card_move(move |index, delta| {
+            let Some(ui) = window_weak.upgrade() else {
+                return;
+            };
+            let mut order = order.borrow_mut();
+            let Some(position) = order.iter().position(|value| *value == index) else {
+                return;
+            };
+            let target = position as i32 + delta;
+            if target < 0 || target as usize >= order.len() {
+                return;
+            }
+            order.swap(position, target as usize);
+            ui.set_card_order(std::rc::Rc::new(slint::VecModel::from(order.clone())).into());
+        });
+    }
+    {
+        let window_weak = window.as_weak();
+        let hidden = hidden.clone();
+        window.on_card_hide(move |index| {
+            if let Some(ui) = window_weak.upgrade() {
+                let mut flags = hidden.borrow_mut();
+                if let Some(slot) = flags.get_mut(index as usize) {
+                    *slot = true;
+                }
+                ui.set_card_hidden(std::rc::Rc::new(slint::VecModel::from(flags.clone())).into());
+            }
+        });
+    }
+    {
+        let window_weak = window.as_weak();
+        let hidden = hidden.clone();
+        window.on_card_restore(move |index| {
+            if let Some(ui) = window_weak.upgrade() {
+                let mut flags = hidden.borrow_mut();
+                if let Some(slot) = flags.get_mut(index as usize) {
+                    *slot = false;
+                }
+                ui.set_card_hidden(std::rc::Rc::new(slint::VecModel::from(flags.clone())).into());
+            }
+        });
+    }
+
     // 账号信息（P1：本地用户名 + 自建服务器地址；登录态在 P4 接账号服务）
     let account_name = std::env::var("USER")
         .or_else(|_| std::env::var("USERNAME"))
