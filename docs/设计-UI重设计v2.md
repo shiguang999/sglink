@@ -143,3 +143,44 @@ RustDesk 的做法（`flutter/lib/common/widgets/chat_page.dart` + `chat_model.d
 2. 近期连接缩略图多久刷新一次（每次会话结束 vs 每 N 秒）
 3. 互联「概览卡片」是否需要自定义排序/隐藏
 4. 个人中心页需要哪些内容（账号、设备管理、流量统计、退出登录…）
+
+## 7. 实现状态（2026-12-11 更新）
+
+### 设计稿（9 张，`docs/design/mockups/`）
+
+| 文件 | 内容 | 实现状态 |
+|---|---|---|
+| `01-desktop-home.svg` | v1 桌面首页（已被 v2 取代） | 历史稿 |
+| `02-mirror-window.svg` | 镜像窗口 | ✅ 已实现（含反向控制按键） |
+| `03-interconnect.svg` | v1 互联页 | 历史稿 |
+| `04-android-home.svg` | v1 Android 首页 | 历史稿 |
+| `05-desktop-v2-remote.svg` | v2 远程页（ID/IP + 本桌面 + 近期连接） | ✅ 已实现 |
+| `06-desktop-v2-interconnect.svg` | v2 互联页（6 Tab + 概览卡） | ✅ 已实现（扩到 7 Tab） |
+| `07-android-v2-bottombar.svg` | Android 玻璃拟态 4 Tab | ✅ 已实现 |
+| `08-android-chat.svg` | Android 聊天页 | ✅ 已实现（双向收发） |
+| `09-glass-icons.svg` | 底部图标三种风格对比 | ✅ 采用「玻璃容器 + 填充图标」 |
+
+### 实物截图（31 张，`docs/design/live/`）
+
+按功能分类：
+
+| 分类 | 截图 |
+|---|---|
+| 桌面远程页 | `31-auto-transport.png`、`21-sidebar-aligned.png` |
+| 互联页 | `16-interconnect-overview.png`、`17-interconnect-edit.png`、`18-interconnect-hidden.png` |
+| 聊天 | `19-chat-tab.png`（桌面）、`22-android-chat.png`（手机双向） |
+| 镜像 | `24-mirror-network-frames.png`（桌面镜像窗口）、`14-android-mirror-received.jpg`（手机画面） |
+| 远程控制 | `25-reverse-control.png`（点击注入）、`26-system-keys.png`（返回/主页/最近） |
+| 中继跨网 | `29-relay-mirror.jpg`（经服务器串流） |
+| 个人中心 / 设置 | `15-profile-page.png`、`33-settings-ble.png` |
+| Android 界面 | `20-android-4tab.png`、`28-android-relay.png`、`35-android-fallback.png` |
+| 会话缩略图 | `23-session-thumbnails.png` |
+
+### 与设计稿的差异（如实记录）
+
+| 设计稿 | 实现差异 | 原因 |
+|---|---|---|
+| v2 远程页有「服务器」第三模式 | 实际只有 ID/IP 两模式 + 单一「连接」按钮 | 按反馈改为**自动判断**传输方式，不再让用户选择 |
+| v2 远程页近期连接固定 3 张卡 | 实际为动态列表（会话结束生成缩略图）+ 占位 | 真实数据驱动 |
+| v2 互联页 6 Tab | 实际 7 Tab（增加「聊天」） | 按反馈加入聊天 |
+| 设计稿无个人中心页 | 实际补充了个人中心（4 张概览卡 + 设备列表 + 安全隐私） | 按反馈要求 |
