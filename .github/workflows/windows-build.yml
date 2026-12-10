@@ -32,6 +32,13 @@ jobs:
           cargo build --release -p sglink-ffi
           if (!(Test-Path target/release/sglink_ffi.dll)) { throw "sglink_ffi.dll missing" }
 
+      - name: Build SgLink UI (Rust + Slint)
+        shell: pwsh
+        run: |
+          # 新版界面：Rust + Slint（内置 openh264 源码编译，需要 MSVC 工具链）
+          cargo build --release -p sglink-ui
+          if (!(Test-Path target/release/sglink-ui.exe)) { throw "sglink-ui.exe missing" }
+
       - name: Build desktop client
         shell: pwsh
         run: |
@@ -52,6 +59,7 @@ jobs:
           $dir = $exe.Directory.FullName
           Write-Host "release dir: $dir"
           Copy-Item target/release/sglink_ffi.dll $dir -Force
+          Copy-Item target/release/sglink-ui.exe "$dir/SgLink.exe" -Force
           # 把防火墙脚本与快速上手文档一起打进包，用户解压即可使用
           New-Item -ItemType Directory -Force "$dir/scripts/windows" | Out-Null
           New-Item -ItemType Directory -Force "$dir/docs" | Out-Null
@@ -60,9 +68,12 @@ jobs:
           $lines = @(
             'SgLink Windows 包使用说明',
             '========================',
-            '1) 解压后运行 crossdesk.exe',
-            '2) 首次使用互联：管理员 PowerShell 执行 scripts\windows\enable-firewall.ps1',
-            '3) 手机安装 sglink-android-arm64.apk，填 PC 的局域网 IP:19222，点「启动链路」',
+            '推荐入口：SgLink.exe（新版 Rust + Slint 界面）',
+            '兼容入口：crossdesk.exe（旧版 C++ 界面，保留远程控制老功能）',
+            '',
+            '1) 双击 SgLink.exe 启动新界面',
+            '2) 手机安装 sglink-android-arm64.apk，填 PC 的局域网 IP:19222，点「启动链路」',
+            '3) 首次使用互联如被防火墙拦截：管理员 PowerShell 执行 scripts\windows\enable-firewall.ps1',
             '4) 详细说明见 docs\互联快速上手.md'
           )
           $lines | Set-Content -Path "$dir/使用说明.txt" -Encoding UTF8
