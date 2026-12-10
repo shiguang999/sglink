@@ -1,3 +1,26 @@
+## [Unreleased] — STUN 取公网候选 + UDP 打洞（2026-12-10）
+
+### Added
+- `sglink-p2p::stun`：最小 STUN（RFC 5389）Binding 客户端
+  - `build_binding_request` / `parse_binding_response`（XOR-MAPPED-ADDRESS + MAPPED-ADDRESS 回退）
+  - `query()` 阻塞查询；`default_servers()` 内置公共 STUN 列表
+- `sglink-p2p::punch`：UDP 打洞
+  - `probe_packet` / `parse_probe`（魔数 + 16 字节令牌，防误判）
+  - `punch()`：向对端候选地址重复发探测包，收到同令牌探测即成功；超时判定失败（回落中继）
+  - `bind_socket()`；`PunchConfig{timeout, interval}`
+- 示例 `stun_probe`：查询真实 STUN 服务器
+
+### Verified
+- **真实 STUN**：`stun.l.google.com:19302` 返回公网映射 `124.126.140.59:50540`（srflx 候选可用）
+- `cargo test -p sglink-p2p`：13 项通过
+  - STUN 编解码 4 项（含 XOR/plain 地址、非法消息）
+  - 打洞 3 项（双端互打成功、错误令牌不生效、包格式）
+  - 连接决策 6 项（直连优先/relay 兜底/失败回落/信令编解码）
+
+### Not implemented
+- 打洞成功后的 QUIC 承载（`sglink-transport` 已有 quinn，待接线）
+- 对称 NAT 场景需要 TURN 兜底（当前回落 sglink-relay 转发）
+
 ## [Unreleased] — P2P 打洞基础层（ICE 候选 + 信令转发）（2026-12-10）
 
 ### Added
