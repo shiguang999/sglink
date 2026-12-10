@@ -52,11 +52,14 @@ fn main() -> std::io::Result<()> {
     let mut decoder = Decoder::new().expect("decoder");
     let mut frames = 0u32;
     let mut decoded = 0u32;
-    let deadline = Instant::now() + Duration::from_secs(40);
+    let deadline = Instant::now() + Duration::from_secs(120);
     while Instant::now() < deadline {
         match receive_inbound(&mut stream, None) {
             Ok(Some(Inbound::Media(packet))) => {
                 frames += 1;
+                if frames.is_multiple_of(60) {
+                    println!("[relay_probe] 已收 {frames} 帧（解码 {decoded}）");
+                }
                 if let Ok(Some(frame)) = video::decode_frame(&mut decoder, &packet.payload) {
                     decoded += 1;
                     if decoded == 1 {
@@ -64,6 +67,11 @@ fn main() -> std::io::Result<()> {
                             "[relay_probe] 首帧解码成功 {}x{}",
                             frame.width, frame.height
                         );
+                        let path = std::path::Path::new("/tmp/relay-first-frame.png");
+                        match video::write_png(path, &frame.rgba, frame.width, frame.height) {
+                            Ok(()) => println!("[relay_probe] 首帧已保存 {}", path.display()),
+                            Err(error) => println!("[relay_probe] 首帧保存失败: {error}"),
+                        }
                     }
                 }
             }

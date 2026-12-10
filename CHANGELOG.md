@@ -1,3 +1,14 @@
+## [Unreleased] — 中继跨网串流实测通过（2026-12-10）
+
+### Verified
+- 模拟器经中继连接 PC：`中继连接成功 fd=93，房间 roomB`；中继日志 `房间 roomB 配对成功` → `上行转发`
+- 镜像帧穿过中继：PC 端收到 614×1264 关键帧并解码成功，首帧 PNG 内容即手机屏幕（画面显示「已连接（中继）· 10.0.2.2:19091」）
+- 证据：`docs/design/live/29-relay-mirror.jpg`
+
+### Added
+- `video::write_png`（自包含最小 PNG 编码，供联调取证）
+- `examples/relay_probe` 保存首帧 PNG 到 `/tmp/relay-first-frame.png`
+
 # 变更日志
 
 格式参考 [Keep a Changelog](https://keepachangelog.com/zh-CN/1.1.0/)，版本号遵循 [SemVer](https://semver.org/lang/zh-CN/)。
