@@ -16,7 +16,6 @@ fn two_peers_punch_each_other() {
 
     // 双方并发执行打洞（同一个令牌）
     let handle_a = std::thread::spawn({
-        let token = token;
         move || {
             punch(
                 a,
@@ -30,7 +29,6 @@ fn two_peers_punch_each_other() {
         }
     });
     let handle_b = std::thread::spawn({
-        let token = token;
         move || {
             punch(
                 b,
