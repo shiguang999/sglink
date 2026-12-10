@@ -1,0 +1,14 @@
+# SgLink 跨网中继（Rust）镜像
+# 构建：docker build -f deploy/Dockerfile.relay -t sglink/relay:latest .
+FROM rust:1-bookworm AS build
+WORKDIR /src
+COPY . .
+RUN cargo build --release -p sglink-relay
+
+FROM debian:bookworm-slim
+RUN apt-get update && apt-get install -y --no-install-recommends ca-certificates \
+    && rm -rf /var/lib/apt/lists/*
+COPY --from=build /src/target/release/sglink-relay /usr/local/bin/sglink-relay
+EXPOSE 19090
+ENTRYPOINT ["/usr/local/bin/sglink-relay"]
+CMD ["0.0.0.0:19090"]

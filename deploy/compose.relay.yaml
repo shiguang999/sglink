@@ -1,0 +1,19 @@
+# 只需对外 443：nginx 反代 → 9090（信令）/ 19090（中继）
+# 中继只绑 127.0.0.1，不额外占用公网端口
+services:
+  sglink-relay:
+    build:
+      context: ..
+      dockerfile: deploy/Dockerfile.relay
+    image: sglink/relay:latest
+    container_name: sglink_relay
+    restart: unless-stopped
+    # 关键：只绑本机回环，公网看不见这个端口
+    ports:
+      - "127.0.0.1:19090:19090"
+    stop_grace_period: 10s
+    logging:
+      driver: json-file
+      options:
+        max-size: "20m"
+        max-file: "3"
