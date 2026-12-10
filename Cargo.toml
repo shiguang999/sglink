@@ -12,6 +12,7 @@ members = [
     "crates/sglink-napi",
     "crates/sglink-relay",
     "crates/sglink-ble",
+    "crates/sglink-p2p",
     "crates/sglink-control",
     "crates/sglink-ui",
 ]

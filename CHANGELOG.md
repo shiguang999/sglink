@@ -1,3 +1,21 @@
+## [Unreleased] — P2P 打洞基础层（ICE 候选 + 信令转发）（2026-12-10）
+
+### Added
+- 新 crate `sglink-p2p`（参考 PiuLink 的 `services/rendezvous` + `engines/rust/tunnel`）：
+  - `Candidate`：ICE 候选（host / srflx / relay）+ 优先级（host 126 > srflx 100 > relay 0）
+  - `SignalMessage`：Offer / Answer / Trickle / Close 的 JSON 编解码
+  - `decide()`：有 host/srflx → P2P 直连（取最高优先级）；只有 relay → 中继；无候选 → 不可达
+  - `fallback_after_failure()`：直连失败后回落中继的判定
+- 中继新增 **ICE 信令信箱** `SGLINK-SIGNAL <房间> <put|take> <JSON>`：双方各一个信箱，
+  投递时取走对端留言（服务器只转发，不解析内容）
+
+### Verified
+- `cargo test -p sglink-p2p`：6 项通过（候选优先级、srflx 兜底、relay-only、空候选、失败回落、信令编解码）
+- `cargo test -p sglink-relay`：5 项通过（新增信令转交 + 房间隔离）
+
+### Not implemented
+- 真实 UDP 打洞（STUN 绑定 + 打洞包）与 QUIC over 打洞路径：需要 STUN/TURN 服务器与真实 NAT 环境验证
+
 ## [Unreleased] — 蓝牙辅助通道（BLE Beacon 编解码 + 可用性探测）（2026-12-10）
 
 ### Added

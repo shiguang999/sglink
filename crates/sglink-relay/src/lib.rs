@@ -43,6 +43,8 @@ struct Room {
 #[derive(Debug)]
 pub struct Relay {
     listener: TcpListener,
+    /// ICE 信令信箱：`房间号/角色` → 最近一条消息（另一侧来取）。
+    signal_mailbox: Arc<Mutex<std::collections::HashMap<String, String>>>,
     rooms: Arc<Mutex<std::collections::HashMap<String, Room>>>,
     /// 设备目录：设备 ID → (局域网地址, 登记时间)（用于「ID 连接」自动寻址）。
     directory: Arc<Mutex<std::collections::HashMap<String, DirectoryEntry>>>,
@@ -56,6 +58,7 @@ impl Relay {
         Ok(Self {
             listener: TcpListener::bind(address)?,
             rooms: Arc::new(Mutex::new(std::collections::HashMap::new())),
+            signal_mailbox: Arc::new(Mutex::new(std::collections::HashMap::new())),
             directory: Arc::new(Mutex::new(std::collections::HashMap::new())),
             directory_ttl: Arc::new(Mutex::new(DEFAULT_DIRECTORY_TTL_SECONDS)),
         })
@@ -79,6 +82,7 @@ impl Relay {
         let rooms = self.rooms.clone();
         let directory = self.directory.clone();
         let directory_ttl = self.directory_ttl.clone();
+        let signal_mailbox = self.signal_mailbox.clone();
         let listener = self.listener.try_clone().expect("clone listener");
         let paired_for_thread = paired.clone();
         std::thread::spawn(move || {
@@ -87,11 +91,17 @@ impl Relay {
                 let rooms = rooms.clone();
                 let directory = directory.clone();
                 let directory_ttl = directory_ttl.clone();
+                let signal_mailbox = signal_mailbox.clone();
                 let paired = paired_for_thread.clone();
                 std::thread::spawn(move || {
-                    if let Err(error) =
-                        handle_command(stream, &rooms, &directory, &directory_ttl, &paired)
-                    {
+                    if let Err(error) = handle_command(
+                        stream,
+                        &rooms,
+                        &directory,
+                        &directory_ttl,
+                        &signal_mailbox,
+                        &paired,
+                    ) {
                         eprintln!("[relay] 连接处理失败: {error}");
                     }
                 });
@@ -107,6 +117,7 @@ fn handle_command(
     rooms: &Arc<Mutex<std::collections::HashMap<String, Room>>>,
     directory: &Arc<Mutex<std::collections::HashMap<String, DirectoryEntry>>>,
     directory_ttl: &Arc<Mutex<u64>>,
+    signal_mailbox: &Arc<Mutex<std::collections::HashMap<String, String>>>,
     paired: &Arc<Mutex<Vec<std::net::SocketAddr>>>,
 ) -> Result<(), RelayError> {
     let first_line = read_first_line(&mut stream)?;
@@ -151,6 +162,37 @@ fn handle_command(
         stream.write_all(reply.as_bytes())?;
         stream.flush()?;
         println!("[relay] 查询设备 {device} → {}", reply.trim());
+        return Ok(());
+    }
+    // ICE 信令转发：SGLINK-SIGNAL <房间号> <put|take> <JSON>
+    if let Some(rest) = first_line.strip_prefix("SGLINK-SIGNAL ") {
+        let mut parts = rest.splitn(3, ' ');
+        let room = parts.next().unwrap_or("");
+        let action = parts.next().unwrap_or("");
+        let payload = parts.next().unwrap_or("");
+        if room.is_empty() || payload.is_empty() {
+            return Err(RelayError::BadHeader(first_line));
+        }
+        // 每方各有一个信箱：[房间号/put] 与 [房间号/take]
+        // 先取出对端留给我的消息，再把自己的消息放进我的信箱。
+        let my_box = format!("{room}/{action}");
+        let peer_box = format!("{room}/{}", if action == "put" { "take" } else { "put" });
+        let reply = {
+            let mut mailbox = signal_mailbox.lock().expect("signal");
+            let pending = mailbox.remove(&my_box);
+            mailbox.insert(peer_box, payload.to_string());
+            pending
+        };
+        stream.write_all(format!("{}\n", reply.as_deref().unwrap_or("SGLINK-NONE")).as_bytes())?;
+        stream.flush()?;
+        println!(
+            "[relay] 信令 {room} {action} → {}",
+            if reply.is_some() {
+                "已转交"
+            } else {
+                "已暂存"
+            }
+        );
         return Ok(());
     }
     let Some(room) = first_line.strip_prefix("SGLINK-JOIN ") else {

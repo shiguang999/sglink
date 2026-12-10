@@ -1,0 +1,17 @@
+[package]
+name = "sglink-p2p"
+description = "SgLink P2P 打洞：ICE 候选编解码、打洞信令消息、直连→中继回落判定"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+authors.workspace = true
+repository.workspace = true
+license.workspace = true
+
+[dependencies]
+serde.workspace = true
+serde_json.workspace = true
+thiserror.workspace = true
+
+[lints]
+workspace = true
