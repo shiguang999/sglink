@@ -141,17 +141,18 @@ public class MainActivity extends Activity {
 
         // 跨网中继：中继地址 + 房间号（不在同一局域网时使用）
         relayInput = new EditText(this);
-        relayInput.setHint("中继地址，例如 sglink.jdouzi.net:19090");
+        relayInput.setHint("服务器地址（默认 sglink.jdouzi.net:19090）");
         relayInput.setTextColor(UiTheme.TEXT);
         relayInput.setHintTextColor(UiTheme.FAINT);
         relayInput.setTextSize(13);
         relayInput.setBackground(UiTheme.roundedStroke(this, UiTheme.CARD_SOFT, UiTheme.CARD, 12));
         relayInput.setPadding(UiTheme.dp(this, 12), UiTheme.dp(this, 8),
                 UiTheme.dp(this, 12), UiTheme.dp(this, 8));
+        relayInput.setText("sglink.jdouzi.net:19090");
         relayInput.setSingleLine(true);
         pane.addView(relayInput);
         roomInput = new EditText(this);
-        roomInput.setHint("房间号（两端一致）");
+        roomInput.setHint("连接码（6 位，电脑端显示的那个）");
         roomInput.setTextColor(UiTheme.TEXT);
         roomInput.setHintTextColor(UiTheme.FAINT);
         roomInput.setTextSize(13);
@@ -160,7 +161,7 @@ public class MainActivity extends Activity {
                 UiTheme.dp(this, 12), UiTheme.dp(this, 8));
         roomInput.setSingleLine(true);
         pane.addView(roomInput);
-        TextView relayConnect = UiTheme.primaryButton(this, "经中继连接（跨网）",
+        TextView relayConnect = UiTheme.primaryButton(this, "经服务器连接",
                 v -> runRelay());
         LinearLayout.LayoutParams relayParams = new LinearLayout.LayoutParams(
                 LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT);
@@ -484,19 +485,19 @@ public class MainActivity extends Activity {
             String relay = relayInput.getText().toString().trim();
             String room = roomInput.getText().toString().trim();
             if (relay.isEmpty() || room.isEmpty()) {
-                appendEvent("请填写中继地址和房间号");
+                appendEvent("请填写服务器地址和连接码");
                 return;
             }
-            setStatus("经中继连接中 · " + relay, UiTheme.WARN);
+            setStatus("经服务器连接中 · " + relay, UiTheme.WARN);
             int fd = LinkService.startViaRelay(this, relay, room,
                     "00112233445566778899aabbccddeeff", "android-shell");
             if (fd < 0) {
                 setStatus("中继连接失败 · code=" + fd, 0xFFDC2626);
-                appendEvent("中继连接失败 code=" + fd + "（确认中继已启动且房间号一致）");
+                appendEvent("服务器连接失败 code=" + fd + "（确认 sglink-relay 已启动且连接码一致）");
                 return;
             }
-            setStatus("已连接（中继）· " + relay, UiTheme.SUCCESS);
-            appendEvent("中继连接成功 fd=" + fd + "，房间 " + room);
+            setStatus("已连接（服务器）· " + relay, UiTheme.SUCCESS);
+            appendEvent("服务器连接成功 fd=" + fd + "，连接码 " + room);
             LinkService.sendBattery(77, true);
         }).start();
     }

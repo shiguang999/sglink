@@ -98,6 +98,12 @@ fn main() -> Result<(), slint::PlatformError> {
     }
 
     // 账号信息（P1：本地用户名 + 自建服务器地址；登录态在 P4 接账号服务）
+    // 连接码：由设备 ID 派生 6 位数字（手机端填同一个即可经服务器跨网配对）
+    let code_source: String = id_hex.chars().filter(|c| c.is_ascii_hexdigit()).collect();
+    let code_seed = u32::from_str_radix(&code_source[..8.min(code_source.len())], 16).unwrap_or(0);
+    window.set_relay_room(format!("{:06}", code_seed % 1_000_000).into());
+    window.set_relay_address("sglink.jdouzi.net:19090".into());
+
     let account_name = std::env::var("USER")
         .or_else(|_| std::env::var("USERNAME"))
         .unwrap_or_else(|_| "本地用户".to_string());
@@ -142,6 +148,11 @@ fn main() -> Result<(), slint::PlatformError> {
                 return;
             };
             let value = ui.get_remote_id_input().to_string();
+            // 中继模式下「连接」按钮等价于「经中继连接」
+            if ui.get_remote_tab() == 2 {
+                ui.invoke_connect_relay();
+                return;
+            }
             let result = if value.trim().is_empty() {
                 "请输入设备 ID 或 IP 后再连接".to_string()
             } else if ui.get_remote_tab() == 0 {
@@ -202,6 +213,39 @@ fn main() -> Result<(), slint::PlatformError> {
         });
     }
 
+    // 跨网中继：桌面端也作为「PC 侧」加入房间，另一端（手机）用同一房间号加入即可
+    {
+        let window_weak = window.as_weak();
+        let service = service.clone();
+        let local_id = id_hex.clone();
+        window.on_connect_relay(move || {
+            let Some(ui) = window_weak.upgrade() else {
+                return;
+            };
+            let address = ui.get_relay_address().to_string();
+            let room = ui.get_relay_room().to_string();
+            if room.trim().is_empty() {
+                ui.set_remote_connect_result("请先填写房间号（两端必须一致）".into());
+                return;
+            }
+            ui.set_remote_connect_result(format!("正在经中继连接 {address} / {room} …").into());
+            service.start_via_relay(address, room, local_id.clone());
+        });
+    }
+    {
+        let window_weak = window.as_weak();
+        window.on_open_relay_input(move || {
+            if let Some(ui) = window_weak.upgrade() {
+                // P2：输入弹窗暂以示例值填充，正式输入框在后续版本补齐
+                // 重新生成连接码（手机端需重新填写）
+                let seed = std::time::SystemTime::now()
+                    .duration_since(std::time::UNIX_EPOCH)
+                    .map(|value| value.subsec_nanos())
+                    .unwrap_or(0);
+                ui.set_relay_room(format!("{:06}", seed % 1_000_000).into());
+            }
+        });
+    }
     let device_id = id_hex.clone();
     {
         let window_weak = window.as_weak();

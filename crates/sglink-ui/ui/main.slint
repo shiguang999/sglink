@@ -105,7 +105,12 @@ export component MainWindow inherits Window {
     in-out property <int> profile-page: 0;         // 0 = 概览
     in-out property <string> profile-traffic: "12.4 MB ↑ / 48.7 MB ↓";
     callback sign-out();
-    in-out property <int> remote-tab: 0;           // 0 = ID 连接, 1 = IP 连接
+    in-out property <int> remote-tab: 2;           // 0 = ID 连接, 1 = IP 连接, 2 = 中继
+    in-out property <string> relay-address: "sglink.jdouzi.net:19090";  // sglink 中继服务
+    in-out property <string> relay-room: "";
+    in-out property <string> relay-host-room-hint: "房间号由两端各自填写，必须一致";
+    callback connect-relay();
+    callback open-relay-input();
     in-out property <string> remote-id-input: "";
     in-out property <string> remote-connect-result: "";
     callback connect-remote();
@@ -218,6 +223,17 @@ export component MainWindow inherits Window {
                         }
                         TouchArea { clicked => { root.switch-remote-tab(1); } }
                     }
+                    Rectangle {
+                        width: 92px; height: 34px; border-radius: 10px;
+                        background: root.remote-tab == 2 ? Theme.accent : #E2E8F0;
+                        Text {
+                            text: "服务器"; font-size: 13px;
+                            color: root.remote-tab == 2 ? white : #334155;
+                            horizontal-alignment: TextHorizontalAlignment.center;
+                            vertical-alignment: TextVerticalAlignment.center;
+                        }
+                        TouchArea { clicked => { root.switch-remote-tab(2); } }
+                    }
                     Rectangle { horizontal-stretch: 1; }
                     Text {
                         text: root.connected ? "● 已连接对端" : "● 等待连接";
@@ -236,7 +252,15 @@ export component MainWindow inherits Window {
                             padding: 22px; spacing: 8px;
                             Text { text: "本桌面"; font-size: 17px; font-weight: 700; color: Theme.text; }
                             Text { text: "将 ID 和密码分享给连接方"; font-size: 12px; color: Theme.muted; }
-                            Text { text: "本机 ID"; font-size: 11.5px; color: Theme.faint; }
+                            HorizontalLayout {
+                                Text { text: "本机 ID"; font-size: 11.5px; color: Theme.faint;
+                                       vertical-alignment: TextVerticalAlignment.center; }
+                                Rectangle { horizontal-stretch: 1; }
+                                Text {
+                                    text: root.remote-tab == 2 ? "手机端填下面这个连接码 →" : "";
+                                    font-size: 10.5px; color: Theme.accent;
+                                    vertical-alignment: TextVerticalAlignment.center; }
+                            }
                             Rectangle {
                                 height: 52px; border-radius: 12px; background: Theme.field;
                                 Text { text: root.local-id; font-size: 22px; font-weight: 700;
@@ -256,26 +280,57 @@ export component MainWindow inherits Window {
                         horizontal-stretch: 1; height: 250px; border-radius: 18px; background: Theme.card;
                         VerticalLayout {
                             padding: 22px; spacing: 8px;
-                            Text { text: root.remote-tab == 0 ? "远程桌面" : "远程 IP"; font-size: 17px; font-weight: 700; color: Theme.text; }
                             Text {
-                                text: root.remote-tab == 0 ? "输入设备 ID，连接远程桌面" : "输入对方 IP:端口，直连远程桌面";
-                                font-size: 12px; color: Theme.muted;
+                                text: root.remote-tab == 0 ? "远程桌面" : root.remote-tab == 1 ? "远程 IP" : "经服务器连接（跨网）";
+                                font-size: 17px; font-weight: 700; color: Theme.text;
                             }
-                            Text { text: root.remote-tab == 0 ? "对端 ID" : "对端 IP"; font-size: 11.5px; color: Theme.faint; }
-                            Rectangle {
-                                height: 52px; border-radius: 12px; background: Theme.field;
+                            Text {
+                                text: root.remote-tab == 0 ? "输入设备 ID，连接远程桌面"
+                                    : root.remote-tab == 1 ? "输入对方 IP:端口，直连远程桌面"
+                                    : "不在同一局域网时：手机填本机「连接码」，经 sglink 服务器串流";
+                                font-size: 12px; color: Theme.muted; wrap: word-wrap;
+                            }
+                            if root.remote-tab == 2: HorizontalLayout {
+                                spacing: 8px;
+                                Text { text: "服务器"; font-size: 11.5px; color: Theme.faint;
+                                       vertical-alignment: TextVerticalAlignment.center; }
+                            }
+                            if root.remote-tab == 2: Rectangle {
+                                height: 38px; border-radius: 10px; background: Theme.field;
+                                Text { text: root.relay-address; font-size: 12px; color: Theme.text;
+                                       padding-left: 12px; vertical-alignment: TextVerticalAlignment.center; }
+                            }
+                            if root.remote-tab == 2: Text { text: "连接码（手机端填写同一个）"; font-size: 11.5px; color: Theme.faint; }
+                            if root.remote-tab == 2: Rectangle {
+                                height: 38px; border-radius: 10px; background: Theme.field;
                                 Text {
-                                    text: root.remote-id-input == "" ? (root.remote-tab == 0 ? "请输入 9 位设备 ID" : "例如 192.168.1.238:52888") : root.remote-id-input;
-                                    font-size: 13px;
-                                    color: root.remote-id-input == "" ? Theme.faint : Theme.text;
-                                    padding-left: 16px;
+                                    text: root.relay-room == "" ? "6 位连接码" : root.relay-room;
+                                    font-size: 12px;
+                                    color: root.relay-room == "" ? Theme.faint : Theme.text;
+                                    padding-left: 12px;
                                     vertical-alignment: TextVerticalAlignment.center;
                                 }
-                                TouchArea { clicked => { root.open-remote-input(); } }
+                                TouchArea { clicked => { root.open-relay-input(); } }
+                            }
+                            if root.remote-tab != 2: Text { text: root.remote-tab == 0 ? "对端 ID" : "对端 IP"; font-size: 11.5px; color: Theme.faint; }
+                            if root.remote-tab != 2: Rectangle {
+                                Rectangle {
+                                    height: 52px; border-radius: 12px; background: Theme.field;
+                                    Text {
+                                        text: root.remote-id-input == "" ? (root.remote-tab == 0 ? "请输入 9 位设备 ID" : "例如 192.168.1.238:52888") : root.remote-id-input;
+                                        font-size: 13px;
+                                        color: root.remote-id-input == "" ? Theme.faint : Theme.text;
+                                        padding-left: 16px;
+                                        vertical-alignment: TextVerticalAlignment.center;
+                                    }
+                                    TouchArea { clicked => { root.open-remote-input(); } }
+                                }
                             }
                             Rectangle {
-                                height: 52px; border-radius: 12px; background: Theme.accent;
-                                Text { text: "连接"; color: white; font-size: 14px; font-weight: 600;
+                                height: 44px; border-radius: 12px; background: Theme.accent;
+                                Text {
+                                    text: root.remote-tab == 2 ? "经服务器连接" : "连接";
+                                    color: white; font-size: 14px; font-weight: 600;
                                        horizontal-alignment: TextHorizontalAlignment.center;
                                        vertical-alignment: TextVerticalAlignment.center; }
                                 TouchArea { clicked => { root.connect-remote(); } }

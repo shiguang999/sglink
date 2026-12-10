@@ -362,13 +362,38 @@ impl LinkService {
             Ok(mut stream) => {
                 log(format!("中继已配对：{relay_addr} / {room}"));
                 let hello = InterconnectHello::new(LinkRole::Pc, device_id.as_str(), "SgLink 电脑");
-                if Link::handshake_responder(&mut stream, &hello).is_ok() {
-                    connected.store(true, Ordering::SeqCst);
-                    log("中继握手成功，链路已建立".to_string());
-                } else {
+                if Link::handshake_responder(&mut stream, &hello).is_err() {
                     log("中继握手失败".to_string());
+                    self.running.store(false, Ordering::SeqCst);
+                    return;
                 }
-                let _ = (stream, running);
+                connected.store(true, Ordering::SeqCst);
+                log("中继握手成功，链路已建立".to_string());
+                // 中继会话与直连一致：收帧/聊天/控制事件，直到断开
+                if let Ok(clone) = stream.try_clone()
+                    && let Ok(mut slot) = self.writer.lock()
+                {
+                    *slot = Some(clone);
+                }
+                let context = SessionContext {
+                    events: &self.events,
+                    files: &self.files,
+                    media: &self.media,
+                    chats: &self.chats,
+                    save_dir: &default_save_dir(),
+                    running: &running,
+                };
+                let log_for_session = log.clone();
+                serve_connection(&mut stream, &context, &log_for_session);
+                if let Ok(mut slot) = self.writer.lock() {
+                    *slot = None;
+                }
+                if let Some(frame) = self.media.lock().ok().and_then(|mut slot| slot.take()) {
+                    save_session_thumb(&self.thumbs, &frame, &log);
+                }
+                connected.store(false, Ordering::SeqCst);
+                running.store(false, Ordering::SeqCst);
+                log("中继会话结束".to_string());
             }
             Err(error) => {
                 log(format!("中继连接失败：{error}"));
