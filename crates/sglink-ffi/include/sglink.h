@@ -23,8 +23,11 @@ int32_t sglink_link_handshake(int32_t fd, uint32_t role, const char *device_id_h
 int32_t sglink_link_handshake_responder(int32_t fd, uint32_t role, const char *device_id_hex,
                                         const char *name);
 /* 经中继连接对端：连接中继 → 声明房间 → 互联握手，返回可用 fd（负值失败）。 */
+#if !defined(_WIN32)
+/* 经服务器连接（跨网）：目前仅 POSIX 实现（fd 版本），Windows 端由 Rust UI 直接调用。 */
 int32_t sglink_link_open_relay(const char *relay_address, const char *room,
                                const char *device_id_hex, const char *name);
+#endif
 
 int32_t sglink_link_send_clipboard(int32_t fd, const char *text);
 

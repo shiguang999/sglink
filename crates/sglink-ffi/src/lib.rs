@@ -2811,8 +2811,8 @@ mod win_link_abi {
     use std::os::windows::io::{FromRawSocket, IntoRawSocket, RawSocket};
 
     use sglink_interconnect::channel::{
-        ChannelError, ChatMessage, Link, LinkMessage, MediaPacket, read_message, send_chat,
-        send_media, write_message,
+        ChannelError, ChatMessage, InputEvent, Link, LinkMessage, MediaPacket, read_message,
+        send_chat, send_input, send_media, write_message,
     };
     use sglink_interconnect::{InterconnectEvent, InterconnectHello, LinkRole, NotificationEvent};
 
@@ -2918,42 +2918,6 @@ mod win_link_abi {
         };
         let message = ChatMessage::new(text(sender), text(body), sent_at_ms);
         match send_chat(&mut *stream, &message) {
-            Ok(()) => 0,
-            Err(ChannelError::Protocol(_)) => ERR_PROTOCOL,
-            Err(_) => -5,
-        }
-    }
-
-    /// 发送一条反向控制输入事件（kind: 0=Tap 1=Swipe 2=Key 3=Text）。
-    #[unsafe(no_mangle)]
-    pub unsafe extern "C" fn sglink_link_send_input(
-        handle: u64,
-        kind: u32,
-        a: f32,
-        b: f32,
-        c: f32,
-        d: f32,
-        extra: u64,
-    ) -> i32 {
-        let Some(mut stream) = stream_from_handle(handle) else {
-            return ERR_INVALID_ARG;
-        };
-        let event = match kind {
-            0 => InputEvent::Tap { x: a, y: b },
-            1 => InputEvent::Swipe {
-                from_x: a,
-                from_y: b,
-                to_x: c,
-                to_y: d,
-                duration_ms: extra as u32,
-            },
-            2 => InputEvent::Key {
-                code: a as u32,
-                down: b > 0.0,
-            },
-            _ => return ERR_INVALID_ARG,
-        };
-        match send_input(&mut *stream, &event) {
             Ok(()) => 0,
             Err(ChannelError::Protocol(_)) => ERR_PROTOCOL,
             Err(_) => -5,
