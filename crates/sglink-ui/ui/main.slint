@@ -38,23 +38,27 @@ component NavItem inherits Rectangle {
     height: 40px;
     border-radius: 10px;
     background: current ? #1E293B : transparent;
-    HorizontalLayout {
-        padding-left: 12px;
-        padding-right: 12px;
-        spacing: 10px;
-        alignment: start;
-        Rectangle {
-            width: 8px; height: 8px; border-radius: 4px;
-            background: root.current ? #38BDF8 : #475569;
 
-        }
-        Text {
-            text: root.label;
-            color: root.current ? #FFFFFF : #94A3B8;
-            font-size: 13.5px;
-            font-weight: root.current ? 600 : 400;
-            vertical-alignment: TextVerticalAlignment.center;
-        }
+    // 用绝对定位，避免不同渲染后端（femtovg / 软件渲染）下布局对齐差异
+    Rectangle {
+        x: 12px;
+        y: (parent.height - 8px) / 2;
+        width: 8px;
+        height: 8px;
+        border-radius: 4px;
+        background: root.current ? #38BDF8 : #475569;
+    }
+    Text {
+        x: 30px;
+        y: 0px;
+        width: parent.width - 40px;
+        height: parent.height;
+        text: root.label;
+        color: root.current ? #FFFFFF : #94A3B8;
+        font-size: 13.5px;
+        font-weight: root.current ? 600 : 400;
+        vertical-alignment: TextVerticalAlignment.center;
+        overflow: elide;
     }
     TouchArea { clicked => { root.clicked(); } }
 }

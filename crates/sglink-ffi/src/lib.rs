@@ -1854,7 +1854,8 @@ mod link_abi {
     use std::os::fd::FromRawFd;
 
     use sglink_interconnect::channel::{
-        ChannelError, Link, LinkMessage, MediaPacket, read_message, send_media, write_message,
+        ChannelError, ChatMessage, Link, LinkMessage, MediaPacket, read_message, send_chat,
+        send_media, write_message,
     };
     use sglink_interconnect::{InterconnectEvent, InterconnectHello, LinkRole, NotificationEvent};
 
@@ -1945,6 +1946,37 @@ mod link_abi {
     }
 
     /// 发送一帧镜像媒体数据（H.264 Annex-B）。
+    /// 发送一条聊天消息（纯文本）。
+    #[unsafe(no_mangle)]
+    pub unsafe extern "C" fn sglink_link_send_chat(
+        fd: i32,
+        sender: *const c_char,
+        body: *const c_char,
+        sent_at_ms: u64,
+    ) -> i32 {
+        let Some(mut file) = file_from_fd(fd) else {
+            return ERR_INVALID_ARG;
+        };
+        if body.is_null() {
+            return ERR_INVALID_ARG;
+        }
+        let text = |ptr: *const c_char| -> String {
+            if ptr.is_null() {
+                String::new()
+            } else {
+                unsafe { CStr::from_ptr(ptr) }
+                    .to_string_lossy()
+                    .into_owned()
+            }
+        };
+        let message = ChatMessage::new(text(sender), text(body), sent_at_ms);
+        match send_chat(&mut *file, &message) {
+            Ok(()) => 0,
+            Err(ChannelError::Protocol(_)) => ERR_PROTOCOL,
+            Err(_) => -5,
+        }
+    }
+
     #[unsafe(no_mangle)]
     pub unsafe extern "C" fn sglink_link_send_media(
         fd: i32,
@@ -2653,7 +2685,8 @@ mod win_link_abi {
     use std::os::windows::io::{FromRawSocket, IntoRawSocket, RawSocket};
 
     use sglink_interconnect::channel::{
-        ChannelError, Link, LinkMessage, MediaPacket, read_message, send_media, write_message,
+        ChannelError, ChatMessage, Link, LinkMessage, MediaPacket, read_message, send_chat,
+        send_media, write_message,
     };
     use sglink_interconnect::{InterconnectEvent, InterconnectHello, LinkRole, NotificationEvent};
 
@@ -2736,40 +2769,70 @@ mod win_link_abi {
     }
 
     #[unsafe(no_mangle)]
-    pub unsafe extern "C" fn sglink_link_send_clipboard(handle: u64, text: *const c_char) -> i32 {
-        #[unsafe(no_mangle)]
-        pub unsafe extern "C" fn sglink_link_send_media(
-            handle: u64,
-            codec: u32,
-            flags: u32,
-            width: u16,
-            height: u16,
-            pts_ms: u64,
-            payload: *const u8,
-            payload_len: usize,
-        ) -> i32 {
-            let Some(mut stream) = stream_from_handle(handle) else {
-                return ERR_INVALID_ARG;
-            };
-            if payload.is_null() || payload_len == 0 {
-                return ERR_INVALID_ARG;
-            }
-            let bytes = unsafe { std::slice::from_raw_parts(payload, payload_len) };
-            let packet = MediaPacket {
-                codec: codec as u8,
-                flags: flags as u8,
-                width,
-                height,
-                pts_ms,
-                payload: bytes.to_vec(),
-            };
-            match send_media(&mut *stream, &packet) {
-                Ok(()) => 0,
-                Err(ChannelError::Protocol(_)) => ERR_PROTOCOL,
-                Err(_) => -5,
-            }
+    pub unsafe extern "C" fn sglink_link_send_chat(
+        handle: u64,
+        sender: *const c_char,
+        body: *const c_char,
+        sent_at_ms: u64,
+    ) -> i32 {
+        let Some(mut stream) = stream_from_handle(handle) else {
+            return ERR_INVALID_ARG;
+        };
+        if body.is_null() {
+            return ERR_INVALID_ARG;
         }
+        let text = |ptr: *const c_char| -> String {
+            if ptr.is_null() {
+                String::new()
+            } else {
+                unsafe { CStr::from_ptr(ptr) }
+                    .to_string_lossy()
+                    .into_owned()
+            }
+        };
+        let message = ChatMessage::new(text(sender), text(body), sent_at_ms);
+        match send_chat(&mut *stream, &message) {
+            Ok(()) => 0,
+            Err(ChannelError::Protocol(_)) => ERR_PROTOCOL,
+            Err(_) => -5,
+        }
+    }
 
+    #[unsafe(no_mangle)]
+    pub unsafe extern "C" fn sglink_link_send_media(
+        handle: u64,
+        codec: u32,
+        flags: u32,
+        width: u16,
+        height: u16,
+        pts_ms: u64,
+        payload: *const u8,
+        payload_len: usize,
+    ) -> i32 {
+        let Some(mut stream) = stream_from_handle(handle) else {
+            return ERR_INVALID_ARG;
+        };
+        if payload.is_null() || payload_len == 0 {
+            return ERR_INVALID_ARG;
+        }
+        let bytes = unsafe { std::slice::from_raw_parts(payload, payload_len) };
+        let packet = MediaPacket {
+            codec: codec as u8,
+            flags: flags as u8,
+            width,
+            height,
+            pts_ms,
+            payload: bytes.to_vec(),
+        };
+        match send_media(&mut *stream, &packet) {
+            Ok(()) => 0,
+            Err(ChannelError::Protocol(_)) => ERR_PROTOCOL,
+            Err(_) => -5,
+        }
+    }
+
+    #[unsafe(no_mangle)]
+    pub unsafe extern "C" fn sglink_link_send_clipboard(handle: u64, text: *const c_char) -> i32 {
         let Some(mut stream) = stream_from_handle(handle) else {
             return ERR_INVALID_ARG;
         };

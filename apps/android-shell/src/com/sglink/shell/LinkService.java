@@ -114,6 +114,15 @@ public final class LinkService {
         }
     }
 
+    /** 断开当前链路（聊天/镜像等入口使用）。 */
+    public static void disconnect() {
+        if (sUseQuic) {
+            stopQuic();
+        } else {
+            stop();
+        }
+    }
+
     public static void stop() {
         synchronized (LOCK) {
             if (sPoller != null) sPoller.interrupt();
@@ -164,6 +173,12 @@ public final class LinkService {
         } else if (sFd >= 0) {
             SgLinkNative.linkSendClipboard(sFd, text);
         }
+    }
+
+    /** 发送一条纯文本聊天消息；返回 0 成功。 */
+    public static int sendChat(String body) {
+        if (sFd < 0) return -1;
+        return SgLinkNative.sendChatNative(sFd, "手机", body);
     }
 
     /** 发送一帧镜像媒体数据（H.264 Annex-B）；返回底层发送结果，0 成功。 */

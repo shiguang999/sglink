@@ -58,6 +58,12 @@ jobs:
           if (-not $exe) { throw "crossdesk.exe not found under client/build" }
           $dir = $exe.Directory.FullName
           Write-Host "release dir: $dir"
+          # 旧壳统一改名为 SgLink-Legacy.exe（对外不再出现 crossdesk 品牌）
+          Rename-Item -Path $exe.FullName -NewName "SgLink-Legacy.exe" -Force
+          # 运行时不需要的构建产物从包里移除
+          Get-ChildItem $dir -Filter *.lib -File | Remove-Item -Force -ErrorAction SilentlyContinue
+          Get-ChildItem $dir -Filter *.pdb -File | Remove-Item -Force -ErrorAction SilentlyContinue
+          Remove-Item "$dir/usbmmidd_v2" -Recurse -Force -ErrorAction SilentlyContinue
           Copy-Item target/release/sglink_ffi.dll $dir -Force
           Copy-Item target/release/sglink-ui.exe "$dir/SgLink.exe" -Force
           # 把防火墙脚本与快速上手文档一起打进包，用户解压即可使用
@@ -68,10 +74,10 @@ jobs:
           $lines = @(
             'SgLink Windows 包使用说明',
             '========================',
-            '推荐入口：SgLink.exe（新版 Rust + Slint 界面）',
-            '兼容入口：crossdesk.exe（旧版 C++ 界面，保留远程控制老功能）',
+            '入口：SgLink.exe（新版 Rust + Slint 界面，推荐）',
+            '兼容：SgLink-Legacy.exe（旧版界面，保留老远程控制功能）',
             '',
-            '1) 双击 SgLink.exe 启动新界面',
+            '1) 双击 SgLink.exe 启动',
             '2) 手机安装 sglink-android-arm64.apk，填 PC 的局域网 IP:19222，点「启动链路」',
             '3) 首次使用互联如被防火墙拦截：管理员 PowerShell 执行 scripts\windows\enable-firewall.ps1',
             '4) 详细说明见 docs\互联快速上手.md'

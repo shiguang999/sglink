@@ -67,4 +67,6 @@ final class SgLinkNative {
 
     /** 关闭 QUIC 链路。 */
     static native int linkQuicClose(int id);
+
+    static native int sendChatNative(int fd, String sender, String body);
 }

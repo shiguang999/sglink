@@ -24,6 +24,15 @@ int32_t sglink_link_handshake_responder(int32_t fd, uint32_t role, const char *d
                                         const char *name);
 int32_t sglink_link_send_clipboard(int32_t fd, const char *text);
 
+/* 发送一条聊天消息（纯文本）。 */
+#if defined(_WIN32)
+int32_t sglink_link_send_chat(uint64_t handle, const char *sender, const char *body,
+                              uint64_t sent_at_ms);
+#else
+int32_t sglink_link_send_chat(int32_t fd, const char *sender, const char *body,
+                              uint64_t sent_at_ms);
+#endif
+
 /* 发送一帧镜像媒体数据（H.264 Annex-B，codec=1，flags bit0=关键帧）。 */
 #if defined(_WIN32)
 int32_t sglink_link_send_media(uint64_t handle, uint32_t codec, uint32_t flags,

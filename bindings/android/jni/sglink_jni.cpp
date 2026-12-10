@@ -2,6 +2,8 @@
 // Android JNI bridge over the SgLink C ABI (M1 skeleton).
 #include <jni.h>
 
+#include <chrono>
+
 #include <cstring>
 #include <string>
 #include <unordered_map>
@@ -107,6 +109,23 @@ Java_com_sglink_shell_SgLinkNative_linkSendClipboard(JNIEnv* env, jobject /*self
                                                      jstring text) {
   const std::string value = JStringToStd(env, text);
   return sglink_link_send_clipboard(fd, value.c_str());
+}
+
+// 发送一条聊天消息（纯文本）
+extern "C" JNIEXPORT jint JNICALL
+Java_com_sglink_shell_SgLinkNative_sendChatNative(JNIEnv *env, jobject /*thiz*/,
+                                                  jint fd, jstring sender, jstring body) {
+  if (body == nullptr) return -1;
+  const char *body_chars = env->GetStringUTFChars(body, nullptr);
+  const char *sender_chars = sender != nullptr ? env->GetStringUTFChars(sender, nullptr) : "";
+  const int32_t rc = sglink_link_send_chat(
+      fd, sender_chars, body_chars,
+      static_cast<uint64_t>(std::chrono::duration_cast<std::chrono::milliseconds>(
+                                std::chrono::system_clock::now().time_since_epoch())
+                                .count()));
+  if (sender_chars != nullptr && sender != nullptr) env->ReleaseStringUTFChars(sender, sender_chars);
+  env->ReleaseStringUTFChars(body, body_chars);
+  return rc;
 }
 
 // 发送一帧镜像媒体数据（H.264 Annex-B）

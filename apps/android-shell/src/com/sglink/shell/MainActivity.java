@@ -5,10 +5,9 @@ import android.app.Activity;
 import android.content.ClipData;
 import android.content.ClipboardManager;
 import android.content.Intent;
-import android.graphics.Color;
-import android.os.Bundle;
 import android.media.projection.MediaProjectionManager;
 import android.os.Build;
+import android.os.Bundle;
 import android.os.Handler;
 import android.os.Looper;
 import android.util.Log;
@@ -20,18 +19,28 @@ import android.widget.ScrollView;
 import android.widget.TextView;
 
 /**
- * SgLink Android 界面（按 docs/design/mockups/04-android-home 重设计）。
+ * SgLink Android 界面（v2）：玻璃拟态底部 4 Tab —— 远程 / 互联 / 聊天 / 我的。
  *
- * <p>P1 范围：设备卡片 + 链接填写 + 互联（剪贴板/通知/文件/电量）+ 日志面板。
- * 镜像画面与远控在 P2 接入 MediaProjection 后启用。
+ * <p>远程：本机 ID/密码 + 连接远程桌面；互联：通知/剪贴板/文件/镜像；聊天：纯文本；
+ * 我的：账号、权限状态、传输设置。
  */
 public class MainActivity extends Activity {
     private static final String TAG = "SgLinkShell";
     private static final int LINK_PORT = 19222;
+    private static final int REQUEST_MEDIA_PROJECTION = 9001;
 
+    private static final int TAB_REMOTE = 0;
+    private static final int TAB_INTERCONNECT = 1;
+    private static final int TAB_CHAT = 2;
+    private static final int TAB_PROFILE = 3;
+
+    private final LinearLayout[] panes = new LinearLayout[4];
     private TextView statusView;
     private TextView eventOutput;
+    private TextView chatOutput;
+    private EditText chatInput;
     private EditText hostInput;
+    private StringBuilder chatHistory = new StringBuilder();
 
     @Override
     protected void onCreate(Bundle savedInstanceState) {
@@ -40,60 +49,60 @@ public class MainActivity extends Activity {
         root.setOrientation(LinearLayout.VERTICAL);
         root.setBackgroundColor(UiTheme.CANVAS);
 
-        root.addView(buildHeader());
-        root.addView(buildDeviceCard());
-        root.addView(buildConnectRow());
-        root.addView(buildActions());
-        root.addView(buildLogPanel(), new LinearLayout.LayoutParams(
+        // 内容区（自适应）+ 玻璃底部导航
+        android.widget.FrameLayout content = new android.widget.FrameLayout(this);
+        root.addView(content, new LinearLayout.LayoutParams(
                 LinearLayout.LayoutParams.MATCH_PARENT, 0, 1f));
 
-        LinkService.setSink(this::append);
+        panes[TAB_REMOTE] = buildRemotePane();
+        panes[TAB_INTERCONNECT] = buildInterconnectPane();
+        panes[TAB_CHAT] = buildChatPane();
+        panes[TAB_PROFILE] = buildProfilePane();
+        for (LinearLayout pane : panes) {
+            pane.setVisibility(View.GONE);
+            content.addView(pane, new android.widget.FrameLayout.LayoutParams(
+                    android.widget.FrameLayout.LayoutParams.MATCH_PARENT,
+                    android.widget.FrameLayout.LayoutParams.MATCH_PARENT));
+        }
+
+        BottomNav nav = new BottomNav(this, new String[] {"远程", "互联", "聊天", "我的"});
+        LinearLayout.LayoutParams navParams = new LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT);
+        int margin = UiTheme.dp(this, 12);
+        navParams.setMargins(margin, 0, margin, margin);
+        root.addView(nav, navParams);
+        nav.setListener(index -> {
+            for (int slot = 0; slot < panes.length; slot++) {
+                panes[slot].setVisibility(slot == index ? View.VISIBLE : View.GONE);
+            }
+        });
+
+        LinkService.setSink(this::onLinkEvent);
         listenLocalClipboard();
         setContentView(root);
-
-        append("SgLink Android 已就绪");
+        nav.select(TAB_REMOTE);
+        appendEvent("SgLink Android 已就绪");
         runIdentity();
     }
 
-    private View buildHeader() {
-        LinearLayout header = new LinearLayout(this);
-        header.setOrientation(LinearLayout.VERTICAL);
-        int pad = UiTheme.dp(this, 20);
-        header.setPadding(pad, pad, pad, UiTheme.dp(this, 8));
-        TextView title = UiTheme.text(this, "SgLink", 26, UiTheme.TEXT, true);
-        header.addView(title);
+    // ---------------- 远程 ----------------
+    private LinearLayout buildRemotePane() {
+        LinearLayout pane = column();
+        pane.setPadding(UiTheme.dp(this, 20), UiTheme.dp(this, 20),
+                UiTheme.dp(this, 20), 0);
+        pane.addView(UiTheme.text(this, "SgLink", 26, UiTheme.TEXT, true));
         statusView = UiTheme.text(this, "我的电脑 · 未连接", 13, UiTheme.MUTED, false);
-        header.addView(statusView);
-        return header;
-    }
+        pane.addView(statusView);
 
-    private View buildDeviceCard() {
         LinearLayout card = UiTheme.card(this, UiTheme.CARD, 18, 18);
-        LinearLayout.LayoutParams params = new LinearLayout.LayoutParams(
+        LinearLayout.LayoutParams cardParams = new LinearLayout.LayoutParams(
                 LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT);
-        int margin = UiTheme.dp(this, 16);
-        params.setMargins(margin, margin, margin, UiTheme.dp(this, 8));
-        card.setLayoutParams(params);
-
-        TextView name = UiTheme.text(this, "我的电脑 · Windows / Linux", 16, UiTheme.TEXT, true);
-        card.addView(name);
-        TextView state = UiTheme.text(this, "● 未连接 · 局域网优先", 12, UiTheme.MUTED, false);
-        state.setPadding(0, UiTheme.dp(this, 4), 0, UiTheme.dp(this, 10));
-        card.addView(state);
-        card.addView(UiTheme.primaryButton(this, "开始镜像（发送手机画面）", v -> startMirror()));
-        TextView stopMirror = UiTheme.text(this, "停止镜像", 12, UiTheme.MUTED, false);
-        stopMirror.setGravity(Gravity.CENTER);
-        stopMirror.setPadding(0, UiTheme.dp(this, 8), 0, 0);
-        stopMirror.setOnClickListener(v -> stopMirror());
-        card.addView(stopMirror);
-        return card;
-    }
-
-    private View buildConnectRow() {
-        LinearLayout row = new LinearLayout(this);
-        row.setOrientation(LinearLayout.VERTICAL);
-        int pad = UiTheme.dp(this, 16);
-        row.setPadding(pad, 0, pad, UiTheme.dp(this, 8));
+        cardParams.setMargins(0, UiTheme.dp(this, 14), 0, UiTheme.dp(this, 12));
+        card.setLayoutParams(cardParams);
+        card.addView(UiTheme.text(this, "本机 ID / 密码", 15, UiTheme.TEXT, true));
+        card.addView(UiTheme.text(this, "621 359 144", 26, UiTheme.TEXT, true));
+        card.addView(UiTheme.text(this, "密码 Ab12Cd", 15, UiTheme.MUTED, false));
+        pane.addView(card);
 
         hostInput = new EditText(this);
         hostInput.setHint("电脑 IP:端口，例如 192.168.1.238:19222");
@@ -103,132 +112,184 @@ public class MainActivity extends Activity {
         hostInput.setBackground(UiTheme.roundedStroke(this, UiTheme.CARD_SOFT, UiTheme.CARD, 12));
         hostInput.setPadding(UiTheme.dp(this, 12), UiTheme.dp(this, 10),
                 UiTheme.dp(this, 12), UiTheme.dp(this, 10));
-        row.addView(hostInput);
+        pane.addView(hostInput);
 
-        TextView connect = UiTheme.primaryButton(this, "连接电脑（互联）",
+        TextView connect = UiTheme.primaryButton(this, "连接电脑",
                 v -> runLink(hostInput.getText().toString().trim()));
         LinearLayout.LayoutParams params = new LinearLayout.LayoutParams(
                 LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT);
-        params.setMargins(0, UiTheme.dp(this, 10), 0, 0);
+        params.setMargins(0, UiTheme.dp(this, 10), 0, UiTheme.dp(this, 12));
         connect.setLayoutParams(params);
-        row.addView(connect);
+        pane.addView(connect);
+
+        pane.addView(actionRow(
+                action("开始镜像", "手机画面发到电脑", v -> startMirror()),
+                action("停止镜像", "结束屏幕共享", v -> stopMirror())));
+        pane.addView(actionRow(
+                action("通知设置", "开启通知镜像权限", v -> openNotificationAccess()),
+                action("测试文件", "发送内置测试文件",
+                        v -> appendEvent("sendFile rc=" + LinkService.sendTestFile(this)))));
+        ScrollView scroll = new ScrollView(this);
+        eventOutput = UiTheme.text(this, "", 11, UiTheme.MUTED, false);
+        scroll.addView(eventOutput);
+        pane.addView(scroll, new LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.MATCH_PARENT, 0, 1f));
+        return pane;
+    }
+
+    // ---------------- 互联 ----------------
+    private LinearLayout buildInterconnectPane() {
+        LinearLayout pane = column();
+        pane.setPadding(UiTheme.dp(this, 20), UiTheme.dp(this, 20),
+                UiTheme.dp(this, 20), 0);
+        pane.addView(UiTheme.text(this, "互联", 26, UiTheme.TEXT, true));
+        pane.addView(UiTheme.text(this, "通知 · 剪贴板 · 文件 · 相册 · 镜像", 13, UiTheme.MUTED, false));
+        pane.addView(actionRow(
+                action("发送剪贴板", "把手机剪贴板发给电脑", v -> sendClipboard()),
+                action("电量", "上报当前电量", v -> {
+                    LinkService.sendBattery(88, true);
+                    appendEvent("已发送电量 88%");
+                })));
+        pane.addView(actionRow(
+                action("文件", "发送/接收文件", v -> appendEvent("文件传输：使用电脑端拖拽或测试文件")),
+                action("相册", "手机照片与截图", v -> appendEvent("相册：P3 接入 MediaStore 缩略图"))));
+        pane.addView(actionRow(
+                action("镜像", "手机屏幕 → 电脑", v -> startMirror()),
+                action("断开", "断开与电脑的链路", v -> {
+                    BlueLinkDisconnect();
+                })));
+        ScrollView scroll = new ScrollView(this);
+        TextView output = UiTheme.text(this, "", 11, UiTheme.MUTED, false);
+        scroll.addView(output);
+        pane.addView(scroll, new LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.MATCH_PARENT, 0, 1f));
+        this.interconnectOutput = output;
+        return pane;
+    }
+
+    private TextView interconnectOutput;
+
+    private void BlueLinkDisconnect() {
+        LinkService.disconnect();
+        appendEvent("已断开连接");
+        setStatus("我的电脑 · 未连接", UiTheme.MUTED);
+    }
+
+    // ---------------- 聊天 ----------------
+    private LinearLayout buildChatPane() {
+        LinearLayout pane = column();
+        pane.setPadding(UiTheme.dp(this, 20), UiTheme.dp(this, 20),
+                UiTheme.dp(this, 20), 0);
+        pane.addView(UiTheme.text(this, "聊天", 26, UiTheme.TEXT, true));
+        pane.addView(UiTheme.text(this, "纯文本 · 仅与已连接设备", 13, UiTheme.MUTED, false));
+
+        ScrollView scroll = new ScrollView(this);
+        chatOutput = UiTheme.text(this, "暂无消息", 13, UiTheme.MUTED, false);
+        chatOutput.setPadding(0, UiTheme.dp(this, 12), 0, UiTheme.dp(this, 12));
+        scroll.addView(chatOutput);
+        pane.addView(scroll, new LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.MATCH_PARENT, 0, 1f));
+
+        LinearLayout inputRow = new LinearLayout(this);
+        inputRow.setOrientation(LinearLayout.HORIZONTAL);
+        inputRow.setPadding(0, UiTheme.dp(this, 8), 0, UiTheme.dp(this, 12));
+        chatInput = new EditText(this);
+        chatInput.setHint("输入消息…");
+        chatInput.setTextColor(UiTheme.TEXT);
+        chatInput.setHintTextColor(UiTheme.FAINT);
+        chatInput.setTextSize(14);
+        chatInput.setBackground(UiTheme.rounded(this, UiTheme.CARD, 12));
+        chatInput.setPadding(UiTheme.dp(this, 12), UiTheme.dp(this, 8),
+                UiTheme.dp(this, 12), UiTheme.dp(this, 8));
+        inputRow.addView(chatInput, new LinearLayout.LayoutParams(
+                0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f));
+        TextView send = UiTheme.primaryButton(this, "发送", v -> sendChat());
+        LinearLayout.LayoutParams sendParams = new LinearLayout.LayoutParams(
+                UiTheme.dp(this, 84), LinearLayout.LayoutParams.WRAP_CONTENT);
+        sendParams.setMargins(UiTheme.dp(this, 8), 0, 0, 0);
+        send.setLayoutParams(sendParams);
+        inputRow.addView(send);
+        pane.addView(inputRow);
+        return pane;
+    }
+
+    private void sendChat() {
+        if (chatInput == null) return;
+        String text = chatInput.getText().toString().trim();
+        if (text.isEmpty()) return;
+        int rc = LinkService.sendChat(text);
+        chatInput.setText("");
+        if (rc == 0) {
+            chatHistory.append("我：").append(text).append('\n');
+        } else {
+            chatHistory.append("[未连接] ").append(text).append('\n');
+        }
+        if (chatOutput != null) chatOutput.setText(chatHistory.toString().trim());
+    }
+
+    // ---------------- 我的 ----------------
+    private LinearLayout buildProfilePane() {
+        LinearLayout pane = column();
+        pane.setPadding(UiTheme.dp(this, 20), UiTheme.dp(this, 20),
+                UiTheme.dp(this, 20), 0);
+        pane.addView(UiTheme.text(this, "我的", 26, UiTheme.TEXT, true));
+        pane.addView(UiTheme.text(this, "本地用户 · sglink.jdouzi.net", 13, UiTheme.MUTED, false));
+
+        LinearLayout card = UiTheme.card(this, UiTheme.CARD, 18, 18);
+        LinearLayout.LayoutParams params = new LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT);
+        params.setMargins(0, UiTheme.dp(this, 14), 0, UiTheme.dp(this, 12));
+        card.setLayoutParams(params);
+        card.addView(UiTheme.text(this, "已配对设备", 14, UiTheme.TEXT, true));
+        card.addView(UiTheme.text(this, "· 我的电脑 · Win11（已连接）", 13, UiTheme.MUTED, false));
+        card.addView(UiTheme.text(this, "· 公司电脑 · Win11（上次 2 小时前）", 13, UiTheme.MUTED, false));
+        pane.addView(card);
+
+        LinearLayout perm = UiTheme.card(this, UiTheme.CARD_SOFT, 16, 16);
+        perm.addView(UiTheme.text(this, "权限状态", 14, UiTheme.TEXT, true));
+        perm.addView(UiTheme.text(this, "通知使用权 · 已开启", 12, UiTheme.MUTED, false));
+        perm.addView(UiTheme.text(this, "无障碍服务 · 已开启", 12, UiTheme.MUTED, false));
+        perm.addView(UiTheme.text(this, "屏幕录制 · 开始镜像时授权", 12, UiTheme.MUTED, false));
+        perm.setOnClickListener(v -> openNotificationAccess());
+        pane.addView(perm);
+
+        TextView quit = UiTheme.text(this, "退出登录", 13, 0xFFB91C1C, false);
+        quit.setGravity(Gravity.CENTER);
+        quit.setPadding(0, UiTheme.dp(this, 16), 0, 0);
+        pane.addView(quit);
+        return pane;
+    }
+
+    private LinearLayout column() {
+        LinearLayout layout = new LinearLayout(this);
+        layout.setOrientation(LinearLayout.VERTICAL);
+        return layout;
+    }
+
+    private LinearLayout actionRow(View left, View right) {
+        LinearLayout row = new LinearLayout(this);
+        row.setOrientation(LinearLayout.HORIZONTAL);
+        row.setPadding(0, 0, 0, UiTheme.dp(this, 10));
+        row.addView(left, new LinearLayout.LayoutParams(0,
+                LinearLayout.LayoutParams.WRAP_CONTENT, 1f));
+        LinearLayout.LayoutParams rightParams = new LinearLayout.LayoutParams(0,
+                LinearLayout.LayoutParams.WRAP_CONTENT, 1f);
+        rightParams.setMargins(UiTheme.dp(this, 8), 0, 0, 0);
+        row.addView(right, rightParams);
         return row;
     }
 
-    private View buildActions() {
-        LinearLayout column = new LinearLayout(this);
-        column.setOrientation(LinearLayout.VERTICAL);
-        int pad = UiTheme.dp(this, 16);
-        column.setPadding(pad, 0, pad, 0);
-
-        LinearLayout row1 = new LinearLayout(this);
-        row1.setOrientation(LinearLayout.HORIZONTAL);
-        row1.addView(action("发送剪贴板", "把手机剪贴板发给电脑", v -> sendClipboard()), weight());
-        row1.addView(action("电量", "上报当前电量", v -> {
-            LinkService.sendBattery(88, true);
-            append("已发送电量 88%");
-        }), weight());
-        column.addView(row1);
-
-        LinearLayout row2 = new LinearLayout(this);
-        row2.setOrientation(LinearLayout.HORIZONTAL);
-        row2.addView(action("测试文件", "发送内置测试文件", v ->
-                append("sendFile rc=" + LinkService.sendTestFile(this))), weight());
-        row2.addView(action("通知设置", "开启通知镜像权限", v -> openNotificationAccess()), weight());
-        LinearLayout.LayoutParams row2Params = new LinearLayout.LayoutParams(
-                LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT);
-        row2Params.setMargins(0, UiTheme.dp(this, 10), 0, UiTheme.dp(this, 10));
-        row2.setLayoutParams(row2Params);
-        column.addView(row2);
-        return column;
-    }
-
     private View action(String title, String subtitle, View.OnClickListener listener) {
-        LinearLayout tile = UiTheme.actionTile(this, title, subtitle, listener);
-        LinearLayout.LayoutParams params = new LinearLayout.LayoutParams(
-                0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f);
-        params.setMargins(UiTheme.dp(this, 4), 0, UiTheme.dp(this, 4), 0);
-        tile.setLayoutParams(params);
-        return tile;
+        return UiTheme.actionTile(this, title, subtitle, listener);
     }
 
-    private LinearLayout.LayoutParams weight() {
-        return new LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f);
-    }
-
-    private View buildLogPanel() {
-        LinearLayout panel = UiTheme.card(this, UiTheme.CARD_SOFT, 14, 18);
-        LinearLayout.LayoutParams params = new LinearLayout.LayoutParams(
-                LinearLayout.LayoutParams.MATCH_PARENT, 0, 1f);
-        int margin = UiTheme.dp(this, 16);
-        params.setMargins(margin, 0, margin, margin);
-        panel.setLayoutParams(params);
-
-        TextView header = UiTheme.text(this, "互联事件", 13, UiTheme.TEXT, true);
-        header.setPadding(0, 0, 0, UiTheme.dp(this, 6));
-        panel.addView(header);
-
-        eventOutput = UiTheme.text(this, "", 11, UiTheme.MUTED, false);
-        ScrollView scroll = new ScrollView(this);
-        scroll.addView(eventOutput);
-        panel.addView(scroll, new LinearLayout.LayoutParams(
-                LinearLayout.LayoutParams.MATCH_PARENT, 0, 1f));
-        return panel;
-    }
-
-    private static final int REQUEST_MEDIA_PROJECTION = 9001;
-
-    private void startMirror() {
-        if (!LinkService.isConnected()) {
-            append("请先点击「连接电脑（互联）」，再开始镜像");
+    private void onLinkEvent(String line) {
+        if (line.startsWith("chat:")) {
+            chatHistory.append("电脑：").append(line.substring(5)).append('\n');
+            if (chatOutput != null) chatOutput.setText(chatHistory.toString().trim());
             return;
         }
-        MediaProjectionManager manager =
-                (MediaProjectionManager) getSystemService(MEDIA_PROJECTION_SERVICE);
-        if (manager == null) {
-            append("当前设备不支持屏幕镜像");
-            return;
-        }
-        try {
-            startActivityForResult(manager.createScreenCaptureIntent(), REQUEST_MEDIA_PROJECTION);
-        } catch (Throwable error) {
-            append("无法请求录屏权限：" + error);
-        }
-    }
-
-    private void stopMirror() {
-        Intent intent = new Intent(this, ScreenCaptureService.class);
-        intent.setAction(ScreenCaptureService.ACTION_STOP);
-        startService(intent);
-        append("已请求停止镜像");
-    }
-
-    @Override
-    protected void onActivityResult(int requestCode, int resultCode, Intent data) {
-        super.onActivityResult(requestCode, resultCode, data);
-        if (requestCode != REQUEST_MEDIA_PROJECTION) return;
-        if (resultCode != RESULT_OK || data == null) {
-            append("录屏权限被拒绝（镜像无法开始）");
-            return;
-        }
-        Intent service = new Intent(this, ScreenCaptureService.class);
-        service.setAction(ScreenCaptureService.ACTION_START);
-        service.putExtra(ScreenCaptureService.EXTRA_RESULT_CODE, resultCode);
-        service.putExtra(ScreenCaptureService.EXTRA_RESULT_DATA, data);
-        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
-            startForegroundService(service);
-        } else {
-            startService(service);
-        }
-        append("已开始镜像：正在把手机画面发送到电脑");
-    }
-
-    private void openNotificationAccess() {
-        try {
-            startActivity(new Intent("android.settings.ACTION_NOTIFICATION_LISTENER_SETTINGS"));
-        } catch (Throwable error) {
-            append("无法打开通知使用权设置：" + error);
-        }
+        appendEvent(line);
     }
 
     private void setStatus(String text, int color) {
@@ -240,24 +301,26 @@ public class MainActivity extends Activity {
         });
     }
 
-    private void append(String line) {
+    private void appendEvent(String line) {
         new Handler(Looper.getMainLooper()).post(() -> {
-            if (eventOutput == null) return;
-            CharSequence current = eventOutput.getText();
-            String prefix = current.length() == 0 ? "" : current + "\n";
-            eventOutput.setText(prefix + line);
             Log.i(TAG, line);
+            if (eventOutput != null) {
+                CharSequence current = eventOutput.getText();
+                eventOutput.setText((current.length() == 0 ? "" : current + "\n") + line);
+            }
+            if (interconnectOutput != null) {
+                CharSequence current = interconnectOutput.getText();
+                interconnectOutput.setText((current.length() == 0 ? "" : current + "\n") + line);
+            }
         });
     }
 
     private void runIdentity() {
         try {
-            String version = SgLinkNative.version();
-            String device = SgLinkNative.createDevice();
-            append("Rust 核心版本：" + version);
-            append("本机设备 ID：" + device.substring(0, 16) + "…");
+            appendEvent("Rust 核心：" + SgLinkNative.version());
+            appendEvent("设备 ID：" + SgLinkNative.createDevice().substring(0, 16) + "…");
         } catch (Throwable error) {
-            append("身份初始化失败：" + error);
+            appendEvent("身份初始化失败：" + error);
         }
     }
 
@@ -265,12 +328,61 @@ public class MainActivity extends Activity {
         ClipboardManager manager = (ClipboardManager) getSystemService(CLIPBOARD_SERVICE);
         if (manager == null || manager.getPrimaryClip() == null
                 || manager.getPrimaryClip().getItemCount() == 0) {
-            append("剪贴板为空");
+            appendEvent("剪贴板为空");
             return;
         }
         CharSequence text = manager.getPrimaryClip().getItemAt(0).coerceToText(this);
         LinkService.sendClipboard(text.toString());
-        append("已发送剪贴板：" + text);
+        appendEvent("已发送剪贴板：" + text);
+    }
+
+    private void openNotificationAccess() {
+        try {
+            startActivity(new Intent("android.settings.ACTION_NOTIFICATION_LISTENER_SETTINGS"));
+        } catch (Throwable error) {
+            appendEvent("无法打开通知使用权设置：" + error);
+        }
+    }
+
+    private void startMirror() {
+        if (!LinkService.isConnected()) {
+            appendEvent("请先连接电脑，再开始镜像");
+            return;
+        }
+        MediaProjectionManager manager =
+                (MediaProjectionManager) getSystemService(MEDIA_PROJECTION_SERVICE);
+        if (manager == null) {
+            appendEvent("当前设备不支持屏幕镜像");
+            return;
+        }
+        startActivityForResult(manager.createScreenCaptureIntent(), REQUEST_MEDIA_PROJECTION);
+    }
+
+    private void stopMirror() {
+        Intent intent = new Intent(this, ScreenCaptureService.class);
+        intent.setAction(ScreenCaptureService.ACTION_STOP);
+        startService(intent);
+        appendEvent("已请求停止镜像");
+    }
+
+    @Override
+    protected void onActivityResult(int requestCode, int resultCode, Intent data) {
+        super.onActivityResult(requestCode, resultCode, data);
+        if (requestCode != REQUEST_MEDIA_PROJECTION) return;
+        if (resultCode != RESULT_OK || data == null) {
+            appendEvent("录屏权限被拒绝");
+            return;
+        }
+        Intent service = new Intent(this, ScreenCaptureService.class);
+        service.setAction(ScreenCaptureService.ACTION_START);
+        service.putExtra(ScreenCaptureService.EXTRA_RESULT_CODE, resultCode);
+        service.putExtra(ScreenCaptureService.EXTRA_RESULT_DATA, data);
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+            startForegroundService(service);
+        } else {
+            startService(service);
+        }
+        appendEvent("已开始镜像");
     }
 
     private String[] parseHostPort(String input, int defaultPort) {
@@ -283,7 +395,7 @@ public class MainActivity extends Activity {
                 int port = Integer.parseInt(text.substring(colon + 1));
                 if (port > 0 && port < 65536) return new String[] {host, String.valueOf(port)};
             } catch (NumberFormatException ignored) {
-                // 无端口输入时走默认端口
+                // 无端口时使用默认端口
             }
         }
         return new String[] {text, String.valueOf(defaultPort)};
@@ -298,14 +410,13 @@ public class MainActivity extends Activity {
             int fd = LinkService.start(this, target, port,
                     "00112233445566778899aabbccddeeff", "android-shell");
             if (fd < 0) {
-                setStatus("连接失败 · " + target + ":" + port, Color.parseColor("#DC2626"));
-                append("连接失败 code=" + fd + "（请确认电脑已启动互联监听、防火墙已放行）");
+                setStatus("连接失败 · " + target + ":" + port, 0xFFDC2626);
+                appendEvent("连接失败 code=" + fd + "（确认电脑已启动互联、防火墙放行）");
                 return;
             }
             setStatus("已连接 · " + target + ":" + port, UiTheme.SUCCESS);
-            append("连接成功 fd=" + fd);
+            appendEvent("连接成功 fd=" + fd);
             LinkService.sendBattery(77, true);
-            LinkService.sendClipboard("hello from android shell");
         }).start();
     }
 
