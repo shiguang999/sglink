@@ -20,6 +20,15 @@
 ### Docs
 - 验收报告补充：协议 golden 向量、控制面 HTTP 测试、交付物清单、多设备验证位置
 
+## [Unreleased] — 聊天（纯文本）链路与桌面聊天 Tab（2026-12-10）
+
+### Added
+- 协议：`LinkMessage::Chat(ChatMessage)`、`Inbound::Chat`、`send_chat()`（纯文本，随互联链路走）
+- `sglink-ui`：互联页新增「聊天」Tab（气泡列表 + 输入框 + 发送），发送走已建立的链路；
+  `LinkService` 保存双向聊天记录与写端复制流，支持 `send_chat()`
+- 新增测试 `chat_roundtrip`（PC→手机、手机→PC 双向）；新增示例 `chat_probe`
+- 实测：手机端探针发「你好，这是手机的聊天测试」→ PC 聊天页实时显示气泡（截图 docs/design/live/19-chat-tab.png）
+
 ## [Unreleased] — 修复 Windows 启动即退出（互斥量递归加锁）（2026-12-10）
 
 ### Fixed

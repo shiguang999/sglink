@@ -13,6 +13,14 @@ use std::time::Duration;
 use sglink_interconnect::channel::{Inbound, Link, receive_inbound};
 use sglink_interconnect::{InterconnectEvent, InterconnectHello, LinkRole};
 
+/// 一条聊天消息（UI 展示用）。
+#[derive(Clone)]
+pub struct ChatLine {
+    pub sender: String,
+    pub body: String,
+    pub outgoing: bool,
+}
+
 /// UI 可见的互联状态（线程安全快照）。
 #[derive(Clone, Default)]
 pub struct Snapshot {
@@ -20,6 +28,7 @@ pub struct Snapshot {
     pub port: u16,
     pub connected: bool,
     pub event_count: u64,
+    pub chats: Vec<ChatLine>,
     pub logs: Vec<String>,
     pub files: Vec<ReceivedFile>,
 }
@@ -49,6 +58,8 @@ pub struct LinkService {
     logs: Arc<Mutex<Vec<String>>>,
     files: Arc<Mutex<Vec<ReceivedFile>>>,
     media: Arc<Mutex<Option<MediaFrame>>>,
+    chats: Arc<Mutex<Vec<ChatLine>>>,
+    writer: Arc<Mutex<Option<TcpStream>>>,
     handle: Mutex<Option<std::thread::JoinHandle<()>>>,
 }
 
@@ -68,6 +79,8 @@ impl LinkService {
             logs: Arc::new(Mutex::new(Vec::new())),
             files: Arc::new(Mutex::new(Vec::new())),
             media: Arc::new(Mutex::new(None)),
+            chats: Arc::new(Mutex::new(Vec::new())),
+            writer: Arc::new(Mutex::new(None)),
             handle: Mutex::new(None),
         }
     }
@@ -94,6 +107,8 @@ impl LinkService {
         let logs = self.logs.clone();
         let files = self.files.clone();
         let media = self.media.clone();
+        let chats = self.chats.clone();
+        let writer = self.writer.clone();
         let bound_port = self.port.clone();
         let log = move |text: String| {
             if let Ok(mut logs) = logs.lock() {
@@ -107,6 +122,8 @@ impl LinkService {
         let spawn_log = log.clone();
         let files_for_thread = files.clone();
         let media_for_thread = media.clone();
+        let chats_for_thread = chats.clone();
+        let writer_for_thread = writer.clone();
         let save_dir = default_save_dir();
         let handle = std::thread::spawn(move || {
             // 端口被占用时自动向后找可用端口（方便用户点一下就能起来）
@@ -151,15 +168,23 @@ impl LinkService {
                         match Link::handshake_responder(&mut stream, &hello) {
                             Ok(_) => {
                                 spawn_log("握手完成（端到端加密通道已建立）".to_string());
-                                serve_connection(
-                                    &mut stream,
-                                    &events,
-                                    &files_for_thread,
-                                    &media_for_thread,
-                                    &save_dir,
-                                    &log,
-                                    &running,
-                                );
+                                if let Ok(clone) = stream.try_clone()
+                                    && let Ok(mut slot) = writer_for_thread.lock()
+                                {
+                                    *slot = Some(clone);
+                                }
+                                let context = SessionContext {
+                                    events: &events,
+                                    files: &files_for_thread,
+                                    media: &media_for_thread,
+                                    chats: &chats_for_thread,
+                                    save_dir: &save_dir,
+                                    running: &running,
+                                };
+                                serve_connection(&mut stream, &context, &log);
+                                if let Ok(mut slot) = writer_for_thread.lock() {
+                                    *slot = None;
+                                }
                             }
                             Err(error) => spawn_log(format!("握手失败：{error}")),
                         }
@@ -195,6 +220,11 @@ impl LinkService {
             port: self.port.load(Ordering::SeqCst),
             connected: self.connected.load(Ordering::SeqCst),
             event_count: self.events.load(Ordering::SeqCst),
+            chats: self
+                .chats
+                .lock()
+                .map(|chats| chats.clone())
+                .unwrap_or_default(),
             logs: self
                 .logs
                 .lock()
@@ -208,6 +238,35 @@ impl LinkService {
         }
     }
 
+    /// 发送一条聊天消息（纯文本）；未连接时返回 false。
+    pub fn send_chat(&self, text: &str) -> bool {
+        let Ok(mut guard) = self.writer.lock() else {
+            return false;
+        };
+        let Some(stream) = guard.as_mut() else {
+            return false;
+        };
+        let message = sglink_interconnect::channel::ChatMessage::new(
+            "电脑",
+            text,
+            std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)
+                .map(|value| value.as_millis() as u64)
+                .unwrap_or(0),
+        );
+        if sglink_interconnect::channel::send_chat(stream, &message).is_err() {
+            return false;
+        }
+        if let Ok(mut list) = self.chats.lock() {
+            list.push(ChatLine {
+                sender: "电脑".to_string(),
+                body: text.to_string(),
+                outgoing: true,
+            });
+        }
+        true
+    }
+
     /// 取出最新一帧镜像数据（供 UI 解码上屏）。
     pub fn take_media(&self) -> Option<MediaFrame> {
         self.media.lock().ok().and_then(|mut slot| slot.take())
@@ -218,15 +277,25 @@ impl LinkService {
     }
 }
 
-fn serve_connection(
-    stream: &mut TcpStream,
-    events: &AtomicU64,
-    files: &Mutex<Vec<ReceivedFile>>,
-    media: &Mutex<Option<MediaFrame>>,
-    save_dir: &std::path::Path,
-    log: &impl Fn(String),
-    running: &AtomicBool,
-) {
+/// 会话期间共享的状态句柄（避免参数过多）。
+struct SessionContext<'a> {
+    events: &'a AtomicU64,
+    files: &'a Mutex<Vec<ReceivedFile>>,
+    media: &'a Mutex<Option<MediaFrame>>,
+    chats: &'a Mutex<Vec<ChatLine>>,
+    save_dir: &'a std::path::Path,
+    running: &'a AtomicBool,
+}
+
+fn serve_connection(stream: &mut TcpStream, context: &SessionContext<'_>, log: &impl Fn(String)) {
+    let SessionContext {
+        events,
+        files,
+        media,
+        chats,
+        save_dir,
+        running,
+    } = *context;
     while running.load(Ordering::SeqCst) {
         match receive_inbound(stream, Some(save_dir)) {
             Ok(Some(Inbound::Event(event))) => {
@@ -263,6 +332,25 @@ fn serve_connection(
                         height: packet.height,
                         payload: packet.payload,
                     });
+                }
+            }
+            Ok(Some(Inbound::Chat(message))) => {
+                events.fetch_add(1, Ordering::SeqCst);
+                log(format!(
+                    "收到消息：{} — {}",
+                    message.sender,
+                    truncate(&message.body, 60)
+                ));
+                if let Ok(mut list) = chats.lock() {
+                    list.push(ChatLine {
+                        sender: message.sender,
+                        body: message.body,
+                        outgoing: false,
+                    });
+                    if list.len() > 200 {
+                        let drop = list.len() - 200;
+                        list.drain(0..drop);
+                    }
                 }
             }
             Ok(Some(Inbound::File { path, name, size })) => {

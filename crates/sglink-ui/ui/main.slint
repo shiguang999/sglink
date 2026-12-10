@@ -10,6 +10,12 @@ export struct FileLine {
     text: string,
 }
 
+export struct ChatBubble {
+    text: string,
+    outgoing: bool,
+    meta: string,
+}
+
 export global Theme {
     out property <color> accent: #2563EB;
     out property <color> accent-soft: #DBEAFE;
@@ -72,6 +78,9 @@ export component MainWindow inherits Window {
     in-out property <int> event-count: 0;
     in-out property <[LogLine]> logs: [];
     in-out property <[FileLine]> files: [];
+    in-out property <[ChatBubble]> chat-bubbles: [];
+    in-out property <string> chat-draft: "";
+    callback chat-send(string);
 
     callback toggle-listen();
     callback allow-firewall();
@@ -426,7 +435,7 @@ export component MainWindow inherits Window {
                     height: 44px; border-radius: 12px; background: #E8EEF8;
                     HorizontalLayout {
                         padding: 4px; spacing: 6px;
-                        for tab[index] in ["概览", "通知", "剪贴板", "文件", "相册", "镜像"]: Rectangle {
+                        for tab[index] in ["概览", "通知", "剪贴板", "文件", "相册", "镜像", "聊天"]: Rectangle {
                             width: 96px; border-radius: 9px;
                             background: root.ic-tab == index ? white : transparent;
                             Text {
@@ -592,15 +601,71 @@ export component MainWindow inherits Window {
                     }
                 }
 
+                // ---- 聊天 Tab（纯文本） ----
+                if root.ic-tab == 6: Rectangle {
+                    vertical-stretch: 1; border-radius: 16px; background: Theme.card;
+                    VerticalLayout {
+                        padding: 18px; spacing: 10px;
+                        Text { text: "聊天（纯文本 · 仅已连接设备可见）"; font-size: 13px; font-weight: 700; color: Theme.text; }
+                        for bubble in root.chat-bubbles: HorizontalLayout {
+                            Rectangle { horizontal-stretch: 1; }
+                            Rectangle {
+                                min-width: 120px; max-width: 480px;
+                                border-radius: 14px;
+                                background: bubble.outgoing ? Theme.accent : #F1F5F9;
+                                VerticalLayout {
+                                    padding: 10px; spacing: 2px;
+                                    bubble-text := Text {
+                                        text: bubble.text; font-size: 12px;
+                                        color: bubble.outgoing ? white : #0F172A;
+                                        wrap: word-wrap;
+                                    }
+                                    Text { text: bubble.meta; font-size: 9.5px;
+                                           color: bubble.outgoing ? #BFDBFE : Theme.faint; }
+                                }
+                            }
+                            Rectangle { horizontal-stretch: 1; visible: bubble.outgoing; }
+                        }
+                        Text {
+                            text: root.chat-bubbles.length == 0 ? "暂无消息：连接手机后即可互发文本" : "";
+                            font-size: 12px; color: Theme.faint;
+                        }
+                        Rectangle { vertical-stretch: 1; }
+                        HorizontalLayout {
+                            spacing: 8px;
+                            Rectangle {
+                                horizontal-stretch: 1; height: 40px; border-radius: 10px;
+                                background: Theme.field;
+                                chat-input := TextInput {
+                                    text: root.chat-draft;
+                                    font-size: 12.5px;
+                                    color: Theme.text;
+                                    single-line: true;
+                                    edited => { root.chat-draft = self.text; }
+                                    accepted => { root.chat-send(root.chat-draft); }
+                                }
+                            }
+                            Rectangle {
+                                width: 84px; height: 40px; border-radius: 10px; background: Theme.accent;
+                                Text { text: "发送"; color: white; font-size: 12.5px;
+                                       horizontal-alignment: TextHorizontalAlignment.center;
+                                       vertical-alignment: TextVerticalAlignment.center; }
+                                TouchArea { clicked => { root.chat-send(root.chat-draft); } }
+                            }
+                        }
+                    }
+                }
+
                 // ---- 其它 Tab：事件流 / 文件列表 ----
-                if root.ic-tab != 0: Rectangle {
+                if root.ic-tab != 0 && root.ic-tab != 6: Rectangle {
                     vertical-stretch: 1; border-radius: 16px; background: Theme.card;
                     VerticalLayout {
                         padding: 18px; spacing: 8px;
                         HorizontalLayout {
                             Text {
                                 text: root.ic-tab == 1 ? "通知" : root.ic-tab == 2 ? "剪贴板"
-                                    : root.ic-tab == 3 ? "文件" : root.ic-tab == 4 ? "相册" : "镜像";
+                                    : root.ic-tab == 3 ? "文件" : root.ic-tab == 4 ? "相册"
+                                    : root.ic-tab == 5 ? "镜像" : "聊天";
                                 font-size: 14px; font-weight: 700; color: Theme.text;
                             }
                             Rectangle { horizontal-stretch: 1; }

@@ -48,6 +48,9 @@ fn drain(mut stream: TcpStream, save_dir: PathBuf, seconds: u64) {
                 }
                 other => println!("[probe] event: {other:?}"),
             },
+            Ok(Some(Inbound::Chat(message))) => {
+                println!("[probe] chat: {}: {}", message.sender, message.body)
+            }
             Ok(Some(Inbound::Media(packet))) => {
                 println!(
                     "[probe] media frame: codec={} {}x{} {} bytes",

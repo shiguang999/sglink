@@ -2451,6 +2451,20 @@ mod quic_abi {
                     Some(&save_dir),
                 ) {
                     Ok(Some(Inbound::Media(_))) => 1, // QUIC ABI 暂不消费媒体帧
+                    Ok(Some(Inbound::Chat(message))) => {
+                        unsafe {
+                            *out_kind = 3;
+                            if !out_number.is_null() {
+                                *out_number = 0;
+                            }
+                        }
+                        copy_cstr(
+                            &format!("{}: {}", message.sender, message.body),
+                            out_text,
+                            text_cap,
+                        );
+                        0
+                    }
                     Ok(Some(Inbound::Event(event))) => {
                         let (kind, text, number) = match event {
                             InterconnectEvent::ClipboardText(value) => (0u32, value, 0),

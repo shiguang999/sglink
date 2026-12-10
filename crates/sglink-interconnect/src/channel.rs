@@ -34,6 +34,28 @@ pub enum ChannelError {
     Closed,
 }
 
+/// 一条聊天消息（纯文本；与远程连接会话绑定）。
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct ChatMessage {
+    /// 发送方显示名（设备名或用户名）。
+    pub sender: String,
+    /// 文本正文。
+    pub body: String,
+    /// 发送时间（Unix 毫秒）。
+    pub sent_at_ms: u64,
+}
+
+impl ChatMessage {
+    /// 构造一条消息。
+    pub fn new(sender: impl Into<String>, body: impl Into<String>, sent_at_ms: u64) -> Self {
+        Self {
+            sender: sender.into(),
+            body: body.into(),
+            sent_at_ms,
+        }
+    }
+}
+
 /// 一帧媒体数据（镜像用的视频帧；当前 codec 1 = H.264 Annex-B）。
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub struct MediaPacket {
@@ -75,6 +97,8 @@ pub enum LinkMessage {
     Pong(String),
     /// 镜像媒体帧（视频码流）。
     Media(MediaPacket),
+    /// 聊天消息（纯文本）。
+    Chat(ChatMessage),
 }
 
 impl LinkMessage {
@@ -355,6 +379,11 @@ mod tests {
 pub const FILE_CHUNK_SIZE: usize = 64 * 1024;
 
 /// Send a file without capability checking (caller already negotiated access).
+/// 发送一条聊天消息（纯文本）。
+pub fn send_chat<S: Write>(stream: &mut S, message: &ChatMessage) -> Result<(), ChannelError> {
+    write_message(stream, &LinkMessage::Chat(message.clone()))
+}
+
 /// 发送一帧媒体数据（镜像视频）。
 pub fn send_media<S: Write>(stream: &mut S, packet: &MediaPacket) -> Result<(), ChannelError> {
     write_message(stream, &LinkMessage::Media(packet.clone()))
@@ -507,6 +536,8 @@ pub enum Inbound {
     Event(crate::InterconnectEvent),
     /// 一帧媒体数据（镜像视频帧）。
     Media(MediaPacket),
+    /// 一条聊天消息。
+    Chat(ChatMessage),
     /// A whole file that was received and persisted.
     File {
         /// Saved path on disk.
@@ -533,6 +564,7 @@ pub fn receive_inbound<S: Read>(
         };
         match message {
             LinkMessage::Media(packet) => return Ok(Some(Inbound::Media(packet))),
+            LinkMessage::Chat(message) => return Ok(Some(Inbound::Chat(message))),
             LinkMessage::Event(crate::InterconnectEvent::FileStart {
                 name, size, blake3, ..
             }) => {

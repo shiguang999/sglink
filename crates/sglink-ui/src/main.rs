@@ -182,6 +182,26 @@ fn main() -> Result<(), slint::PlatformError> {
             .unwrap_or(19222);
         service.start(port, id_hex.clone());
     }
+    // 聊天：纯文本，走互联链路（未连接时提示）
+    {
+        let window_weak = window.as_weak();
+        let service = service.clone();
+        window.on_chat_send(move |text| {
+            let text = text.to_string();
+            if text.trim().is_empty() {
+                return;
+            }
+            let sent = service.send_chat(text.trim());
+            if let Some(ui) = window_weak.upgrade() {
+                ui.set_chat_draft("".into());
+                if !sent {
+                    service.log("发送失败：请先在「远程」或「互联」页连接手机");
+                }
+                refresh(&ui, &service);
+            }
+        });
+    }
+
     let device_id = id_hex.clone();
     {
         let window_weak = window.as_weak();
@@ -346,6 +366,11 @@ fn main() -> Result<(), slint::PlatformError> {
         });
     }
 
+    if std::env::var("SGLINK_OPEN_CHAT").as_deref() == Ok("1") {
+        window.set_page(1);
+        window.set_ic_tab(6);
+    }
+
     if std::env::var("SGLINK_OPEN_PROFILE").as_deref() == Ok("1") {
         window.set_page(4);
     }
@@ -385,4 +410,15 @@ fn refresh(ui: &MainWindow, service: &LinkService) {
         .collect();
     let file_model = std::rc::Rc::new(slint::VecModel::from(file_lines));
     ui.set_files(file_model.into());
+
+    let chat_bubbles: Vec<ChatBubble> = snapshot
+        .chats
+        .iter()
+        .map(|line| ChatBubble {
+            text: line.body.as_str().into(),
+            outgoing: line.outgoing,
+            meta: line.sender.as_str().into(),
+        })
+        .collect();
+    ui.set_chat_bubbles(std::rc::Rc::new(slint::VecModel::from(chat_bubbles)).into());
 }
