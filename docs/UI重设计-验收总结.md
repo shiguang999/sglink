@@ -70,7 +70,9 @@
 | Rust 工作区 | 13 个 crate（proto / transport / identity / authz / session / interconnect / **relay** / ffi / cli / napi / control / ui） |
 | 测试 | **50 个测试套件全绿**（含 P2P 14 项 / 中继 5 项 / BLE 4 项 / 反向控制 / 聊天 / 缩略图 / 镜像 / P2P 会话端到端） |
 | 静态检查 | `cargo fmt` ✅、`clippy --workspace --all-targets -D warnings` ✅ |
-| CI | linux-ci 绿（最新 `f26c239`）；windows-build 已产出 `SgLink.exe`（Rust+Slint 界面） |
+| CI | linux-ci 绿；windows-build **run 48575553885（head `814a0da`）成功** |
+| Windows 包 | `sglink-win-x64.zip`（40 MB）：`SgLink.exe` 19.9 MB（新 Rust+Slint 界面）+ `SgLink-Legacy.exe` 46.6 MB（旧壳兼容）+ `sglink_ffi.dll` + 防火墙脚本 |
+| 产物下载 | https://github.com/shiguang999/sglink/actions/runs/48575553885 （artifact `sglink-windows-x64`，id 16421894454） |
 | 产物 | Android APK（arm64 + x86_64）、Windows zip（SgLink.exe + SgLink-Legacy.exe） |
 
 ## 四、已知未完成项（如实标注）
