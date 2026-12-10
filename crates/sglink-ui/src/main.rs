@@ -95,6 +95,18 @@ fn main() -> Result<(), slint::PlatformError> {
         });
     }
 
+    // 个人中心：退出登录（P1 仅本地清态；账号系统在 P4 接入）
+    {
+        let window_weak = window.as_weak();
+        window.on_sign_out(move || {
+            if let Some(ui) = window_weak.upgrade() {
+                ui.set_account_name("未登录".into());
+                ui.set_account_server("点此登录".into());
+                ui.set_page(0);
+            }
+        });
+    }
+
     // 互联监听：真正调用 sglink-interconnect（TCP 19222 + 帧通道）
     let service = Arc::new(LinkService::new());
     // 自动化/无头验证用：SGLINK_AUTOSTART_LINK=1 启动即监听，SGLINK_OPEN_MIRROR=1 直接打开镜像窗口
@@ -267,6 +279,10 @@ fn main() -> Result<(), slint::PlatformError> {
                 refresh(&ui, &service);
             }
         });
+    }
+
+    if std::env::var("SGLINK_OPEN_PROFILE").as_deref() == Ok("1") {
+        window.set_page(4);
     }
 
     window.set_battery("86%".into());
