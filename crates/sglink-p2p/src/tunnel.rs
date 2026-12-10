@@ -80,6 +80,14 @@ impl P2pTunnel {
     }
 }
 
+impl std::fmt::Debug for P2pTunnel {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("P2pTunnel")
+            .field("remote", &self.connection.remote_address())
+            .finish()
+    }
+}
+
 /// 把隧道两半拼成一条 `std::io::Read + Write` 的流。
 pub struct DuplexStream {
     /// 读半边。
@@ -101,5 +109,11 @@ impl std::io::Write for DuplexStream {
 
     fn flush(&mut self) -> std::io::Result<()> {
         self.writer.flush()
+    }
+}
+
+impl std::fmt::Debug for DuplexStream {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("DuplexStream").finish_non_exhaustive()
     }
 }

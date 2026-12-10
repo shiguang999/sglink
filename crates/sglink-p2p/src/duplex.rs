@@ -34,6 +34,12 @@ impl QuicDuplex {
     }
 }
 
+impl std::fmt::Debug for QuicDuplex {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("QuicDuplex").finish_non_exhaustive()
+    }
+}
+
 /// 阻塞读（实现 `std::io::Read`）。
 pub struct BlockingRecv {
     inner: RecvStream,
@@ -48,6 +54,12 @@ impl Read for BlockingRecv {
             Ok(None) => Ok(0),
             Err(error) => Err(std::io::Error::other(QuicError::Stream(error.to_string()))),
         }
+    }
+}
+
+impl std::fmt::Debug for BlockingRecv {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("BlockingRecv").finish_non_exhaustive()
     }
 }
 
@@ -68,5 +80,11 @@ impl Write for BlockingSend {
 
     fn flush(&mut self) -> std::io::Result<()> {
         Ok(())
+    }
+}
+
+impl std::fmt::Debug for BlockingSend {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("BlockingSend").finish_non_exhaustive()
     }
 }
