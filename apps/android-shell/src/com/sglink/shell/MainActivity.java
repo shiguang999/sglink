@@ -28,6 +28,9 @@ public class MainActivity extends Activity {
     private static final String TAG = "SgLinkShell";
     private static final int LINK_PORT = 19222;
     private static final int REQUEST_MEDIA_PROJECTION = 9001;
+    /** 自动化/联调用：adb 启动时传 -e relay <地址> -e room <房间号>，应用会自动经中继连接。 */
+    private static final String EXTRA_RELAY = "relay";
+    private static final String EXTRA_ROOM = "room";
 
     private static final int TAB_REMOTE = 0;
     private static final int TAB_INTERCONNECT = 1;
@@ -40,6 +43,8 @@ public class MainActivity extends Activity {
     private TextView chatOutput;
     private EditText chatInput;
     private EditText hostInput;
+    private EditText relayInput;
+    private EditText roomInput;
     private StringBuilder chatHistory = new StringBuilder();
 
     @Override
@@ -83,6 +88,18 @@ public class MainActivity extends Activity {
         nav.select(TAB_REMOTE);
         appendEvent("SgLink Android 已就绪");
         runIdentity();
+
+        Intent startIntent = getIntent();
+        if (startIntent != null) {
+            String relay = startIntent.getStringExtra(EXTRA_RELAY);
+            String room = startIntent.getStringExtra(EXTRA_ROOM);
+            if (relay != null && room != null) {
+                relayInput.setText(relay);
+                roomInput.setText(room);
+                appendEvent("自动连接中继：" + relay + " / " + room);
+                new Handler(Looper.getMainLooper()).postDelayed(this::runRelay, 800);
+            }
+        }
     }
 
     // ---------------- 远程 ----------------
@@ -122,6 +139,35 @@ public class MainActivity extends Activity {
         connect.setLayoutParams(params);
         pane.addView(connect);
 
+        // 跨网中继：中继地址 + 房间号（不在同一局域网时使用）
+        relayInput = new EditText(this);
+        relayInput.setHint("中继地址，例如 sglink.jdouzi.net:19090");
+        relayInput.setTextColor(UiTheme.TEXT);
+        relayInput.setHintTextColor(UiTheme.FAINT);
+        relayInput.setTextSize(13);
+        relayInput.setBackground(UiTheme.roundedStroke(this, UiTheme.CARD_SOFT, UiTheme.CARD, 12));
+        relayInput.setPadding(UiTheme.dp(this, 12), UiTheme.dp(this, 8),
+                UiTheme.dp(this, 12), UiTheme.dp(this, 8));
+        relayInput.setSingleLine(true);
+        pane.addView(relayInput);
+        roomInput = new EditText(this);
+        roomInput.setHint("房间号（两端一致）");
+        roomInput.setTextColor(UiTheme.TEXT);
+        roomInput.setHintTextColor(UiTheme.FAINT);
+        roomInput.setTextSize(13);
+        roomInput.setBackground(UiTheme.roundedStroke(this, UiTheme.CARD_SOFT, UiTheme.CARD, 12));
+        roomInput.setPadding(UiTheme.dp(this, 12), UiTheme.dp(this, 8),
+                UiTheme.dp(this, 12), UiTheme.dp(this, 8));
+        roomInput.setSingleLine(true);
+        pane.addView(roomInput);
+        TextView relayConnect = UiTheme.primaryButton(this, "经中继连接（跨网）",
+                v -> runRelay());
+        LinearLayout.LayoutParams relayParams = new LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT);
+        relayParams.setMargins(0, UiTheme.dp(this, 8), 0, UiTheme.dp(this, 10));
+        relayConnect.setLayoutParams(relayParams);
+        pane.addView(relayConnect);
+
         pane.addView(actionRow(
                 action("开始镜像", "手机画面发到电脑", v -> startMirror()),
                 action("停止镜像", "结束屏幕共享", v -> stopMirror())));
@@ -129,11 +175,13 @@ public class MainActivity extends Activity {
                 action("通知设置", "开启通知镜像权限", v -> openNotificationAccess()),
                 action("测试文件", "发送内置测试文件",
                         v -> appendEvent("sendFile rc=" + LinkService.sendTestFile(this)))));
+        // 顶部输入区用滚动兜底：键盘弹出时可滚动到中继输入
         ScrollView scroll = new ScrollView(this);
         eventOutput = UiTheme.text(this, "", 11, UiTheme.MUTED, false);
         scroll.addView(eventOutput);
         pane.addView(scroll, new LinearLayout.LayoutParams(
                 LinearLayout.LayoutParams.MATCH_PARENT, 0, 1f));
+        pane.setFocusableInTouchMode(true);
         return pane;
     }
 
@@ -420,6 +468,35 @@ public class MainActivity extends Activity {
             }
             setStatus("已连接 · " + target + ":" + port, UiTheme.SUCCESS);
             appendEvent("连接成功 fd=" + fd);
+            LinkService.sendBattery(77, true);
+        }).start();
+    }
+
+    /** 供自动化/调试：直接填充中继参数并发起连接。 */
+    private void focusAndFill(String relay, String room) {
+        relayInput.setText(relay);
+        roomInput.setText(room);
+        runRelay();
+    }
+
+    private void runRelay() {
+        new Thread(() -> {
+            String relay = relayInput.getText().toString().trim();
+            String room = roomInput.getText().toString().trim();
+            if (relay.isEmpty() || room.isEmpty()) {
+                appendEvent("请填写中继地址和房间号");
+                return;
+            }
+            setStatus("经中继连接中 · " + relay, UiTheme.WARN);
+            int fd = LinkService.startViaRelay(this, relay, room,
+                    "00112233445566778899aabbccddeeff", "android-shell");
+            if (fd < 0) {
+                setStatus("中继连接失败 · code=" + fd, 0xFFDC2626);
+                appendEvent("中继连接失败 code=" + fd + "（确认中继已启动且房间号一致）");
+                return;
+            }
+            setStatus("已连接（中继）· " + relay, UiTheme.SUCCESS);
+            appendEvent("中继连接成功 fd=" + fd + "，房间 " + room);
             LinkService.sendBattery(77, true);
         }).start();
     }

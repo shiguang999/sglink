@@ -120,6 +120,24 @@ Java_com_sglink_shell_SgLinkNative_sendInputNative(JNIEnv * /*env*/, jobject /*t
                                 static_cast<uint64_t>(extra));
 }
 
+// 经中继连接（跨网）：中继地址 + 房间号 + 设备身份 → 返回 fd
+extern "C" JNIEXPORT jint JNICALL
+Java_com_sglink_shell_SgLinkNative_openRelayNative(JNIEnv *env, jobject /*thiz*/,
+                                                    jstring relay, jstring room,
+                                                    jstring deviceId, jstring name) {
+  if (relay == nullptr || room == nullptr || deviceId == nullptr) return -1;
+  const char *relay_chars = env->GetStringUTFChars(relay, nullptr);
+  const char *room_chars = env->GetStringUTFChars(room, nullptr);
+  const char *id_chars = env->GetStringUTFChars(deviceId, nullptr);
+  const char *name_chars = name != nullptr ? env->GetStringUTFChars(name, nullptr) : "";
+  const int32_t fd = sglink_link_open_relay(relay_chars, room_chars, id_chars, name_chars);
+  env->ReleaseStringUTFChars(relay, relay_chars);
+  env->ReleaseStringUTFChars(room, room_chars);
+  env->ReleaseStringUTFChars(deviceId, id_chars);
+  if (name_chars != nullptr && name != nullptr) env->ReleaseStringUTFChars(name, name_chars);
+  return fd;
+}
+
 // 发送一条聊天消息（纯文本）
 extern "C" JNIEXPORT jint JNICALL
 Java_com_sglink_shell_SgLinkNative_sendChatNative(JNIEnv *env, jobject /*thiz*/,

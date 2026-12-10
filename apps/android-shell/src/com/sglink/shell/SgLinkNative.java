@@ -71,4 +71,6 @@ final class SgLinkNative {
     static native int sendChatNative(int fd, String sender, String body);
 
     static native int sendInputNative(int fd, int kind, float a, float b, float c, float d, long extra);
+
+    static native int openRelayNative(String relay, String room, String deviceId, String name);
 }

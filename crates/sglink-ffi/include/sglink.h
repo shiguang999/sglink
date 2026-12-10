@@ -22,6 +22,10 @@ int32_t sglink_link_handshake(int32_t fd, uint32_t role, const char *device_id_h
                               const char *name);
 int32_t sglink_link_handshake_responder(int32_t fd, uint32_t role, const char *device_id_hex,
                                         const char *name);
+/* 经中继连接对端：连接中继 → 声明房间 → 互联握手，返回可用 fd（负值失败）。 */
+int32_t sglink_link_open_relay(const char *relay_address, const char *room,
+                               const char *device_id_hex, const char *name);
+
 int32_t sglink_link_send_clipboard(int32_t fd, const char *text);
 
 /* 发送一条反向控制输入事件（kind: 0=Tap 1=Swipe 2=Key）。 */

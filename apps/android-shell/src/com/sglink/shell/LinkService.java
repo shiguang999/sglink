@@ -117,6 +117,23 @@ public final class LinkService {
         }
     }
 
+    /** 经中继连接（跨网串流）：返回 fd（负值失败），成功后启动轮询。 */
+    public static int startViaRelay(Context context, String relay, String room,
+                                    String deviceId, String name) {
+        synchronized (LOCK) {
+            stop();
+            int fd = SgLinkNative.openRelayNative(relay, room, deviceId, name);
+            if (fd < 0) return fd;
+            sUseQuic = false;
+            sFd = fd;
+            Thread poller = new Thread(() -> pollLoop(context, fd), "sglink-relay-poll");
+            poller.setDaemon(true);
+            poller.start();
+            sPoller = poller;
+            return fd;
+        }
+    }
+
     public static void stopQuic() {
         synchronized (LOCK) {
             if (sPoller != null) sPoller.interrupt();

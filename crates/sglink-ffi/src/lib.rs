@@ -2284,10 +2284,65 @@ mod link_file_abi {
 #[cfg(unix)]
 mod link_open_abi {
     use std::ffi::{CStr, c_char};
+    use std::io::Write;
     use std::net::TcpStream;
     use std::os::fd::IntoRawFd;
 
-    use super::ERR_INVALID_ARG;
+    use sglink_interconnect::channel::{ChannelError, Link};
+    use sglink_interconnect::{InterconnectHello, LinkRole};
+
+    use super::{ERR_INVALID_ARG, ERR_PROTOCOL};
+
+    /// 经中继连接对端：连接中继 → 声明房间 → 互联握手，返回可用 fd（失败返回负错误码）。
+    #[unsafe(no_mangle)]
+    pub unsafe extern "C" fn sglink_link_open_relay(
+        relay_address: *const c_char,
+        room: *const c_char,
+        device_id_hex: *const c_char,
+        name: *const c_char,
+    ) -> i32 {
+        if relay_address.is_null() || room.is_null() || device_id_hex.is_null() {
+            return ERR_INVALID_ARG;
+        }
+        let address = unsafe { CStr::from_ptr(relay_address) }
+            .to_string_lossy()
+            .into_owned();
+        let room = unsafe { CStr::from_ptr(room) }
+            .to_string_lossy()
+            .into_owned();
+        let device_id = unsafe { CStr::from_ptr(device_id_hex) }
+            .to_string_lossy()
+            .into_owned();
+        let name = if name.is_null() {
+            String::new()
+        } else {
+            unsafe { CStr::from_ptr(name) }
+                .to_string_lossy()
+                .into_owned()
+        };
+
+        let mut stream = match TcpStream::connect(&address) {
+            Ok(stream) => stream,
+            Err(error) => {
+                eprintln!("sglink_link_open_relay connect failed: {error}");
+                return -4;
+            }
+        };
+        let _ = stream.set_nodelay(true);
+        if stream
+            .write_all(format!("SGLINK-JOIN {room}\n").as_bytes())
+            .is_err()
+        {
+            return -5;
+        }
+        let hello = InterconnectHello::new(LinkRole::Phone, device_id.as_str(), name.as_str());
+        match Link::handshake(&mut stream, &hello) {
+            Ok(_) => {}
+            Err(ChannelError::Protocol(_)) => return ERR_PROTOCOL,
+            Err(_) => return -5,
+        }
+        std::os::fd::IntoRawFd::into_raw_fd(stream)
+    }
 
     /// Connect to `host:port`; returns a socket fd (caller owns it) or negative on error.
     #[unsafe(no_mangle)]
