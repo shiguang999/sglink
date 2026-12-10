@@ -508,7 +508,15 @@ impl LinkService {
         log(format!("P2P：公网候选 {mapped}"));
 
         // 通过服务器信箱交换候选（put 自己 / take 对端）
-        match p2p_signal_exchange(&signal_server, &room, &mapped.to_string()) {
+        // 主叫方信箱 a / 对端信箱 b（被叫方反之）
+        match p2p_signal_exchange(
+            &signal_server,
+            &room,
+            "a",
+            "b",
+            &mapped.to_string(),
+            Duration::from_secs(8),
+        ) {
             Ok(Some(peer)) => {
                 log(format!("P2P：拿到对端候选 {peer}"));
                 let peer_addr: std::net::SocketAddr = match peer.parse() {
@@ -914,31 +922,48 @@ fn set_label(slot: &Mutex<String>, value: &str) {
     }
 }
 
-/// 经服务器信箱交换 P2P 候选（put 自己 → take 对端）。
+/// 经服务器信箱交换 P2P 候选（双向轮询）。
+///
+/// 协议（sglink-relay 信箱）：
+/// - 我方先把候选 `PUT` 到 `房间/我方信箱`
+/// - 然后循环 `TAKE` 对端信箱，直到拿到候选或超时
+///
+/// `my_box` / `peer_box` 由 role 决定（两端约定不同名字）。
 fn p2p_signal_exchange(
     server: &str,
     room: &str,
+    my_box: &str,
+    peer_box: &str,
     candidate: &str,
+    timeout: Duration,
 ) -> std::io::Result<Option<String>> {
-    use std::io::{BufRead, BufReader, Write};
-    let mut put = TcpStream::connect(server)?;
-    put.set_read_timeout(Some(Duration::from_secs(3))).ok();
-    put.write_all(format!("SGLINK-SIGNAL {room} put {candidate}\n").as_bytes())?;
-    put.flush()?;
-    let mut line = String::new();
-    BufReader::new(put).read_line(&mut line)?;
-
-    let mut take = TcpStream::connect(server)?;
-    take.set_read_timeout(Some(Duration::from_secs(3))).ok();
-    take.write_all(format!("SGLINK-SIGNAL {room} take {candidate}\n").as_bytes())?;
-    take.flush()?;
-    let mut reply = String::new();
-    BufReader::new(take).read_line(&mut reply)?;
-    let reply = reply.trim();
-    if reply.is_empty() || reply == "SGLINK-NONE" {
-        return Ok(None);
+    fn command(server: &str, line: &str) -> std::io::Result<String> {
+        use std::io::{BufRead, BufReader, Write};
+        let mut stream = TcpStream::connect(server)?;
+        stream.set_read_timeout(Some(Duration::from_secs(3))).ok();
+        stream.write_all(format!("{line}\n").as_bytes())?;
+        stream.flush()?;
+        let mut reply = String::new();
+        BufReader::new(stream).read_line(&mut reply)?;
+        Ok(reply.trim().to_string())
     }
-    Ok(Some(reply.to_string()))
+
+    // 1) 投递自己的候选
+    command(
+        server,
+        &format!("SGLINK-SIGNAL PUT {room} {my_box} {candidate}"),
+    )?;
+
+    // 2) 循环等待对端候选
+    let deadline = std::time::Instant::now() + timeout;
+    while std::time::Instant::now() < deadline {
+        let reply = command(server, &format!("SGLINK-SIGNAL TAKE {room} {peer_box}"))?;
+        if reply != "SGLINK-NONE" && !reply.is_empty() {
+            return Ok(Some(reply));
+        }
+        std::thread::sleep(Duration::from_millis(150));
+    }
+    Ok(None)
 }
 
 /// 打洞令牌：由房间号派生（两端一致）。

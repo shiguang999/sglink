@@ -164,33 +164,39 @@ fn handle_command(
         println!("[relay] 查询设备 {device} → {}", reply.trim());
         return Ok(());
     }
-    // ICE 信令转发：SGLINK-SIGNAL <房间号> <put|take> <JSON>
+    // ICE 信令信箱：SGLINK-SIGNAL <PUT|TAKE> <房间号> <信箱名> [JSON]
     if let Some(rest) = first_line.strip_prefix("SGLINK-SIGNAL ") {
-        let mut parts = rest.splitn(3, ' ');
+        let mut parts = rest.splitn(4, ' ');
+        let action = parts.next().unwrap_or("").to_ascii_uppercase();
         let room = parts.next().unwrap_or("");
-        let action = parts.next().unwrap_or("");
+        let mailbox_name = parts.next().unwrap_or("");
         let payload = parts.next().unwrap_or("");
-        if room.is_empty() || payload.is_empty() {
+        if room.is_empty() || mailbox_name.is_empty() {
             return Err(RelayError::BadHeader(first_line));
         }
-        // 每方各有一个信箱：[房间号/put] 与 [房间号/take]
-        // 先取出对端留给我的消息，再把自己的消息放进我的信箱。
-        let my_box = format!("{room}/{action}");
-        let peer_box = format!("{room}/{}", if action == "put" { "take" } else { "put" });
+        let key = format!("{room}/{mailbox_name}");
         let reply = {
             let mut mailbox = signal_mailbox.lock().expect("signal");
-            let pending = mailbox.remove(&my_box);
-            mailbox.insert(peer_box, payload.to_string());
-            pending
+            match action.as_str() {
+                "PUT" => {
+                    if payload.is_empty() {
+                        return Err(RelayError::BadHeader(first_line));
+                    }
+                    mailbox.insert(key, payload.to_string());
+                    None
+                }
+                "TAKE" => mailbox.remove(&key),
+                _ => return Err(RelayError::BadHeader(first_line)),
+            }
         };
         stream.write_all(format!("{}\n", reply.as_deref().unwrap_or("SGLINK-NONE")).as_bytes())?;
         stream.flush()?;
         println!(
-            "[relay] 信令 {room} {action} → {}",
+            "[relay] 信令 {room}/{mailbox_name} {action} → {}",
             if reply.is_some() {
-                "已转交"
+                "已取出"
             } else {
-                "已暂存"
+                "空/已暂存"
             }
         );
         return Ok(());

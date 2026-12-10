@@ -1,3 +1,20 @@
+## [Unreleased] — P2P 打洞会话端到端验证（经中继信令）（2026-12-10）
+
+### Changed
+- 中继信令信箱协议改为显式命名信箱：`SGLINK-SIGNAL <PUT|TAKE> <房间> <信箱名> [JSON]`
+  （双方各用自己的信箱，取对端的信箱，彻底避免 put/take 交替导致的错位）
+- `LinkService::connect_p2p` 候选交换改为**双向轮询**：先 PUT 自己候选，再循环 TAKE 对端（8 秒超时）
+
+### Verified
+- 新增测试 `p2p_session`（**完整 P2P 会话**）：
+  中继作信令 → 双方交换候选 → 打洞 → QUIC 隧道 → 互联握手 → 连发两条聊天
+  → 手机端完整收到 `["hello-p2p-1", "hello-p2p-2"]` ✅
+- `cargo test -p sglink-relay`：5 项（信令信箱语义 + 转发 + 目录）
+- `cargo test -p sglink-p2p`：14 项
+
+### Not verified
+- 真实跨 NAT（4G ↔ 家庭宽带）打洞：需要两端在不同网络 + 公网 STUN 才能验证
+
 ## [Unreleased] — 直连→P2P→中继 三级回落接线（2026-12-10）
 
 ### Changed
