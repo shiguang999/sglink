@@ -606,10 +606,13 @@ void AppendInterconnectLogToFile(const std::string &line) {
 
 void AppendInterconnectLog(const std::string &line) {
   {
+    // 注意：这里已经持有 g_status_mutex，不能再调用 SetStatus（它会再次加锁，
+    // 非递归 mutex 在 Windows/MSVC 上会抛 std::system_error: resource deadlock would occur）
     std::lock_guard<std::mutex> lock(g_status_mutex);
     g_log_lines.push_back(line);
     while (g_log_lines.size() > 50) g_log_lines.pop_front();
-    SetStatus(line, "");
+    if (!line.empty()) g_last_event = line;
+    g_last_error.clear();
   }
   AppendInterconnectLogToFile(line);
 }

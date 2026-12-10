@@ -20,6 +20,14 @@
 ### Docs
 - 验收报告补充：协议 golden 向量、控制面 HTTP 测试、交付物清单、多设备验证位置
 
+## [Unreleased] — 修复 Windows 启动即退出（互斥量递归加锁）（2026-12-10）
+
+### Fixed
+- `link.cpp`：`AppendInterconnectLog` 在已持有 `g_status_mutex` 时又调用 `SetStatus`（再次加锁），
+  MSVC 的 `std::mutex` 会抛 `std::system_error: resource deadlock would occur`，异常从监听线程冒出导致进程退出
+  → 表现为「防火墙弹窗点完之后没有反应」
+- 改为在同一把锁内直接写 `g_last_event/g_last_error`，不再嵌套加锁
+
 ## [Unreleased] — 手机画面镜像到电脑（端到端跑通）（2026-12-10）
 
 ### Added
