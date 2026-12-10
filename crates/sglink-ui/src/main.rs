@@ -171,6 +171,7 @@ fn main() -> Result<(), slint::PlatformError> {
     {
         let window_weak = window.as_weak();
         let direct = service.clone();
+        let service_for_p2p = service.clone();
         let lookup = service.clone();
         let service_for_relay = service.clone();
         let id_for_relay = id_hex.clone();
@@ -212,6 +213,7 @@ fn main() -> Result<(), slint::PlatformError> {
             };
             ui.set_remote_connect_result(format!("正在直连 {direct_address} …").into());
             let direct_service = direct.clone();
+            let p2p_service = service_for_p2p.clone();
             let relay_service = service_for_relay.clone();
             let relay_address = ui.get_relay_address().to_string();
             let room = ui.get_relay_room().to_string();
@@ -220,11 +222,21 @@ fn main() -> Result<(), slint::PlatformError> {
             std::thread::spawn(move || {
                 let direct_ok =
                     direct_service.connect_direct(direct_address.clone(), device.clone());
-                let message = if !direct_ok {
-                    relay_service.start_via_relay(relay_address.clone(), room.clone(), device);
-                    format!("直连不可达，已改走服务器（{relay_address}）")
-                } else {
+                let message = if direct_ok {
                     format!("已直连 {direct_address}")
+                } else {
+                    // 局域网直连不通 → 尝试 P2P 打洞（STUN + 候选交换 + QUIC）
+                    let p2p_ok = p2p_service.connect_p2p(
+                        relay_address.clone(),
+                        room.clone(),
+                        device.clone(),
+                    );
+                    if p2p_ok {
+                        "已建立 P2P 直连（打洞成功）".to_string()
+                    } else {
+                        relay_service.start_via_relay(relay_address.clone(), room.clone(), device);
+                        format!("直连与 P2P 均不可用，已走服务器中继（{relay_address}）")
+                    }
                 };
                 let _ = window_for_worker.upgrade().map(|ui| {
                     ui.set_remote_connect_result(message.into());
@@ -529,6 +541,9 @@ fn main() -> Result<(), slint::PlatformError> {
 fn refresh(ui: &MainWindow, service: &LinkService) {
     let snapshot = service.snapshot();
     ui.set_listening(snapshot.listening);
+    if !snapshot.transport.is_empty() {
+        ui.set_transport(snapshot.transport.as_str().into());
+    }
     ui.set_listen_port(i32::from(snapshot.port));
     ui.set_connected(snapshot.connected);
     ui.set_event_count(i32::try_from(snapshot.event_count).unwrap_or(i32::MAX));

@@ -1,3 +1,13 @@
+## [Unreleased] — 直连→P2P→中继 三级回落接线（2026-12-10）
+
+### Changed
+- `serve_connection` 泛型化为 `impl Read`，TCP 与 P2P 流共用同一会话循环
+- 写端槽位改为 `Box<dyn Write + Send>`：TCP clone 与 P2P 写半边都能放进去
+- 连接流程：**局域网直连 → P2P 打洞（STUN+候选交换+QUIC）→ 服务器中继** 三级回落
+- `LinkService` 增加 `transport_label`，快照暴露 `transport`，界面状态显示
+  「直连（P2P）」/「中继」/「未连接」
+- P2P 握手用临时 `ReadWritePair` 把读/写两半组合后完成握手，随后拆开分别使用
+
 ## [Unreleased] — 互联协议直接跑在 P2P 直连上（关键验证）（2026-12-10）
 
 ### Added

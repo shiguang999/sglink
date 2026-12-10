@@ -36,6 +36,7 @@ pub struct Snapshot {
     pub port: u16,
     pub connected: bool,
     pub event_count: u64,
+    pub transport: String,
     pub chats: Vec<ChatLine>,
     pub thumbs: Vec<SessionThumb>,
     pub logs: Vec<String>,
@@ -69,7 +70,8 @@ pub struct LinkService {
     media: Arc<Mutex<Option<MediaFrame>>>,
     chats: Arc<Mutex<Vec<ChatLine>>>,
     thumbs: Arc<Mutex<Vec<SessionThumb>>>,
-    writer: Arc<Mutex<Option<TcpStream>>>,
+    transport_label: Arc<Mutex<String>>,
+    writer: Arc<Mutex<Option<Box<dyn std::io::Write + Send>>>>,
     handle: Mutex<Option<std::thread::JoinHandle<()>>>,
 }
 
@@ -91,6 +93,7 @@ impl LinkService {
             media: Arc::new(Mutex::new(None)),
             chats: Arc::new(Mutex::new(Vec::new())),
             thumbs: Arc::new(Mutex::new(Vec::new())),
+            transport_label: Arc::new(Mutex::new("未连接".to_string())),
             writer: Arc::new(Mutex::new(None)),
             handle: Mutex::new(None),
         }
@@ -184,7 +187,7 @@ impl LinkService {
                                 if let Ok(clone) = stream.try_clone()
                                     && let Ok(mut slot) = writer_for_thread.lock()
                                 {
-                                    *slot = Some(clone);
+                                    *slot = Some(Box::new(clone));
                                 }
                                 let context = SessionContext {
                                     events: &events,
@@ -241,6 +244,11 @@ impl LinkService {
             port: self.port.load(Ordering::SeqCst),
             connected: self.connected.load(Ordering::SeqCst),
             event_count: self.events.load(Ordering::SeqCst),
+            transport: self
+                .transport_label
+                .lock()
+                .map(|label| label.clone())
+                .unwrap_or_else(|_| "未连接".to_string()),
             chats: self
                 .chats
                 .lock()
@@ -416,7 +424,7 @@ impl LinkService {
                 if let Ok(clone) = stream.try_clone()
                     && let Ok(mut slot) = self.writer.lock()
                 {
-                    *slot = Some(clone);
+                    *slot = Some(Box::new(clone));
                 }
                 let running = self.running.clone();
                 running.store(true, Ordering::SeqCst);
@@ -519,10 +527,63 @@ impl LinkService {
                     sglink_p2p::punch::PunchConfig::default(),
                 ) {
                     sglink_p2p::punch::PunchOutcome::Punched { peer, socket } => {
-                        log(format!("P2P：打洞成功 {peer}，开始 QUIC 握手"));
-                        drop(socket);
+                        log(format!("P2P：打洞成功 {peer}，建立 QUIC 通道"));
+                        let tunnel = match sglink_p2p::tunnel::P2pTunnel::connect(socket, peer) {
+                            Ok(tunnel) => tunnel,
+                            Err(error) => {
+                                log(format!("P2P：QUIC 连接失败 {error}，将回落到中继"));
+                                self.running.store(false, Ordering::SeqCst);
+                                return false;
+                            }
+                        };
+                        // 拆成读半边（走会话循环）与写半边（放进 writer 槽供聊天/控制发送）
+                        let (mut reader, mut writer_half) = tunnel.into_parts();
+                        let hello =
+                            InterconnectHello::new(LinkRole::Pc, device_id.as_str(), "SgLink 电脑");
+                        let handshake_ok = {
+                            let mut pair = ReadWritePair {
+                                reader: &mut reader,
+                                writer: &mut writer_half,
+                            };
+                            Link::handshake(&mut pair, &hello).is_ok()
+                        };
+                        if !handshake_ok {
+                            log("P2P：握手失败，将回落到中继".to_string());
+                            self.running.store(false, Ordering::SeqCst);
+                            return false;
+                        }
+                        self.connected.store(true, Ordering::SeqCst);
+                        self.running.store(true, Ordering::SeqCst);
+                        set_label(&self.transport_label, "直连（P2P）");
+                        log("P2P：握手成功，链路已建立（直连）".to_string());
+
+                        if let Ok(mut slot) = self.writer.lock() {
+                            *slot = Some(Box::new(writer_half));
+                        }
+
+                        let running = self.running.clone();
+                        let save_dir = default_save_dir();
+                        let context = SessionContext {
+                            events: &self.events,
+                            files: &self.files,
+                            media: &self.media,
+                            chats: &self.chats,
+                            save_dir: &save_dir,
+                            running: &running,
+                        };
+                        serve_connection(&mut reader, &context, &log);
+                        if let Ok(mut slot) = self.writer.lock() {
+                            *slot = None;
+                        }
+                        if let Some(frame) = self.media.lock().ok().and_then(|mut slot| slot.take())
+                        {
+                            save_session_thumb(&self.thumbs, &frame, &log);
+                        }
+                        self.connected.store(false, Ordering::SeqCst);
                         self.running.store(false, Ordering::SeqCst);
-                        false
+                        set_label(&self.transport_label, "未连接");
+                        log("P2P：会话结束".to_string());
+                        true
                     }
                     sglink_p2p::punch::PunchOutcome::Timeout => {
                         log("P2P：打洞超时，将回落到中继".to_string());
@@ -593,7 +654,7 @@ impl LinkService {
             if let Ok(clone) = stream.try_clone()
                 && let Ok(mut slot) = writer.lock()
             {
-                *slot = Some(clone);
+                *slot = Some(Box::new(clone));
             }
             let save_dir = default_save_dir();
             let context = SessionContext {
@@ -698,7 +759,11 @@ struct SessionContext<'a> {
     running: &'a AtomicBool,
 }
 
-fn serve_connection(stream: &mut TcpStream, context: &SessionContext<'_>, log: &impl Fn(String)) {
+fn serve_connection<S: std::io::Read>(
+    stream: &mut S,
+    context: &SessionContext<'_>,
+    log: &impl Fn(String),
+) {
     let SessionContext {
         events,
         files,
@@ -818,6 +883,35 @@ fn truncate(text: &str, limit: usize) -> String {
         out.push('…');
     }
     out
+}
+
+/// 把读/写两半临时组合成一个 `Read + Write`（握手阶段需要同时读写）。
+struct ReadWritePair<'a, R: std::io::Read, W: std::io::Write> {
+    reader: &'a mut R,
+    writer: &'a mut W,
+}
+
+impl<R: std::io::Read, W: std::io::Write> std::io::Read for ReadWritePair<'_, R, W> {
+    fn read(&mut self, buf: &mut [u8]) -> std::io::Result<usize> {
+        self.reader.read(buf)
+    }
+}
+
+impl<R: std::io::Read, W: std::io::Write> std::io::Write for ReadWritePair<'_, R, W> {
+    fn write(&mut self, buf: &[u8]) -> std::io::Result<usize> {
+        self.writer.write(buf)
+    }
+
+    fn flush(&mut self) -> std::io::Result<()> {
+        self.writer.flush()
+    }
+}
+
+/// 设置传输方式标签。
+fn set_label(slot: &Mutex<String>, value: &str) {
+    if let Ok(mut label) = slot.lock() {
+        *label = value.to_string();
+    }
 }
 
 /// 经服务器信箱交换 P2P 候选（put 自己 → take 对端）。
