@@ -1,0 +1,23 @@
+# SgLink 跨网中继（systemd 单元）
+# 安装：
+#   sudo cp deploy/sglink-relay.service /etc/systemd/system/
+#   sudo systemctl daemon-reload
+#   sudo systemctl enable --now sglink-relay
+#   sudo systemctl status sglink-relay
+
+[Unit]
+Description=SgLink relay server (cross-network streaming)
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+Type=simple
+# 建议编译为 release 后放到 /opt/sglink/sglink-relay
+ExecStart=/opt/sglink/sglink-relay 0.0.0.0:19090
+Restart=always
+RestartSec=3
+LimitNOFILE=65535
+# 如需限制带宽可加：Environment=...
+
+[Install]
+WantedBy=multi-user.target

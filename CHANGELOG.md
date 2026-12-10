@@ -1,3 +1,9 @@
+## [Unreleased] — 服务器部署（信令 + 中继）配套文件（2026-12-10）
+
+### Added
+- `deploy/sglink-relay.service`：systemd 单元（开机自启/自动重启/LimitNOFILE）
+- `deploy/README.md`：编译、安装、端口放行、Nginx stream TLS、客户端填法、状态检查
+
 ## [Unreleased] — 传输方式统一为「局域网 / 服务器」（2026-12-10）
 
 ### Changed
