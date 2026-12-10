@@ -20,6 +20,18 @@
 ### Docs
 - 验收报告补充：协议 golden 向量、控制面 HTTP 测试、交付物清单、多设备验证位置
 
+## [Unreleased] — 镜像窗口接入真实网络帧（2026-12-10）
+
+### Changed
+- 镜像窗口优先使用对端上传的 H.264 帧（独立网络解码器，避免与本地演示流混用）；收到过网络帧后不再回退本地测试图案
+- 帧率标签改为按「收到的网络帧」统计（`15 fps · 网络镜像`），不再依赖解码成功与否
+- 分辨率状态改为 `320x568 · 网络流`
+- `examples/media_probe` 改为每 2 秒一个关键帧（与 Android `IFRAME_INTERVAL` 一致）
+
+### Verified
+- 容器实测：`media_probe` 推流 → 镜像窗口显示网络帧，状态栏 `320x568 · 网络流 · 15 fps · 网络镜像`
+- 证据：`docs/design/live/24-mirror-network-frames.png`
+
 ## [Unreleased] — 会话缩略图（会话结束抓帧落盘 + 远程页展示）（2026-12-10）
 
 ### Added

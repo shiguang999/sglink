@@ -262,6 +262,17 @@ fn main() -> Result<(), slint::PlatformError> {
             }
         });
     }
+    // 自动化/联调用：SGLINK_OPEN_MIRROR=1 启动即打开镜像窗口并开始接收帧
+    if std::env::var("SGLINK_OPEN_MIRROR").as_deref() == Ok("1") {
+        eprintln!("[sglink-ui] SGLINK_OPEN_MIRROR: 打开镜像窗口");
+        mirror.set_device_name(window.get_device_name());
+        mirror.set_mirroring(true);
+        match mirror.show() {
+            Ok(()) => eprintln!("[sglink-ui] mirror.show() ok"),
+            Err(error) => eprintln!("[sglink-ui] mirror.show() 失败: {error}"),
+        }
+    }
+
     // 网络收到的镜像帧优先于本地测试图案
     let service_for_mirror = service.clone();
     // 镜像窗口：验证完整编解码链路（YUV420 → H.264 编码 → 解码 → RGBA → Slint 图像）。
@@ -270,10 +281,14 @@ fn main() -> Result<(), slint::PlatformError> {
         let mirror_weak = mirror.as_weak();
         let fps_counter = std::rc::Rc::new(std::cell::RefCell::new(frame::FpsCounter::new()));
         let tick = std::rc::Rc::new(std::cell::Cell::new(0u32));
+        let seen_network = std::rc::Rc::new(std::cell::Cell::new(false));
         let encoder = std::rc::Rc::new(std::cell::RefCell::new(
             openh264::encoder::Encoder::new().ok(),
         ));
         let decoder = std::rc::Rc::new(std::cell::RefCell::new(
+            openh264::decoder::Decoder::new().ok(),
+        ));
+        let net_decoder = std::rc::Rc::new(std::cell::RefCell::new(
             openh264::decoder::Decoder::new().ok(),
         ));
         let timer = slint::Timer::default();
@@ -294,20 +309,27 @@ fn main() -> Result<(), slint::PlatformError> {
 
                 // 1) 优先使用对端通过链路上传的 H.264 帧
                 if let Some(frame) = service_for_mirror.take_media() {
-                    m.set_stat(format!("{}x{} · H.264", frame.width, frame.height).into());
-                    let _ = frame.codec;
-                    let mut guard = decoder.borrow_mut();
-                    let Some(dec) = guard.as_mut() else { return };
-                    if let Ok(Some(decoded)) = video::decode_frame(dec, &frame.payload) {
+                    seen_network.set(true);
+                    m.set_stat(format!("{}x{} · 网络流", frame.width, frame.height).into());
+                    let mut guard = net_decoder.borrow_mut();
+                    if let Some(dec) = guard.as_mut()
+                        && let Ok(Some(decoded)) = video::decode_frame(dec, &frame.payload)
+                    {
                         m.set_frame(frame::to_image(
                             &decoded.rgba,
                             decoded.width,
                             decoded.height,
                         ));
-                        if let Some(fps) = fps_counter.borrow_mut().tick() {
-                            m.set_fps(format!("{fps:.0} fps · 网络镜像").into());
-                        }
                     }
+                    drop(guard);
+                    // 帧率按「收到的网络帧」统计，与解码是否成功无关
+                    if let Some(fps) = fps_counter.borrow_mut().tick() {
+                        m.set_fps(format!("{fps:.0} fps · 网络镜像").into());
+                    }
+                    return;
+                }
+                if seen_network.get() {
+                    // 已经收到过手机帧：网络空闲时保持最后一帧，不再回退本地测试图案
                     return;
                 }
                 let bitstream = {

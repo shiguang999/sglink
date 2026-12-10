@@ -46,7 +46,8 @@ fn main() -> std::io::Result<()> {
         let payload = video::encode_frame(&mut encoder, &yuv).expect("encode");
         let packet = MediaPacket {
             codec: 1,
-            flags: if index == 0 { 1 } else { 0 },
+            // 每 2 秒一个关键帧（与 Android 侧 IFRAME_INTERVAL 一致），便于解码器重新同步
+            flags: if index % 60 == 0 { 1 } else { 0 },
             width: width as u16,
             height: height as u16,
             pts_ms: u64::from(index) * 33,
