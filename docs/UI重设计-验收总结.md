@@ -1,0 +1,79 @@
+# SgLink UI 重设计 · 验收总结（Rust 化路线）
+
+> 对应目标：产出可评审设计稿 → 逐屏实现（Slint Rust UI 优先）→ 保持 CI 绿色 → 文档与提交同步 Gitee + GitHub。
+> 更新时间：2026-12-10（第 24 轮）
+
+## 一、目标五项完成度
+
+| # | 目标项 | 桌面（Win/Linux） | Android | 证据 |
+|---|---|---|---|---|
+| ① | 设备首页 / 连接 | ✅ 远程页（ID 连接 / IP 连接，自动传输） | ✅ 远程页 | `32-server-443.png`、`20-android-4tab.png` |
+| ② | 手机画面镜像到电脑（远程控制） | ✅ 镜像窗口 + 反向控制 | ✅ MediaProjection 采集 | `24-mirror-network-frames.png`、`14-android-mirror-received.jpg`、`25-reverse-control.png` |
+| ③ | 互联（通知/剪贴板/文件/电量） | ✅ 互联页 7 Tab + 事件流 | ✅ 互联面板 | `16-interconnect-overview.png` |
+| ④ | 传输方式选择 | ✅ 自动（局域网优先，失败走服务器） | ✅ 同策略 | `31-auto-transport.png`、`29-relay-mirror.jpg` |
+| ⑤ | 设置与安全 | ✅ 传输/安全/关于 | 🟡 我的页（权限状态） | `21-sidebar-aligned.png` |
+
+## 二、界面实物（均为真实运行截图）
+
+| 截图 | 内容 |
+|---|---|
+| `docs/design/live/21-sidebar-aligned.png` | 桌面侧栏（远程/互联/设置 + 个人中心），圆点对齐修复后 |
+| `docs/design/live/31-auto-transport.png` | 远程页：自动直连/服务器 + 连接码 |
+| `docs/design/live/16-interconnect-overview.png` | 互联概览 6 卡片 |
+| `docs/design/live/17-interconnect-edit.png` | 概览卡片自定义排序/隐藏 |
+| `docs/design/live/15-profile-page.png` | 个人中心 |
+| `docs/design/live/19-chat-tab.png` | 聊天 Tab（收到手机消息） |
+| `docs/design/live/24-mirror-network-frames.png` | 镜像窗口显示网络帧 |
+| `docs/design/live/20-android-4tab.png` | Android 玻璃拟态 4 Tab |
+| `docs/design/live/22-android-chat.png` | Android 聊天双向 |
+| `docs/design/live/29-relay-mirror.jpg` | **经服务器跨网串流**的手机画面 |
+
+设计稿：`docs/design/mockups/`（01–09，含 v2 远程页/互联页/Android 底部导航/聊天页/图标风格对比）
+
+## 三、工程状态
+
+| 项 | 状态 |
+|---|---|
+| Rust 工作区 | 13 个 crate（proto / transport / identity / authz / session / interconnect / **relay** / ffi / cli / napi / control / ui） |
+| 测试 | **39 个测试套件全绿** |
+| 静态检查 | `cargo fmt` ✅、`clippy --workspace --all-targets -D warnings` ✅ |
+| CI | linux-ci 绿（最新 `f26c239`）；windows-build 已产出 `SgLink.exe`（Rust+Slint 界面） |
+| 产物 | Android APK（arm64 + x86_64）、Windows zip（SgLink.exe + SgLink-Legacy.exe） |
+
+## 四、已知未完成项（如实标注）
+
+| 项 | 状态 | 说明 |
+|---|---|---|
+| 蓝牙传输（配对/唤醒/轻控制） | 未实现 | 设计已在，代码未做 |
+| 服务器上实际部署 sglink-relay | 未部署 | 部署文件已备（`deploy/`），需在有公网 IP 的机器上执行 |
+| 中继 TLS | 未实现 | 当前明文，靠 nginx 443 分流；TLS 需客户端同步改 |
+| macOS / iOS 构建 | 未完成 | 本机 Intel Mac 缺工具链，GitHub macos runner 排队/取消 |
+| ID 连接的跨网自动寻址 | 已实现代码 | 依赖服务器上跑 relay，尚未真机联调 |
+| 聊天文件/图片 | 未实现 | 当前纯文本（按你确认的范围） |
+
+## 五、如何验收
+
+```bash
+# 1) 代码与测试
+cargo fmt --all -- --check
+cargo clippy --workspace --all-targets -- -D warnings
+cargo test --workspace          # 39 个套件
+
+# 2) 桌面界面（Linux 容器内可见）
+DISPLAY=:99 SLINT_BACKEND=winit-software cargo run -p sglink-ui
+
+# 3) Windows 包
+#    GitHub Actions → windows-build → artifact sglink-windows-x64 → SgLink.exe
+
+# 4) Android
+./scripts/build-android-apk.sh
+adb install -r dist/mobile/sglink-android-arm64.apk
+```
+
+## 六、下一步建议（生产可用前）
+
+1. 在你服务器上部署 `sglink-relay`（`deploy/compose.relay.yaml`）+ nginx stream 443 分流
+2. 真机跨网联调：手机 4G → 你的服务器 → 电脑（镜像 + 控制 + 聊天）
+3. 中继加 TLS/鉴权
+4. 蓝牙传输实现
+5. macOS / iOS 构建通道打通
