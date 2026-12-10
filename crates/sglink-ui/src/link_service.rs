@@ -264,6 +264,39 @@ impl LinkService {
         }
     }
 
+    /// 发送一次点击（归一化坐标 0.0–1.0）。
+    pub fn send_input_tap(&self, x: f32, y: f32) -> bool {
+        self.send_input_event(sglink_interconnect::channel::InputEvent::Tap { x, y })
+    }
+
+    /// 发送一次滑动（归一化坐标 + 时长毫秒）。
+    pub fn send_input_swipe(
+        &self,
+        from_x: f32,
+        from_y: f32,
+        to_x: f32,
+        to_y: f32,
+        duration_ms: u32,
+    ) -> bool {
+        self.send_input_event(sglink_interconnect::channel::InputEvent::Swipe {
+            from_x,
+            from_y,
+            to_x,
+            to_y,
+            duration_ms,
+        })
+    }
+
+    fn send_input_event(&self, event: sglink_interconnect::channel::InputEvent) -> bool {
+        let Ok(mut guard) = self.writer.lock() else {
+            return false;
+        };
+        let Some(stream) = guard.as_mut() else {
+            return false;
+        };
+        sglink_interconnect::channel::send_input(stream, &event).is_ok()
+    }
+
     /// 发送一条聊天消息（纯文本）；未连接时返回 false。
     pub fn send_chat(&self, text: &str) -> bool {
         let Ok(mut guard) = self.writer.lock() else {
@@ -425,6 +458,10 @@ fn serve_connection(stream: &mut TcpStream, context: &SessionContext<'_>, log: &
                         payload: packet.payload,
                     });
                 }
+            }
+            Ok(Some(Inbound::Input(event))) => {
+                events.fetch_add(1, Ordering::SeqCst);
+                log(format!("控制事件：{event:?}"));
             }
             Ok(Some(Inbound::Chat(message))) => {
                 events.fetch_add(1, Ordering::SeqCst);

@@ -936,6 +936,8 @@ export component MainWindow inherits Window {
 
 // ---------------- mirror window（手机画面镜像到电脑） ----------------
 export component MirrorWindow inherits Window {
+    // 反向控制：点击画面时把归一化坐标发回 Rust（0.0–1.0）
+    callback frame-tap(float, float);
     title: "SgLink 镜像";
     width: 1280px;
     height: 800px;

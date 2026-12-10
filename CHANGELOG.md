@@ -20,6 +20,21 @@
 ### Docs
 - 验收报告补充：协议 golden 向量、控制面 HTTP 测试、交付物清单、多设备验证位置
 
+## [Unreleased] — 反向控制（PC 键鼠 → 手机手势注入）（2026-12-10）
+
+### Added
+- 协议：`InputEvent`（Tap/Swipe/Key/Text）+ `LinkMessage::Input` / `Inbound::Input` / `send_input()`
+- FFI：`sglink_link_send_input`（unix/windows 双实现）；`link_poll` 返回 kind=5 输入事件
+- Android：无障碍服务 `SgLinkAccessibilityService` + `InputInjector`（`dispatchGesture` 注入点击/滑动），
+  归一化坐标按屏幕尺寸转像素；Manifest 声明 BIND_ACCESSIBILITY_SERVICE + `res/xml` 配置
+- 桌面：镜像窗口画面点击 → 归一化坐标 → 链路输入事件（`LinkService.send_input_tap/swipe`）
+- 新增示例 `input_peer`（PC 角色发点击）；测试 `input_delivery`（双向投递）
+- 构建脚本：aapt2 编译 `res/` 并把 `res/*` 打进 APK（否则无障碍配置解析不到）
+
+### Verified
+- 模拟器实测：PC 发 Tap(0.25, 0.75) → 手机 `tap(270.0, 1615.5) => true`（1080×2154 屏幕），无障碍服务绑定 capabilities=32（可执行手势）
+- 桌面端 `LinkService` 发送点击/滑动、收到控制事件均记录日志；`input_delivery` 测试通过
+
 ## [Unreleased] — 镜像窗口接入真实网络帧（2026-12-10）
 
 ### Changed

@@ -82,8 +82,16 @@ if [ ! -f "$HOME/.android/debug.keystore" ]; then
     -keyalg RSA -keysize 2048 -validity 10000 >/dev/null 2>&1
 fi
 
+echo ">> compile resources"
+if [ -d "$APK_DIR/res" ]; then
+  rm -f "$STAGE/compiled.zip"
+  "$BT/aapt2" compile --dir "$APK_DIR/res" -o "$STAGE/compiled.zip" || { echo "aapt2 compile failed" >&2; exit 1; }
+fi
+
 echo ">> package"
-"$BT/aapt2" link -o "$STAGE/base.apk" -I "$RES" --manifest "$APK_DIR/AndroidManifest.xml" \
+RES_ARG=""
+[ -f "$STAGE/compiled.zip" ] && RES_ARG="$STAGE/compiled.zip"
+"$BT/aapt2" link -o "$STAGE/base.apk" -I "$RES" $RES_ARG --manifest "$APK_DIR/AndroidManifest.xml" \
   --min-sdk-version 24 --target-sdk-version 34
 cd "$STAGE"
 # aapt2 已把 AndroidManifest.xml / resources.arsc 打进 base.apk；这里解出后合并 dex + so
@@ -92,6 +100,10 @@ rm -f base.apk
 [ -f resources.arsc ] || { echo "missing resources.arsc" >&2; exit 1; }
 zip -q -X -0 -r raw.apk resources.arsc
 zip -q -X -r raw.apk AndroidManifest.xml classes.dex lib
+# 资源文件（res/xml 等编译产物）必须一起打包，否则无障碍服务等资源引用解析不到
+if [ -d res ]; then
+  zip -q -X -r raw.apk res
+fi
 "$BT/zipalign" -f -p 4 raw.apk aligned.apk
 "$BT/apksigner" sign --ks "$HOME/.android/debug.keystore" --ks-pass pass:android \
   --key-pass pass:android --ks-key-alias androiddebugkey \

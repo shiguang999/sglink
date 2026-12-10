@@ -73,6 +73,10 @@ public final class LinkService {
             String[] parts = event.split("\\|", 3);
             int kind = Integer.parseInt(parts[0]);
             String text = parts.length > 2 ? parts[2] : "";
+            if (kind == 5) {
+                handleInput(text);
+                continue;
+            }
             if (kind == 4) {
                 // 聊天消息：sender|body
                 String[] chat = text.split("\\|", 2);
@@ -141,6 +145,68 @@ public final class LinkService {
         }
     }
 
+    /** 处理反向控制输入事件（kind=5，text 形如 "Tap { x: 1.0, y: 2.0 }" 或统一 JSON 化前的 Debug 串）。 */
+    private static void handleInput(String text) {
+        try {
+            android.util.DisplayMetrics metrics = android.content.res.Resources.getSystem().getDisplayMetrics();
+            float screenWidth = metrics.widthPixels;
+            float screenHeight = metrics.heightPixels;
+            if (text.startsWith("Tap")) {
+                float[] values = numbers(text);
+                if (values.length >= 2) {
+                    // 归一化坐标（0.0–1.0）→ 屏幕像素
+                    float x = values[0] <= 1.0f ? values[0] * screenWidth : values[0];
+                    float y = values[1] <= 1.0f ? values[1] * screenHeight : values[1];
+                    InputInjector.tap(x, y);
+                }
+            } else if (text.startsWith("Swipe")) {
+                float[] values = numbers(text);
+                if (values.length >= 4) {
+                    long duration = values.length >= 5 ? (long) values[4] : 120L;
+                    float fromX = values[0] <= 1.0f ? values[0] * screenWidth : values[0];
+                    float fromY = values[1] <= 1.0f ? values[1] * screenHeight : values[1];
+                    float toX = values[2] <= 1.0f ? values[2] * screenWidth : values[2];
+                    float toY = values[3] <= 1.0f ? values[3] * screenHeight : values[3];
+                    InputInjector.swipe(fromX, fromY, toX, toY, duration);
+                }
+            } else if (text.startsWith("Key")) {
+                float[] values = numbers(text);
+                if (values.length >= 1) {
+                    InputInjector.globalAction((int) values[0]);
+                }
+            } else {
+                Log.i(TAG, "input event: " + text);
+            }
+        } catch (Throwable error) {
+            Log.w(TAG, "input inject failed: " + error);
+        }
+    }
+
+    private static float[] numbers(String text) {
+        String digits = text.replaceAll("[^0-9.\\-]", " ").trim();
+        if (digits.isEmpty()) return new float[0];
+        String[] parts = digits.split("\\s+");
+        java.util.ArrayList<Float> values = new java.util.ArrayList<>();
+        for (String part : parts) {
+            try {
+                values.add(Float.parseFloat(part));
+            } catch (NumberFormatException ignored) {
+                // 跳过非数字片段
+            }
+        }
+        float[] result = new float[values.size()];
+        for (int index = 0; index < values.size(); index++) {
+            result[index] = values.get(index);
+        }
+        return result;
+    }
+
+    /** 供其他组件向 UI 报告事件。 */
+    public static void sendEvent(String line) {
+        EventSink sink = sSink;
+        if (sink != null) sink.onEvent(line);
+    }
+
     private static void pollLoop(Context context, int fd) {
         while (sFd == fd) {
             String event = SgLinkNative.linkPoll(fd);
@@ -155,6 +221,10 @@ public final class LinkService {
             String[] parts = event.split("\\|", 3);
             int kind = Integer.parseInt(parts[0]);
             String text = parts.length > 2 ? parts[2] : "";
+            if (kind == 5) {
+                handleInput(text);
+                continue;
+            }
             if (kind == 4) {
                 // 聊天消息：text = sender|body
                 String[] chat = text.split("\\|", 2);

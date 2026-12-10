@@ -262,6 +262,22 @@ fn main() -> Result<(), slint::PlatformError> {
             }
         });
     }
+    // 反向控制：镜像窗口点击 → 归一化坐标 → 链路输入事件
+    {
+        let service = service.clone();
+        let mirror_weak = mirror.as_weak();
+        mirror.on_frame_tap(move |x, y| {
+            let sent = service.send_input_tap(x, y);
+            if let Some(m) = mirror_weak.upgrade() {
+                m.set_latency(if sent {
+                    "已发送点击".into()
+                } else {
+                    "未连接：点击未发送".into()
+                });
+            }
+        });
+    }
+
     // 自动化/联调用：SGLINK_OPEN_MIRROR=1 启动即打开镜像窗口并开始接收帧
     if std::env::var("SGLINK_OPEN_MIRROR").as_deref() == Ok("1") {
         eprintln!("[sglink-ui] SGLINK_OPEN_MIRROR: 打开镜像窗口");

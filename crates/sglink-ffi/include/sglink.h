@@ -24,6 +24,15 @@ int32_t sglink_link_handshake_responder(int32_t fd, uint32_t role, const char *d
                                         const char *name);
 int32_t sglink_link_send_clipboard(int32_t fd, const char *text);
 
+/* 发送一条反向控制输入事件（kind: 0=Tap 1=Swipe 2=Key）。 */
+#if defined(_WIN32)
+int32_t sglink_link_send_input(uint64_t handle, uint32_t kind, float a, float b, float c,
+                               float d, uint64_t extra);
+#else
+int32_t sglink_link_send_input(int32_t fd, uint32_t kind, float a, float b, float c, float d,
+                               uint64_t extra);
+#endif
+
 /* 发送一条聊天消息（纯文本）。 */
 #if defined(_WIN32)
 int32_t sglink_link_send_chat(uint64_t handle, const char *sender, const char *body,

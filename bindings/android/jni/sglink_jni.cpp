@@ -111,6 +111,15 @@ Java_com_sglink_shell_SgLinkNative_linkSendClipboard(JNIEnv* env, jobject /*self
   return sglink_link_send_clipboard(fd, value.c_str());
 }
 
+// 发送反向控制输入事件（kind: 0=Tap 1=Swipe 2=Key）
+extern "C" JNIEXPORT jint JNICALL
+Java_com_sglink_shell_SgLinkNative_sendInputNative(JNIEnv * /*env*/, jobject /*thiz*/,
+                                                    jint fd, jint kind, jfloat a, jfloat b,
+                                                    jfloat c, jfloat d, jlong extra) {
+  return sglink_link_send_input(fd, static_cast<uint32_t>(kind), a, b, c, d,
+                                static_cast<uint64_t>(extra));
+}
+
 // 发送一条聊天消息（纯文本）
 extern "C" JNIEXPORT jint JNICALL
 Java_com_sglink_shell_SgLinkNative_sendChatNative(JNIEnv *env, jobject /*thiz*/,

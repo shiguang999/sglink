@@ -1,0 +1,5 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="app_name">SgLink</string>
+    <string name="accessibility_description">允许电脑端通过 SgLink 操作本机屏幕（仅在你主动开启镜像时使用）。</string>
+</resources>

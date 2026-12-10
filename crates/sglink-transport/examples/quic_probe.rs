@@ -31,6 +31,7 @@ fn drain(mut stream: sglink_transport::QuicStream, seconds: u64) {
     while Instant::now() < deadline {
         match sglink_interconnect::channel::receive_inbound(&mut stream, Some(&dir)) {
             Ok(Some(Inbound::Event(event))) => println!("[quic] event: {event:?}"),
+            Ok(Some(Inbound::Input(event))) => println!("[quic] input: {event:?}"),
             Ok(Some(Inbound::Chat(message))) => {
                 println!("[quic] chat: {}: {}", message.sender, message.body)
             }

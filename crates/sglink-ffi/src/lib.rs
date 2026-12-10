@@ -1854,8 +1854,8 @@ mod link_abi {
     use std::os::fd::FromRawFd;
 
     use sglink_interconnect::channel::{
-        ChannelError, ChatMessage, Link, LinkMessage, MediaPacket, read_message, send_chat,
-        send_media, write_message,
+        ChannelError, ChatMessage, InputEvent, Link, LinkMessage, MediaPacket, read_message,
+        send_chat, send_input, send_media, write_message,
     };
     use sglink_interconnect::{InterconnectEvent, InterconnectHello, LinkRole, NotificationEvent};
 
@@ -1971,6 +1971,42 @@ mod link_abi {
         };
         let message = ChatMessage::new(text(sender), text(body), sent_at_ms);
         match send_chat(&mut *file, &message) {
+            Ok(()) => 0,
+            Err(ChannelError::Protocol(_)) => ERR_PROTOCOL,
+            Err(_) => -5,
+        }
+    }
+
+    /// 发送一条反向控制输入事件（kind: 0=Tap 1=Swipe 2=Key）。
+    #[unsafe(no_mangle)]
+    pub unsafe extern "C" fn sglink_link_send_input(
+        fd: i32,
+        kind: u32,
+        a: f32,
+        b: f32,
+        c: f32,
+        d: f32,
+        extra: u64,
+    ) -> i32 {
+        let Some(mut file) = file_from_fd(fd) else {
+            return ERR_INVALID_ARG;
+        };
+        let event = match kind {
+            0 => InputEvent::Tap { x: a, y: b },
+            1 => InputEvent::Swipe {
+                from_x: a,
+                from_y: b,
+                to_x: c,
+                to_y: d,
+                duration_ms: extra as u32,
+            },
+            2 => InputEvent::Key {
+                code: a as u32,
+                down: b > 0.0,
+            },
+            _ => return ERR_INVALID_ARG,
+        };
+        match send_input(&mut *file, &event) {
             Ok(()) => 0,
             Err(ChannelError::Protocol(_)) => ERR_PROTOCOL,
             Err(_) => -5,
@@ -2135,6 +2171,16 @@ mod link_abi {
                     }
                 }
                 copy_cstr(&text, out_text, text_cap);
+                0
+            }
+            Ok(Some(LinkMessage::Input(event))) => {
+                unsafe {
+                    *out_kind = 5;
+                    if !out_number.is_null() {
+                        *out_number = 0;
+                    }
+                }
+                copy_cstr(&format!("{event:?}"), out_text, text_cap);
                 0
             }
             Ok(Some(LinkMessage::Chat(message))) => {
@@ -2498,6 +2544,16 @@ mod quic_abi {
                     Some(&save_dir),
                 ) {
                     Ok(Some(Inbound::Media(_))) => 1, // QUIC ABI 暂不消费媒体帧
+                    Ok(Some(Inbound::Input(event))) => {
+                        unsafe {
+                            *out_kind = 5;
+                            if !out_number.is_null() {
+                                *out_number = 0;
+                            }
+                        }
+                        copy_cstr(&format!("{event:?}"), out_text, text_cap);
+                        0
+                    }
                     Ok(Some(Inbound::Chat(message))) => {
                         unsafe {
                             *out_kind = 3;
@@ -2807,6 +2863,78 @@ mod win_link_abi {
         };
         let message = ChatMessage::new(text(sender), text(body), sent_at_ms);
         match send_chat(&mut *stream, &message) {
+            Ok(()) => 0,
+            Err(ChannelError::Protocol(_)) => ERR_PROTOCOL,
+            Err(_) => -5,
+        }
+    }
+
+    /// 发送一条反向控制输入事件（kind: 0=Tap 1=Swipe 2=Key 3=Text）。
+    #[unsafe(no_mangle)]
+    pub unsafe extern "C" fn sglink_link_send_input(
+        handle: u64,
+        kind: u32,
+        a: f32,
+        b: f32,
+        c: f32,
+        d: f32,
+        extra: u64,
+    ) -> i32 {
+        let Some(mut stream) = stream_from_handle(handle) else {
+            return ERR_INVALID_ARG;
+        };
+        let event = match kind {
+            0 => InputEvent::Tap { x: a, y: b },
+            1 => InputEvent::Swipe {
+                from_x: a,
+                from_y: b,
+                to_x: c,
+                to_y: d,
+                duration_ms: extra as u32,
+            },
+            2 => InputEvent::Key {
+                code: a as u32,
+                down: b > 0.0,
+            },
+            _ => return ERR_INVALID_ARG,
+        };
+        match send_input(&mut *stream, &event) {
+            Ok(()) => 0,
+            Err(ChannelError::Protocol(_)) => ERR_PROTOCOL,
+            Err(_) => -5,
+        }
+    }
+
+    /// 发送一条反向控制输入事件（kind: 0=Tap 1=Swipe 2=Key 3=Text）。
+    #[unsafe(no_mangle)]
+    pub unsafe extern "C" fn sglink_link_send_input(
+        handle: u64,
+        kind: u32,
+        a: f32,
+        b: f32,
+        c: f32,
+        d: f32,
+        extra: u64,
+    ) -> i32 {
+        let Some(mut stream) = stream_from_handle(handle) else {
+            return ERR_INVALID_ARG;
+        };
+        let event = match kind {
+            0 => InputEvent::Tap { x: a, y: b },
+            1 => InputEvent::Swipe {
+                from_x: a,
+                from_y: b,
+                to_x: c,
+                to_y: d,
+                duration_ms: extra as u32,
+            },
+            2 => InputEvent::Key {
+                code: a as u32,
+                down: b > 0.0,
+            },
+            _ => return ERR_INVALID_ARG,
+        };
+        match send_input(&mut *stream, &event) {
             Ok(()) => 0,
             Err(ChannelError::Protocol(_)) => ERR_PROTOCOL,
             Err(_) => -5,

@@ -34,6 +34,53 @@ pub enum ChannelError {
     Closed,
 }
 
+/// 一条反向控制输入事件（PC → 手机）。
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(tag = "k")]
+pub enum InputEvent {
+    /// 点击（归一化坐标 0.0–1.0）。
+    Tap { x: f32, y: f32 },
+    /// 滑动（起点/终点归一化坐标 + 时长毫秒）。
+    Swipe {
+        from_x: f32,
+        from_y: f32,
+        to_x: f32,
+        to_y: f32,
+        duration_ms: u32,
+    },
+    /// 按键（Android keycode）。
+    Key { code: u32, down: bool },
+    /// 文本输入。
+    Text { text: String },
+}
+
+impl InputEvent {
+    /// 归一化坐标转像素坐标。
+    pub fn to_pixels(&self, width: u32, height: u32) -> Self {
+        let scale = |value: f32, limit: u32| value.clamp(0.0, 1.0) * limit as f32;
+        match self {
+            Self::Tap { x, y } => Self::Tap {
+                x: scale(*x, width),
+                y: scale(*y, height),
+            },
+            Self::Swipe {
+                from_x,
+                from_y,
+                to_x,
+                to_y,
+                duration_ms,
+            } => Self::Swipe {
+                from_x: scale(*from_x, width),
+                from_y: scale(*from_y, height),
+                to_x: scale(*to_x, width),
+                to_y: scale(*to_y, height),
+                duration_ms: *duration_ms,
+            },
+            other => other.clone(),
+        }
+    }
+}
+
 /// 一条聊天消息（纯文本；与远程连接会话绑定）。
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub struct ChatMessage {
@@ -82,7 +129,7 @@ impl MediaPacket {
 }
 
 /// One message on an interconnect link.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(tag = "t", content = "b")]
 pub enum LinkMessage {
     /// Handshake with role/identity/capabilities.
@@ -99,6 +146,8 @@ pub enum LinkMessage {
     Media(MediaPacket),
     /// 聊天消息（纯文本）。
     Chat(ChatMessage),
+    /// 反向控制输入事件（PC → 手机）。
+    Input(InputEvent),
 }
 
 impl LinkMessage {
@@ -379,6 +428,11 @@ mod tests {
 pub const FILE_CHUNK_SIZE: usize = 64 * 1024;
 
 /// Send a file without capability checking (caller already negotiated access).
+/// 发送一条反向控制输入事件。
+pub fn send_input<S: Write>(stream: &mut S, event: &InputEvent) -> Result<(), ChannelError> {
+    write_message(stream, &LinkMessage::Input(event.clone()))
+}
+
 /// 发送一条聊天消息（纯文本）。
 pub fn send_chat<S: Write>(stream: &mut S, message: &ChatMessage) -> Result<(), ChannelError> {
     write_message(stream, &LinkMessage::Chat(message.clone()))
@@ -530,7 +584,7 @@ mod file_tests {
 }
 
 /// One decoded inbound item from a link.
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq)]
 pub enum Inbound {
     /// A ready-to-deliver interconnect event (notification/clipboard/battery/...).
     Event(crate::InterconnectEvent),
@@ -538,6 +592,8 @@ pub enum Inbound {
     Media(MediaPacket),
     /// 一条聊天消息。
     Chat(ChatMessage),
+    /// 一条反向控制输入事件。
+    Input(InputEvent),
     /// A whole file that was received and persisted.
     File {
         /// Saved path on disk.
@@ -565,6 +621,7 @@ pub fn receive_inbound<S: Read>(
         match message {
             LinkMessage::Media(packet) => return Ok(Some(Inbound::Media(packet))),
             LinkMessage::Chat(message) => return Ok(Some(Inbound::Chat(message))),
+            LinkMessage::Input(event) => return Ok(Some(Inbound::Input(event))),
             LinkMessage::Event(crate::InterconnectEvent::FileStart {
                 name, size, blake3, ..
             }) => {

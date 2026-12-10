@@ -48,6 +48,7 @@ fn drain(mut stream: TcpStream, save_dir: PathBuf, seconds: u64) {
                 }
                 other => println!("[probe] event: {other:?}"),
             },
+            Ok(Some(Inbound::Input(event))) => println!("[probe] input: {event:?}"),
             Ok(Some(Inbound::Chat(message))) => {
                 println!("[probe] chat: {}: {}", message.sender, message.body)
             }
