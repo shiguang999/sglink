@@ -70,7 +70,7 @@ fn runtime() -> Arc<dyn quinn::Runtime> {
 }
 
 /// 在共享 runtime 上阻塞执行。
-fn block_on<F: std::future::Future>(future: F) -> F::Output {
+pub(crate) fn block_on<F: std::future::Future>(future: F) -> F::Output {
     tokio_runtime().block_on(future)
 }
 
@@ -162,6 +162,32 @@ pub fn accept(endpoint: &Endpoint) -> Result<quinn::Connection, QuicError> {
         incoming
             .await
             .map_err(|error| QuicError::Accept(error.to_string()))
+    })
+}
+
+/// 打开一条双向流（主叫方）。
+pub fn open_bidirectional(
+    connection: &quinn::Connection,
+) -> Result<(quinn::SendStream, quinn::RecvStream), QuicError> {
+    let _guard = tokio_runtime().enter();
+    block_on(async {
+        connection
+            .open_bi()
+            .await
+            .map_err(|error| QuicError::Stream(error.to_string()))
+    })
+}
+
+/// 接受一条双向流（被叫方）。
+pub fn accept_bidirectional(
+    connection: &quinn::Connection,
+) -> Result<(quinn::SendStream, quinn::RecvStream), QuicError> {
+    let _guard = tokio_runtime().enter();
+    block_on(async {
+        connection
+            .accept_bi()
+            .await
+            .map_err(|error| QuicError::Stream(error.to_string()))
     })
 }
 

@@ -1,3 +1,18 @@
+## [Unreleased] — 互联协议直接跑在 P2P 直连上（关键验证）（2026-12-10）
+
+### Added
+- `sglink-p2p::tunnel`：`P2pTunnel::connect/accept` 在打洞 socket 上建 QUIC 并开双向流，
+  `into_stream()` 返回 `Read + Write` 的 `DuplexStream`
+- `sglink-p2p::duplex`：把 QUIC 流的读写半边包装成阻塞式 `Read`/`Write`（上层协议零改动）
+- `quic::open_bidirectional` / `accept_bidirectional`
+
+### Verified
+- 新增测试 `p2p_interconnect`（**最关键的验证**）：
+  两个 UDP socket 打洞 → 各自建 QUIC → 双向流 →
+  用 **sglink-interconnect 的握手和聊天帧** 收发
+  → 手机端收到「hello over p2p quic」✅
+  说明：现有互联协议**无需任何修改**即可跑在 P2P 打洞链路上。
+
 ## [Unreleased] — 打洞后的 QUIC 承载（P2P 数据通道打通）（2026-12-10）
 
 ### Added

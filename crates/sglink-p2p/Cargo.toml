@@ -12,6 +12,7 @@ license.workspace = true
 quinn.workspace = true
 rcgen = "0.14"
 rustls.workspace = true
+sglink-interconnect.workspace = true
 serde.workspace = true
 tokio = { workspace = true, features = ["rt-multi-thread", "net"] }
 serde_json.workspace = true

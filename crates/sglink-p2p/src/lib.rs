@@ -11,9 +11,11 @@
 //! 真正的 UDP 打洞与 QUIC 传输在后续接入（需要 STUN/TURN 服务器），
 //! 接口已按参考实现对齐，替换实现不影响上层。
 
+pub mod duplex;
 pub mod punch;
 pub mod quic;
 pub mod stun;
+pub mod tunnel;
 
 use serde::{Deserialize, Serialize};
 
