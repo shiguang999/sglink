@@ -336,6 +336,28 @@ impl LinkService {
         self.media.lock().ok().and_then(|mut slot| slot.take())
     }
 
+    /// 向服务器登记「设备 ID → 局域网地址」，供「ID 连接」自动寻址。
+    pub fn register_to_server(&self, server: &str, device_id: &str, lan_port: u16) {
+        let local_ip = local_lan_ip();
+        let lan_address = format!("{local_ip}:{lan_port}");
+        if let Err(error) = sglink_relay::register_device(server, device_id, &lan_address) {
+            self.log(format!("设备登记失败（{server}）：{error}"));
+        } else {
+            self.log(format!("已向服务器登记：{device_id} → {lan_address}"));
+        }
+    }
+
+    /// 通过服务器查询设备地址（用于 ID 连接自动寻址）。
+    pub fn lookup_device(&self, server: &str, device_id: &str) -> Option<String> {
+        match sglink_relay::lookup_device(server, device_id) {
+            Ok(address) => address,
+            Err(error) => {
+                self.log(format!("查询设备地址失败：{error}"));
+                None
+            }
+        }
+    }
+
     /// 直连对端（局域网）：作为发起方握手，然后进入会话循环。
     pub fn connect_direct(&self, address: String, device_id: String) -> bool {
         let log = {
@@ -668,6 +690,18 @@ fn truncate(text: &str, limit: usize) -> String {
         out.push('…');
     }
     out
+}
+
+/// 推断本机局域网地址（连不上外部时退回 127.0.0.1）。
+fn local_lan_ip() -> String {
+    use std::net::UdpSocket;
+    UdpSocket::bind("0.0.0.0:0")
+        .and_then(|socket| {
+            socket.connect("8.8.8.8:80")?;
+            socket.local_addr()
+        })
+        .map(|address| address.ip().to_string())
+        .unwrap_or_else(|_| "127.0.0.1".to_string())
 }
 
 /// 经中继加入房间（返回可直接握手的流）。

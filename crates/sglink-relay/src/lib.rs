@@ -32,6 +32,8 @@ struct Room {
 pub struct Relay {
     listener: TcpListener,
     rooms: Arc<Mutex<std::collections::HashMap<String, Room>>>,
+    /// 设备目录：设备 ID → 局域网地址（用于「ID 连接」自动寻址）。
+    directory: Arc<Mutex<std::collections::HashMap<String, String>>>,
 }
 
 impl Relay {
@@ -40,6 +42,7 @@ impl Relay {
         Ok(Self {
             listener: TcpListener::bind(address)?,
             rooms: Arc::new(Mutex::new(std::collections::HashMap::new())),
+            directory: Arc::new(Mutex::new(std::collections::HashMap::new())),
         })
     }
 
@@ -52,15 +55,17 @@ impl Relay {
     pub fn spawn(self: &Arc<Self>) -> Arc<Mutex<Vec<std::net::SocketAddr>>> {
         let paired = Arc::new(Mutex::new(Vec::new()));
         let rooms = self.rooms.clone();
+        let directory = self.directory.clone();
         let listener = self.listener.try_clone().expect("clone listener");
         let paired_for_thread = paired.clone();
         std::thread::spawn(move || {
             for stream in listener.incoming() {
                 let Ok(stream) = stream else { continue };
                 let rooms = rooms.clone();
+                let directory = directory.clone();
                 let paired = paired_for_thread.clone();
                 std::thread::spawn(move || {
-                    if let Err(error) = handle_join(stream, &rooms, &paired) {
+                    if let Err(error) = handle_command(stream, &rooms, &directory, &paired) {
                         eprintln!("[relay] 连接处理失败: {error}");
                     }
                 });
@@ -70,15 +75,73 @@ impl Relay {
     }
 }
 
-fn handle_join(
+/// 读取第一行命令并分发：JOIN（配对转发）/ REGISTER（登记地址）/ LOOKUP（查询地址）。
+fn handle_command(
     mut stream: TcpStream,
+    rooms: &Arc<Mutex<std::collections::HashMap<String, Room>>>,
+    directory: &Arc<Mutex<std::collections::HashMap<String, String>>>,
+    paired: &Arc<Mutex<Vec<std::net::SocketAddr>>>,
+) -> Result<(), RelayError> {
+    let first_line = read_first_line(&mut stream)?;
+    if let Some(rest) = first_line.strip_prefix("SGLINK-REGISTER ") {
+        let mut parts = rest.split_whitespace();
+        let device = parts.next().unwrap_or("").to_string();
+        let address = parts.next().unwrap_or("").to_string();
+        if device.is_empty() || address.is_empty() {
+            return Err(RelayError::BadHeader(first_line));
+        }
+        if let Ok(mut map) = directory.lock() {
+            map.insert(device.clone(), address.clone());
+        }
+        println!("[relay] 登记设备 {device} → {address}");
+        return Ok(());
+    }
+    if let Some(rest) = first_line.strip_prefix("SGLINK-LOOKUP ") {
+        let device = rest.trim();
+        let found = directory
+            .lock()
+            .ok()
+            .and_then(|map| map.get(device).cloned());
+        let reply = match found {
+            Some(address) => format!("SGLINK-ADDR {address}\n"),
+            None => "SGLINK-NONE\n".to_string(),
+        };
+        stream.write_all(reply.as_bytes())?;
+        stream.flush()?;
+        println!("[relay] 查询设备 {device} → {}", reply.trim());
+        return Ok(());
+    }
+    let Some(room) = first_line.strip_prefix("SGLINK-JOIN ") else {
+        return Err(RelayError::BadHeader(first_line));
+    };
+    handle_join(stream, room.trim(), rooms, paired)
+}
+
+fn read_first_line(stream: &mut TcpStream) -> Result<String, RelayError> {
+    let mut buffer = Vec::with_capacity(MAX_JOIN_HEADER);
+    let mut byte = [0u8; 1];
+    while buffer.len() < MAX_JOIN_HEADER {
+        let read = stream.read(&mut byte)?;
+        if read == 0 {
+            return Err(RelayError::BadHeader("connection closed".into()));
+        }
+        if byte[0] == b'\n' {
+            break;
+        }
+        buffer.push(byte[0]);
+    }
+    Ok(String::from_utf8_lossy(&buffer).trim().to_string())
+}
+
+/// 加入房间：先到者等待，第二方到达后开始双向转发。
+fn handle_join(
+    stream: TcpStream,
+    room: &str,
     rooms: &Arc<Mutex<std::collections::HashMap<String, Room>>>,
     paired: &Arc<Mutex<Vec<std::net::SocketAddr>>>,
 ) -> Result<(), RelayError> {
-    let room = read_join_header(&mut stream)?;
+    let room = room.to_string();
     let peer = stream.peer_addr().ok();
-    // 关键：不要把流 clone 后丢弃原件（clone 与原 fd 共享底层 socket，任一方释放都会影响读取），
-    // 直接把流 move 进房间等待位，配对成功后 move 进转发线程。
     let waiting = {
         let mut guard = rooms.lock().expect("rooms");
         match guard.get_mut(&room) {
@@ -103,7 +166,7 @@ fn handle_join(
     println!(
         "[relay] 房间 {room} 配对成功 first_peer={:?} second_peer={:?}",
         first.peer_addr(),
-        stream.peer_addr()
+        peer
     );
     if let Some(addr) = peer
         && let Ok(mut list) = paired.lock()
@@ -114,29 +177,28 @@ fn handle_join(
     Ok(())
 }
 
-fn read_join_header(stream: &mut TcpStream) -> Result<String, RelayError> {
-    let mut buffer = Vec::with_capacity(MAX_JOIN_HEADER);
-    let mut byte = [0u8; 1];
-    while buffer.len() < MAX_JOIN_HEADER {
-        let read = stream.read(&mut byte)?;
-        if read == 0 {
-            return Err(RelayError::BadHeader("connection closed".into()));
-        }
-        if byte[0] == b'\n' {
-            break;
-        }
-        buffer.push(byte[0]);
-    }
-    let text = String::from_utf8_lossy(&buffer);
-    let trimmed = text.trim();
-    let Some(room) = trimmed.strip_prefix("SGLINK-JOIN ") else {
-        return Err(RelayError::BadHeader(trimmed.to_string()));
-    };
-    let room = room.trim();
-    if room.is_empty() || room.len() > 64 {
-        return Err(RelayError::BadHeader(room.to_string()));
-    }
-    Ok(room.to_string())
+/// 客户端：向中继登记本机地址（用于「ID 连接」自动寻址）。
+pub fn register_device(address: &str, device_id: &str, lan_address: &str) -> std::io::Result<()> {
+    let mut stream = TcpStream::connect(address)?;
+    stream.set_nodelay(true).ok();
+    stream.write_all(format!("SGLINK-REGISTER {device_id} {lan_address}\n").as_bytes())?;
+    stream.flush()
+}
+
+/// 客户端：查询设备地址。
+pub fn lookup_device(address: &str, device_id: &str) -> std::io::Result<Option<String>> {
+    let mut stream = TcpStream::connect(address)?;
+    stream
+        .set_read_timeout(Some(std::time::Duration::from_secs(2)))
+        .ok();
+    stream.write_all(format!("SGLINK-LOOKUP {device_id}\n").as_bytes())?;
+    stream.flush()?;
+    let mut line = String::new();
+    stream.read_to_string(&mut line)?;
+    let line = line.trim();
+    Ok(line
+        .strip_prefix("SGLINK-ADDR ")
+        .map(|value| value.trim().to_string()))
 }
 
 fn pipe(first: TcpStream, second: TcpStream, room: &str) {

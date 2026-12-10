@@ -49,3 +49,20 @@ fn different_rooms_do_not_pair() {
     let mut buffer = [0u8; 16];
     assert!(b.read(&mut buffer).is_err(), "不同房间不应收到数据");
 }
+
+#[test]
+fn directory_register_and_lookup() {
+    let relay = Arc::new(Relay::bind("127.0.0.1:0").expect("bind"));
+    let address = relay.local_addr().expect("addr").to_string();
+    let _paired = relay.spawn();
+
+    // 未登记时查询为空
+    let none = sglink_relay::lookup_device(&address, "621359144").expect("lookup");
+    assert!(none.is_none());
+
+    // 登记后能查到
+    sglink_relay::register_device(&address, "621359144", "192.168.1.238:19222").expect("register");
+    std::thread::sleep(Duration::from_millis(150));
+    let found = sglink_relay::lookup_device(&address, "621359144").expect("lookup");
+    assert_eq!(found.as_deref(), Some("192.168.1.238:19222"));
+}

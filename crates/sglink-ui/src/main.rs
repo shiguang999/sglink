@@ -166,6 +166,7 @@ fn main() -> Result<(), slint::PlatformError> {
     {
         let window_weak = window.as_weak();
         let direct = service.clone();
+        let lookup = service.clone();
         let service_for_relay = service.clone();
         let id_for_relay = id_hex.clone();
         window.on_connect_remote(move || {
@@ -188,11 +189,21 @@ fn main() -> Result<(), slint::PlatformError> {
                 return;
             }
 
-            // 传输方式自动判断：先尝试局域网直连，失败自动改走服务器（跨网）
+            // 传输方式自动判断：IP 模式直接按地址直连；ID 模式先向服务器查地址
             let direct_address = if value.contains(':') {
                 value.clone()
             } else {
-                format!("{value}:19222")
+                let digits: String = value.chars().filter(|c| c.is_ascii_digit()).collect();
+                let relay_server = ui.get_relay_address().to_string();
+                match lookup.lookup_device(&relay_server, &digits) {
+                    Some(address) => address,
+                    None => {
+                        ui.set_remote_connect_result(
+                            format!("服务器未登记设备 {digits}，直接尝试经服务器配对…").into(),
+                        );
+                        String::new()
+                    }
+                }
             };
             ui.set_remote_connect_result(format!("正在直连 {direct_address} …").into());
             let direct_service = direct.clone();
@@ -216,6 +227,9 @@ fn main() -> Result<(), slint::PlatformError> {
             });
         });
     }
+
+    // 启动时向服务器登记本机地址（供「ID 连接」自动寻址；失败不影响局域网直连）
+    service.register_to_server("sglink.jdouzi.net:19090", &id_hex.clone(), 19222);
 
     // 聊天：纯文本，走互联链路（未连接时提示）
     {

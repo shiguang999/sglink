@@ -1,3 +1,12 @@
+## [Unreleased] — 设备目录（ID 连接自动寻址）（2026-12-10）
+
+### Added
+- 中继新增设备目录命令：`SGLINK-REGISTER <设备ID> <局域网地址>`、`SGLINK-LOOKUP <设备ID>`
+- Rust 客户端 API：`sglink_relay::register_device` / `lookup_device`
+- `LinkService.register_to_server` / `lookup_device`：启动时登记本机 ID+局域网地址，ID 连接时先查地址
+- 桌面端「ID 连接」流程：查服务器地址 → 局域网直连 → 失败自动走中继
+- 测试 `directory_register_and_lookup` ✅（未登记返回空、登记后可查到）
+
 ## [Unreleased] — 传输方式自动判断（去掉独立「服务器」模式）（2026-12-10）
 
 ### Changed
