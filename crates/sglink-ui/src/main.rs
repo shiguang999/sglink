@@ -141,36 +141,6 @@ fn main() -> Result<(), slint::PlatformError> {
             }
         });
     }
-    {
-        let window_weak = window.as_weak();
-        window.on_connect_remote(move || {
-            let Some(ui) = window_weak.upgrade() else {
-                return;
-            };
-            let value = ui.get_remote_id_input().to_string();
-            // 中继模式下「连接」按钮等价于「经中继连接」
-            if ui.get_remote_tab() == 2 {
-                ui.invoke_connect_relay();
-                return;
-            }
-            let result = if value.trim().is_empty() {
-                "请输入设备 ID 或 IP 后再连接".to_string()
-            } else if ui.get_remote_tab() == 0 {
-                let digits: String = value.chars().filter(|c| c.is_ascii_digit()).collect();
-                if digits.len() == 9 {
-                    format!("ID {digits}：远程会话建立中…（P2 接入画面传输）")
-                } else {
-                    "设备 ID 需要 9 位数字".to_string()
-                }
-            } else if value.contains(':') {
-                format!("直连 {value}：正在尝试建立远程会话…（P2 接入画面传输）")
-            } else {
-                "IP 连接需要「IP:端口」格式".to_string()
-            };
-            ui.set_remote_connect_result(result.into());
-        });
-    }
-
     // 个人中心：退出登录（P1 仅本地清态；账号系统在 P4 接入）
     {
         let window_weak = window.as_weak();
@@ -193,6 +163,60 @@ fn main() -> Result<(), slint::PlatformError> {
             .unwrap_or(19222);
         service.start(port, id_hex.clone());
     }
+    {
+        let window_weak = window.as_weak();
+        let direct = service.clone();
+        let service_for_relay = service.clone();
+        let id_for_relay = id_hex.clone();
+        window.on_connect_remote(move || {
+            let Some(ui) = window_weak.upgrade() else {
+                return;
+            };
+            let value = ui.get_remote_id_input().to_string().trim().to_string();
+            if value.is_empty() {
+                ui.set_remote_connect_result("请输入设备 ID 或 IP 后再连接".into());
+                return;
+            }
+            if ui.get_remote_tab() == 0 {
+                let digits: String = value.chars().filter(|c| c.is_ascii_digit()).collect();
+                if digits.len() != 9 {
+                    ui.set_remote_connect_result("设备 ID 需要 9 位数字".into());
+                    return;
+                }
+            } else if !value.contains(':') {
+                ui.set_remote_connect_result("IP 连接需要「IP:端口」格式".into());
+                return;
+            }
+
+            // 传输方式自动判断：先尝试局域网直连，失败自动改走服务器（跨网）
+            let direct_address = if value.contains(':') {
+                value.clone()
+            } else {
+                format!("{value}:19222")
+            };
+            ui.set_remote_connect_result(format!("正在直连 {direct_address} …").into());
+            let direct_service = direct.clone();
+            let relay_service = service_for_relay.clone();
+            let relay_address = ui.get_relay_address().to_string();
+            let room = ui.get_relay_room().to_string();
+            let device = id_for_relay.clone();
+            let window_for_worker = window_weak.clone();
+            std::thread::spawn(move || {
+                let direct_ok =
+                    direct_service.connect_direct(direct_address.clone(), device.clone());
+                let message = if !direct_ok {
+                    relay_service.start_via_relay(relay_address.clone(), room.clone(), device);
+                    format!("直连不可达，已改走服务器（{relay_address}）")
+                } else {
+                    format!("已直连 {direct_address}")
+                };
+                let _ = window_for_worker.upgrade().map(|ui| {
+                    ui.set_remote_connect_result(message.into());
+                });
+            });
+        });
+    }
+
     // 聊天：纯文本，走互联链路（未连接时提示）
     {
         let window_weak = window.as_weak();

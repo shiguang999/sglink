@@ -4760,6 +4760,7 @@ dependencies = [
  "openh264",
  "sglink-identity",
  "sglink-interconnect",
+ "sglink-relay",
  "slint",
  "slint-build",
 ]

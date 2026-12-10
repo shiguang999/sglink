@@ -336,19 +336,13 @@ impl LinkService {
         self.media.lock().ok().and_then(|mut slot| slot.take())
     }
 
-    /// 经中继连接对端（跨网络）：先连中继声明房间号，再做互联握手。
-    pub fn start_via_relay(&self, relay_addr: String, room: String, device_id: String) {
-        if self.running.swap(true, Ordering::SeqCst) {
-            return;
-        }
-        let logs = self.logs.clone();
-        let connected = self.connected.clone();
-        let running = self.running.clone();
+    /// 直连对端（局域网）：作为发起方握手，然后进入会话循环。
+    pub fn connect_direct(&self, address: String, device_id: String) -> bool {
         let log = {
-            let logs = logs.clone();
+            let logs = self.logs.clone();
             move |text: String| {
                 if let Ok(mut list) = logs.lock() {
-                    list.push(text.clone());
+                    list.push(text);
                     if list.len() > 200 {
                         let drop = list.len() - 200;
                         list.drain(0..drop);
@@ -356,25 +350,23 @@ impl LinkService {
                 }
             }
         };
-        log(format!("正在经中继连接 {relay_addr}（房间 {room}）"));
-        let stream = sglink_relay_client_connect(&relay_addr, &room);
-        match stream {
+        match TcpStream::connect(&address) {
             Ok(mut stream) => {
-                log(format!("中继已配对：{relay_addr} / {room}"));
+                let _ = stream.set_nodelay(true);
                 let hello = InterconnectHello::new(LinkRole::Pc, device_id.as_str(), "SgLink 电脑");
-                if Link::handshake_responder(&mut stream, &hello).is_err() {
-                    log("中继握手失败".to_string());
-                    self.running.store(false, Ordering::SeqCst);
-                    return;
+                if Link::handshake(&mut stream, &hello).is_err() {
+                    log(format!("直连握手失败：{address}"));
+                    return false;
                 }
-                connected.store(true, Ordering::SeqCst);
-                log("中继握手成功，链路已建立".to_string());
-                // 中继会话与直连一致：收帧/聊天/控制事件，直到断开
+                self.connected.store(true, Ordering::SeqCst);
+                log(format!("直连成功：{address}"));
                 if let Ok(clone) = stream.try_clone()
                     && let Ok(mut slot) = self.writer.lock()
                 {
                     *slot = Some(clone);
                 }
+                let running = self.running.clone();
+                running.store(true, Ordering::SeqCst);
                 let context = SessionContext {
                     events: &self.events,
                     files: &self.files,
@@ -383,23 +375,96 @@ impl LinkService {
                     save_dir: &default_save_dir(),
                     running: &running,
                 };
-                let log_for_session = log.clone();
-                serve_connection(&mut stream, &context, &log_for_session);
+                serve_connection(&mut stream, &context, &log);
                 if let Ok(mut slot) = self.writer.lock() {
                     *slot = None;
                 }
                 if let Some(frame) = self.media.lock().ok().and_then(|mut slot| slot.take()) {
                     save_session_thumb(&self.thumbs, &frame, &log);
                 }
-                connected.store(false, Ordering::SeqCst);
+                self.connected.store(false, Ordering::SeqCst);
                 running.store(false, Ordering::SeqCst);
-                log("中继会话结束".to_string());
+                log("直连会话结束".to_string());
+                true
             }
             Err(error) => {
-                log(format!("中继连接失败：{error}"));
-                self.running.store(false, Ordering::SeqCst);
+                log(format!("直连失败：{address}（{error}）"));
+                false
             }
         }
+    }
+
+    /// 经中继连接对端（跨网络）：后台线程连接中继 → 声明房间 → 握手 → 会话循环。
+    pub fn start_via_relay(&self, relay_addr: String, room: String, device_id: String) {
+        if self.running.swap(true, Ordering::SeqCst) {
+            return;
+        }
+        let logs = self.logs.clone();
+        let connected = self.connected.clone();
+        let running = self.running.clone();
+        let media = self.media.clone();
+        let files = self.files.clone();
+        let chats = self.chats.clone();
+        let thumbs = self.thumbs.clone();
+        let events = self.events.clone();
+        let writer = self.writer.clone();
+        let log = {
+            let logs = logs.clone();
+            move |text: String| {
+                if let Ok(mut list) = logs.lock() {
+                    list.push(text);
+                    if list.len() > 200 {
+                        let drop = list.len() - 200;
+                        list.drain(0..drop);
+                    }
+                }
+            }
+        };
+        std::thread::spawn(move || {
+            let log_thread = log.clone();
+            log_thread(format!("正在经服务器连接 {relay_addr}（连接码 {room}）"));
+            let mut stream = match sglink_relay_client_connect(&relay_addr, &room) {
+                Ok(stream) => stream,
+                Err(error) => {
+                    log_thread(format!("服务器连接失败：{error}"));
+                    running.store(false, Ordering::SeqCst);
+                    return;
+                }
+            };
+            log_thread(format!("服务器已配对：{relay_addr} / {room}"));
+            let hello = InterconnectHello::new(LinkRole::Pc, device_id.as_str(), "SgLink 电脑");
+            if Link::handshake_responder(&mut stream, &hello).is_err() {
+                log_thread("服务器握手失败".to_string());
+                running.store(false, Ordering::SeqCst);
+                return;
+            }
+            connected.store(true, Ordering::SeqCst);
+            log_thread("服务器握手成功，链路已建立".to_string());
+            if let Ok(clone) = stream.try_clone()
+                && let Ok(mut slot) = writer.lock()
+            {
+                *slot = Some(clone);
+            }
+            let save_dir = default_save_dir();
+            let context = SessionContext {
+                events: &events,
+                files: &files,
+                media: &media,
+                chats: &chats,
+                save_dir: &save_dir,
+                running: &running,
+            };
+            serve_connection(&mut stream, &context, &log_thread);
+            if let Ok(mut slot) = writer.lock() {
+                *slot = None;
+            }
+            if let Some(frame) = media.lock().ok().and_then(|mut slot| slot.take()) {
+                save_session_thumb(&thumbs, &frame, &log_thread);
+            }
+            connected.store(false, Ordering::SeqCst);
+            running.store(false, Ordering::SeqCst);
+            log_thread("服务器会话结束".to_string());
+        });
     }
 
     pub fn log(&self, text: impl Into<String>) {
