@@ -26,8 +26,8 @@ pub struct PunchConfig {
 impl Default for PunchConfig {
     fn default() -> Self {
         Self {
-            timeout: Duration::from_secs(5),
-            interval: Duration::from_millis(200),
+            timeout: Duration::from_secs(10),
+            interval: Duration::from_millis(50),
         }
     }
 }

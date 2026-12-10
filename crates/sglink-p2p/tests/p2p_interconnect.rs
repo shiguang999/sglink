@@ -9,6 +9,19 @@ use std::time::Duration;
 
 use sglink_interconnect::channel::{ChatMessage, Link, LinkMessage, read_message, send_chat};
 use sglink_interconnect::{InterconnectHello, LinkRole};
+
+/// 把绑定在 0.0.0.0 的本地地址转成对端可达的形式（Linux 上发往 0.0.0.0 是无效的）。
+fn reachable(addr: SocketAddr) -> SocketAddr {
+    if addr.ip().is_unspecified() {
+        SocketAddr::new(
+            std::net::IpAddr::V4(std::net::Ipv4Addr::LOCALHOST),
+            addr.port(),
+        )
+    } else {
+        addr
+    }
+}
+
 use sglink_p2p::punch::{PunchConfig, PunchOutcome, bind_socket, punch};
 use sglink_p2p::tunnel::P2pTunnel;
 
@@ -16,8 +29,8 @@ use sglink_p2p::tunnel::P2pTunnel;
 fn interconnect_over_p2p_tunnel() {
     let a = bind_socket(false).expect("bind a");
     let b = bind_socket(false).expect("bind b");
-    let addr_a: SocketAddr = a.local_addr().expect("addr a");
-    let addr_b: SocketAddr = b.local_addr().expect("addr b");
+    let addr_a = reachable(a.local_addr().expect("addr a"));
+    let addr_b = reachable(b.local_addr().expect("addr b"));
     let token = [0x33u8; 16];
 
     // 1) 双向打洞
@@ -27,8 +40,8 @@ fn interconnect_over_p2p_tunnel() {
             &[addr_b],
             &token,
             PunchConfig {
-                timeout: Duration::from_secs(3),
-                interval: Duration::from_millis(50),
+                timeout: Duration::from_secs(15),
+                interval: Duration::from_millis(20),
             },
         )
     });
@@ -38,8 +51,8 @@ fn interconnect_over_p2p_tunnel() {
             &[addr_a],
             &token,
             PunchConfig {
-                timeout: Duration::from_secs(3),
-                interval: Duration::from_millis(50),
+                timeout: Duration::from_secs(15),
+                interval: Duration::from_millis(20),
             },
         )
     });

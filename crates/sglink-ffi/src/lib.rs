@@ -3336,6 +3336,21 @@ mod p2p_abi {
         None
     }
 
+    /// 把 0.0.0.0 绑定地址转成对端可达的候选（用局域网 IP）。
+    fn reachable_candidate(local: std::net::SocketAddr) -> String {
+        if !local.ip().is_unspecified() {
+            return local.to_string();
+        }
+        let lan_ip = std::net::UdpSocket::bind("0.0.0.0:0")
+            .and_then(|socket| {
+                socket.connect("8.8.8.8:80")?;
+                socket.local_addr()
+            })
+            .map(|addr| addr.ip().to_string())
+            .unwrap_or_else(|_| "127.0.0.1".to_string());
+        format!("{lan_ip}:{}", local.port())
+    }
+
     fn token(room: &str, device_id: &str) -> [u8; 16] {
         let mut token = [0u8; 16];
         for (index, byte) in room.bytes().chain(device_id.bytes()).enumerate() {
@@ -3395,7 +3410,7 @@ mod p2p_abi {
                 }
             };
             let local = match socket.local_addr() {
-                Ok(addr) => addr.to_string(),
+                Ok(addr) => reachable_candidate(addr),
                 Err(error) => {
                     let _ = tx.send(format!("p2p:error:读取本地地址失败 {error}"));
                     return;

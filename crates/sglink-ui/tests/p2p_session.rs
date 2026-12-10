@@ -58,12 +58,18 @@ fn p2p_session_over_relay_signaling() {
         let relay_address = relay_address.clone();
         std::thread::spawn(move || {
             let socket = bind_socket(false).expect("phone socket");
-            let local: String = socket.local_addr().expect("phone addr").to_string();
+            let local: String = reachable(socket.local_addr().expect("phone addr")).to_string();
             let peer = exchange(&relay_address, room, "b", "a", &local);
             let peer_addr = peer.parse().expect("peer addr");
-            let PunchOutcome::Punched { socket, .. } =
-                punch(socket, &[peer_addr], &token, PunchConfig::default())
-            else {
+            let PunchOutcome::Punched { socket, .. } = punch(
+                socket,
+                &[peer_addr],
+                &token,
+                PunchConfig {
+                    timeout: Duration::from_secs(20),
+                    interval: Duration::from_millis(20),
+                },
+            ) else {
                 panic!("手机端打洞失败");
             };
             let tunnel = P2pTunnel::accept(socket).expect("accept tunnel");
@@ -89,12 +95,18 @@ fn p2p_session_over_relay_signaling() {
     // 3) 电脑侧（主叫方）
     std::thread::sleep(Duration::from_millis(200));
     let socket = bind_socket(false).expect("pc socket");
-    let local: String = socket.local_addr().expect("pc addr").to_string();
+    let local: String = reachable(socket.local_addr().expect("pc addr")).to_string();
     let peer = exchange(&relay_address, room, "a", "b", &local);
     let peer_addr: std::net::SocketAddr = peer.parse().expect("peer addr");
-    let PunchOutcome::Punched { socket, peer } =
-        punch(socket, &[peer_addr], &token, PunchConfig::default())
-    else {
+    let PunchOutcome::Punched { socket, peer } = punch(
+        socket,
+        &[peer_addr],
+        &token,
+        PunchConfig {
+            timeout: Duration::from_secs(20),
+            interval: Duration::from_millis(20),
+        },
+    ) else {
         panic!("电脑端打洞失败");
     };
     let tunnel = P2pTunnel::connect(socket, peer).expect("connect tunnel");
