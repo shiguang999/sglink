@@ -32,8 +32,79 @@ fn main() -> Result<(), slint::PlatformError> {
     let window = MainWindow::new()?;
     window.set_local_id(short_id.as_str().into());
 
+    // 账号信息（P1：本地用户名 + 自建服务器地址；登录态在 P4 接账号服务）
+    let account_name = std::env::var("USER")
+        .or_else(|_| std::env::var("USERNAME"))
+        .unwrap_or_else(|_| "本地用户".to_string());
+    window.set_account_name(account_name.into());
+    window.set_account_server("已登录 · sglink.jdouzi.net".into());
+
+    // 远程页：ID/IP 模式切换与连接（P1 先做校验与提示，真实会话在 P2 接远程控制）
+    {
+        let window_weak = window.as_weak();
+        window.on_switch_remote_tab(move |mode| {
+            if let Some(ui) = window_weak.upgrade() {
+                ui.set_remote_tab(mode);
+                ui.set_remote_connect_result(
+                    if mode == 0 {
+                        "ID 连接：输入 9 位设备 ID"
+                    } else {
+                        "IP 连接：输入 对方IP:端口"
+                    }
+                    .into(),
+                );
+            }
+        });
+    }
+    {
+        let window_weak = window.as_weak();
+        window.on_open_remote_input(move || {
+            if let Some(ui) = window_weak.upgrade() {
+                // P1：文本框弹窗在 P2 实现，这里填入示例值便于验证交互
+                let sample = if ui.get_remote_tab() == 0 {
+                    "246 813 579"
+                } else {
+                    "192.168.1.238:52888"
+                };
+                ui.set_remote_id_input(sample.into());
+            }
+        });
+    }
+    {
+        let window_weak = window.as_weak();
+        window.on_connect_remote(move || {
+            let Some(ui) = window_weak.upgrade() else {
+                return;
+            };
+            let value = ui.get_remote_id_input().to_string();
+            let result = if value.trim().is_empty() {
+                "请输入设备 ID 或 IP 后再连接".to_string()
+            } else if ui.get_remote_tab() == 0 {
+                let digits: String = value.chars().filter(|c| c.is_ascii_digit()).collect();
+                if digits.len() == 9 {
+                    format!("ID {digits}：远程会话建立中…（P2 接入画面传输）")
+                } else {
+                    "设备 ID 需要 9 位数字".to_string()
+                }
+            } else if value.contains(':') {
+                format!("直连 {value}：正在尝试建立远程会话…（P2 接入画面传输）")
+            } else {
+                "IP 连接需要「IP:端口」格式".to_string()
+            };
+            ui.set_remote_connect_result(result.into());
+        });
+    }
+
     // 互联监听：真正调用 sglink-interconnect（TCP 19222 + 帧通道）
     let service = Arc::new(LinkService::new());
+    // 自动化/无头验证用：SGLINK_AUTOSTART_LINK=1 启动即监听，SGLINK_OPEN_MIRROR=1 直接打开镜像窗口
+    if std::env::var("SGLINK_AUTOSTART_LINK").as_deref() == Ok("1") {
+        let port = std::env::var("SGLINK_LINK_PORT")
+            .ok()
+            .and_then(|value| value.parse::<u16>().ok())
+            .unwrap_or(19222);
+        service.start(port, id_hex.clone());
+    }
     let device_id = id_hex.clone();
     {
         let window_weak = window.as_weak();
