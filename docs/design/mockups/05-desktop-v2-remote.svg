@@ -1,0 +1,97 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1280" height="800" viewBox="0 0 1280 800">
+  <defs>
+    <linearGradient id="bg2" x1="0" y1="0" x2="1" y2="1"><stop offset="0" stop-color="#F6F8FC"/><stop offset="1" stop-color="#EDF2FA"/></linearGradient>
+    <filter id="sh2" x="-20%" y="-20%" width="140%" height="140%"><feDropShadow dx="0" dy="6" stdDeviation="12" flood-color="#0F172A" flood-opacity="0.08"/></filter>
+  </defs>
+  <rect width="1280" height="800" fill="url(#bg2)"/>
+
+  <!-- sidebar -->
+  <rect x="0" y="0" width="216" height="800" fill="#0F172A"/>
+  <rect x="20" y="22" width="30" height="30" rx="9" fill="#2563EB"/>
+  <text x="35" y="43" font-family="Helvetica" font-size="15" font-weight="700" fill="#fff" text-anchor="middle">sg</text>
+  <text x="62" y="43" font-family="Helvetica" font-size="16" font-weight="700" fill="#F8FAFC">SgLink</text>
+
+  <!-- 主导航：远程 / 互联 / 设置 -->
+  <g font-family="Helvetica" font-size="14">
+    <rect x="12" y="80" width="192" height="38" rx="10" fill="#1E293B"/>
+    <text x="46" y="105" fill="#FFFFFF" font-weight="600">远程</text>
+    <circle cx="30" cy="99" r="4" fill="#38BDF8"/>
+    <text x="46" y="148" fill="#94A3B8">互联</text>
+    <circle cx="30" cy="143" r="4" fill="#64748B"/>
+    <text x="46" y="191" fill="#94A3B8">设置</text>
+    <circle cx="30" cy="186" r="4" fill="#64748B"/>
+  </g>
+
+  <!-- 个人中心（侧栏底部） -->
+  <line x1="20" y1="660" x2="196" y2="660" stroke="#1E293B"/>
+  <circle cx="42" cy="700" r="18" fill="#2563EB"/>
+  <text x="42" y="707" font-family="Helvetica" font-size="15" text-anchor="middle" fill="#fff" font-weight="700">我</text>
+  <text x="70" y="697" font-family="Helvetica" font-size="13" font-weight="600" fill="#F8FAFC">weixueyang</text>
+  <text x="70" y="715" font-family="Helvetica" font-size="11" fill="#64748B">已登录 · sglink.jdouzi.net</text>
+  <text x="20" y="752" font-family="Helvetica" font-size="11" fill="#475569">SgLink 0.2.0</text>
+
+  <!-- content: 远程（参考图1布局） -->
+  <text x="248" y="52" font-family="Helvetica" font-size="13" fill="#64748B">远程</text>
+  <!-- 顶部模式：ID 连接 / IP 连接 -->
+  <rect x="248" y="64" width="120" height="36" rx="10" fill="#2563EB"/>
+  <text x="278" y="88" font-family="Helvetica" font-size="13" fill="#fff" font-weight="600">ID 连接</text>
+  <rect x="376" y="64" width="120" height="36" rx="10" fill="#E2E8F0"/>
+  <text x="406" y="88" font-family="Helvetica" font-size="13" fill="#334155">IP 连接</text>
+
+  <g filter="url(#sh2)"><rect x="248" y="116" width="470" height="250" rx="18" fill="#fff"/></g>
+  <text x="272" y="152" font-family="Helvetica" font-size="17" font-weight="700" fill="#0F172A">本桌面</text>
+  <text x="272" y="176" font-family="Helvetica" font-size="12" fill="#64748B">将 ID 和密码分享给连接方</text>
+  <text x="272" y="206" font-family="Helvetica" font-size="11.5" fill="#94A3B8">本机 ID</text>
+  <rect x="272" y="214" width="422" height="52" rx="12" fill="#F1F5F9"/>
+  <text x="292" y="248" font-family="Helvetica" font-size="22" font-weight="700" fill="#0F172A">621 359 144</text>
+  <text x="272" y="292" font-family="Helvetica" font-size="11.5" fill="#94A3B8">密码</text>
+  <rect x="272" y="300" width="422" height="46" rx="12" fill="#F1F5F9"/>
+  <text x="292" y="330" font-family="Helvetica" font-size="20" fill="#0F172A">Ab12Cd</text>
+
+  <g filter="url(#sh2)"><rect x="742" y="116" width="506" height="250" rx="18" fill="#fff"/></g>
+  <text x="766" y="152" font-family="Helvetica" font-size="17" font-weight="700" fill="#0F172A">远程桌面</text>
+  <text x="766" y="176" font-family="Helvetica" font-size="12" fill="#64748B">输入设备 ID，连接远程桌面</text>
+  <text x="766" y="206" font-family="Helvetica" font-size="11.5" fill="#94A3B8">对端 ID</text>
+  <rect x="766" y="214" width="458" height="52" rx="12" fill="#F1F5F9"/>
+  <text x="786" y="247" font-family="Helvetica" font-size="13" fill="#94A3B8">请输入 9 位设备 ID</text>
+  <rect x="766" y="290" width="458" height="52" rx="12" fill="#2563EB"/>
+  <text x="965" y="323" font-family="Helvetica" font-size="14" fill="#fff" font-weight="600" text-anchor="middle">连接</text>
+
+  <!-- 近期连接 -->
+  <text x="248" y="404" font-family="Helvetica" font-size="16" font-weight="700" fill="#0F172A">近期连接</text>
+  <rect x="1104" y="382" width="144" height="34" rx="10" fill="#fff" stroke="#E2E8F0"/>
+  <text x="1124" y="404" font-family="Helvetica" font-size="12" fill="#334155">全部设备 ▾</text>
+  <g>
+    <rect x="248" y="428" width="300" height="200" rx="16" fill="#fff"/>
+    <rect x="264" y="444" width="268" height="110" rx="10" fill="#0F172A"/>
+    <text x="280" y="486" font-family="monospace" font-size="10" fill="#38BDF8">$ sglink --serve</text>
+    <text x="280" y="504" font-family="monospace" font-size="10" fill="#64748B">listening 19222</text>
+    <text x="280" y="522" font-family="monospace" font-size="10" fill="#64748B">peer connected</text>
+    <rect x="264" y="444" width="64" height="22" rx="11" fill="#dcfce7"/>
+    <text x="276" y="459" font-family="Helvetica" font-size="10" fill="#15803D">● 在线</text>
+    <text x="264" y="582" font-family="Helvetica" font-size="14" font-weight="700" fill="#0F172A">Dev Workstation</text>
+    <text x="264" y="602" font-family="Helvetica" font-size="11.5" fill="#64748B">987654321</text>
+    <rect x="488" y="570" width="44" height="30" rx="9" fill="#E0E7FF"/>
+    <text x="502" y="590" font-family="Helvetica" font-size="13" fill="#4338CA">→</text>
+
+    <rect x="564" y="428" width="300" height="200" rx="16" fill="#fff"/>
+    <rect x="580" y="444" width="268" height="110" rx="10" fill="#F8FAFC"/>
+    <text x="596" y="490" font-family="Helvetica" font-size="11" fill="#334155">Office PC · Windows 11</text>
+    <rect x="580" y="444" width="64" height="22" rx="11" fill="#dcfce7"/>
+    <text x="592" y="459" font-family="Helvetica" font-size="10" fill="#15803D">● 在线</text>
+    <text x="580" y="582" font-family="Helvetica" font-size="14" font-weight="700" fill="#0F172A">Office PC</text>
+    <text x="580" y="602" font-family="Helvetica" font-size="11.5" fill="#64748B">246813579</text>
+
+    <rect x="880" y="428" width="300" height="200" rx="16" fill="#fff"/>
+    <rect x="896" y="444" width="268" height="110" rx="10" fill="#F8FAFC"/>
+    <text x="912" y="490" font-family="Helvetica" font-size="11" fill="#334155">Home Laptop · Linux</text>
+    <rect x="896" y="444" width="64" height="22" rx="11" fill="#dcfce7"/>
+    <text x="908" y="459" font-family="Helvetica" font-size="10" fill="#15803D">● 在线</text>
+    <text x="896" y="582" font-family="Helvetica" font-size="14" font-weight="700" fill="#0F172A">Home Laptop</text>
+    <text x="896" y="602" font-family="Helvetica" font-size="11.5" fill="#64748B">135792468</text>
+  </g>
+
+  <rect x="248" y="660" width="1000" height="52" rx="14" fill="#fff"/>
+  <circle cx="276" cy="686" r="5" fill="#22C55E"/>
+  <text x="292" y="691" font-family="Helvetica" font-size="12" fill="#334155">已连接服务器 · sglink.jdouzi.net:443 · 端到端加密</text>
+</svg>

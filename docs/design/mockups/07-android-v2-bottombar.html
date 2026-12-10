@@ -1,0 +1,65 @@
+<!doctype html><html><head><meta charset="utf-8"><style>html,body{margin:0;background:#0B1220}svg{display:block;width:540px;height:960px}</style></head><body><svg xmlns="http://www.w3.org/2000/svg" width="1080" height="1920" viewBox="0 0 1080 1920">  <defs>
+    <linearGradient id="abg" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#0B1220"/><stop offset="1" stop-color="#111827"/></linearGradient>
+    <linearGradient id="glass" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0" stop-color="#FFFFFF" stop-opacity="0.16"/><stop offset="1" stop-color="#FFFFFF" stop-opacity="0.06"/>
+    </linearGradient>
+    <filter id="blur"><feGaussianBlur stdDeviation="12"/></filter>
+  </defs>
+  <rect width="1080" height="1920" fill="url(#abg)"/>
+  <text x="60" y="80" font-family="Helvetica" font-size="30" fill="#E2E8F0">9:41</text>
+  <text x="880" y="80" font-family="Helvetica" font-size="26" fill="#94A3B8">5G</text>
+
+  <!-- 顶部标题 + 个人入口 -->
+  <text x="60" y="180" font-family="Helvetica" font-size="44" font-weight="700" fill="#F8FAFC">远程</text>
+  <circle cx="970" cy="160" r="34" fill="#2563EB"/>
+  <text x="970" y="172" font-family="Helvetica" font-size="24" text-anchor="middle" fill="#fff" font-weight="700">我</text>
+
+  <!-- 设备卡片 -->
+  <rect x="60" y="230" width="960" height="300" rx="28" fill="#1E293B"/>
+  <text x="100" y="300" font-family="Helvetica" font-size="32" font-weight="700" fill="#F8FAFC">我的电脑 · Win11</text>
+  <text x="100" y="344" font-family="Helvetica" font-size="22" fill="#22C55E">● 已连接 · 局域网 6 ms</text>
+  <rect x="100" y="370" width="880" height="110" rx="20" fill="#0F172A"/>
+  <text x="128" y="415" font-family="Helvetica" font-size="20" fill="#94A3B8">本机 ID</text>
+  <text x="128" y="455" font-family="Helvetica" font-size="34" font-weight="700" fill="#F8FAFC">621 359 144</text>
+  <text x="700" y="415" font-family="Helvetica" font-size="20" fill="#94A3B8">密码</text>
+  <text x="700" y="455" font-family="Helvetica" font-size="34" font-weight="700" fill="#F8FAFC">Ab12Cd</text>
+
+  <!-- 远程操作 -->
+  <rect x="60" y="560" width="960" height="220" rx="28" fill="#2563EB"/>
+  <text x="100" y="628" font-family="Helvetica" font-size="34" font-weight="700" fill="#fff">连接远程桌面</text>
+  <text x="100" y="672" font-family="Helvetica" font-size="22" fill="#BFDBFE">输入电脑 ID 或 IP，即可控制电脑</text>
+  <rect x="100" y="700" width="300" height="60" rx="18" fill="#1D4ED8"/>
+  <text x="140" y="738" font-family="Helvetica" font-size="24" fill="#fff">立即连接</text>
+
+  <!-- 最近连接 -->
+  <text x="60" y="850" font-family="Helvetica" font-size="30" font-weight="700" fill="#F8FAFC">最近连接</text>
+  <g font-family="Helvetica">
+    <rect x="60" y="880" width="460" height="150" rx="24" fill="#1E293B"/>
+    <text x="96" y="936" font-size="26" font-weight="600" fill="#F8FAFC">Dev Workstation</text>
+    <text x="96" y="972" font-size="20" fill="#64748B">987654321 · 2 小时前</text>
+    <rect x="560" y="880" width="460" height="150" rx="24" fill="#1E293B"/>
+    <text x="596" y="936" font-size="26" font-weight="600" fill="#F8FAFC">Office PC</text>
+    <text x="596" y="972" font-size="20" fill="#64748B">246813579 · 昨天</text>
+  </g>
+
+  <!-- 页面内容淡出到玻璃导航栏 -->
+  <rect x="0" y="1560" width="1080" height="360" fill="#0B1220" opacity="0.35"/>
+
+  <!-- 玻璃拟态底部导航 -->
+  <g>
+    <rect x="40" y="1660" width="1000" height="190" rx="42" fill="url(#glass)" stroke="#FFFFFF" stroke-opacity="0.18"/>
+    <!-- 远程（选中：蓝色胶囊） -->
+    <rect x="70" y="1690" width="210" height="130" rx="30" fill="#2563EB" fill-opacity="0.9"/>
+    <circle cx="175" cy="1734" r="18" fill="#BFDBFE"/>
+    <text x="175" y="1798" font-family="Helvetica" font-size="24" fill="#fff" text-anchor="middle" font-weight="600">远程</text>
+    <!-- 互联 -->
+    <circle cx="405" cy="1734" r="18" fill="#94A3B8"/>
+    <text x="405" y="1798" font-family="Helvetica" font-size="24" fill="#94A3B8" text-anchor="middle">互联</text>
+    <!-- 聊天 -->
+    <circle cx="635" cy="1734" r="18" fill="#94A3B8"/>
+    <text x="635" y="1798" font-family="Helvetica" font-size="24" fill="#94A3B8" text-anchor="middle">聊天</text>
+    <!-- 我的 -->
+    <circle cx="865" cy="1734" r="18" fill="#94A3B8"/>
+    <text x="865" y="1798" font-family="Helvetica" font-size="24" fill="#94A3B8" text-anchor="middle">我的</text>
+  </g>
+</svg></body></html>
