@@ -10,7 +10,7 @@
 | ① | 设备首页 / 连接 | ✅ 远程页（ID 连接 / IP 连接，自动传输） | ✅ 远程页 | `32-server-443.png`、`20-android-4tab.png` |
 | ② | 手机画面镜像到电脑（远程控制） | ✅ 镜像窗口 + 反向控制 | ✅ MediaProjection 采集 | `24-mirror-network-frames.png`、`14-android-mirror-received.jpg`、`25-reverse-control.png` |
 | ③ | 互联（通知/剪贴板/文件/电量） | ✅ 互联页 7 Tab + 事件流 | ✅ 互联面板 | `16-interconnect-overview.png` |
-| ④ | 传输方式选择 | ✅ 自动（局域网优先，失败走服务器）+ 蓝牙辅助通道 | ✅ 同策略 | `31-auto-transport.png`、`29-relay-mirror.jpg`、`33-settings-ble.png` |
+| ④ | 传输方式选择 | ✅ 局域网直连 → P2P 打洞 → 服务器中继（三级自动回落）+ 蓝牙辅助通道 | ✅ 同策略（含 P2P 失败自动回落） | `31-auto-transport.png`、`29-relay-mirror.jpg`、`33-settings-ble.png`、`35-android-fallback.png` |
 | ⑤ | 设置与安全 | ✅ 传输/安全/关于 | 🟡 我的页（权限状态） | `21-sidebar-aligned.png` |
 
 ## 二、界面实物（均为真实运行截图）
@@ -42,12 +42,33 @@
 | 真实 BLE 广播 / 扫描 | 🟡 接入点已留（`sglink_ble::radio`），需蓝牙硬件 |
 | 唤醒后切回 Wi-Fi/服务器传流 | 🟡 协议已支持（`FLAG_WAKE_REQUEST`） |
 
+## 二·六、传输方式三级回落（2026-12-10）
+
+参考 demo/PiuLink 的实现（`services/rendezvous/punch.go` + `engines/rust/tunnel`）补上了 P2P 打洞：
+
+```
+点「连接」
+  ├─ ① 局域网 TCP 直连            成功 → 「直连」
+  ├─ ② P2P 打洞（STUN→候选交换→UDP 打洞→QUIC）成功 → 「直连（P2P）」
+  └─ ③ 服务器中继（sglink-relay）  成功 → 「中继」
+```
+
+| 环节 | 证据 |
+|---|---|
+| STUN 取公网候选 | `stun.l.google.com` → `124.126.140.59:50540`（实测） |
+| P2P 会话端到端 | `p2p_session` 测试：信令→打洞→QUIC→握手→两条聊天全收到 ✅ |
+| 互联协议直跑 P2P | `p2p_interconnect` 测试 ✅（协议零改动） |
+| Android P2P 失败自动回落 | 实测日志：`P2P 打洞失败…自动回落服务器中继 → 服务器连接成功 fd=97` |
+| 中继串流 | `29-relay-mirror.jpg`（手机画面经中继到达 PC） |
+
+未验证：真实跨 NAT（手机 4G ↔ 电脑宽带），模拟器与本机共用 NAT 无法构成该场景。
+
 ## 三、工程状态
 
 | 项 | 状态 |
 |---|---|
 | Rust 工作区 | 13 个 crate（proto / transport / identity / authz / session / interconnect / **relay** / ffi / cli / napi / control / ui） |
-| 测试 | **42 个测试套件全绿**（含 BLE 4 项 / 中继 4 项 / 反向控制 / 聊天 / 缩略图 / 镜像） |
+| 测试 | **50 个测试套件全绿**（含 P2P 14 项 / 中继 5 项 / BLE 4 项 / 反向控制 / 聊天 / 缩略图 / 镜像 / P2P 会话端到端） |
 | 静态检查 | `cargo fmt` ✅、`clippy --workspace --all-targets -D warnings` ✅ |
 | CI | linux-ci 绿（最新 `f26c239`）；windows-build 已产出 `SgLink.exe`（Rust+Slint 界面） |
 | 产物 | Android APK（arm64 + x86_64）、Windows zip（SgLink.exe + SgLink-Legacy.exe） |
