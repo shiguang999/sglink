@@ -13,6 +13,14 @@ use std::time::Duration;
 use sglink_interconnect::channel::{Inbound, Link, receive_inbound};
 use sglink_interconnect::{InterconnectEvent, InterconnectHello, LinkRole};
 
+/// 一次会话结束后的缩略图（抓最后一帧镜像保存）。
+#[derive(Clone)]
+pub struct SessionThumb {
+    pub path: std::path::PathBuf,
+    pub name: String,
+    pub at_label: String,
+}
+
 /// 一条聊天消息（UI 展示用）。
 #[derive(Clone)]
 pub struct ChatLine {
@@ -29,6 +37,7 @@ pub struct Snapshot {
     pub connected: bool,
     pub event_count: u64,
     pub chats: Vec<ChatLine>,
+    pub thumbs: Vec<SessionThumb>,
     pub logs: Vec<String>,
     pub files: Vec<ReceivedFile>,
 }
@@ -59,6 +68,7 @@ pub struct LinkService {
     files: Arc<Mutex<Vec<ReceivedFile>>>,
     media: Arc<Mutex<Option<MediaFrame>>>,
     chats: Arc<Mutex<Vec<ChatLine>>>,
+    thumbs: Arc<Mutex<Vec<SessionThumb>>>,
     writer: Arc<Mutex<Option<TcpStream>>>,
     handle: Mutex<Option<std::thread::JoinHandle<()>>>,
 }
@@ -80,6 +90,7 @@ impl LinkService {
             files: Arc::new(Mutex::new(Vec::new())),
             media: Arc::new(Mutex::new(None)),
             chats: Arc::new(Mutex::new(Vec::new())),
+            thumbs: Arc::new(Mutex::new(Vec::new())),
             writer: Arc::new(Mutex::new(None)),
             handle: Mutex::new(None),
         }
@@ -108,6 +119,7 @@ impl LinkService {
         let files = self.files.clone();
         let media = self.media.clone();
         let chats = self.chats.clone();
+        let thumbs = self.thumbs.clone();
         let writer = self.writer.clone();
         let bound_port = self.port.clone();
         let log = move |text: String| {
@@ -123,6 +135,7 @@ impl LinkService {
         let files_for_thread = files.clone();
         let media_for_thread = media.clone();
         let chats_for_thread = chats.clone();
+        let thumbs_for_thread = thumbs.clone();
         let writer_for_thread = writer.clone();
         let save_dir = default_save_dir();
         let handle = std::thread::spawn(move || {
@@ -182,6 +195,14 @@ impl LinkService {
                                     running: &running,
                                 };
                                 serve_connection(&mut stream, &context, &log);
+                                // 会话结束时用最后一帧生成缩略图（用户策略：每次会话结束保存一次）
+                                if let Some(frame) = media_for_thread
+                                    .lock()
+                                    .ok()
+                                    .and_then(|mut slot| slot.take())
+                                {
+                                    save_session_thumb(&thumbs_for_thread, &frame, &log);
+                                }
                                 if let Ok(mut slot) = writer_for_thread.lock() {
                                     *slot = None;
                                 }
@@ -224,6 +245,11 @@ impl LinkService {
                 .chats
                 .lock()
                 .map(|chats| chats.clone())
+                .unwrap_or_default(),
+            thumbs: self
+                .thumbs
+                .lock()
+                .map(|thumbs| thumbs.clone())
                 .unwrap_or_default(),
             logs: self
                 .logs
@@ -275,6 +301,72 @@ impl LinkService {
     pub fn log(&self, text: impl Into<String>) {
         self.push_log(text);
     }
+}
+
+/// 把会话最后一帧解码并保存为 PNG 缩略图（无媒体帧时跳过）。
+fn save_session_thumb(
+    thumbs: &Mutex<Vec<SessionThumb>>,
+    frame: &MediaFrame,
+    log: &impl Fn(String),
+) {
+    if frame.codec != 1 {
+        return;
+    }
+    let Ok(mut decoder) = openh264::decoder::Decoder::new() else {
+        log("thumb skip: decoder".to_string());
+        return;
+    };
+    let decoded = match crate::video::decode_frame(&mut decoder, &frame.payload) {
+        Ok(Some(value)) => value,
+        Ok(None) => {
+            log("thumb skip: decoder returned none".to_string());
+            return;
+        }
+        Err(error) => {
+            log(format!("thumb skip: decode error {error}"));
+            return;
+        }
+    };
+    let dir = thumbs_dir();
+    if std::fs::create_dir_all(&dir).is_err() {
+        log(format!("thumb skip: mkdir {}", dir.display()));
+        return;
+    }
+    let stamp = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map(|value| value.as_millis())
+        .unwrap_or(0);
+    let path = dir.join(format!("session-{stamp}.png"));
+    if let Err(error) = crate::frame::write_png(&path, &decoded.rgba, decoded.width, decoded.height)
+    {
+        log(format!("thumb skip: write error {error}"));
+        return;
+    }
+    let label = format!("{}x{}", decoded.width, decoded.height);
+    log(format!("会话结束：已保存缩略图 {}", path.display()));
+    if let Ok(mut list) = thumbs.lock() {
+        list.insert(
+            0,
+            SessionThumb {
+                path,
+                name: "我的手机".to_string(),
+                at_label: label,
+            },
+        );
+        list.truncate(3);
+    }
+}
+
+/// 缩略图目录（缓存目录下的 SgLink/thumbs）。
+pub fn thumbs_dir() -> std::path::PathBuf {
+    let base = std::env::var_os("LOCALAPPDATA")
+        .or_else(|| std::env::var_os("XDG_CACHE_HOME"))
+        .map(std::path::PathBuf::from)
+        .or_else(|| {
+            std::env::var_os("HOME").map(|home| std::path::PathBuf::from(home).join(".cache"))
+        })
+        .unwrap_or_else(std::env::temp_dir);
+    base.join("SgLink").join("thumbs")
 }
 
 /// 会话期间共享的状态句柄（避免参数过多）。

@@ -10,6 +10,14 @@ export struct FileLine {
     text: string,
 }
 
+export struct RecentCard {
+    title: string,
+    subtitle: string,
+    status: string,
+    thumb: image,
+    has-thumb: bool,
+}
+
 export struct ChatBubble {
     text: string,
     outgoing: bool,
@@ -83,6 +91,7 @@ export component MainWindow inherits Window {
     in-out property <[LogLine]> logs: [];
     in-out property <[FileLine]> files: [];
     in-out property <[ChatBubble]> chat-bubbles: [];
+    in-out property <[RecentCard]> recent-cards: [];
     in-out property <string> chat-draft: "";
     callback chat-send(string);
 
@@ -309,7 +318,7 @@ export component MainWindow inherits Window {
                     }
                 }
 
-                // 近期连接（卡片带缩略图）
+                // 近期连接（会话结束后抓帧的真实缩略图）
                 Rectangle {
                     height: 214px; border-radius: 18px; background: transparent;
                     VerticalLayout {
@@ -318,21 +327,30 @@ export component MainWindow inherits Window {
                             Text { text: "近期连接"; font-size: 15px; font-weight: 700; color: Theme.text;
                                    vertical-alignment: TextVerticalAlignment.center; }
                             Rectangle { horizontal-stretch: 1; }
-                            Text { text: "全部设备 ▾"; font-size: 12px; color: Theme.muted;
-                                   vertical-alignment: TextVerticalAlignment.center; }
+                            Text {
+                                text: root.recent-cards.length > 0 ? "会话缩略图" : "暂无会话";
+                                font-size: 11.5px; color: Theme.faint;
+                                vertical-alignment: TextVerticalAlignment.center;
+                            }
                         }
                         HorizontalLayout {
                             spacing: 12px;
-                            for index in 3: Rectangle {
+                            for card in root.recent-cards: Rectangle {
                                 horizontal-stretch: 1; height: 176px; border-radius: 16px; background: Theme.card;
                                 VerticalLayout {
                                     padding: 12px; spacing: 6px;
-                                    // 缩略图占位（P2 用真实会话截图填充）
                                     Rectangle {
-                                        height: 96px; border-radius: 10px; background: #0F172A;
-                                        Text {
-                                            text: index == 0 ? "Dev Workstation" : index == 1 ? "Office PC" : "Home Laptop";
-                                            color: #93C5FD; font-size: 11px;
+                                        height: 96px; border-radius: 10px;
+                                        background: card.has-thumb ? #0F172A : #E2E8F0;
+                                        if card.has-thumb: Image {
+                                            source: card.thumb;
+                                            image-fit: ImageFit.cover;
+                                            width: 100%;
+                                            height: 100%;
+                                        }
+                                        if !card.has-thumb: Text {
+                                            text: "等待第一次会话";
+                                            color: Theme.faint; font-size: 11px;
                                             horizontal-alignment: TextHorizontalAlignment.center;
                                             vertical-alignment: TextVerticalAlignment.center;
                                         }
@@ -340,19 +358,14 @@ export component MainWindow inherits Window {
                                     HorizontalLayout {
                                         spacing: 6px;
                                         Rectangle { width: 6px; height: 6px; border-radius: 3px; background: Theme.success; }
-                                        Text { text: "在线"; font-size: 10.5px; color: Theme.success;
+                                        Text { text: card.status; font-size: 10.5px; color: Theme.success;
                                                vertical-alignment: TextVerticalAlignment.center; }
                                         Rectangle { horizontal-stretch: 1; }
-                                        Text { text: index == 0 ? "2 小时前" : index == 1 ? "昨天" : "3 天前";
-                                               font-size: 10px; color: Theme.faint;
+                                        Text { text: card.subtitle; font-size: 10px; color: Theme.faint;
                                                vertical-alignment: TextVerticalAlignment.center; }
                                     }
-                                    Text {
-                                        text: index == 0 ? "987654321" : index == 1 ? "246813579" : "135792468";
-                                        font-size: 11.5px; color: Theme.muted;
-                                    }
+                                    Text { text: card.title; font-size: 11.5px; color: Theme.muted; }
                                 }
-                                TouchArea { clicked => { root.page = 0; } }
                             }
                         }
                     }

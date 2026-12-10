@@ -20,6 +20,19 @@
 ### Docs
 - 验收报告补充：协议 golden 向量、控制面 HTTP 测试、交付物清单、多设备验证位置
 
+## [Unreleased] — 会话缩略图（会话结束抓帧落盘 + 远程页展示）（2026-12-10）
+
+### Added
+- `frame::write_png`（无第三方依赖的最小 PNG 编码，复用于测试与缩略图）
+- `LinkService`：会话结束时把最后一帧 H.264 解码并保存为 PNG（`~/.cache/SgLink/thumbs/session-*.png`，
+  Windows 为 `%LOCALAPPDATA%\SgLink\thumbs`），最多保留 3 条
+- 远程页「近期连接」卡片改为模型渲染，显示真实会话缩略图；无会话时展示占位
+- 新增测试 `session_thumb`（推帧 → 断开 → 断言生成 PNG 且为合法 PNG 文件）
+
+### Verified
+- `cargo test -p sglink-ui --test session_thumb` ✅
+- 桌面 UI 占位态截图：`docs/design/live/23-session-thumbnails.png`（容器内自动点击不稳定，真实缩略图展示待 Windows 包验证）
+
 ## [Unreleased] — Android 聊天收发打通（2026-12-10）
 
 ### Added

@@ -411,6 +411,30 @@ fn refresh(ui: &MainWindow, service: &LinkService) {
     let file_model = std::rc::Rc::new(slint::VecModel::from(file_lines));
     ui.set_files(file_model.into());
 
+    // 近期连接卡片：有缩略图就用真实画面，没有则占位
+    let mut cards: Vec<RecentCard> = snapshot
+        .thumbs
+        .iter()
+        .map(|thumb| RecentCard {
+            title: thumb.name.as_str().into(),
+            subtitle: thumb.at_label.as_str().into(),
+            status: "已保存".into(),
+            thumb: slint::Image::load_from_path(&thumb.path).unwrap_or_default(),
+            has_thumb: true,
+        })
+        .collect();
+    while cards.len() < 3 {
+        let slot = cards.len();
+        cards.push(RecentCard {
+            title: format!("未使用设备 {}", slot + 1).into(),
+            subtitle: "连接后会保存缩略图".into(),
+            status: "空闲".into(),
+            thumb: slint::Image::default(),
+            has_thumb: false,
+        });
+    }
+    ui.set_recent_cards(std::rc::Rc::new(slint::VecModel::from(cards)).into());
+
     let chat_bubbles: Vec<ChatBubble> = snapshot
         .chats
         .iter()
