@@ -9,7 +9,11 @@ repository.workspace = true
 license.workspace = true
 
 [dependencies]
+quinn.workspace = true
+rcgen = "0.14"
+rustls.workspace = true
 serde.workspace = true
+tokio = { workspace = true, features = ["rt-multi-thread", "net"] }
 serde_json.workspace = true
 thiserror.workspace = true
 

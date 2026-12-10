@@ -12,6 +12,7 @@
 //! 接口已按参考实现对齐，替换实现不影响上层。
 
 pub mod punch;
+pub mod quic;
 pub mod stun;
 
 use serde::{Deserialize, Serialize};

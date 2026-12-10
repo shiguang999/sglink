@@ -1,3 +1,17 @@
+## [Unreleased] — 打洞后的 QUIC 承载（P2P 数据通道打通）（2026-12-10）
+
+### Added
+- `sglink-p2p::quic`：在**打洞成功的 UDP socket 上**直接建 QUIC（复用同一 socket，避免重绑导致换 NAT 映射）
+  - `endpoint_over_socket(socket, server)`：`quinn::Endpoint::new(config, server_config, udp_socket, runtime)`
+  - `connect` / `accept` / `send` / `receive`（阻塞封装，内部共享多线程 tokio runtime）
+  - `close_connection` / `close_endpoint`：必须在 runtime 上下文释放 quinn 对象
+  - 自签证书 + `SkipVerify`（指纹在信令阶段校验）；ALPN `sglink-p2p/1`
+
+### Verified
+- 新增测试 `quic_over_punch`：两个 UDP socket 打洞 → 各自建 QUIC 端点 → 连接 → 单向流发送
+  `hello-over-p2p-quic` → 对端完整收到 ✅
+- `cargo test -p sglink-p2p`：14 项全过
+
 ## [Unreleased] — STUN 取公网候选 + UDP 打洞（2026-12-10）
 
 ### Added
