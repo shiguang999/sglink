@@ -191,6 +191,11 @@ public final class LinkService {
                 if (sink != null) sink.onEvent("chat:" + text);
                 continue;
             }
+            if (kind == 1) {
+                // P2P 失败：交给 UI 决定是否自动回落中继
+                if (sink != null) sink.onEvent("p2p-failed:" + text);
+                continue;
+            }
             if (kind == 6) {
                 if (sink != null) sink.onEvent("p2p-ready:" + text);
                 continue;

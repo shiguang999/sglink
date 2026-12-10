@@ -1,3 +1,15 @@
+## [Unreleased] — Android P2P 失败自动回落中继（2026-12-10）
+
+### Added
+- `LinkService` 把 P2P 失败原因作为 `p2p-failed:` 事件上报
+- Android 收到 `p2p-failed:` 后自动改走服务器中继（提示「P2P 打洞失败：原因，自动回落服务器中继」）
+
+### Verified
+- 模拟器实测完整回落链路：
+  `自动 P2P 打洞 → P2P 会话已启动 handle=2000 → P2P 打洞失败：等待对端候选超时，自动回落服务器中继 → 服务器连接成功 fd=97`
+  中继侧 `房间 fbroom 配对成功`，PC 端 `relay_probe` 收到电量事件
+- 证据：`docs/design/live/35-android-fallback.png`（状态显示「已连接（服务器）· 10.0.2.2:19090」）
+
 ## [Unreleased] — Android P2P 入口（FFI/JNI/UI）（2026-12-10）
 
 ### Added

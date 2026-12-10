@@ -347,6 +347,14 @@ public class MainActivity extends Activity {
     }
 
     private void onLinkEvent(String line) {
+        if (line.startsWith("p2p-failed:")) {
+            String reason = line.substring("p2p-failed:".length());
+            appendEvent("P2P 打洞失败：" + reason + "，自动回落服务器中继");
+            setStatus("P2P 失败，正在改走服务器…", UiTheme.WARN);
+            // 自动回落：经服务器中继连接（连接码不变）
+            new Handler(Looper.getMainLooper()).postDelayed(this::runRelay, 300);
+            return;
+        }
         if (line.startsWith("p2p-ready:")) {
             appendEvent("P2P 直连已建立：" + line.substring("p2p-ready:".length()));
             setStatus("已连接（P2P 直连）", UiTheme.SUCCESS);
