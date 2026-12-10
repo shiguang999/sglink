@@ -141,14 +141,14 @@ public class MainActivity extends Activity {
 
         // 跨网中继：中继地址 + 房间号（不在同一局域网时使用）
         relayInput = new EditText(this);
-        relayInput.setHint("服务器地址（默认 sglink.jdouzi.net:19090）");
+        relayInput.setHint("服务器地址（默认 sglink.jdouzi.net:443）");
         relayInput.setTextColor(UiTheme.TEXT);
         relayInput.setHintTextColor(UiTheme.FAINT);
         relayInput.setTextSize(13);
         relayInput.setBackground(UiTheme.roundedStroke(this, UiTheme.CARD_SOFT, UiTheme.CARD, 12));
         relayInput.setPadding(UiTheme.dp(this, 12), UiTheme.dp(this, 8),
                 UiTheme.dp(this, 12), UiTheme.dp(this, 8));
-        relayInput.setText("sglink.jdouzi.net:19090");
+        relayInput.setText("sglink.jdouzi.net:443");
         relayInput.setSingleLine(true);
         pane.addView(relayInput);
         roomInput = new EditText(this);

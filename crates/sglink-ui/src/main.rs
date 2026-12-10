@@ -17,6 +17,9 @@ use sglink_ui::video;
 
 use std::sync::Arc;
 
+/// SgLink 服务器地址：对外只用 443（nginx 把信令与中继分流），用户无需关心端口。
+const SGLINK_SERVER_ADDRESS: &str = "sglink.jdouzi.net:443";
+
 fn main() -> Result<(), slint::PlatformError> {
     // 设备身份：用固定种子生成稳定 ID（P1 尚未接 sglink-ffi 的持久化身份）
     let seed = [7u8; 32];
@@ -102,7 +105,7 @@ fn main() -> Result<(), slint::PlatformError> {
     let code_source: String = id_hex.chars().filter(|c| c.is_ascii_hexdigit()).collect();
     let code_seed = u32::from_str_radix(&code_source[..8.min(code_source.len())], 16).unwrap_or(0);
     window.set_relay_room(format!("{:06}", code_seed % 1_000_000).into());
-    window.set_relay_address("sglink.jdouzi.net:19090".into());
+    window.set_relay_address(SGLINK_SERVER_ADDRESS.into());
 
     let account_name = std::env::var("USER")
         .or_else(|_| std::env::var("USERNAME"))
@@ -228,8 +231,13 @@ fn main() -> Result<(), slint::PlatformError> {
         });
     }
 
-    // 启动时向服务器登记本机地址（供「ID 连接」自动寻址；失败不影响局域网直连）
-    service.register_to_server("sglink.jdouzi.net:19090", &id_hex.clone(), 19222);
+    // 向服务器登记本机地址并保持刷新（供「ID 连接」自动寻址；失败不影响局域网直连）
+    service.register_to_server(SGLINK_SERVER_ADDRESS, &id_hex.clone(), 19222);
+    let _keepalive = service.spawn_registration_keepalive(
+        SGLINK_SERVER_ADDRESS.to_string(),
+        id_hex.clone(),
+        19222,
+    );
 
     // 聊天：纯文本，走互联链路（未连接时提示）
     {

@@ -347,6 +347,37 @@ impl LinkService {
         }
     }
 
+    /// 启动周期性重新登记（目录 TTL 默认 180 秒，这里每 60 秒刷新一次）。
+    pub fn spawn_registration_keepalive(
+        &self,
+        server: String,
+        device_id: String,
+        lan_port: u16,
+    ) -> std::thread::JoinHandle<()> {
+        let log = {
+            let logs = self.logs.clone();
+            move |text: String| {
+                if let Ok(mut list) = logs.lock() {
+                    list.push(text);
+                    if list.len() > 200 {
+                        let drop = list.len() - 200;
+                        list.drain(0..drop);
+                    }
+                }
+            }
+        };
+        std::thread::spawn(move || {
+            loop {
+                let local_ip = local_lan_ip();
+                let address = format!("{local_ip}:{lan_port}");
+                if let Err(error) = sglink_relay::register_device(&server, &device_id, &address) {
+                    log(format!("设备登记刷新失败：{error}"));
+                }
+                std::thread::sleep(std::time::Duration::from_secs(60));
+            }
+        })
+    }
+
     /// 通过服务器查询设备地址（用于 ID 连接自动寻址）。
     pub fn lookup_device(&self, server: &str, device_id: &str) -> Option<String> {
         match sglink_relay::lookup_device(server, device_id) {

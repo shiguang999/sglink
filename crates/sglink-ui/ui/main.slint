@@ -106,7 +106,7 @@ export component MainWindow inherits Window {
     in-out property <string> profile-traffic: "12.4 MB ↑ / 48.7 MB ↓";
     callback sign-out();
     in-out property <int> remote-tab: 2;           // 0 = ID 连接, 1 = IP 连接, 2 = 中继
-    in-out property <string> relay-address: "sglink.jdouzi.net:19090";  // sglink 中继服务
+    in-out property <string> relay-address: "sglink.jdouzi.net:443";  // 对外只用 443，nginx 分流到中继
     in-out property <string> relay-room: "";
     in-out property <string> relay-host-room-hint: "房间号由两端各自填写，必须一致";
     callback connect-relay();
