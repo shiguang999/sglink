@@ -269,6 +269,11 @@ impl LinkService {
         self.send_input_event(sglink_interconnect::channel::InputEvent::Tap { x, y })
     }
 
+    /// 发送一次系统按键（Android keycode：4=返回 3=主页 187=最近任务）。
+    pub fn send_input_key(&self, code: u32) -> bool {
+        self.send_input_event(sglink_interconnect::channel::InputEvent::Key { code, down: true })
+    }
+
     /// 发送一次滑动（归一化坐标 + 时长毫秒）。
     pub fn send_input_swipe(
         &self,

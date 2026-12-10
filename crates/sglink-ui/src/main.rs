@@ -278,6 +278,22 @@ fn main() -> Result<(), slint::PlatformError> {
         });
     }
 
+    // 反向控制：镜像窗口系统按键（返回/主页/最近）
+    {
+        let service = service.clone();
+        let mirror_weak = mirror.as_weak();
+        mirror.on_frame_key(move |code| {
+            let sent = service.send_input_key(code as u32);
+            if let Some(m) = mirror_weak.upgrade() {
+                m.set_latency(if sent {
+                    "已发送按键".into()
+                } else {
+                    "未连接：按键未发送".into()
+                });
+            }
+        });
+    }
+
     // 自动化/联调用：SGLINK_OPEN_MIRROR=1 启动即打开镜像窗口并开始接收帧
     if std::env::var("SGLINK_OPEN_MIRROR").as_deref() == Ok("1") {
         eprintln!("[sglink-ui] SGLINK_OPEN_MIRROR: 打开镜像窗口");

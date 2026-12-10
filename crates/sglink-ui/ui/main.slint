@@ -938,6 +938,8 @@ export component MainWindow inherits Window {
 export component MirrorWindow inherits Window {
     // 反向控制：点击画面时把归一化坐标发回 Rust（0.0–1.0）
     callback frame-tap(float, float);
+    // 反向控制：系统按键（4=返回 3=主页 187=最近）
+    callback frame-key(int);
     title: "SgLink 镜像";
     width: 1280px;
     height: 800px;
@@ -976,10 +978,28 @@ export component MirrorWindow inherits Window {
                         Text { text: "H.265"; font-size: 11px; color: #64748B;
                                horizontal-alignment: TextHorizontalAlignment.center; vertical-alignment: TextVerticalAlignment.center; } }
                 }
-                for item in ["截图到剪贴板", "录制 MP4", "手机声音 → 电脑", "电脑键盘 → 手机"]: Rectangle {
+                for item in ["截图到剪贴板", "录制 MP4", "手机声音 → 电脑"]: Rectangle {
                     height: 36px; border-radius: 9px; background: #1E293B;
                     Text { text: item; font-size: 12px; color: #CBD5E1;
                            padding-left: 12px; vertical-alignment: TextVerticalAlignment.center; }
+                }
+                // 反向控制：系统按键（电脑键盘 → 手机）
+                Text { text: "电脑键盘 → 手机"; font-size: 11px; color: #64748B; }
+                HorizontalLayout {
+                    spacing: 6px;
+                    for entry[index] in ["返回", "主页", "最近"]: Rectangle {
+                        horizontal-stretch: 1;
+                        height: 34px; border-radius: 9px;
+                        background: #1E293B; border-width: 1px; border-color: #334155;
+                        Text { text: entry; font-size: 11.5px; color: #E2E8F0;
+                               horizontal-alignment: TextHorizontalAlignment.center;
+                               vertical-alignment: TextVerticalAlignment.center; }
+                        TouchArea {
+                            clicked => {
+                                root.frame-key(index == 0 ? 4 : index == 1 ? 3 : 187);
+                            }
+                        }
+                    }
                 }
                 Rectangle {
                     height: 36px; border-radius: 9px; background: Theme.accent;

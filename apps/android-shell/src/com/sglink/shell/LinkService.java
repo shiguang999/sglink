@@ -172,13 +172,34 @@ public final class LinkService {
             } else if (text.startsWith("Key")) {
                 float[] values = numbers(text);
                 if (values.length >= 1) {
-                    InputInjector.globalAction((int) values[0]);
+                    int action = globalActionFor((int) values[0]);
+                    if (action > 0) {
+                        InputInjector.globalAction(action);
+                    } else {
+                        Log.i(TAG, "unsupported key code: " + (int) values[0]);
+                    }
                 }
             } else {
                 Log.i(TAG, "input event: " + text);
             }
         } catch (Throwable error) {
             Log.w(TAG, "input inject failed: " + error);
+        }
+    }
+
+    /** Android keycode → 无障碍全局动作。 */
+    private static int globalActionFor(int keyCode) {
+        switch (keyCode) {
+            case 4: // KEYCODE_BACK
+                return android.accessibilityservice.AccessibilityService.GLOBAL_ACTION_BACK;
+            case 3: // KEYCODE_HOME
+                return android.accessibilityservice.AccessibilityService.GLOBAL_ACTION_HOME;
+            case 187: // KEYCODE_APP_SWITCH
+                return android.accessibilityservice.AccessibilityService.GLOBAL_ACTION_RECENTS;
+            case 83: // KEYCODE_NOTIFICATION
+                return android.accessibilityservice.AccessibilityService.GLOBAL_ACTION_NOTIFICATIONS;
+            default:
+                return -1;
         }
     }
 

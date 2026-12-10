@@ -20,6 +20,18 @@
 ### Docs
 - 验收报告补充：协议 golden 向量、控制面 HTTP 测试、交付物清单、多设备验证位置
 
+## [Unreleased] — 系统按键注入（返回/主页/最近）（2026-12-10）
+
+### Added
+- Android：`globalActionFor()` 把 Android keycode 映射为无障碍全局动作（4=返回、3=主页、187=最近、83=通知）
+- 桌面镜像窗口：新增「电脑键盘 → 手机」三个按键（返回/主页/最近）→ `LinkService.send_input_key`
+- 新增示例 `key_peer`（PC 角色依次发送三种系统按键）
+
+### Verified
+- 模拟器实测：PC 发 返回/主页/最近 → 手机日志 `global action 1 => true` / `2 => true` / `3 => true`，
+  且 `mCurrentFocus` 从 SgLink 变为系统桌面（HOME 生效）
+- 证据：`docs/design/live/26-system-keys.png`
+
 ## [Unreleased] — 反向控制（PC 键鼠 → 手机手势注入）（2026-12-10）
 
 ### Added
