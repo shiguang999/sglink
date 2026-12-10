@@ -2137,6 +2137,21 @@ mod link_abi {
                 copy_cstr(&text, out_text, text_cap);
                 0
             }
+            Ok(Some(LinkMessage::Chat(message))) => {
+                unsafe {
+                    *out_kind = 4; // 聊天消息
+                    if !out_number.is_null() {
+                        *out_number = 0;
+                    }
+                }
+                copy_cstr(
+                    &format!("{}|{}", message.sender, message.body),
+                    out_text,
+                    text_cap,
+                );
+                0
+            }
+            Ok(Some(LinkMessage::Media(_))) => 1, // 媒体帧由镜像通道单独消费
             Ok(Some(_)) => 1,
             Ok(None) => 2, // peer closed the link
             Err(ChannelError::Io(err)) if err.kind() == std::io::ErrorKind::WouldBlock => 1,
@@ -2952,6 +2967,21 @@ mod win_link_abi {
                 copy_cstr(&text, out_text, text_cap);
                 0
             }
+            Ok(Some(LinkMessage::Chat(message))) => {
+                unsafe {
+                    *out_kind = 4;
+                    if !out_number.is_null() {
+                        *out_number = 0;
+                    }
+                }
+                copy_cstr(
+                    &format!("{}|{}", message.sender, message.body),
+                    out_text,
+                    text_cap,
+                );
+                0
+            }
+            Ok(Some(LinkMessage::Media(_))) => 1,
             Ok(Some(_)) => 1,
             Ok(None) => 2,
             Err(ChannelError::Io(err)) if err.kind() == std::io::ErrorKind::WouldBlock => 1,

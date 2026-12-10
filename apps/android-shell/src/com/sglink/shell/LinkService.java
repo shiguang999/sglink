@@ -73,6 +73,15 @@ public final class LinkService {
             String[] parts = event.split("\\|", 3);
             int kind = Integer.parseInt(parts[0]);
             String text = parts.length > 2 ? parts[2] : "";
+            if (kind == 4) {
+                // 聊天消息：sender|body
+                String[] chat = text.split("\\|", 2);
+                String sender = chat.length > 1 ? chat[0] : "电脑";
+                String body = chat.length > 1 ? chat[1] : text;
+                EventSink sink = sSink;
+                if (sink != null) sink.onEvent("chat:" + sender + "|" + body);
+                continue;
+            }
             if (kind == 0) {
                 applyClipboard(context, text);
             }
@@ -146,6 +155,15 @@ public final class LinkService {
             String[] parts = event.split("\\|", 3);
             int kind = Integer.parseInt(parts[0]);
             String text = parts.length > 2 ? parts[2] : "";
+            if (kind == 4) {
+                // 聊天消息：text = sender|body
+                String[] chat = text.split("\\|", 2);
+                String sender = chat.length > 1 ? chat[0] : "电脑";
+                String body = chat.length > 1 ? chat[1] : text;
+                EventSink sink = sSink;
+                if (sink != null) sink.onEvent("chat:" + sender + "|" + body);
+                continue;
+            }
             if (kind == 0) {
                 applyClipboard(context, text);
             }

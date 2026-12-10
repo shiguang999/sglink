@@ -285,7 +285,11 @@ public class MainActivity extends Activity {
 
     private void onLinkEvent(String line) {
         if (line.startsWith("chat:")) {
-            chatHistory.append("电脑：").append(line.substring(5)).append('\n');
+            String payload = line.substring(5);
+            String[] parts = payload.split("\\|", 2);
+            String sender = parts.length > 1 ? parts[0] : "电脑";
+            String body = parts.length > 1 ? parts[1] : payload;
+            chatHistory.append(sender).append("：").append(body).append('\n');
             if (chatOutput != null) chatOutput.setText(chatHistory.toString().trim());
             return;
         }

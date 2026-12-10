@@ -20,6 +20,17 @@
 ### Docs
 - 验收报告补充：协议 golden 向量、控制面 HTTP 测试、交付物清单、多设备验证位置
 
+## [Unreleased] — Android 聊天收发打通（2026-12-10）
+
+### Added
+- FFI：`sglink_link_send_chat`（unix/windows 双实现）；`link_poll` / `link_quic_poll` 新增 kind=4 聊天事件
+- Android：`SgLinkNative.sendChatNative`、`LinkService.sendChat`/`disconnect`；聊天 Tab 双向显示（电脑/我）
+- 新增示例 `chat_peer`（PC 角色监听并主动发消息）
+
+### Verified
+- 模拟器实测：PC → 手机「电脑发来的聊天测试」显示为「电脑：…」，手机回复「reply_from_phone」显示为「我：…」
+- 证据：`docs/design/live/22-android-chat.png`
+
 ## [Unreleased] — 聊天（纯文本）链路与桌面聊天 Tab（2026-12-10）
 
 ### Added
