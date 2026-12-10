@@ -10,7 +10,7 @@
 | ① | 设备首页 / 连接 | ✅ 远程页（ID 连接 / IP 连接，自动传输） | ✅ 远程页 | `32-server-443.png`、`20-android-4tab.png` |
 | ② | 手机画面镜像到电脑（远程控制） | ✅ 镜像窗口 + 反向控制 | ✅ MediaProjection 采集 | `24-mirror-network-frames.png`、`14-android-mirror-received.jpg`、`25-reverse-control.png` |
 | ③ | 互联（通知/剪贴板/文件/电量） | ✅ 互联页 7 Tab + 事件流 | ✅ 互联面板 | `16-interconnect-overview.png` |
-| ④ | 传输方式选择 | ✅ 自动（局域网优先，失败走服务器） | ✅ 同策略 | `31-auto-transport.png`、`29-relay-mirror.jpg` |
+| ④ | 传输方式选择 | ✅ 自动（局域网优先，失败走服务器）+ 蓝牙辅助通道 | ✅ 同策略 | `31-auto-transport.png`、`29-relay-mirror.jpg`、`33-settings-ble.png` |
 | ⑤ | 设置与安全 | ✅ 传输/安全/关于 | 🟡 我的页（权限状态） | `21-sidebar-aligned.png` |
 
 ## 二、界面实物（均为真实运行截图）
@@ -30,12 +30,24 @@
 
 设计稿：`docs/design/mockups/`（01–09，含 v2 远程页/互联页/Android 底部导航/聊天页/图标风格对比）
 
+## 二·五、蓝牙的定位（重要）
+
+蓝牙**不承载视频流**：BLE 实际带宽约几十 KB/s，而镜像需要 1–4 Mbps。
+它在 SgLink 中的角色是「辅助通道」：
+
+| 能力 | 状态 |
+|---|---|
+| 广播载荷编解码（设备ID + 连接码 + 端口 + 唤醒标志） | ✅ 已实现并测试 |
+| 三平台可用性探测（设置页显示真实状态） | ✅ 已实现 |
+| 真实 BLE 广播 / 扫描 | 🟡 接入点已留（`sglink_ble::radio`），需蓝牙硬件 |
+| 唤醒后切回 Wi-Fi/服务器传流 | 🟡 协议已支持（`FLAG_WAKE_REQUEST`） |
+
 ## 三、工程状态
 
 | 项 | 状态 |
 |---|---|
 | Rust 工作区 | 13 个 crate（proto / transport / identity / authz / session / interconnect / **relay** / ffi / cli / napi / control / ui） |
-| 测试 | **39 个测试套件全绿** |
+| 测试 | **42 个测试套件全绿**（含 BLE 4 项 / 中继 4 项 / 反向控制 / 聊天 / 缩略图 / 镜像） |
 | 静态检查 | `cargo fmt` ✅、`clippy --workspace --all-targets -D warnings` ✅ |
 | CI | linux-ci 绿（最新 `f26c239`）；windows-build 已产出 `SgLink.exe`（Rust+Slint 界面） |
 | 产物 | Android APK（arm64 + x86_64）、Windows zip（SgLink.exe + SgLink-Legacy.exe） |
@@ -44,7 +56,7 @@
 
 | 项 | 状态 | 说明 |
 |---|---|---|
-| 蓝牙传输（配对/唤醒/轻控制） | 未实现 | 设计已在，代码未做 |
+| 蓝牙真实广播/扫描 I/O | 部分实现 | `sglink-ble` 已完成载荷编解码（24 字节 Beacon）+ 三平台可用性探测 + 设置页状态显示；真实 BLE 广播/扫描需 `btleplug` + 蓝牙硬件，CI 容器无法验证 |
 | 服务器上实际部署 sglink-relay | 未部署 | 部署文件已备（`deploy/`），需在有公网 IP 的机器上执行 |
 | 中继 TLS | 未实现 | 当前明文，靠 nginx 443 分流；TLS 需客户端同步改 |
 | macOS / iOS 构建 | 未完成 | 本机 Intel Mac 缺工具链，GitHub macos runner 排队/取消 |

@@ -33,5 +33,3 @@ workspace = true
 [build-dependencies]
 slint-build = "1.17"
 
-[dev-dependencies]
-sglink-relay = { path = "../sglink-relay" }
