@@ -1,3 +1,23 @@
+## [Unreleased] — Android P2P 入口（FFI/JNI/UI）（2026-12-10）
+
+### Added
+- FFI `p2p_abi` 模块：`sglink_p2p_listen` / `sglink_p2p_poll` / `sglink_p2p_send_chat` /
+  `sglink_p2p_send_input` / `sglink_p2p_close`（事件轮询语义与 `sglink_link_poll` 一致）
+- JNI：`p2pListenNative` / `p2pPollNative` / `p2pSendChatNative` / `p2pCloseNative`
+- Android：`LinkService.startP2P/stopP2P/sendChatP2P/isP2PActive`，远程页新增
+  「经 P2P 打洞连接（点对点直连）」入口；支持 `am start -e p2p true` 自动发起
+- 示例 `p2p_peer`（PC 侧主叫方，用于与手机联调）
+
+### Verified
+- Android 端 P2P 会话可启动（handle=2000），经中继信箱双向交换候选成功：
+  手机取到电脑候选 `124.126.140.59:61825`，电脑取到手机候选 `124.126.140.59:57674`
+- 打洞在「模拟器 ↔ 本机」场景失败（两者共用同一 NAT，不支持 hairpin），属预期；
+  真实跨网测试需要两个不同网络
+
+### Fixed
+- `sglink.h` 中新增声明曾被追加到 `#endif /* SGLINK_H */` 之后，导致 C++ 侧符号被 name mangling
+  （`_Z17sglink_p2p_listen...`），已移入 `extern "C"` 块内
+
 ## [Unreleased] — P2P 打洞会话端到端验证（经中继信令）（2026-12-10）
 
 ### Changed

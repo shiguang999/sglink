@@ -3218,3 +3218,428 @@ mod win_link_abi {
         }
     }
 }
+
+mod p2p_abi {
+    //! P2P（打洞 + QUIC）会话的 C ABI：仅暴露事件轮询接口，供 Android 端使用。
+    //!
+    //! 与 TCP 链路（`sglink_link_*`）语义一致：`poll` 返回事件，`send_*` 发送消息，
+    //! 区别在于底层是 STUN + UDP 打洞 + QUIC。
+
+    use std::collections::HashMap;
+    use std::ffi::{CStr, c_char};
+    use std::sync::atomic::{AtomicU32, Ordering};
+    use std::sync::mpsc::{Receiver, channel};
+    use std::sync::{LazyLock, Mutex};
+
+    use sglink_interconnect::channel::{
+        ChatMessage, InputEvent, Link, LinkMessage, read_message, send_chat, send_input,
+    };
+    use sglink_interconnect::{InterconnectHello, LinkRole};
+    use sglink_p2p::duplex::{BlockingRecv, BlockingSend};
+    use sglink_p2p::punch::{PunchConfig, PunchOutcome, bind_socket, punch};
+    use sglink_p2p::tunnel::P2pTunnel;
+
+    use super::{ERR_INVALID_ARG, ERR_PROTOCOL, copy_cstr};
+
+    /// 一个 P2P 会话：写半边 + 事件通道。
+    struct P2pSession {
+        writer: Option<BlockingSend>,
+        events: Receiver<String>,
+    }
+
+    fn sessions() -> &'static Mutex<HashMap<u32, P2pSession>> {
+        static SESSIONS: LazyLock<Mutex<HashMap<u32, P2pSession>>> =
+            LazyLock::new(|| Mutex::new(HashMap::new()));
+        &SESSIONS
+    }
+
+    fn next_id() -> u32 {
+        static NEXT: AtomicU32 = AtomicU32::new(2000);
+        NEXT.fetch_add(1, Ordering::Relaxed)
+    }
+
+    fn cstr(value: *const c_char) -> String {
+        if value.is_null() {
+            String::new()
+        } else {
+            unsafe { CStr::from_ptr(value) }
+                .to_string_lossy()
+                .into_owned()
+        }
+    }
+
+    /// 把读/写两半组合成 Read+Write（握手需要同时读写）。
+    struct Pair<'a> {
+        reader: &'a mut BlockingRecv,
+        writer: &'a mut BlockingSend,
+    }
+
+    impl std::io::Read for Pair<'_> {
+        fn read(&mut self, buf: &mut [u8]) -> std::io::Result<usize> {
+            self.reader.read(buf)
+        }
+    }
+
+    impl std::io::Write for Pair<'_> {
+        fn write(&mut self, buf: &[u8]) -> std::io::Result<usize> {
+            self.writer.write(buf)
+        }
+
+        fn flush(&mut self) -> std::io::Result<()> {
+            self.writer.flush()
+        }
+    }
+
+    /// 通过中继信箱 PUT 自己的候选。
+    fn signal_put(server: &str, room: &str, mailbox: &str, candidate: &str) -> bool {
+        use std::io::{BufRead, BufReader, Write};
+        let Ok(mut stream) = std::net::TcpStream::connect(server) else {
+            return false;
+        };
+        let _ = stream.set_read_timeout(Some(std::time::Duration::from_secs(3)));
+        if stream
+            .write_all(format!("SGLINK-SIGNAL PUT {room} {mailbox} {candidate}\n").as_bytes())
+            .is_err()
+        {
+            return false;
+        }
+        let mut reply = String::new();
+        BufReader::new(stream).read_line(&mut reply).is_ok()
+    }
+
+    /// 循环 TAKE 对端信箱，直到拿到候选（超时返回 None）。
+    fn signal_take(
+        server: &str,
+        room: &str,
+        mailbox: &str,
+        timeout: std::time::Duration,
+    ) -> Option<String> {
+        use std::io::{BufRead, BufReader, Write};
+        let deadline = std::time::Instant::now() + timeout;
+        while std::time::Instant::now() < deadline {
+            if let Ok(mut stream) = std::net::TcpStream::connect(server) {
+                let _ = stream.set_read_timeout(Some(std::time::Duration::from_secs(2)));
+                if stream
+                    .write_all(format!("SGLINK-SIGNAL TAKE {room} {mailbox}\n").as_bytes())
+                    .is_ok()
+                {
+                    let mut reply = String::new();
+                    let _ = BufReader::new(stream).read_line(&mut reply);
+                    let reply = reply.trim();
+                    if !reply.is_empty() && reply != "SGLINK-NONE" {
+                        return Some(reply.to_string());
+                    }
+                }
+            }
+            std::thread::sleep(std::time::Duration::from_millis(150));
+        }
+        None
+    }
+
+    fn token(room: &str, device_id: &str) -> [u8; 16] {
+        let mut token = [0u8; 16];
+        for (index, byte) in room.bytes().chain(device_id.bytes()).enumerate() {
+            token[index % 16] = token[index % 16].wrapping_add(byte).rotate_left(1);
+        }
+        token
+    }
+
+    /// 启动 P2P 会话（`caller=false` 为被叫方监听，`true` 为主叫方）。
+    ///
+    /// 返回会话 id（>0）或负错误码；实际连接在后台线程进行，事件通过 `poll` 取。
+    unsafe fn start(
+        caller: bool,
+        server: *const c_char,
+        room: *const c_char,
+        device_id: *const c_char,
+        name: *const c_char,
+    ) -> i32 {
+        if server.is_null() || room.is_null() || device_id.is_null() {
+            return ERR_INVALID_ARG;
+        }
+        let server = cstr(server);
+        let room = cstr(room);
+        let device = cstr(device_id);
+        let device_name = if name.is_null() {
+            "device".to_string()
+        } else {
+            cstr(name)
+        };
+        let (tx, rx) = channel::<String>();
+        let id = next_id();
+        let role = if caller {
+            LinkRole::Pc
+        } else {
+            LinkRole::Phone
+        };
+        let (my_box, peer_box) = if caller { ("a", "b") } else { ("b", "a") };
+        let token_value = token(&room, &device);
+
+        // 先注册会话（写端等连接建立后由后台线程填入）
+        if let Ok(mut guard) = sessions().lock() {
+            guard.insert(
+                id,
+                P2pSession {
+                    writer: None,
+                    events: rx,
+                },
+            );
+        }
+
+        std::thread::spawn(move || {
+            let socket = match bind_socket(false) {
+                Ok(socket) => socket,
+                Err(error) => {
+                    let _ = tx.send(format!("p2p:error:UDP 绑定失败 {error}"));
+                    return;
+                }
+            };
+            let local = match socket.local_addr() {
+                Ok(addr) => addr.to_string(),
+                Err(error) => {
+                    let _ = tx.send(format!("p2p:error:读取本地地址失败 {error}"));
+                    return;
+                }
+            };
+            // 用 STUN 拿公网候选，失败则退回局域网候选
+            let candidate = sglink_p2p::stun::default_servers()
+                .iter()
+                .filter_map(|server| {
+                    use std::net::ToSocketAddrs;
+                    let address = server.to_socket_addrs().ok()?.next()?;
+                    sglink_p2p::stun::query(&address, std::time::Duration::from_secs(2)).ok()
+                })
+                .next()
+                .map(|addr| addr.to_string())
+                .unwrap_or(local);
+
+            if !signal_put(&server, &room, my_box, &candidate) {
+                let _ = tx.send("p2p:error:候选交换失败（服务器不可达）".to_string());
+                return;
+            }
+            let Some(peer) =
+                signal_take(&server, &room, peer_box, std::time::Duration::from_secs(10))
+            else {
+                let _ = tx.send("p2p:error:等待对端候选超时".to_string());
+                return;
+            };
+            let Ok(peer_addr) = peer.parse::<std::net::SocketAddr>() else {
+                let _ = tx.send("p2p:error:对端候选无效".to_string());
+                return;
+            };
+            let punched_socket =
+                match punch(socket, &[peer_addr], &token_value, PunchConfig::default()) {
+                    PunchOutcome::Punched { socket, .. } => socket,
+                    PunchOutcome::Timeout => {
+                        let _ = tx.send("p2p:error:打洞超时".to_string());
+                        return;
+                    }
+                };
+            let tunnel = if caller {
+                P2pTunnel::connect(punched_socket, peer_addr)
+            } else {
+                P2pTunnel::accept(punched_socket)
+            };
+            let Ok(tunnel) = tunnel else {
+                let _ = tx.send("p2p:error:QUIC 建链失败".to_string());
+                return;
+            };
+            let (mut reader, mut writer_half) = tunnel.into_parts();
+            let hello = InterconnectHello::new(role, device.as_str(), device_name.as_str());
+            let handshake_ok = {
+                let mut pair = Pair {
+                    reader: &mut reader,
+                    writer: &mut writer_half,
+                };
+                if caller {
+                    Link::handshake(&mut pair, &hello).is_ok()
+                } else {
+                    Link::handshake_responder(&mut pair, &hello).is_ok()
+                }
+            };
+            if !handshake_ok {
+                let _ = tx.send("p2p:error:握手失败".to_string());
+                return;
+            }
+            let _ = tx.send("p2p:ready:直连（P2P）".to_string());
+            // 把写半边登记进会话，供后续 send 使用
+            if let Ok(mut guard) = sessions().lock()
+                && let Some(session) = guard.get_mut(&id)
+            {
+                session.writer = Some(writer_half);
+            }
+
+            loop {
+                match read_message(&mut reader) {
+                    Ok(Some(LinkMessage::Chat(message))) => {
+                        let _ = tx.send(format!("p2p:chat:{}|{}", message.sender, message.body));
+                    }
+                    Ok(Some(LinkMessage::Event(event))) => {
+                        let _ = tx.send(format!("p2p:event:{event:?}"));
+                    }
+                    Ok(Some(LinkMessage::Input(event))) => {
+                        let _ = tx.send(format!("p2p:input:{event:?}"));
+                    }
+                    Ok(Some(_)) => {}
+                    Ok(None) => break,
+                    Err(_) => break,
+                }
+            }
+            let _ = tx.send("p2p:closed:会话结束".to_string());
+        });
+
+        id as i32
+    }
+
+    /// 启动被叫方（监听）会话。
+    #[unsafe(no_mangle)]
+    pub unsafe extern "C" fn sglink_p2p_listen(
+        server: *const c_char,
+        room: *const c_char,
+        device_id: *const c_char,
+        name: *const c_char,
+    ) -> i32 {
+        unsafe { start(false, server, room, device_id, name) }
+    }
+
+    /// 启动主叫方会话。
+    #[unsafe(no_mangle)]
+    pub unsafe extern "C" fn sglink_p2p_call(
+        server: *const c_char,
+        room: *const c_char,
+        device_id: *const c_char,
+        name: *const c_char,
+    ) -> i32 {
+        unsafe { start(true, server, room, device_id, name) }
+    }
+
+    /// 轮询事件（语义同 `sglink_link_poll`）。
+    #[unsafe(no_mangle)]
+    pub unsafe extern "C" fn sglink_p2p_poll(
+        id: i32,
+        out_kind: *mut u32,
+        out_text: *mut c_char,
+        text_cap: usize,
+        out_number: *mut i32,
+    ) -> i32 {
+        if out_kind.is_null() || out_text.is_null() || text_cap == 0 || id <= 0 {
+            return ERR_INVALID_ARG;
+        }
+        let Ok(guard) = sessions().lock() else {
+            return ERR_INVALID_ARG;
+        };
+        let Some(session) = guard.get(&(id as u32)) else {
+            return ERR_INVALID_ARG;
+        };
+        match session.events.try_recv() {
+            Ok(text) => {
+                let (kind, payload) = if let Some(rest) = text.strip_prefix("p2p:chat:") {
+                    (4u32, rest.to_string())
+                } else if let Some(rest) = text.strip_prefix("p2p:error:") {
+                    (1u32, rest.to_string())
+                } else if let Some(rest) = text.strip_prefix("p2p:ready:") {
+                    (6u32, rest.to_string())
+                } else if let Some(rest) = text.strip_prefix("p2p:closed:") {
+                    (2u32, rest.to_string())
+                } else {
+                    (3u32, text)
+                };
+                unsafe {
+                    *out_kind = kind;
+                    if !out_number.is_null() {
+                        *out_number = 0;
+                    }
+                }
+                copy_cstr(&payload, out_text, text_cap);
+                0
+            }
+            Err(std::sync::mpsc::TryRecvError::Empty) => 1,
+            Err(std::sync::mpsc::TryRecvError::Disconnected) => 2,
+        }
+    }
+
+    /// 发送聊天消息。
+    #[unsafe(no_mangle)]
+    pub unsafe extern "C" fn sglink_p2p_send_chat(
+        id: i32,
+        sender: *const c_char,
+        body: *const c_char,
+        sent_at_ms: u64,
+    ) -> i32 {
+        if body.is_null() || id <= 0 {
+            return ERR_INVALID_ARG;
+        }
+        let message = ChatMessage::new(cstr(sender), cstr(body), sent_at_ms);
+        let Ok(mut guard) = sessions().lock() else {
+            return ERR_INVALID_ARG;
+        };
+        let Some(session) = guard.get_mut(&(id as u32)) else {
+            return ERR_INVALID_ARG;
+        };
+        let Some(writer) = session.writer.as_mut() else {
+            return -6; // 尚未连上
+        };
+        match send_chat(writer, &message) {
+            Ok(()) => 0,
+            Err(sglink_interconnect::channel::ChannelError::Protocol(_)) => ERR_PROTOCOL,
+            Err(_) => -5,
+        }
+    }
+
+    /// 发送输入事件（kind: 0=Tap 1=Swipe 2=Key）。
+    #[unsafe(no_mangle)]
+    pub unsafe extern "C" fn sglink_p2p_send_input(
+        id: i32,
+        kind: u32,
+        a: f32,
+        b: f32,
+        c: f32,
+        d: f32,
+        extra: u64,
+    ) -> i32 {
+        if id <= 0 {
+            return ERR_INVALID_ARG;
+        }
+        let event = match kind {
+            0 => InputEvent::Tap { x: a, y: b },
+            1 => InputEvent::Swipe {
+                from_x: a,
+                from_y: b,
+                to_x: c,
+                to_y: d,
+                duration_ms: extra as u32,
+            },
+            2 => InputEvent::Key {
+                code: a as u32,
+                down: b > 0.0,
+            },
+            _ => return ERR_INVALID_ARG,
+        };
+        let Ok(mut guard) = sessions().lock() else {
+            return ERR_INVALID_ARG;
+        };
+        let Some(session) = guard.get_mut(&(id as u32)) else {
+            return ERR_INVALID_ARG;
+        };
+        let Some(writer) = session.writer.as_mut() else {
+            return -6; // 尚未连上
+        };
+        match send_input(writer, &event) {
+            Ok(()) => 0,
+            Err(_) => -5,
+        }
+    }
+
+    /// 关闭会话。
+    #[unsafe(no_mangle)]
+    pub unsafe extern "C" fn sglink_p2p_close(id: i32) -> i32 {
+        if id <= 0 {
+            return ERR_INVALID_ARG;
+        }
+        if let Ok(mut guard) = sessions().lock() {
+            guard.remove(&(id as u32));
+            return 0;
+        }
+        -5
+    }
+}

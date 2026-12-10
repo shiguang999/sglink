@@ -4,6 +4,7 @@
 
 #include <chrono>
 
+#include <cstdio>
 #include <cstring>
 #include <string>
 #include <unordered_map>
@@ -136,6 +137,62 @@ Java_com_sglink_shell_SgLinkNative_openRelayNative(JNIEnv *env, jobject /*thiz*/
   env->ReleaseStringUTFChars(deviceId, id_chars);
   if (name_chars != nullptr && name != nullptr) env->ReleaseStringUTFChars(name, name_chars);
   return fd;
+}
+
+// 启动 P2P 会话（caller=false 为被叫方）
+extern "C" JNIEXPORT jint JNICALL
+Java_com_sglink_shell_SgLinkNative_p2pListenNative(JNIEnv *env, jobject /*thiz*/,
+                                                    jstring server, jstring room,
+                                                    jstring deviceId, jstring name) {
+  if (server == nullptr || room == nullptr || deviceId == nullptr) return -1;
+  const char *server_chars = env->GetStringUTFChars(server, nullptr);
+  const char *room_chars = env->GetStringUTFChars(room, nullptr);
+  const char *id_chars = env->GetStringUTFChars(deviceId, nullptr);
+  const char *name_chars = name != nullptr ? env->GetStringUTFChars(name, nullptr) : "";
+  const int32_t handle = sglink_p2p_listen(server_chars, room_chars, id_chars, name_chars);
+  env->ReleaseStringUTFChars(server, server_chars);
+  env->ReleaseStringUTFChars(room, room_chars);
+  env->ReleaseStringUTFChars(deviceId, id_chars);
+  if (name_chars != nullptr && name != nullptr) env->ReleaseStringUTFChars(name, name_chars);
+  return handle;
+}
+
+// 轮询 P2P 事件（返回格式与 linkPoll 一致）
+extern "C" JNIEXPORT jstring JNICALL
+Java_com_sglink_shell_SgLinkNative_p2pPollNative(JNIEnv *env, jobject /*thiz*/, jint handle) {
+  uint32_t kind = 0;
+  int32_t number = 0;
+  char text[512] = {0};
+  const int32_t rc = sglink_p2p_poll(handle, &kind, text, sizeof(text), &number);
+  if (rc != 0) return nullptr;
+  char buffer[600];
+  std::snprintf(buffer, sizeof(buffer), "%u|%d|%s", kind, number, text);
+  return env->NewStringUTF(buffer);
+}
+
+// P2P 发送聊天
+extern "C" JNIEXPORT jint JNICALL
+Java_com_sglink_shell_SgLinkNative_p2pSendChatNative(JNIEnv *env, jobject /*thiz*/,
+                                                      jint handle, jstring sender,
+                                                      jstring body) {
+  if (body == nullptr) return -1;
+  const char *body_chars = env->GetStringUTFChars(body, nullptr);
+  const char *sender_chars = sender != nullptr ? env->GetStringUTFChars(sender, nullptr) : "";
+  const int32_t rc = sglink_p2p_send_chat(
+      handle, sender_chars, body_chars,
+      static_cast<uint64_t>(std::chrono::duration_cast<std::chrono::milliseconds>(
+                                std::chrono::system_clock::now().time_since_epoch())
+                                .count()));
+  if (sender_chars != nullptr && sender != nullptr) env->ReleaseStringUTFChars(sender, sender_chars);
+  env->ReleaseStringUTFChars(body, body_chars);
+  return rc;
+}
+
+// 关闭 P2P 会话
+extern "C" JNIEXPORT jint JNICALL
+Java_com_sglink_shell_SgLinkNative_p2pCloseNative(JNIEnv * /*env*/, jobject /*thiz*/,
+                                                   jint handle) {
+  return sglink_p2p_close(handle);
 }
 
 // 发送一条聊天消息（纯文本）

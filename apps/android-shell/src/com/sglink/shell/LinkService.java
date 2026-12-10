@@ -134,6 +134,72 @@ public final class LinkService {
         }
     }
 
+    private static volatile int sP2pHandle = -1;
+    private static volatile Thread sP2pPoller;
+
+    /** 启动 P2P 会话（打洞 + QUIC），返回会话 id（负值失败）。 */
+    public static int startP2P(Context context, String server, String room, String deviceId, String name) {
+        synchronized (LOCK) {
+            stopP2P();
+            int handle = SgLinkNative.p2pListenNative(server, room, deviceId, name);
+            if (handle < 0) return handle;
+            sP2pHandle = handle;
+            Thread poller = new Thread(() -> p2pPollLoop(context, handle), "sglink-p2p-poll");
+            poller.setDaemon(true);
+            poller.start();
+            sP2pPoller = poller;
+            return handle;
+        }
+    }
+
+    /** 停止 P2P 会话。 */
+    public static void stopP2P() {
+        synchronized (LOCK) {
+            if (sP2pPoller != null) sP2pPoller.interrupt();
+            if (sP2pHandle > 0) SgLinkNative.p2pCloseNative(sP2pHandle);
+            sP2pHandle = -1;
+            sP2pPoller = null;
+        }
+    }
+
+    public static boolean isP2PActive() {
+        return sP2pHandle > 0;
+    }
+
+    /** 通过 P2P 发送聊天。 */
+    public static int sendChatP2P(String body) {
+        if (sP2pHandle <= 0) return -1;
+        return SgLinkNative.p2pSendChatNative(sP2pHandle, "手机", body);
+    }
+
+    private static void p2pPollLoop(Context context, int handle) {
+        while (sP2pHandle == handle) {
+            String event = SgLinkNative.p2pPollNative(handle);
+            if (event == null) {
+                try {
+                    Thread.sleep(150);
+                } catch (InterruptedException interrupted) {
+                    break;
+                }
+                continue;
+            }
+            String[] parts = event.split("\\|", 3);
+            int kind = Integer.parseInt(parts[0]);
+            String text = parts.length > 2 ? parts[2] : "";
+            EventSink sink = sSink;
+            if (kind == 4) {
+                if (sink != null) sink.onEvent("chat:" + text);
+                continue;
+            }
+            if (kind == 6) {
+                if (sink != null) sink.onEvent("p2p-ready:" + text);
+                continue;
+            }
+            if (sink != null) sink.onEvent("p2p-event:" + text);
+            Log.i(TAG, "p2p event " + kind + " " + text);
+        }
+    }
+
     public static void stopQuic() {
         synchronized (LOCK) {
             if (sPoller != null) sPoller.interrupt();

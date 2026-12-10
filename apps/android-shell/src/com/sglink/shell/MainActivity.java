@@ -93,7 +93,15 @@ public class MainActivity extends Activity {
         if (startIntent != null) {
             String relay = startIntent.getStringExtra(EXTRA_RELAY);
             String room = startIntent.getStringExtra(EXTRA_ROOM);
-            if (relay != null && room != null) {
+            // adb 传的是字符串 extra，这里两种都接受
+            boolean autoP2P = "true".equals(startIntent.getStringExtra("p2p"))
+                    || startIntent.getBooleanExtra("p2p", false);
+            if (autoP2P && relay != null && room != null) {
+                relayInput.setText(relay);
+                roomInput.setText(room);
+                appendEvent("自动 P2P 打洞：" + relay + " / " + room);
+                new Handler(Looper.getMainLooper()).postDelayed(this::runP2P, 800);
+            } else if (relay != null && room != null) {
                 relayInput.setText(relay);
                 roomInput.setText(room);
                 appendEvent("自动连接中继：" + relay + " / " + room);
@@ -168,6 +176,12 @@ public class MainActivity extends Activity {
         relayParams.setMargins(0, UiTheme.dp(this, 8), 0, UiTheme.dp(this, 10));
         relayConnect.setLayoutParams(relayParams);
         pane.addView(relayConnect);
+
+        TextView p2pConnect = UiTheme.text(this, "经 P2P 打洞连接（点对点直连）", 13, UiTheme.ACCENT, false);
+        p2pConnect.setGravity(Gravity.CENTER);
+        p2pConnect.setPadding(0, UiTheme.dp(this, 6), 0, UiTheme.dp(this, 10));
+        p2pConnect.setOnClickListener(v -> runP2P());
+        pane.addView(p2pConnect);
 
         pane.addView(actionRow(
                 action("开始镜像", "手机画面发到电脑", v -> startMirror()),
@@ -333,6 +347,11 @@ public class MainActivity extends Activity {
     }
 
     private void onLinkEvent(String line) {
+        if (line.startsWith("p2p-ready:")) {
+            appendEvent("P2P 直连已建立：" + line.substring("p2p-ready:".length()));
+            setStatus("已连接（P2P 直连）", UiTheme.SUCCESS);
+            return;
+        }
         if (line.startsWith("chat:")) {
             String payload = line.substring(5);
             String[] parts = payload.split("\\|", 2);
@@ -478,6 +497,24 @@ public class MainActivity extends Activity {
         relayInput.setText(relay);
         roomInput.setText(room);
         runRelay();
+    }
+
+    private void runP2P() {
+        String server = relayInput.getText().toString().trim();
+        String room = roomInput.getText().toString().trim();
+        if (server.isEmpty() || room.isEmpty()) {
+            appendEvent("请填写服务器地址和连接码");
+            return;
+        }
+        setStatus("P2P 打洞中 · " + server, UiTheme.WARN);
+        int handle = LinkService.startP2P(this, server, room,
+                "00112233445566778899aabbccddeeff", "android-shell");
+        if (handle < 0) {
+            setStatus("P2P 启动失败 · code=" + handle, 0xFFDC2626);
+            appendEvent("P2P 启动失败 code=" + handle + "（确认服务器中继已启动、连接码一致）");
+            return;
+        }
+        appendEvent("P2P 会话已启动 handle=" + handle + "，等待打洞结果…");
     }
 
     private void runRelay() {

@@ -187,6 +187,20 @@ int32_t sglink_decode_hello(const uint8_t *data, size_t data_len, uint32_t *out_
                             uint32_t *out_min_protocol, uint8_t *out_device_key,
                             char *out_caps_csv, size_t caps_cap, char *out_name, size_t name_cap);
 
+
+/* ---- P2P（打洞 + QUIC）会话：事件轮询接口 ---- */
+int32_t sglink_p2p_listen(const char *server, const char *room, const char *device_id,
+                          const char *name);
+int32_t sglink_p2p_call(const char *server, const char *room, const char *device_id,
+                        const char *name);
+int32_t sglink_p2p_poll(int32_t id, uint32_t *out_kind, char *out_text, size_t text_cap,
+                        int32_t *out_number);
+int32_t sglink_p2p_send_chat(int32_t id, const char *sender, const char *body,
+                             uint64_t sent_at_ms);
+int32_t sglink_p2p_send_input(int32_t id, uint32_t kind, float a, float b, float c, float d,
+                              uint64_t extra);
+int32_t sglink_p2p_close(int32_t id);
+
 #ifdef __cplusplus
 } /* extern "C" */
 #endif
