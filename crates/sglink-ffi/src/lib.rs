@@ -3417,16 +3417,10 @@ mod p2p_abi {
                 }
             };
             // 用 STUN 拿公网候选，失败则退回局域网候选
-            let candidate = sglink_p2p::stun::default_servers()
-                .iter()
-                .filter_map(|server| {
-                    use std::net::ToSocketAddrs;
-                    let address = server.to_socket_addrs().ok()?.next()?;
-                    sglink_p2p::stun::query(&address, std::time::Duration::from_secs(2)).ok()
-                })
-                .next()
-                .map(|addr| addr.to_string())
-                .unwrap_or(local);
+            let candidate =
+                sglink_p2p::stun::discover_public_address(std::time::Duration::from_secs(2))
+                    .map(|addr| addr.to_string())
+                    .unwrap_or(local);
 
             if !signal_put(&server, &room, my_box, &candidate) {
                 let _ = tx.send("p2p:error:候选交换失败（服务器不可达）".to_string());

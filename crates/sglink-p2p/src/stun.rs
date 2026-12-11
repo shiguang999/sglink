@@ -174,11 +174,47 @@ pub fn query(server: &SocketAddr, timeout: std::time::Duration) -> Result<Socket
     parse_binding_response(response).map_err(|error| error.to_string())
 }
 
-/// 常用公共 STUN 服务器（用于探测；可在配置里覆盖）。
+/// 自建 STUN（复用已有的 coturn：它同时提供 STUN 与 TURN）。
+pub const SELF_HOSTED_STUN: &str = "sglink.jdouzi.net:3480";
+
+/// 常用公共 STUN 服务器（自建不可用时的兜底）。
 pub fn default_servers() -> Vec<&'static str> {
     vec![
+        SELF_HOSTED_STUN,
         "stun.l.google.com:19302",
         "stun1.l.google.com:19302",
         "stun.cloudflare.com:3478",
     ]
+}
+
+/// 从环境变量读取 STUN 列表（`SGLINK_STUN_SERVERS=a:3478,b:19302`），缺省用 [`default_servers`]。
+pub fn servers_from_env() -> Vec<String> {
+    match std::env::var("SGLINK_STUN_SERVERS") {
+        Ok(value) if !value.trim().is_empty() => value
+            .split(',')
+            .map(|item| item.trim().to_string())
+            .filter(|item| !item.is_empty())
+            .collect(),
+        _ => default_servers()
+            .into_iter()
+            .map(|item| item.to_string())
+            .collect(),
+    }
+}
+
+/// 依次尝试各 STUN 服务器，返回第一个可用的公网映射。
+pub fn discover_public_address(timeout: std::time::Duration) -> Option<SocketAddr> {
+    use std::net::ToSocketAddrs;
+    for server in servers_from_env() {
+        let Ok(mut addresses) = server.to_socket_addrs() else {
+            continue;
+        };
+        let Some(address) = addresses.next() else {
+            continue;
+        };
+        if let Ok(mapped) = query(&address, timeout) {
+            return Some(mapped);
+        }
+    }
+    None
 }

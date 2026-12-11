@@ -492,14 +492,7 @@ impl LinkService {
         log(format!("P2P：本机 UDP 端口 {local_port}"));
 
         // STUN 取公网映射（拿不到就回落中继）
-        let mapped = sglink_p2p::stun::default_servers()
-            .iter()
-            .filter_map(|server| {
-                use std::net::ToSocketAddrs;
-                let address = server.to_socket_addrs().ok()?.next()?;
-                sglink_p2p::stun::query(&address, std::time::Duration::from_secs(2)).ok()
-            })
-            .next();
+        let mapped = sglink_p2p::stun::discover_public_address(std::time::Duration::from_secs(2));
         let Some(mapped) = mapped else {
             log("P2P：STUN 未拿到公网地址，将回落到中继".to_string());
             self.running.store(false, Ordering::SeqCst);
