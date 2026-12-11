@@ -1,68 +1,74 @@
-# SgLink 服务器部署（信令 + 跨网中继）
+# SgLink 服务器部署（信令 + 跨网中继，一个 docker compose 搞定）
 
-SgLink 的服务器承担两件事：
+**你不需要单独部署中继**：`services/server/compose.yaml` 里已经加了 `sglink-relay` 服务，
+和信令服务一起 `docker compose up -d` 就会同时起来。
 
-1. **信令服务**（`services/server`，C++，HTTPS/WSS，默认 9090 / 宝塔反代 443）
-2. **跨网中继**（`crates/sglink-relay`，Rust，默认 19090）—— 用于「不在同一局域网」时的远程与互联串流
+## 端口规划
 
-用户侧只需要理解两种方式：**局域网直连** 与 **经服务器（跨网）**。
+| 端口 | 服务 | 对外暴露 |
+|---|---|---|
+| 443 | nginx 反代 | ✅ 唯一对外（客户端只连它） |
+| 9090 | sglink-server（信令，TLS） | ❌ 仅本机 |
+| **19090** | **sglink-relay（跨网中继）** | ❌ 仅 127.0.0.1（由 nginx 转发） |
+| 8080 | sglink-web | ❌ 仅本机 |
 
-## 1. 编译
-
-```bash
-cargo build --release -p sglink-relay
-sudo mkdir -p /opt/sglink
-sudo cp target/release/sglink-relay /opt/sglink/
-```
-
-## 2. 安装为服务
+## 启动 / 重启
 
 ```bash
-sudo cp deploy/sglink-relay.service /etc/systemd/system/
-sudo systemctl daemon-reload
-sudo systemctl enable --now sglink-relay
-sudo systemctl status sglink-relay --no-pager
+cd services/server
+docker compose up -d --build        # 会同时构建并启动 sglink-relay
+docker compose ps                   # 应看到 sglink_relay
+ss -ltnp | grep 19090               # 期望 127.0.0.1:19090
 ```
 
-## 3. 放行端口
+> 若暂时不想重建整个 compose，也可以手动把二进制放进已有容器：
+> ```bash
+> docker cp target/release/sglink-relay sglink-server:/usr/local/bin/
+> docker exec -d sglink-server /usr/local/bin/sglink-relay 127.0.0.1:19090
+> ```
+> （容器重启后需重新执行，长期还是用 compose）
 
-```bash
-# 直连方式（明文 TCP）
-sudo ufw allow 19090/tcp
-```
+## 外网映射（你来做）
 
-## 4. 推荐：加 TLS（Nginx stream）
-
-公网明文会让房间号与内容可被嗅探。推荐用 Nginx 的 `stream` 模块做 TLS 终结：
+客户端只连 `sglink.jdouzi.net:443`。请在 nginx 上加 stream 分流（见 `deploy/nginx-sglink.conf`）：
 
 ```nginx
 stream {
-  upstream sglink_relay { server 127.0.0.1:19090; }
+  upstream sglink_signal { server 127.0.0.1:9090; }
+  upstream sglink_relay  { server 127.0.0.1:19090; }
+
+  # TLS 握手 → 信令；非 TLS（中继的 SGLINK-JOIN/信令头）→ 中继
+  map $ssl_preread_protocol $sglink_backend {
+    ""      sglink_relay;
+    default sglink_signal;
+  }
+
   server {
-    listen 19091 ssl;
-    ssl_certificate     /etc/nginx/certs/sglink.jdouzi.net_bundle.crt;
-    ssl_certificate_key /etc/nginx/certs/sglink.jdouzi.net.key;
-    proxy_pass sglink_relay;
+    listen 443;
+    ssl_preread on;
+    proxy_pass $sglink_backend;
     proxy_timeout 1h;
   }
 }
 ```
 
-> 客户端目前使用明文 TCP；启用 TLS 后需要在客户端切换为 TLS 连接（待实现，见 CHANGELOG 待办）。
+如果暂时不想动 443，也可以直接把 **19090 端口**映射到公网，客户端把服务器地址填成
+`你的公网IP:19090`（不加密，仅建议内网/测试使用）。
 
-## 5. 客户端填法
+## 验证已部署
+
+```bash
+# 中继是否响应（在本机执行）
+printf 'SGLINK-SIGNAL TAKE test box\n' | nc -q1 127.0.0.1 19090
+# 期望输出：SGLINK-NONE
+
+# 设备目录
+printf 'SGLINK-LOOKUP 621359144\n' | nc -q1 127.0.0.1 19090
+```
+
+## 客户端填法
 
 | 端 | 操作 |
 |---|---|
-| 桌面 | 远程页 → 「服务器」→ 自动显示本机 **6 位连接码** |
-| 手机 | 远程页 → 服务器地址 `sglink.jdouzi.net:443` + 连接码 → 「经服务器连接」 |
-| 互联 | 同理：局域网连不上时走服务器（同一通道） |
-
-## 6. 状态检查
-
-```bash
-# 中继是否在跑
-ss -ltnp | grep 19090
-# 日志
-journalctl -u sglink-relay -f
-```
+| 桌面 | 远程页 → 输入对端设备 ID 或 IP → 「连接」（自动 直连 → P2P → 中继） |
+| Android | 远程页 → ＋ → 连接远程设备 → 输入设备代码 + 密码连接 |
