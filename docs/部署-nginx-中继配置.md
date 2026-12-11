@@ -20,7 +20,7 @@ docker run -d --name sglink_relay --restart unless-stopped \
 
 ---
 
-## 方案 A（推荐，客户端不用改）：443 端口分流
+## 方案 A（**不推荐**，仅当无法新增端口时）：443 端口分流
 
 在 `192.168.1.100` 的 nginx 主配置里加 **stream** 段（宝塔：`/www/server/nginx/conf/nginx.conf`，
 若已有 `stream{}` 就追加 server 块；注意 stream 与 http 不能同时 listen 443）：
@@ -68,7 +68,7 @@ printf 'SGLINK-SIGNAL TAKE t b\n' | nc -q1 sglink.jdouzi.net 443
 
 ---
 
-## 方案 B（最省事，不改 443）：单独映射 19090
+## 方案 B（**推荐**，对齐 RustDesk/CrossDesk）：中继独立端口
 
 在 `192.168.1.100` 的 nginx 加 stream 转发（或直接在路由器做端口映射）：
 
@@ -93,6 +93,17 @@ stream {
 ```bash
 printf 'SGLINK-SIGNAL TAKE t b\n' | nc -q1 sglink.jdouzi.net 19090
 ```
+
+---
+
+## 为什么推荐方案 B（参考实现做法）
+
+- **RustDesk**：hbbs 信令 21116（TCP+UDP）、hbbr 中继 **21117** —— 两个独立端口
+- **CrossDesk**：443 信令 + TURN 3478/中继段 —— 同样是独立端口
+- 两者都**从不把中继塞进 443 分流**
+
+我们照做：中继就开一个独立端口（19090），nginx 只需简单的 stream 转发，不需要 `ssl_preread` 猜测协议。
+详见 `docs/参考-服务端端口与中继设计.md`。
 
 ---
 
