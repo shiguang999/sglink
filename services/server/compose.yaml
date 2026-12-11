@@ -106,3 +106,20 @@ services:
         hard: 524288
     logging:
       driver: none
+
+  # SgLink 跨网中继（Rust）：与信令服务同机同网络，只需对外映射一个端口
+  sglink-relay:
+    build:
+      # 构建上下文是仓库根（需要 crates/ 与 deploy/Dockerfile.relay）
+      context: ../..
+      dockerfile: deploy/Dockerfile.relay
+    image: "${SGLINK_RELAY_IMAGE:-sglink/relay:latest}"
+    container_name: sglink_relay
+    network_mode: host
+    restart: unless-stopped
+    stop_grace_period: 10s
+    command: ["127.0.0.1:19090"]
+    ulimits:
+      nofile:
+        soft: 65535
+        hard: 65535
