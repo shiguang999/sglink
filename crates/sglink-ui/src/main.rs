@@ -21,9 +21,15 @@ use std::sync::Arc;
 const SGLINK_SERVER_ADDRESS: &str = "sglink.jdouzi.net:443";
 
 fn main() -> Result<(), slint::PlatformError> {
-    // 设备身份：用固定种子生成稳定 ID（P1 尚未接 sglink-ffi 的持久化身份）
-    let seed = [7u8; 32];
-    let key = sglink_identity::DeviceKey::from_seed(seed);
+    // 设备身份：首次启动随机生成并持久化（~/.config/sglink）；不再是固定种子。
+    let config_dir = sglink_ui::identity_store::config_dir();
+    let key = match sglink_ui::identity_store::load_or_create_key(&config_dir) {
+        Ok(key) => key,
+        Err(error) => {
+            eprintln!("[identity] 读取设备身份失败（{error}），本次使用临时身份");
+            sglink_identity::DeviceKey::generate()
+        }
+    };
     let id_hex = key.device_id().to_hex();
     let short_id = format!(
         "{} {} {}",
@@ -31,9 +37,38 @@ fn main() -> Result<(), slint::PlatformError> {
         id_hex[3..6].to_uppercase(),
         id_hex[6..9].to_uppercase()
     );
+    let access_code = match sglink_ui::identity_store::load_or_create_code(&config_dir) {
+        Ok(code) => code,
+        Err(error) => {
+            eprintln!("[identity] 读取连接码失败（{error}），本次使用临时连接码");
+            sglink_ui::identity_store::random_code()
+        }
+    };
 
     let window = MainWindow::new()?;
     window.set_local_id(short_id.as_str().into());
+    window.set_local_password(access_code.as_str().into());
+
+    // 远程页：重新生成连接码（F01：固定可改、随机生成）
+    {
+        let window_weak = window.as_weak();
+        let config_dir = config_dir.clone();
+        window.on_regenerate_code(move || {
+            match sglink_ui::identity_store::regenerate_code(&config_dir) {
+                Ok(code) => {
+                    if let Some(ui) = window_weak.upgrade() {
+                        ui.set_local_password(code.as_str().into());
+                        ui.set_remote_connect_result("已生成新的连接码（旧连接码立即失效）".into());
+                    }
+                }
+                Err(error) => {
+                    if let Some(ui) = window_weak.upgrade() {
+                        ui.set_remote_connect_result(format!("生成连接码失败：{error}").into());
+                    }
+                }
+            }
+        });
+    }
 
     // 互联页：Tab 切换 + 概览卡片排序/隐藏（P2，顺序先存内存，P3 落配置文件）
     let order = std::rc::Rc::new(std::cell::RefCell::new((0..6).collect::<Vec<i32>>()));
@@ -188,6 +223,12 @@ fn main() -> Result<(), slint::PlatformError> {
                 let digits: String = value.chars().filter(|c| c.is_ascii_digit()).collect();
                 if digits.len() != 9 {
                     ui.set_remote_connect_result("设备 ID 需要 9 位数字".into());
+                    return;
+                }
+                // D09=B：设备 ID + 6 位连接码。连接码校验的握手接入在下一步（M0 安全基线）。
+                let code = ui.get_remote_code_input().to_string().trim().to_string();
+                if !sglink_ui::identity_store::is_valid_code(&code) {
+                    ui.set_remote_connect_result("请输入对方显示的 6 位连接码".into());
                     return;
                 }
             } else if !value.contains(':') {

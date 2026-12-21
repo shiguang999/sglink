@@ -3,5 +3,6 @@
 #![allow(missing_debug_implementations)]
 
 pub mod frame;
+pub mod identity_store;
 pub mod link_service;
 pub mod video;
