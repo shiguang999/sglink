@@ -121,6 +121,18 @@ td code.path{word-break:break-all;white-space:normal;display:inline-block;line-h
 .confirmed ul{margin:10px 0 0;padding-left:20px;font-size:13px;color:#334155}
 .confirmed li{margin:3px 0}
 
+/* ---------- answers banner ---------- */
+.abanner{background:linear-gradient(180deg,#ecfdf5,#f0fdf4);border:1px solid #86efac;border-radius:18px;padding:16px 18px;margin:16px 0 20px}
+.abanner-head{font-size:17px;font-weight:800;color:#166534;display:flex;align-items:baseline;gap:10px;flex-wrap:wrap}
+.abanner-head span{font-size:12px;font-weight:600;color:#15803d;background:#dcfce7;border-radius:999px;padding:2px 10px}
+.abanner p{margin:6px 0 10px;font-size:13px;color:#166534}
+.atags{display:flex;flex-wrap:wrap;gap:6px}
+.atag{display:inline-flex;gap:6px;align-items:baseline;background:#fff;border:1px solid #86efac;border-radius:999px;padding:3px 10px;font-size:12px;color:#14532d}
+.atag b{font-weight:800;color:#15803d}
+.atag.noted{border-color:#fcd34d;background:#fffbeb;color:#78350f}
+.atag.noted b{color:#b45309}
+.anotes{margin:10px 0 0;font-size:12.5px;color:#78350f;background:#fffbeb;border:1px solid #fde68a;border-radius:10px;padding:6px 10px}
+
 /* ---------- overview ---------- */
 .issues{counter-reset:i;list-style:none;padding:0;margin:0;display:grid;grid-template-columns:repeat(2,1fr);gap:10px}
 .issues li{position:relative;background:var(--surface);border:1px solid var(--line);border-radius:12px;padding:11px 14px 11px 44px;font-size:13px;color:#334155}
@@ -219,7 +231,7 @@ footer.site .sp{margin-left:auto}
   <div class="topbar-inner">
     <a class="brand" href="#top"><span class="logo">sg</span> SgLink <span>产品设计 v3 · 评审页</span></a>
     <div class="links">
-      <a href="#decisions">待你拍板</a>
+      <a href="#decisions">决策结果</a>
       <a href="#overview">一页看懂</a>
       <a href="#features">功能现状</a>
       <a href="#gallery">截图</a>
@@ -234,18 +246,18 @@ footer.site .sp{margin-left:auto}
 <header class="hero" id="top">
   <div class="hero-inner">
     <div class="eyebrow">SgLink · 产品设计文档</div>
-    <h1>产品设计 v3 · 需求重定 <span class="badge-wait">评审稿 · 待你拍板</span></h1>
+    <h1>产品设计 v3 · 需求重定 <span class="badge-wait">✅ 决策已确认 2026-12-21</span></h1>
     <p class="lede">把散落的 40 份文档、9 张设计稿、35 张截图，收拢成一份可评审的<b>产品设计 + 开发需求</b>。
-      你只需要回复 26 个决策编号；没答的按我的建议执行。</p>
+      26 个决策已于 2026-12-21 全部确认；本页记录你的选择，并附决策影响与修订后的路线。</p>
     <div class="meta">
       <span class="chip">2026-12-21</span>
-      <span class="chip hot">26 个决策待确认</span>
+      <span class="chip hot">✅ 26 个决策已确认</span>
       <span class="chip">5 大功能模块</span>
       <span class="chip">35 张实测截图</span>
       <span class="chip">14 个 Rust crate</span>
     </div>
     <div class="hero-actions">
-      <a class="btn primary" href="#decisions">直接去拍板 ↓</a>
+      <a class="btn primary" href="#decisions">看决策结果 ↓</a>
       <a class="btn" href="#overview">先看一页看懂</a>
       <a class="btn" href="产品设计-v3.md">看完整 Markdown</a>
     </div>
@@ -256,20 +268,22 @@ footer.site .sp{margin-left:auto}
 
 <!-- ======================= 决策 ======================= -->
 <section id="decisions">
-  <h2 class="sec">§0 需要你拍板的决策</h2>
-  <p class="sec-sub">点选项即可勾选（会自动保存在本机浏览器）；底部可以「复制我的选择」直接发给我。带 ★ 的是我的建议。</p>
+  <h2 class="sec">§0 决策结果与依据</h2>
+  <p class="sec-sub">26 个决策已按 2026-12-21 的回复确认并预选。改动选择会保存在本机浏览器；底部可「复制我的选择」。</p>
+
+  <div class="abanner"><div class="abanner-head">✅ 决策已确认 <span>2026-12-21 · 26 / 26</span></div><p>你已回复全部 26 个决策。下面是最终选择；下方卡片里也已按你的选择预选好（改主意直接改选即可）。</p><div class="atags"><span class="atag noted"><b>D01</b>A 双向远程</span><span class="atag"><b>D02</b>A 先收口「电脑连手机」</span><span class="atag"><b>D03</b>B 作为高级模式</span><span class="atag"><b>D04</b>C 两者都支持</span><span class="atag"><b>D05</b>Windows + Android + macOS + Linux + Web</span><span class="atag"><b>D06</b>A Rust + Slint 一套</span><span class="atag"><b>D07</b>A 迁移到 Rust 新架构</span><span class="atag"><b>D08</b>B Kotlin + Compose 重写</span><span class="atag"><b>D09</b>B 设备 ID + 6 位连接码</span><span class="atag"><b>D10</b>B 登录账号</span><span class="atag"><b>D11</b>A 补齐安全基线</span><span class="atag"><b>D12</b>A 做 mDNS</span><span class="atag"><b>D13</b>A 三级自动回落</span><span class="atag"><b>D14</b>自建 + 用户可填</span><span class="atag"><b>D15</b>A 做 WebSocket 中继</span><span class="atag"><b>D16</b>A 自建优先 + 公共回退</span><span class="atag"><b>D17</b>通知 + 剪贴板 + 文件 + 电量 + 镜像 + 聊天</span><span class="atag"><b>D18</b>A 纯文本</span><span class="atag"><b>D19</b>B 加文本输入（中文）</span><span class="atag"><b>D20</b>B 辅助通道</span><span class="atag"><b>D21</b>C 云同步</span><span class="atag noted"><b>D22</b>默认 1080p30（+ 可选 4K 高刷）</span><span class="atag"><b>D23</b>B 按磁盘 + 断点续传</span><span class="atag"><b>D24</b>A 自发布</span><span class="atag"><b>D25</b>A 先定 MVP → 0.3 → 迭代</span><span class="atag"><b>D26</b>B 做</span></div><p class="anotes">你的备注：<b>D01</b>：互联可以加入 D03 的虚拟屏；<b>D22</b>：也可以 4K 高刷，可以选择</p></div>
 
   <div class="quick">
-    <h3>⏱️ 只有 2 分钟？先答这 6 个</h3>
-    <p>它们决定项目走向；其余可以后补。</p>
+    <h3>✅ 6 个关键决策（已定）</h3>
+    <p>它们决定项目走向。</p>
     <table>
-      <thead><tr><th>编号</th><th>要定的事</th><th>我的建议</th></tr></thead>
+      <thead><tr><th>编号</th><th>要定的事</th><th>你的选择</th></tr></thead>
       <tbody>
-        <tr><td><span class="dec-id small">D01</span></td><td>产品主打哪条线</td><td>A 双向远程</td></tr>
+        <tr><td><span class="dec-id small">D01</span></td><td>产品主打哪条线</td><td>A 双向远程（互联可加虚拟屏）</td></tr>
 <tr><td><span class="dec-id small">D02</span></td><td>首版 MVP 收哪一块</td><td>A 先收口「电脑连手机」</td></tr>
-<tr><td><span class="dec-id small">D05</span></td><td>首版支持哪些平台</td><td>Windows + Android</td></tr>
-<tr><td><span class="dec-id small">D06</span></td><td>桌面客户端用哪套 UI</td><td>A Slint 原生一套</td></tr>
-<tr><td><span class="dec-id small">D09</span></td><td>用户怎么连</td><td>A 设备 ID + 密码</td></tr>
+<tr><td><span class="dec-id small">D05</span></td><td>首版支持哪些平台</td><td>Windows + Android + macOS + Linux + Web</td></tr>
+<tr><td><span class="dec-id small">D06</span></td><td>桌面客户端用哪套 UI</td><td>A Rust + Slint 一套</td></tr>
+<tr><td><span class="dec-id small">D09</span></td><td>用户怎么连</td><td>B 设备 ID + 6 位连接码</td></tr>
 <tr><td><span class="dec-id small">D13</span></td><td>传输走哪条路线</td><td>A 三级自动回落</td></tr>
       </tbody>
     </table>
@@ -281,7 +295,7 @@ footer.site .sp{margin-left:auto}
 <div class="dec" id="d01" data-dec="D01" data-type="single">
 <div class="dec-head"><span class="dec-id">D01</span><h3>产品定位：主打哪条线？</h3><span class="dec-kind">单选</span><span class="dec-state">未选</span></div>
 <div class="opts">
-<label class="opt rec" for="D01-0"><input id="D01-0" type="radio" name="D01" value="A"><span class="opt-key">A</span><span class="opt-body"><b>双向远程</b><small>电脑可看/控手机，手机也可看/控电脑；互联（剪贴板/文件/通知）作为辅助</small></span><span class="opt-rec">★ 推荐</span></label>
+<label class="opt rec selected" for="D01-0"><input id="D01-0" type="radio" name="D01" value="A" checked><span class="opt-key">A</span><span class="opt-body"><b>双向远程</b><small>电脑可看/控手机，手机也可看/控电脑；互联（剪贴板/文件/通知）作为辅助</small></span><span class="opt-rec">★ 推荐</span></label>
 <label class="opt" for="D01-1"><input id="D01-1" type="radio" name="D01" value="B"><span class="opt-key">B</span><span class="opt-body"><b>电脑控制安卓手机</b><small>手机画面镜像到电脑 + 反向控制（现有代码最完整的一条）</small></span></label>
 <label class="opt" for="D01-2"><input id="D01-2" type="radio" name="D01" value="C"><span class="opt-key">C</span><span class="opt-body"><b>手机被控（虚拟屏）</b><small>像 DD-Remote 那样在手机上开虚拟屏/App，别处来操作（需 Shizuku/无线调试）</small></span></label>
 <label class="opt" for="D01-3"><input id="D01-3" type="radio" name="D01" value="D"><span class="opt-key">D</span><span class="opt-body"><b>手机控制电脑</b><small>手机上看电脑屏幕并操作（ToDesk 手机端场景）</small></span></label>
@@ -293,7 +307,7 @@ footer.site .sp{margin-left:auto}
 <div class="dec" id="d02" data-dec="D02" data-type="single">
 <div class="dec-head"><span class="dec-id">D02</span><h3>首版（MVP）范围</h3><span class="dec-kind">单选</span><span class="dec-state">未选</span></div>
 <div class="opts">
-<label class="opt rec" for="D02-0"><input id="D02-0" type="radio" name="D02" value="A"><span class="opt-key">A</span><span class="opt-body"><b>先收口「电脑连手机」</b><small>镜像 + 反向控制 + 通知/剪贴板/文件/聊天；把现有链路做稳、做安全</small></span><span class="opt-rec">★ 推荐</span></label>
+<label class="opt rec selected" for="D02-0"><input id="D02-0" type="radio" name="D02" value="A" checked><span class="opt-key">A</span><span class="opt-body"><b>先收口「电脑连手机」</b><small>镜像 + 反向控制 + 通知/剪贴板/文件/聊天；把现有链路做稳、做安全</small></span><span class="opt-rec">★ 推荐</span></label>
 <label class="opt" for="D02-1"><input id="D02-1" type="radio" name="D02" value="B"><span class="opt-key">B</span><span class="opt-body"><b>A + 手机连电脑</b><small>手机看电脑屏幕并控制（需桌面采集/发送端，全新开发）</small></span></label>
 <label class="opt" for="D02-2"><input id="D02-2" type="radio" name="D02" value="C"><span class="opt-key">C</span><span class="opt-body"><b>A + 手机控手机</b><small>DD-Remote 式虚拟屏（需 Shizuku / 无线调试）</small></span></label>
 <label class="opt" for="D02-3"><input id="D02-3" type="radio" name="D02" value="D"><span class="opt-key">D</span><span class="opt-body"><b>三块同时做</b><small>范围最大，最慢</small></span></label>
@@ -305,7 +319,7 @@ footer.site .sp{margin-left:auto}
 <div class="dec-head"><span class="dec-id">D03</span><h3>是否引入「虚拟屏幕 + shell 身份」（DD-Remote 的差异化）</h3><span class="dec-kind">单选</span><span class="dec-state">未选</span></div>
 <div class="opts">
 <label class="opt" for="D03-0"><input id="D03-0" type="radio" name="D03" value="A"><span class="opt-key">A</span><span class="opt-body"><b>不做</b><small>继续 MediaProjection + 无障碍</small></span></label>
-<label class="opt rec" for="D03-1"><input id="D03-1" type="radio" name="D03" value="B"><span class="opt-key">B</span><span class="opt-body"><b>作为高级模式</b><small>用户可选 Shizuku / 无线调试；普通模式保留（放 V2）</small></span><span class="opt-rec">★ 推荐</span></label>
+<label class="opt rec selected" for="D03-1"><input id="D03-1" type="radio" name="D03" value="B" checked><span class="opt-key">B</span><span class="opt-body"><b>作为高级模式</b><small>用户可选 Shizuku / 无线调试；普通模式保留（放 V2）</small></span><span class="opt-rec">★ 推荐</span></label>
 <label class="opt" for="D03-2"><input id="D03-2" type="radio" name="D03" value="C"><span class="opt-key">C</span><span class="opt-body"><b>完全改用虚拟屏</b><small>需要 Android 13+ 与 shell 权限，门槛最高</small></span></label>
 </div>
 <p class="dec-tip">建议 B（放 V2）。价值：可锁屏远程用手机 App、只放行指定 App；代价：需开无线调试或装 Shizuku。参考 demo/DD-Remote 的 VirtualDisplayController.java / EngineLaunch.kt。</p>
@@ -316,7 +330,7 @@ footer.site .sp{margin-left:auto}
 <div class="opts">
 <label class="opt rec" for="D04-0"><input id="D04-0" type="radio" name="D04" value="A"><span class="opt-key">A</span><span class="opt-body"><b>坚持自建服务器</b><small>信令 + 中继，你已有</small></span><span class="opt-rec">★ 推荐</span></label>
 <label class="opt" for="D04-1"><input id="D04-1" type="radio" name="D04" value="B"><span class="opt-key">B</span><span class="opt-body"><b>增加「零服务器」模式</b><small>内嵌 Tailscale 或 iroh 等</small></span></label>
-<label class="opt" for="D04-2"><input id="D04-2" type="radio" name="D04" value="C"><span class="opt-key">C</span><span class="opt-body"><b>两者都支持</b><small>工作量最大</small></span></label>
+<label class="opt selected" for="D04-2"><input id="D04-2" type="radio" name="D04" value="C" checked><span class="opt-key">C</span><span class="opt-body"><b>两者都支持</b><small>工作量最大</small></span></label>
 </div>
 <p class="dec-tip">建议 A：你已经有域名 / nginx / 中继；B 作为可选实验，不进 MVP。</p>
 <textarea class="dec-note" data-note="D04" rows="1" placeholder="补充说明 / 自定义（可选）"></textarea>
@@ -327,12 +341,12 @@ footer.site .sp{margin-left:auto}
 <div class="dec" id="d05" data-dec="D05" data-type="multi">
 <div class="dec-head"><span class="dec-id">D05</span><h3>首版支持哪些平台？（可多选）</h3><span class="dec-kind">多选</span><span class="dec-state">未选</span></div>
 <div class="opts">
-<label class="opt rec" for="D05-0"><input id="D05-0" type="checkbox" name="D05" value="Windows"><span class="opt-check"></span><span class="opt-body"><b>Windows</b><small>现有，Rust + Slint；可打包</small></span><span class="opt-rec">★ 推荐</span></label>
-<label class="opt rec" for="D05-1"><input id="D05-1" type="checkbox" name="D05" value="Android"><span class="opt-check"></span><span class="opt-body"><b>Android</b><small>现有 shell，Java + JNI</small></span><span class="opt-rec">★ 推荐</span></label>
-<label class="opt" for="D05-2"><input id="D05-2" type="checkbox" name="D05" value="macOS"><span class="opt-check"></span><span class="opt-body"><b>macOS</b><small>未构建；GitHub runner 不可用</small></span></label>
-<label class="opt" for="D05-3"><input id="D05-3" type="checkbox" name="D05" value="Linux"><span class="opt-check"></span><span class="opt-body"><b>Linux</b><small>容器可构建，未产品化</small></span></label>
+<label class="opt rec selected" for="D05-0"><input id="D05-0" type="checkbox" name="D05" value="Windows" checked><span class="opt-check"></span><span class="opt-body"><b>Windows</b><small>现有，Rust + Slint；可打包</small></span><span class="opt-rec">★ 推荐</span></label>
+<label class="opt rec selected" for="D05-1"><input id="D05-1" type="checkbox" name="D05" value="Android" checked><span class="opt-check"></span><span class="opt-body"><b>Android</b><small>现有 shell，Java + JNI</small></span><span class="opt-rec">★ 推荐</span></label>
+<label class="opt selected" for="D05-2"><input id="D05-2" type="checkbox" name="D05" value="macOS" checked><span class="opt-check"></span><span class="opt-body"><b>macOS</b><small>未构建；GitHub runner 不可用</small></span></label>
+<label class="opt selected" for="D05-3"><input id="D05-3" type="checkbox" name="D05" value="Linux" checked><span class="opt-check"></span><span class="opt-body"><b>Linux</b><small>容器可构建，未产品化</small></span></label>
 <label class="opt" for="D05-4"><input id="D05-4" type="checkbox" name="D05" value="iOS"><span class="opt-check"></span><span class="opt-body"><b>iOS</b><small>未构建</small></span></label>
-<label class="opt" for="D05-5"><input id="D05-5" type="checkbox" name="D05" value="Web"><span class="opt-check"></span><span class="opt-body"><b>Web</b><small>未实现</small></span></label>
+<label class="opt selected" for="D05-5"><input id="D05-5" type="checkbox" name="D05" value="Web" checked><span class="opt-check"></span><span class="opt-body"><b>Web</b><small>未实现</small></span></label>
 <label class="opt" for="D05-6"><input id="D05-6" type="checkbox" name="D05" value="HarmonyOS"><span class="opt-check"></span><span class="opt-body"><b>HarmonyOS</b><small>未验证</small></span></label>
 </div>
 <p class="dec-tip">建议 Windows + Android 首发，随后 macOS，Linux 次之，iOS / HarmonyOS / Web 暂缓。</p>
@@ -341,7 +355,7 @@ footer.site .sp{margin-left:auto}
 <div class="dec" id="d06" data-dec="D06" data-type="single">
 <div class="dec-head"><span class="dec-id">D06</span><h3>桌面客户端用哪套 UI（现状两套并存）</h3><span class="dec-kind">单选</span><span class="dec-state">未选</span></div>
 <div class="opts">
-<label class="opt rec" for="D06-0"><input id="D06-0" type="radio" name="D06" value="A"><span class="opt-key">A</span><span class="opt-body"><b>Rust + Slint 一套</b><small>crates/sglink-ui；把旧 C++ 壳独有的能力迁过来，然后删旧壳</small></span><span class="opt-rec">★ 推荐</span></label>
+<label class="opt rec selected" for="D06-0"><input id="D06-0" type="radio" name="D06" value="A" checked><span class="opt-key">A</span><span class="opt-body"><b>Rust + Slint 一套</b><small>crates/sglink-ui；把旧 C++ 壳独有的能力迁过来，然后删旧壳</small></span><span class="opt-rec">★ 推荐</span></label>
 <label class="opt" for="D06-1"><input id="D06-1" type="radio" name="D06" value="B"><span class="opt-key">B</span><span class="opt-body"><b>Rust core + Web UI</b><small>DD-Remote 路线：桌面只做 WebView 壳，界面 HTML/JS，一套界面给所有端</small></span></label>
 <label class="opt" for="D06-2"><input id="D06-2" type="radio" name="D06" value="C"><span class="opt-key">C</span><span class="opt-body"><b>保留两套</b><small>旧壳继续维护</small></span></label>
 </div>
@@ -351,7 +365,7 @@ footer.site .sp{margin-left:auto}
 <div class="dec" id="d07" data-dec="D07" data-type="single">
 <div class="dec-head"><span class="dec-id">D07</span><h3>旧桌面壳的「远程控制（MiniRTC）」能力怎么办</h3><span class="dec-kind">单选</span><span class="dec-state">未选</span></div>
 <div class="opts">
-<label class="opt rec" for="D07-0"><input id="D07-0" type="radio" name="D07" value="A"><span class="opt-key">A</span><span class="opt-body"><b>迁移到 Rust 新架构</b><small>迁完删旧壳</small></span><span class="opt-rec">★ 推荐</span></label>
+<label class="opt rec selected" for="D07-0"><input id="D07-0" type="radio" name="D07" value="A" checked><span class="opt-key">A</span><span class="opt-body"><b>迁移到 Rust 新架构</b><small>迁完删旧壳</small></span><span class="opt-rec">★ 推荐</span></label>
 <label class="opt" for="D07-1"><input id="D07-1" type="radio" name="D07" value="B"><span class="opt-key">B</span><span class="opt-body"><b>保留旧壳作「高级远程控制」入口</b><small>不再加功能</small></span></label>
 <label class="opt" for="D07-2"><input id="D07-2" type="radio" name="D07" value="C"><span class="opt-key">C</span><span class="opt-body"><b>直接删旧壳，不做「电脑被控」</b><small>放弃手机控电脑能力</small></span></label>
 </div>
@@ -362,7 +376,7 @@ footer.site .sp{margin-left:auto}
 <div class="dec-head"><span class="dec-id">D08</span><h3>Android 客户端形态</h3><span class="dec-kind">单选</span><span class="dec-state">未选</span></div>
 <div class="opts">
 <label class="opt rec" for="D08-0"><input id="D08-0" type="radio" name="D08" value="A"><span class="opt-key">A</span><span class="opt-body"><b>继续精简 Java shell</b><small>apps/android-shell；删/冻结 Gradle 全量 App（client/apps/android）</small></span><span class="opt-rec">★ 推荐</span></label>
-<label class="opt" for="D08-1"><input id="D08-1" type="radio" name="D08" value="B"><span class="opt-key">B</span><span class="opt-body"><b>Kotlin + Compose 重写正式 App</b><small>工作量大，但更「正式」</small></span></label>
+<label class="opt selected" for="D08-1"><input id="D08-1" type="radio" name="D08" value="B" checked><span class="opt-key">B</span><span class="opt-body"><b>Kotlin + Compose 重写正式 App</b><small>工作量大，但更「正式」</small></span></label>
 <label class="opt" for="D08-2"><input id="D08-2" type="radio" name="D08" value="C"><span class="opt-key">C</span><span class="opt-body"><b>两套都保留</b><small>现状</small></span></label>
 </div>
 <p class="dec-tip">建议 A。已重做的新界面就在 shell 里（截图 36–39）。将来要上架或大量系统集成再考虑 B。</p>
@@ -372,7 +386,7 @@ footer.site .sp{margin-left:auto}
 <div class="dec-head"><span class="dec-id">D26</span><h3>是否做 Web 控制端（浏览器打开就能远控）</h3><span class="dec-kind">单选</span><span class="dec-state">未选</span></div>
 <div class="opts">
 <label class="opt" for="D26-0"><input id="D26-0" type="radio" name="D26" value="A"><span class="opt-key">A</span><span class="opt-body"><b>不做</b><small>先聚焦桌面与 Android</small></span></label>
-<label class="opt" for="D26-1"><input id="D26-1" type="radio" name="D26" value="B"><span class="opt-key">B</span><span class="opt-body"><b>做</b><small>需补 WebSocket 中继 + 浏览器端播放</small></span></label>
+<label class="opt selected" for="D26-1"><input id="D26-1" type="radio" name="D26" value="B" checked><span class="opt-key">B</span><span class="opt-body"><b>做</b><small>需补 WebSocket 中继 + 浏览器端播放</small></span></label>
 <label class="opt rec" for="D26-2"><input id="D26-2" type="radio" name="D26" value="C"><span class="opt-key">C</span><span class="opt-body"><b>只做管理台</b><small>看设备/日志，不做控制（或直接不做）</small></span><span class="opt-rec">★ 推荐</span></label>
 </div>
 <p class="dec-tip">建议 C（或直接不做 A）：先聚焦桌面 + Android；管理台放后。要做浏览器远控见 D15 中继 WebSocket。</p>
@@ -385,7 +399,7 @@ footer.site .sp{margin-left:auto}
 <div class="dec-head"><span class="dec-id">D09</span><h3>用户怎么连（对外连接模型）</h3><span class="dec-kind">单选</span><span class="dec-state">未选</span></div>
 <div class="opts">
 <label class="opt rec" for="D09-0"><input id="D09-0" type="radio" name="D09" value="A"><span class="opt-key">A</span><span class="opt-body"><b>设备 ID + 密码</b><small>本机显示 9 位 ID + 访问密码；连对方输入 ID + 密码（ToDesk 模型）</small></span><span class="opt-rec">★ 推荐</span></label>
-<label class="opt" for="D09-1"><input id="D09-1" type="radio" name="D09" value="B"><span class="opt-key">B</span><span class="opt-body"><b>设备 ID + 6 位连接码（现状）</b><small>连接码由 ID 派生、唯一确定，不是一次性码</small></span></label>
+<label class="opt selected" for="D09-1"><input id="D09-1" type="radio" name="D09" value="B" checked><span class="opt-key">B</span><span class="opt-body"><b>设备 ID + 6 位连接码（现状）</b><small>连接码由 ID 派生、唯一确定，不是一次性码</small></span></label>
 <label class="opt" for="D09-2"><input id="D09-2" type="radio" name="D09" value="C"><span class="opt-key">C</span><span class="opt-body"><b>二维码 + 校验码 + 密码 + 公钥白名单</b><small>DD-Remote 模型，最安全</small></span></label>
 <label class="opt" for="D09-3"><input id="D09-3" type="radio" name="D09" value="D"><span class="opt-key">D</span><span class="opt-body"><b>信令发放一次性令牌</b><small>RustDesk RequestRelay 的 uuid 模型</small></span></label>
 </div>
@@ -396,7 +410,7 @@ footer.site .sp{margin-left:auto}
 <div class="dec-head"><span class="dec-id">D10</span><h3>是否做账号体系</h3><span class="dec-kind">单选</span><span class="dec-state">未选</span></div>
 <div class="opts">
 <label class="opt rec" for="D10-0"><input id="D10-0" type="radio" name="D10" value="A"><span class="opt-key">A</span><span class="opt-body"><b>不做账号</b><small>纯设备 ID + 本地配对</small></span><span class="opt-rec">★ 推荐</span></label>
-<label class="opt" for="D10-1"><input id="D10-1" type="radio" name="D10" value="B"><span class="opt-key">B</span><span class="opt-body"><b>登录账号</b><small>设备列表云同步、多设备管理</small></span></label>
+<label class="opt selected" for="D10-1"><input id="D10-1" type="radio" name="D10" value="B" checked><span class="opt-key">B</span><span class="opt-body"><b>登录账号</b><small>设备列表云同步、多设备管理</small></span></label>
 <label class="opt" for="D10-2"><input id="D10-2" type="radio" name="D10" value="C"><span class="opt-key">C</span><span class="opt-body"><b>可选登录</b><small>不登录也能用；想以后加就选这个</small></span></label>
 </div>
 <p class="dec-tip">建议 A 或 C（MVP 不做账号，但预留数据结构）。</p>
@@ -405,7 +419,7 @@ footer.site .sp{margin-left:auto}
 <div class="dec" id="d11" data-dec="D11" data-type="single">
 <div class="dec-head"><span class="dec-id">D11</span><h3>安全基线做到哪一档</h3><span class="dec-kind">单选</span><span class="dec-state">未选</span></div>
 <div class="opts">
-<label class="opt rec" for="D11-0"><input id="D11-0" type="radio" name="D11" value="A"><span class="opt-key">A</span><span class="opt-body"><b>补齐安全基线</b><small>传输层加密 + 设备密钥认证 + 密码校验 + 首次配对确认 + 公钥白名单 + 密码错误锁定</small></span><span class="opt-rec">★ 推荐</span></label>
+<label class="opt rec selected" for="D11-0"><input id="D11-0" type="radio" name="D11" value="A" checked><span class="opt-key">A</span><span class="opt-body"><b>补齐安全基线</b><small>传输层加密 + 设备密钥认证 + 密码校验 + 首次配对确认 + 公钥白名单 + 密码错误锁定</small></span><span class="opt-rec">★ 推荐</span></label>
 <label class="opt" for="D11-1"><input id="D11-1" type="radio" name="D11" value="B"><span class="opt-key">B</span><span class="opt-body"><b>先做密码校验 + 配对确认</b><small>传输加密以后再说</small></span></label>
 <label class="opt" for="D11-2"><input id="D11-2" type="radio" name="D11" value="C"><span class="opt-key">C</span><span class="opt-body"><b>保持现状</b><small>LAN/中继明文；握手不验签；无密码校验</small></span></label>
 </div>
@@ -415,7 +429,7 @@ footer.site .sp{margin-left:auto}
 <div class="dec" id="d12" data-dec="D12" data-type="single">
 <div class="dec-head"><span class="dec-id">D12</span><h3>是否做局域网自动发现（mDNS）</h3><span class="dec-kind">单选</span><span class="dec-state">未选</span></div>
 <div class="opts">
-<label class="opt rec" for="D12-0"><input id="D12-0" type="radio" name="D12" value="A"><span class="opt-key">A</span><span class="opt-body"><b>做</b><small>同一 Wi-Fi 自动列出设备，点击即连</small></span><span class="opt-rec">★ 推荐</span></label>
+<label class="opt rec selected" for="D12-0"><input id="D12-0" type="radio" name="D12" value="A" checked><span class="opt-key">A</span><span class="opt-body"><b>做</b><small>同一 Wi-Fi 自动列出设备，点击即连</small></span><span class="opt-rec">★ 推荐</span></label>
 <label class="opt" for="D12-1"><input id="D12-1" type="radio" name="D12" value="B"><span class="opt-key">B</span><span class="opt-body"><b>不做</b><small>手填 IP / 设备 ID</small></span></label>
 </div>
 <p class="dec-tip">建议 A。参考 demo/DD-Remote/controller/core/lan.go（mDNS 224.0.0.251:5353）、LocalSend。会让「远程」页多出「附近设备」区块（需你确认界面接受）。</p>
@@ -427,7 +441,7 @@ footer.site .sp{margin-left:auto}
 <div class="dec" id="d13" data-dec="D13" data-type="single">
 <div class="dec-head"><span class="dec-id">D13</span><h3>传输路线</h3><span class="dec-kind">单选</span><span class="dec-state">未选</span></div>
 <div class="opts">
-<label class="opt rec" for="D13-0"><input id="D13-0" type="radio" name="D13" value="A"><span class="opt-key">A</span><span class="opt-body"><b>保持三级自动回落</b><small>局域网 TCP → P2P（STUN+房间信令+UDP 打洞+QUIC）→ 服务器中继 19090</small></span><span class="opt-rec">★ 推荐</span></label>
+<label class="opt rec selected" for="D13-0"><input id="D13-0" type="radio" name="D13" value="A" checked><span class="opt-key">A</span><span class="opt-body"><b>保持三级自动回落</b><small>局域网 TCP → P2P（STUN+房间信令+UDP 打洞+QUIC）→ 服务器中继 19090</small></span><span class="opt-rec">★ 推荐</span></label>
 <label class="opt" for="D13-1"><input id="D13-1" type="radio" name="D13" value="B"><span class="opt-key">B</span><span class="opt-body"><b>局域网 + 中继</b><small>去掉 P2P</small></span></label>
 <label class="opt" for="D13-2"><input id="D13-2" type="radio" name="D13" value="C"><span class="opt-key">C</span><span class="opt-body"><b>改用 WebRTC</b><small>DD-Remote / RustDesk 做法：DataChannel 传 H.264 分片</small></span></label>
 <label class="opt" for="D13-3"><input id="D13-3" type="radio" name="D13" value="D"><span class="opt-key">D</span><span class="opt-body"><b>引入 iroh 等现成库</b><small>换底层</small></span></label>
@@ -438,8 +452,8 @@ footer.site .sp{margin-left:auto}
 <div class="dec" id="d14" data-dec="D14" data-type="multi">
 <div class="dec-head"><span class="dec-id">D14</span><h3>中继部署形态（可多选）</h3><span class="dec-kind">多选</span><span class="dec-state">未选</span></div>
 <div class="opts">
-<label class="opt rec" for="D14-0"><input id="D14-0" type="checkbox" name="D14" value="自建"><span class="opt-check"></span><span class="opt-body"><b>自建（默认）</b><small>你的服务器：sglink-relay 19090 + nginx；客户端默认 sglink.jdouzi.net</small></span><span class="opt-rec">★ 推荐</span></label>
-<label class="opt rec" for="D14-1"><input id="D14-1" type="checkbox" name="D14" value="用户可填"><span class="opt-check"></span><span class="opt-body"><b>允许用户填自己的服务器</b><small>界面留「服务器地址」高级项</small></span><span class="opt-rec">★ 推荐</span></label>
+<label class="opt rec selected" for="D14-0"><input id="D14-0" type="checkbox" name="D14" value="自建" checked><span class="opt-check"></span><span class="opt-body"><b>自建（默认）</b><small>你的服务器：sglink-relay 19090 + nginx；客户端默认 sglink.jdouzi.net</small></span><span class="opt-rec">★ 推荐</span></label>
+<label class="opt rec selected" for="D14-1"><input id="D14-1" type="checkbox" name="D14" value="用户可填" checked><span class="opt-check"></span><span class="opt-body"><b>允许用户填自己的服务器</b><small>界面留「服务器地址」高级项</small></span><span class="opt-rec">★ 推荐</span></label>
 <label class="opt" for="D14-2"><input id="D14-2" type="checkbox" name="D14" value="公共中继"><span class="opt-check"></span><span class="opt-body"><b>公共中继 / 社区共享</b><small>不是我们的路线</small></span></label>
 </div>
 <p class="dec-tip">建议自建 + 允许用户填。现状：中继 19090 已在本机 docker 跑；services/server/compose.yaml 已加 sglink-relay；公网映射（443 信令 + 19090 中继）等你做。</p>
@@ -448,7 +462,7 @@ footer.site .sp{margin-left:auto}
 <div class="dec" id="d15" data-dec="D15" data-type="single">
 <div class="dec-head"><span class="dec-id">D15</span><h3>中继要不要 WebSocket 端口（浏览器 / 受限网络）</h3><span class="dec-kind">单选</span><span class="dec-state">未选</span></div>
 <div class="opts">
-<label class="opt" for="D15-0"><input id="D15-0" type="radio" name="D15" value="A"><span class="opt-key">A</span><span class="opt-body"><b>做</b><small>像 RustDesk hbbr 的 21119，监听 port+2（如 19092）</small></span></label>
+<label class="opt selected" for="D15-0"><input id="D15-0" type="radio" name="D15" value="A" checked><span class="opt-key">A</span><span class="opt-body"><b>做</b><small>像 RustDesk hbbr 的 21119，监听 port+2（如 19092）</small></span></label>
 <label class="opt rec" for="D15-1"><input id="D15-1" type="radio" name="D15" value="B"><span class="opt-key">B</span><span class="opt-body"><b>暂不做</b><small>桌面 / Android 用裸 TCP 够</small></span><span class="opt-rec">★ 推荐</span></label>
 <label class="opt" for="D15-2"><input id="D15-2" type="radio" name="D15" value="C"><span class="opt-key">C</span><span class="opt-body"><b>不做，也不计划</b></span></label>
 </div>
@@ -458,7 +472,7 @@ footer.site .sp{margin-left:auto}
 <div class="dec" id="d16" data-dec="D16" data-type="single">
 <div class="dec-head"><span class="dec-id">D16</span><h3>自建 STUN（你的 coturn 3480 已在跑）</h3><span class="dec-kind">单选</span><span class="dec-state">未选</span></div>
 <div class="opts">
-<label class="opt rec" for="D16-0"><input id="D16-0" type="radio" name="D16" value="A"><span class="opt-key">A</span><span class="opt-body"><b>已实现：自建 STUN 优先 + 公共回退</b><small>sglink.jdouzi.net:3480 → 公共 STUN；SGLINK_STUN_SERVERS 可覆盖</small></span><span class="opt-rec">★ 推荐</span></label>
+<label class="opt rec selected" for="D16-0"><input id="D16-0" type="radio" name="D16" value="A" checked><span class="opt-key">A</span><span class="opt-body"><b>已实现：自建 STUN 优先 + 公共回退</b><small>sglink.jdouzi.net:3480 → 公共 STUN；SGLINK_STUN_SERVERS 可覆盖</small></span><span class="opt-rec">★ 推荐</span></label>
 <label class="opt" for="D16-1"><input id="D16-1" type="radio" name="D16" value="B"><span class="opt-key">B</span><span class="opt-body"><b>只用公共 STUN</b></span></label>
 <label class="opt" for="D16-2"><input id="D16-2" type="radio" name="D16" value="C"><span class="opt-key">C</span><span class="opt-body"><b>不用 STUN（仅局域网）</b></span></label>
 </div>
@@ -471,12 +485,12 @@ footer.site .sp{margin-left:auto}
 <div class="dec" id="d17" data-dec="D17" data-type="multi">
 <div class="dec-head"><span class="dec-id">D17</span><h3>互联功能清单（可多选）</h3><span class="dec-kind">多选</span><span class="dec-state">未选</span></div>
 <div class="opts">
-<label class="opt rec" for="D17-0"><input id="D17-0" type="checkbox" name="D17" value="通知"><span class="opt-check"></span><span class="opt-body"><b>通知镜像</b><small>Android 通知 → 电脑</small></span><span class="opt-rec">★ 推荐</span></label>
-<label class="opt rec" for="D17-1"><input id="D17-1" type="checkbox" name="D17" value="剪贴板"><span class="opt-check"></span><span class="opt-body"><b>剪贴板同步</b><small>双向</small></span><span class="opt-rec">★ 推荐</span></label>
-<label class="opt rec" for="D17-2"><input id="D17-2" type="checkbox" name="D17" value="文件"><span class="opt-check"></span><span class="opt-body"><b>文件传输</b><small>分块 + blake3 校验</small></span><span class="opt-rec">★ 推荐</span></label>
-<label class="opt rec" for="D17-3"><input id="D17-3" type="checkbox" name="D17" value="电量"><span class="opt-check"></span><span class="opt-body"><b>电量显示</b><small>电量 / 充电状态</small></span><span class="opt-rec">★ 推荐</span></label>
-<label class="opt rec" for="D17-4"><input id="D17-4" type="checkbox" name="D17" value="镜像"><span class="opt-check"></span><span class="opt-body"><b>镜像（手机→电脑）</b><small>核心</small></span><span class="opt-rec">★ 推荐</span></label>
-<label class="opt rec" for="D17-5"><input id="D17-5" type="checkbox" name="D17" value="聊天"><span class="opt-check"></span><span class="opt-body"><b>聊天（纯文本）</b><small>见 D18</small></span><span class="opt-rec">★ 推荐</span></label>
+<label class="opt rec selected" for="D17-0"><input id="D17-0" type="checkbox" name="D17" value="通知" checked><span class="opt-check"></span><span class="opt-body"><b>通知镜像</b><small>Android 通知 → 电脑</small></span><span class="opt-rec">★ 推荐</span></label>
+<label class="opt rec selected" for="D17-1"><input id="D17-1" type="checkbox" name="D17" value="剪贴板" checked><span class="opt-check"></span><span class="opt-body"><b>剪贴板同步</b><small>双向</small></span><span class="opt-rec">★ 推荐</span></label>
+<label class="opt rec selected" for="D17-2"><input id="D17-2" type="checkbox" name="D17" value="文件" checked><span class="opt-check"></span><span class="opt-body"><b>文件传输</b><small>分块 + blake3 校验</small></span><span class="opt-rec">★ 推荐</span></label>
+<label class="opt rec selected" for="D17-3"><input id="D17-3" type="checkbox" name="D17" value="电量" checked><span class="opt-check"></span><span class="opt-body"><b>电量显示</b><small>电量 / 充电状态</small></span><span class="opt-rec">★ 推荐</span></label>
+<label class="opt rec selected" for="D17-4"><input id="D17-4" type="checkbox" name="D17" value="镜像" checked><span class="opt-check"></span><span class="opt-body"><b>镜像（手机→电脑）</b><small>核心</small></span><span class="opt-rec">★ 推荐</span></label>
+<label class="opt rec selected" for="D17-5"><input id="D17-5" type="checkbox" name="D17" value="聊天" checked><span class="opt-check"></span><span class="opt-body"><b>聊天（纯文本）</b><small>见 D18</small></span><span class="opt-rec">★ 推荐</span></label>
 <label class="opt" for="D17-6"><input id="D17-6" type="checkbox" name="D17" value="相册"><span class="opt-check"></span><span class="opt-body"><b>相册浏览</b><small>占位未做；放 P1</small></span></label>
 <label class="opt" for="D17-7"><input id="D17-7" type="checkbox" name="D17" value="找手机"><span class="opt-check"></span><span class="opt-body"><b>找手机 / 响铃</b><small>可选</small></span></label>
 <label class="opt" for="D17-8"><input id="D17-8" type="checkbox" name="D17" value="短信/通话"><span class="opt-check"></span><span class="opt-body"><b>短信 / 通话</b><small>权限重，建议不做</small></span></label>
@@ -488,7 +502,7 @@ footer.site .sp{margin-left:auto}
 <div class="dec" id="d18" data-dec="D18" data-type="single">
 <div class="dec-head"><span class="dec-id">D18</span><h3>聊天怎么做</h3><span class="dec-kind">单选</span><span class="dec-state">未选</span></div>
 <div class="opts">
-<label class="opt rec" for="D18-0"><input id="D18-0" type="radio" name="D18" value="A"><span class="opt-key">A</span><span class="opt-body"><b>纯文本（现状）</b></span><span class="opt-rec">★ 推荐</span></label>
+<label class="opt rec selected" for="D18-0"><input id="D18-0" type="radio" name="D18" value="A" checked><span class="opt-key">A</span><span class="opt-body"><b>纯文本（现状）</b></span><span class="opt-rec">★ 推荐</span></label>
 <label class="opt" for="D18-1"><input id="D18-1" type="radio" name="D18" value="B"><span class="opt-key">B</span><span class="opt-body"><b>纯文本 + 图片</b></span></label>
 <label class="opt" for="D18-2"><input id="D18-2" type="radio" name="D18" value="C"><span class="opt-key">C</span><span class="opt-body"><b>纯文本 + 文件</b></span></label>
 <label class="opt" for="D18-3"><input id="D18-3" type="radio" name="D18" value="D"><span class="opt-key">D</span><span class="opt-body"><b>砍掉聊天</b><small>不属于核心</small></span></label>
@@ -500,7 +514,7 @@ footer.site .sp{margin-left:auto}
 <div class="dec-head"><span class="dec-id">D19</span><h3>远程控制（电脑 → 手机）做到哪一步</h3><span class="dec-kind">单选</span><span class="dec-state">未选</span></div>
 <div class="opts">
 <label class="opt" for="D19-0"><input id="D19-0" type="radio" name="D19" value="A"><span class="opt-key">A</span><span class="opt-body"><b>触控 + 系统键（现状）</b><small>点击、滑动、返回/主页/最近</small></span></label>
-<label class="opt rec" for="D19-1"><input id="D19-1" type="radio" name="D19" value="B"><span class="opt-key">B</span><span class="opt-body"><b>加文本输入（中文）</b><small>电脑键盘 → 手机输入框（参考 DD-Remote RemoteKeyboard）</small></span><span class="opt-rec">★ 推荐</span></label>
+<label class="opt rec selected" for="D19-1"><input id="D19-1" type="radio" name="D19" value="B" checked><span class="opt-key">B</span><span class="opt-body"><b>加文本输入（中文）</b><small>电脑键盘 → 手机输入框（参考 DD-Remote RemoteKeyboard）</small></span><span class="opt-rec">★ 推荐</span></label>
 <label class="opt" for="D19-2"><input id="D19-2" type="radio" name="D19" value="C"><span class="opt-key">C</span><span class="opt-body"><b>加键盘快捷键 / 组合键</b></span></label>
 <label class="opt" for="D19-3"><input id="D19-3" type="radio" name="D19" value="D"><span class="opt-key">D</span><span class="opt-body"><b>加「从电脑剪贴板粘贴到手机」</b></span></label>
 </div>
@@ -511,7 +525,7 @@ footer.site .sp{margin-left:auto}
 <div class="dec-head"><span class="dec-id">D20</span><h3>蓝牙</h3><span class="dec-kind">单选</span><span class="dec-state">未选</span></div>
 <div class="opts">
 <label class="opt" for="D20-0"><input id="D20-0" type="radio" name="D20" value="A"><span class="opt-key">A</span><span class="opt-body"><b>砍掉</b><small>删除 sglink-ble</small></span></label>
-<label class="opt rec" for="D20-1"><input id="D20-1" type="radio" name="D20" value="B"><span class="opt-key">B</span><span class="opt-body"><b>保留为辅助通道</b><small>Beacon 唤醒 / 发现，不承载数据</small></span><span class="opt-rec">★ 推荐</span></label>
+<label class="opt rec selected" for="D20-1"><input id="D20-1" type="radio" name="D20" value="B" checked><span class="opt-key">B</span><span class="opt-body"><b>保留为辅助通道</b><small>Beacon 唤醒 / 发现，不承载数据</small></span><span class="opt-rec">★ 推荐</span></label>
 <label class="opt" for="D20-2"><input id="D20-2" type="radio" name="D20" value="C"><span class="opt-key">C</span><span class="opt-body"><b>作为主要传输</b><small>不现实：BLE 几十 KB/s，镜像是 Mbps 级</small></span></label>
 </div>
 <p class="dec-tip">建议 B。现状只有 Beacon 编解码 + 可用性探测，没有真实广播/扫描。</p>
@@ -522,7 +536,7 @@ footer.site .sp{margin-left:auto}
 <div class="opts">
 <label class="opt rec" for="D21-0"><input id="D21-0" type="radio" name="D21" value="A"><span class="opt-key">A</span><span class="opt-body"><b>只本地保存</b><small>会话缩略图（已有）、聊天记录（待加）、文件落盘</small></span><span class="opt-rec">★ 推荐</span></label>
 <label class="opt" for="D21-1"><input id="D21-1" type="radio" name="D21" value="B"><span class="opt-key">B</span><span class="opt-body"><b>不保存</b><small>会话结束即清</small></span></label>
-<label class="opt" for="D21-2"><input id="D21-2" type="radio" name="D21" value="C"><span class="opt-key">C</span><span class="opt-body"><b>云同步</b><small>需账号（见 D10）</small></span></label>
+<label class="opt selected" for="D21-2"><input id="D21-2" type="radio" name="D21" value="C" checked><span class="opt-key">C</span><span class="opt-body"><b>云同步</b><small>需账号（见 D10）</small></span></label>
 </div>
 <p class="dec-tip">建议 A。现状：缩略图每次会话结束保存一张（~/.cache/SgLink/thumbs）；聊天记录只在内存里。</p>
 <textarea class="dec-note" data-note="D21" rows="1" placeholder="补充说明 / 自定义（可选）"></textarea>
@@ -533,7 +547,7 @@ footer.site .sp{margin-left:auto}
 <div class="dec" id="d22" data-dec="D22" data-type="single">
 <div class="dec-head"><span class="dec-id">D22</span><h3>画质 / 性能目标</h3><span class="dec-kind">单选</span><span class="dec-state">未选</span></div>
 <div class="opts">
-<label class="opt rec" for="D22-0"><input id="D22-0" type="radio" name="D22" value="默认"><span class="opt-key">A</span><span class="opt-body"><b>720p–1080p @ 30fps，H.264，码率上限 4 Mbps</b><small>端到端延迟目标 &lt; 300ms（局域网）/ &lt; 500ms（跨网）</small></span><span class="opt-rec">★ 推荐</span></label>
+<label class="opt rec selected" for="D22-0"><input id="D22-0" type="radio" name="D22" value="默认" checked><span class="opt-key">A</span><span class="opt-body"><b>720p–1080p @ 30fps，H.264，码率上限 4 Mbps</b><small>端到端延迟目标 &lt; 300ms（局域网）/ &lt; 500ms（跨网）</small></span><span class="opt-rec">★ 推荐</span></label>
 <label class="opt" for="D22-1"><input id="D22-1" type="radio" name="D22" value="720p"><span class="opt-key">B</span><span class="opt-body"><b>720p30 省带宽</b></span></label>
 <label class="opt" for="D22-2"><input id="D22-2" type="radio" name="D22" value="1080p60"><span class="opt-key">C</span><span class="opt-body"><b>1080p60 高刷</b><small>带宽/性能成本更高</small></span></label>
 </div>
@@ -544,7 +558,7 @@ footer.site .sp{margin-left:auto}
 <div class="dec-head"><span class="dec-id">D23</span><h3>文件传输上限 / 断点续传</h3><span class="dec-kind">单选</span><span class="dec-state">未选</span></div>
 <div class="opts">
 <label class="opt" for="D23-0"><input id="D23-0" type="radio" name="D23" value="A"><span class="opt-key">A</span><span class="opt-body"><b>单文件 ≤ 100MB，不做续传</b></span></label>
-<label class="opt rec" for="D23-1"><input id="D23-1" type="radio" name="D23" value="B"><span class="opt-key">B</span><span class="opt-body"><b>按磁盘 + 断点续传</b><small>分块架构已有，续传约 1 天</small></span><span class="opt-rec">★ 推荐</span></label>
+<label class="opt rec selected" for="D23-1"><input id="D23-1" type="radio" name="D23" value="B" checked><span class="opt-key">B</span><span class="opt-body"><b>按磁盘 + 断点续传</b><small>分块架构已有，续传约 1 天</small></span><span class="opt-rec">★ 推荐</span></label>
 <label class="opt" for="D23-2"><input id="D23-2" type="radio" name="D23" value="C"><span class="opt-key">C</span><span class="opt-body"><b>只做小文件（≤ 10MB）</b></span></label>
 </div>
 <p class="dec-tip">建议 B。</p>
@@ -553,7 +567,7 @@ footer.site .sp{margin-left:auto}
 <div class="dec" id="d24" data-dec="D24" data-type="single">
 <div class="dec-head"><span class="dec-id">D24</span><h3>发布渠道</h3><span class="dec-kind">单选</span><span class="dec-state">未选</span></div>
 <div class="opts">
-<label class="opt rec" for="D24-0"><input id="D24-0" type="radio" name="D24" value="A"><span class="opt-key">A</span><span class="opt-body"><b>自发布</b><small>GitHub Release：Windows zip/exe + Android APK</small></span><span class="opt-rec">★ 推荐</span></label>
+<label class="opt rec selected" for="D24-0"><input id="D24-0" type="radio" name="D24" value="A" checked><span class="opt-key">A</span><span class="opt-body"><b>自发布</b><small>GitHub Release：Windows zip/exe + Android APK</small></span><span class="opt-rec">★ 推荐</span></label>
 <label class="opt" for="D24-1"><input id="D24-1" type="radio" name="D24" value="B"><span class="opt-key">B</span><span class="opt-body"><b>应用商店</b><small>Microsoft Store / Google Play / 国内商店</small></span></label>
 <label class="opt" for="D24-2"><input id="D24-2" type="radio" name="D24" value="C"><span class="opt-key">C</span><span class="opt-body"><b>只内部使用</b></span></label>
 </div>
@@ -563,7 +577,7 @@ footer.site .sp{margin-left:auto}
 <div class="dec" id="d25" data-dec="D25" data-type="single">
 <div class="dec-head"><span class="dec-id">D25</span><h3>版本节奏</h3><span class="dec-kind">单选</span><span class="dec-state">未选</span></div>
 <div class="opts">
-<label class="opt rec" for="D25-0"><input id="D25-0" type="radio" name="D25" value="A"><span class="opt-key">A</span><span class="opt-body"><b>先定 MVP → 0.3 → 再迭代</b><small>1–2 周收口</small></span><span class="opt-rec">★ 推荐</span></label>
+<label class="opt rec selected" for="D25-0"><input id="D25-0" type="radio" name="D25" value="A" checked><span class="opt-key">A</span><span class="opt-body"><b>先定 MVP → 0.3 → 再迭代</b><small>1–2 周收口</small></span><span class="opt-rec">★ 推荐</span></label>
 <label class="opt" for="D25-1"><input id="D25-1" type="radio" name="D25" value="B"><span class="opt-key">B</span><span class="opt-body"><b>功能齐了再发</b></span></label>
 <label class="opt" for="D25-2"><input id="D25-2" type="radio" name="D25" value="C"><span class="opt-key">C</span><span class="opt-body"><b>无固定节奏</b></span></label>
 </div>
@@ -1028,6 +1042,11 @@ footer.site .sp{margin-left:auto}
   document.addEventListener('keydown', function (ev) { if (ev.key === 'Escape') lb.classList.remove('open'); });
 
   restore();
+  // 若本机没有保存过状态，则按页面预选（= 已确认的答案）初始化 state
+  if (!Object.keys(state).some(function (k) { return k !== 'notes' && state[k] && state[k].length; })) {
+    save();
+    refreshLabels();
+  }
 })();
 </script>
 </body>
