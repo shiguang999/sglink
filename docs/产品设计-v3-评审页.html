@@ -1,0 +1,1034 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>SgLink 产品设计 v3 · 需求重定评审页</title>
+<style>
+:root{
+  --bg:#f4f7fb; --surface:#ffffff; --ink:#0f172a; --muted:#64748b; --faint:#94a3b8;
+  --line:#e2e8f0; --accent:#2563eb; --accent2:#eff6ff; --navy:#0f172a;
+  --ok:#16a34a; --okbg:#ecfdf5; --warn:#d97706; --warnbg:#fffbeb; --bad:#dc2626; --badbg:#fef2f2;
+  --radius:16px;
+}
+*{box-sizing:border-box}
+html{scroll-behavior:smooth}
+body{margin:0;font-family:-apple-system,BlinkMacSystemFont,"Segoe UI","PingFang SC","Hiragino Sans GB","Microsoft YaHei",sans-serif;
+  background:var(--bg);color:var(--ink);line-height:1.65;font-size:15px}
+a{color:var(--accent);text-decoration:none}
+a:hover{text-decoration:underline}
+code{font-family:SFMono-Regular,Menlo,Consolas,monospace;font-size:12.5px;background:#f1f5f9;border-radius:6px;padding:1px 5px}
+section{scroll-margin-top:64px}
+main{max-width:1180px;margin:0 auto;padding:0 20px 120px}
+
+/* ---------- top bar ---------- */
+.topbar{position:sticky;top:0;z-index:60;background:rgba(255,255,255,.86);backdrop-filter:saturate(180%) blur(14px);border-bottom:1px solid var(--line)}
+.topbar-inner{max-width:1180px;margin:0 auto;display:flex;align-items:center;gap:18px;padding:10px 20px}
+.brand{display:flex;align-items:center;gap:8px;font-weight:800;color:var(--ink);font-size:15px;white-space:nowrap}
+.brand .logo{width:26px;height:26px;border-radius:8px;background:var(--accent);color:#fff;display:grid;place-items:center;font-size:12px;font-weight:800}
+.brand span{font-weight:500;color:var(--muted);font-size:12.5px}
+.links{display:flex;gap:4px;margin-left:auto;flex-wrap:wrap}
+.links a{color:var(--muted);font-size:13px;padding:6px 9px;border-radius:8px}
+.links a:hover{background:#f1f5f9;color:var(--ink);text-decoration:none}
+.btn{display:inline-flex;align-items:center;justify-content:center;gap:6px;border:1px solid var(--line);background:#fff;color:var(--ink);
+  border-radius:10px;padding:8px 14px;font-size:13px;font-weight:600;cursor:pointer;white-space:nowrap}
+.btn:hover{text-decoration:none;border-color:#cbd5e1}
+.btn.primary{background:var(--accent);border-color:var(--accent);color:#fff}
+.btn.primary:hover{background:#1d4ed8}
+.btn.small{padding:5px 10px;font-size:12px}
+.btn.ghost{background:transparent;border-color:transparent;color:var(--muted)}
+
+/* ---------- hero ---------- */
+.hero{background:
+   radial-gradient(1200px 500px at 80% -10%, rgba(37,99,235,.45), transparent 60%),
+   radial-gradient(800px 400px at -10% 110%, rgba(56,189,248,.25), transparent 60%),
+   #0b1220;
+  color:#f8fafc;padding:56px 20px 44px}
+.hero-inner{max-width:1180px;margin:0 auto}
+.eyebrow{font-size:12px;letter-spacing:.14em;text-transform:uppercase;color:#93c5fd;font-weight:700}
+.hero h1{font-size:38px;line-height:1.2;margin:12px 0 10px;letter-spacing:-.01em}
+.hero h1 .badge-wait{display:inline-block;vertical-align:middle;margin-left:10px;font-size:12.5px;font-weight:700;background:#fbbf24;color:#422006;border-radius:999px;padding:4px 12px;letter-spacing:0}
+.lede{color:#cbd5e1;font-size:16px;max-width:820px;margin:0 0 16px}
+.meta{display:flex;flex-wrap:wrap;gap:8px;margin-bottom:20px}
+.chip{background:rgba(255,255,255,.1);border:1px solid rgba(255,255,255,.16);border-radius:999px;padding:3px 11px;font-size:12px;color:#e2e8f0}
+.chip.hot{background:#fbbf24;border-color:#fbbf24;color:#422006;font-weight:700}
+.hero-actions{display:flex;flex-wrap:wrap;gap:10px}
+.hero .btn{border-color:rgba(255,255,255,.25);background:rgba(255,255,255,.08);color:#fff}
+.hero .btn:hover{background:rgba(255,255,255,.16);border-color:rgba(255,255,255,.4)}
+.hero .btn.primary{background:#3b82f6;border-color:#3b82f6}
+
+/* ---------- generic section ---------- */
+h2.sec{font-size:26px;margin:56px 0 6px;letter-spacing:-.01em}
+.sec-sub{color:var(--muted);font-size:14px;margin:0 0 18px}
+h3{font-size:17px;margin:26px 0 8px}
+.card{background:var(--surface);border:1px solid var(--line);border-radius:var(--radius);padding:16px 18px}
+.grid-3{display:grid;grid-template-columns:repeat(3,1fr);gap:12px}
+.grid-2{display:grid;grid-template-columns:repeat(2,1fr);gap:12px}
+.note{background:#fffbeb;border:1px solid #fde68a;border-radius:12px;padding:12px 16px;font-size:13.5px;color:#78350f}
+.note.blue{background:var(--accent2);border-color:#bfdbfe;color:#1e3a8a}
+.callout-line{display:flex;gap:10px;align-items:flex-start}
+.callout-line .num{flex:none;width:22px;height:22px;border-radius:50%;background:var(--accent);color:#fff;font-size:12px;font-weight:700;display:grid;place-items:center;margin-top:2px}
+
+/* ---------- quick table ---------- */
+table{width:100%;border-collapse:collapse;background:#fff;border-radius:12px;overflow:hidden;font-size:13.5px}
+th,td{text-align:left;padding:9px 12px;border-bottom:1px solid var(--line);vertical-align:top}
+th{background:#f8fafc;color:var(--muted);font-size:12px;font-weight:700;letter-spacing:.02em}
+tr:last-child td{border-bottom:none}
+tr.grp td{background:#f1f5f9;font-weight:800;color:#334155;font-size:13px}
+.tbl-wrap{border:1px solid var(--line);border-radius:14px;overflow:hidden;overflow-x:auto}
+td code.path{word-break:break-all;white-space:normal;display:inline-block;line-height:1.5}
+
+/* ---------- decisions ---------- */
+#decisions{padding-top:8px}
+.quick{background:linear-gradient(180deg,#fff,#f8fbff);border:1px solid #bfdbfe;border-radius:18px;padding:18px 20px;margin:16px 0 28px}
+.quick h3{margin:0 0 4px;font-size:17px}
+.quick p{margin:0 0 10px;color:var(--muted);font-size:13px}
+.quick table{font-size:13.5px}
+.quick td{padding:7px 10px}
+.dec-id{display:inline-block;background:var(--accent);color:#fff;font-weight:800;font-size:12.5px;border-radius:8px;padding:2px 8px;letter-spacing:.02em;white-space:nowrap}
+.dec-id.small{font-size:11.5px;padding:1px 7px}
+.group{margin:34px 0 8px}
+.group-head{display:flex;align-items:baseline;gap:12px;flex-wrap:wrap;margin-bottom:10px}
+.group-head h2{font-size:21px;margin:0}
+.group-head p{margin:0;color:var(--muted);font-size:13px}
+.group-count{margin-left:auto;font-size:12px;color:var(--accent);font-weight:700;background:var(--accent2);border-radius:999px;padding:2px 10px;white-space:nowrap}
+.dec{background:var(--surface);border:1px solid var(--line);border-left:4px solid #cbd5e1;border-radius:14px;padding:14px 16px 12px;margin:12px 0;transition:border-color .2s, box-shadow .2s}
+.dec.answered{border-left-color:var(--ok);box-shadow:0 1px 0 rgba(22,163,74,.08)}
+.answered .dec-state{background:var(--okbg);color:var(--ok);border-color:#86efac}
+.dec-head{display:flex;align-items:center;gap:8px;flex-wrap:wrap;margin-bottom:8px}
+.dec-head h3{font-size:15.5px;margin:0;font-weight:800}
+.dec-kind{font-size:11px;color:var(--faint);border:1px solid var(--line);border-radius:6px;padding:0 6px}
+.dec-state{margin-left:auto;font-size:11.5px;font-weight:700;color:var(--faint);border:1px solid var(--line);border-radius:999px;padding:1px 9px;background:#f8fafc;white-space:nowrap}
+.opts{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:8px}
+.opt{display:flex;align-items:flex-start;gap:9px;border:1.5px solid var(--line);border-radius:11px;padding:8px 10px;cursor:pointer;background:#fff;transition:all .12s;position:relative}
+.opt:hover{border-color:#93c5fd;background:#fafcff}
+.opt input{position:absolute;opacity:0;width:1px;height:1px}
+.opt-key{flex:none;width:22px;height:22px;border-radius:7px;background:#f1f5f9;color:#475569;display:grid;place-items:center;font-size:11.5px;font-weight:800;margin-top:1px}
+.opt-check{flex:none;width:17px;height:17px;border-radius:5px;border:2px solid #cbd5e1;margin-top:3px;display:grid;place-items:center;font-size:11px;color:#fff}
+.opt-body{display:flex;flex-direction:column;gap:2px;min-width:0}
+.opt-body b{font-size:13.5px;font-weight:700;line-height:1.4}
+.opt-body small{font-size:12px;color:var(--muted);line-height:1.45}
+.opt-rec{margin-left:auto;flex:none;font-size:10.5px;font-weight:700;color:#b45309;background:#fef3c7;border-radius:999px;padding:1px 7px;white-space:nowrap;align-self:center}
+.opt.selected{border-color:var(--accent);background:var(--accent2);box-shadow:0 0 0 1px var(--accent) inset}
+.opt.selected .opt-key{background:var(--accent);color:#fff}
+.opt.selected .opt-check{background:var(--accent);border-color:var(--accent)}
+.opt.selected .opt-check::after{content:"✓"}
+.dec-tip{margin:9px 0 0;font-size:12.5px;color:#475569;background:#f8fafc;border-radius:9px;padding:7px 10px;line-height:1.55}
+.dec-note{margin-top:8px;width:100%;border:1px dashed #cbd5e1;border-radius:8px;padding:6px 9px;font:inherit;font-size:12.5px;color:var(--ink);background:#fff;resize:vertical;min-height:32px}
+.dec-note:focus{outline:none;border-color:var(--accent);border-style:solid}
+.confirmed{margin-top:26px}
+.confirmed summary{cursor:pointer;font-weight:700;font-size:14px;color:var(--ink)}
+.confirmed ul{margin:10px 0 0;padding-left:20px;font-size:13px;color:#334155}
+.confirmed li{margin:3px 0}
+
+/* ---------- overview ---------- */
+.issues{counter-reset:i;list-style:none;padding:0;margin:0;display:grid;grid-template-columns:repeat(2,1fr);gap:10px}
+.issues li{position:relative;background:var(--surface);border:1px solid var(--line);border-radius:12px;padding:11px 14px 11px 44px;font-size:13px;color:#334155}
+.issues li::before{counter-increment:i;content:counter(i);position:absolute;left:12px;top:11px;width:22px;height:22px;border-radius:7px;background:#fee2e2;color:#b91c1c;font-weight:800;font-size:12px;display:grid;place-items:center}
+.issues b{display:block;color:var(--ink);font-size:13.5px}
+.paths{display:flex;align-items:stretch;gap:8px;flex-wrap:wrap;margin:14px 0 6px}
+.path{flex:1 1 220px;background:#fff;border:1px solid var(--line);border-radius:14px;padding:12px 14px;display:flex;flex-direction:column;gap:2px}
+.path b{font-size:14px}
+.path small{color:var(--muted);font-size:12px}
+.path .pnum{font-size:11px;font-weight:800;color:var(--accent);letter-spacing:.08em}
+.path .arrow{display:none}
+.arrow{align-self:center;color:var(--faint);font-weight:800;font-size:18px}
+.arch{display:grid;grid-template-columns:1fr 1.05fr 1fr;gap:10px;align-items:stretch;margin:16px 0}
+.arch-col{background:#fff;border:1px solid var(--line);border-radius:14px;padding:13px 15px}
+.arch-col h4{margin:0 0 6px;font-size:14px}
+.arch-col ul{margin:0;padding-left:18px;font-size:12.5px;color:#334155}
+.arch-col li{margin:2px 0}
+.arch-mid{display:flex;flex-direction:column;justify-content:center;gap:6px;background:#f8fbff;border:1px dashed #93c5fd;border-radius:14px;padding:10px 14px;text-align:center}
+.arch-mid .link{font-size:12px;color:var(--accent);font-weight:700}
+.arch-mid .box{background:#fff;border:1px solid #bfdbfe;border-radius:10px;padding:8px 10px;font-size:12.5px;font-weight:700}
+.arch-mid .box small{display:block;font-weight:400;color:var(--muted);font-size:11.5px}
+
+/* ---------- status / badges ---------- */
+.st{display:inline-block;border-radius:999px;padding:1px 9px;font-size:11.5px;font-weight:700;white-space:nowrap}
+.st.ok{background:var(--okbg);color:#15803d}
+.st.mid{background:var(--warnbg);color:#b45309}
+.st.bad{background:var(--badbg);color:#b91c1c}
+.pri{display:inline-block;border-radius:7px;padding:1px 8px;font-size:11.5px;font-weight:800}
+.pri.p0{background:#fee2e2;color:#b91c1c}
+.pri.p1{background:#ffedd5;color:#c2410c}
+.pri.p2{background:#e0e7ff;color:#4338ca}
+
+/* ---------- gallery ---------- */
+.gallery{display:grid;grid-template-columns:repeat(4,1fr);gap:12px}
+.shot{margin:0;background:#fff;border:1px solid var(--line);border-radius:14px;overflow:hidden;cursor:zoom-in;transition:transform .12s, box-shadow .12s}
+.shot:hover{transform:translateY(-2px);box-shadow:0 10px 24px rgba(15,23,42,.08)}
+.shot img{display:block;width:100%;height:170px;object-fit:cover;object-position:top center;background:#e2e8f0}
+.shot figcaption{padding:8px 10px 10px;display:flex;flex-direction:column;gap:1px}
+.shot figcaption b{font-size:12.5px}
+.shot figcaption span{font-size:11.5px;color:var(--muted);line-height:1.4}
+.lightbox{position:fixed;inset:0;z-index:200;background:rgba(8,15,30,.86);display:none;align-items:center;justify-content:center;padding:24px}
+.lightbox.open{display:flex}
+.lightbox img{max-width:min(1120px,96vw);max-height:86vh;border-radius:12px;box-shadow:0 30px 80px rgba(0,0,0,.5);background:#fff}
+.lightbox .cap{position:absolute;left:0;right:0;bottom:14px;text-align:center;color:#e2e8f0;font-size:13px}
+.lightbox .close{position:absolute;top:16px;right:20px;color:#fff;font-size:26px;cursor:pointer;line-height:1;background:rgba(255,255,255,.14);width:38px;height:38px;border-radius:50%;display:grid;place-items:center}
+
+/* ---------- roadmap ---------- */
+.mile{display:flex;gap:12px;background:#fff;border:1px solid var(--line);border-radius:14px;padding:13px 15px;margin:8px 0}
+.mile-tag{flex:none;font-weight:800;font-size:12px;background:var(--navy);color:#fff;border-radius:9px;padding:4px 9px;height:fit-content}
+.mile-body h4{margin:0 0 4px;font-size:14.5px}
+.mile-body h4 small{font-weight:500;color:var(--muted);font-size:12px;margin-left:6px}
+.mile-body ul{margin:0;padding-left:18px;font-size:12.5px;color:#334155}
+
+/* ---------- copy dialog ---------- */
+.copydlg{position:fixed;inset:0;z-index:210;background:rgba(8,15,30,.55);display:none;align-items:center;justify-content:center;padding:20px}
+.copydlg.open{display:flex}
+.copydlg-box{background:#fff;border-radius:16px;padding:18px;width:min(760px,100%);box-shadow:0 20px 60px rgba(0,0,0,.3)}
+.copydlg-box h3{margin:0 0 6px}
+.copydlg-box p{margin:0 0 8px;font-size:13px;color:var(--muted)}
+#copydlg-text{width:100%;height:150px;border:1px solid var(--line);border-radius:10px;padding:10px;font:inherit;font-size:12.5px;line-height:1.55}
+.copydlg-actions{display:flex;gap:8px;justify-content:flex-end;margin-top:10px}
+
+/* ---------- dock ---------- */
+.dock{position:fixed;left:0;right:0;bottom:0;z-index:100;background:rgba(255,255,255,.94);backdrop-filter:blur(14px);border-top:1px solid var(--line);padding:10px 16px}
+.dock-inner{max-width:1180px;margin:0 auto;display:flex;align-items:center;gap:14px;flex-wrap:wrap}
+.dock .prog{flex:1 1 240px;min-width:180px}
+.dock .prog-text{font-size:12.5px;font-weight:700;color:#334155;margin-bottom:3px}
+.progress{height:6px;background:#e2e8f0;border-radius:999px;overflow:hidden}
+.progress > i{display:block;height:100%;width:0;background:linear-gradient(90deg,#3b82f6,#22d3ee);border-radius:999px;transition:width .2s}
+.dock .hint{font-size:11.5px;color:var(--faint);flex:1 1 100%;order:5}
+#copy-result{font-size:12px;color:var(--ok);font-weight:600}
+
+footer.site{margin-top:50px;padding:22px 0;border-top:1px solid var(--line);color:var(--muted);font-size:12.5px;display:flex;flex-wrap:wrap;gap:14px;align-items:center}
+footer.site .sp{margin-left:auto}
+
+@media (max-width:960px){
+  .grid-3,.issues{grid-template-columns:1fr}
+  .gallery{grid-template-columns:repeat(2,1fr)}
+  .arch{grid-template-columns:1fr}
+  .opts{grid-template-columns:1fr}
+  .hero h1{font-size:30px}
+  .links{display:none}
+}
+@media print{
+  .topbar,.dock,.lightbox,.hero-actions,.dec-note{display:none !important}
+  body{background:#fff}
+  .hero{background:#0b1220 !important;-webkit-print-color-adjust:exact;print-color-adjust:exact}
+  main{padding-bottom:0}
+  .dec{break-inside:avoid}
+}
+</style>
+</head>
+<body>
+
+<nav class="topbar">
+  <div class="topbar-inner">
+    <a class="brand" href="#top"><span class="logo">sg</span> SgLink <span>产品设计 v3 · 评审页</span></a>
+    <div class="links">
+      <a href="#decisions">待你拍板</a>
+      <a href="#overview">一页看懂</a>
+      <a href="#features">功能现状</a>
+      <a href="#gallery">截图</a>
+      <a href="#tech">技术选型</a>
+      <a href="#gaps">差距</a>
+      <a href="#roadmap">路线</a>
+    </div>
+    <a class="btn small" href="产品设计-v3.md">完整 Markdown</a>
+  </div>
+</nav>
+
+<header class="hero" id="top">
+  <div class="hero-inner">
+    <div class="eyebrow">SgLink · 产品设计文档</div>
+    <h1>产品设计 v3 · 需求重定 <span class="badge-wait">评审稿 · 待你拍板</span></h1>
+    <p class="lede">把散落的 40 份文档、9 张设计稿、35 张截图，收拢成一份可评审的<b>产品设计 + 开发需求</b>。
+      你只需要回复 26 个决策编号；没答的按我的建议执行。</p>
+    <div class="meta">
+      <span class="chip">2026-12-21</span>
+      <span class="chip hot">26 个决策待确认</span>
+      <span class="chip">5 大功能模块</span>
+      <span class="chip">35 张实测截图</span>
+      <span class="chip">14 个 Rust crate</span>
+    </div>
+    <div class="hero-actions">
+      <a class="btn primary" href="#decisions">直接去拍板 ↓</a>
+      <a class="btn" href="#overview">先看一页看懂</a>
+      <a class="btn" href="产品设计-v3.md">看完整 Markdown</a>
+    </div>
+  </div>
+</header>
+
+<main>
+
+<!-- ======================= 决策 ======================= -->
+<section id="decisions">
+  <h2 class="sec">§0 需要你拍板的决策</h2>
+  <p class="sec-sub">点选项即可勾选（会自动保存在本机浏览器）；底部可以「复制我的选择」直接发给我。带 ★ 的是我的建议。</p>
+
+  <div class="quick">
+    <h3>⏱️ 只有 2 分钟？先答这 6 个</h3>
+    <p>它们决定项目走向；其余可以后补。</p>
+    <table>
+      <thead><tr><th>编号</th><th>要定的事</th><th>我的建议</th></tr></thead>
+      <tbody>
+        <tr><td><span class="dec-id small">D01</span></td><td>产品主打哪条线</td><td>A 双向远程</td></tr>
+<tr><td><span class="dec-id small">D02</span></td><td>首版 MVP 收哪一块</td><td>A 先收口「电脑连手机」</td></tr>
+<tr><td><span class="dec-id small">D05</span></td><td>首版支持哪些平台</td><td>Windows + Android</td></tr>
+<tr><td><span class="dec-id small">D06</span></td><td>桌面客户端用哪套 UI</td><td>A Slint 原生一套</td></tr>
+<tr><td><span class="dec-id small">D09</span></td><td>用户怎么连</td><td>A 设备 ID + 密码</td></tr>
+<tr><td><span class="dec-id small">D13</span></td><td>传输走哪条路线</td><td>A 三级自动回落</td></tr>
+      </tbody>
+    </table>
+  </div>
+
+  <form id="dec-form" onsubmit="return false">
+    <div class="group">
+<div class="group-head"><h2>方向</h2><p>决定项目走向。先答这组。</p><span class="group-count" data-group="方向"></span></div>
+<div class="dec" id="d01" data-dec="D01" data-type="single">
+<div class="dec-head"><span class="dec-id">D01</span><h3>产品定位：主打哪条线？</h3><span class="dec-kind">单选</span><span class="dec-state">未选</span></div>
+<div class="opts">
+<label class="opt rec" for="D01-0"><input id="D01-0" type="radio" name="D01" value="A"><span class="opt-key">A</span><span class="opt-body"><b>双向远程</b><small>电脑可看/控手机，手机也可看/控电脑；互联（剪贴板/文件/通知）作为辅助</small></span><span class="opt-rec">★ 推荐</span></label>
+<label class="opt" for="D01-1"><input id="D01-1" type="radio" name="D01" value="B"><span class="opt-key">B</span><span class="opt-body"><b>电脑控制安卓手机</b><small>手机画面镜像到电脑 + 反向控制（现有代码最完整的一条）</small></span></label>
+<label class="opt" for="D01-2"><input id="D01-2" type="radio" name="D01" value="C"><span class="opt-key">C</span><span class="opt-body"><b>手机被控（虚拟屏）</b><small>像 DD-Remote 那样在手机上开虚拟屏/App，别处来操作（需 Shizuku/无线调试）</small></span></label>
+<label class="opt" for="D01-3"><input id="D01-3" type="radio" name="D01" value="D"><span class="opt-key">D</span><span class="opt-body"><b>手机控制电脑</b><small>手机上看电脑屏幕并操作（ToDesk 手机端场景）</small></span></label>
+<label class="opt" for="D01-4"><input id="D01-4" type="radio" name="D01" value="E"><span class="opt-key">E</span><span class="opt-body"><b>设备互联</b><small>剪贴板/通知/文件互传，镜像控制为附加（KDE Connect / LocalSend 路线）</small></span></label>
+</div>
+<p class="dec-tip">建议 A。现有代码已覆盖 A 的双向雏形：手机画面→电脑、电脑反向控制手机、互联都已实测；B 是 A 的子集，可先落地。</p>
+<textarea class="dec-note" data-note="D01" rows="1" placeholder="补充说明 / 自定义（可选）"></textarea>
+</div>
+<div class="dec" id="d02" data-dec="D02" data-type="single">
+<div class="dec-head"><span class="dec-id">D02</span><h3>首版（MVP）范围</h3><span class="dec-kind">单选</span><span class="dec-state">未选</span></div>
+<div class="opts">
+<label class="opt rec" for="D02-0"><input id="D02-0" type="radio" name="D02" value="A"><span class="opt-key">A</span><span class="opt-body"><b>先收口「电脑连手机」</b><small>镜像 + 反向控制 + 通知/剪贴板/文件/聊天；把现有链路做稳、做安全</small></span><span class="opt-rec">★ 推荐</span></label>
+<label class="opt" for="D02-1"><input id="D02-1" type="radio" name="D02" value="B"><span class="opt-key">B</span><span class="opt-body"><b>A + 手机连电脑</b><small>手机看电脑屏幕并控制（需桌面采集/发送端，全新开发）</small></span></label>
+<label class="opt" for="D02-2"><input id="D02-2" type="radio" name="D02" value="C"><span class="opt-key">C</span><span class="opt-body"><b>A + 手机控手机</b><small>DD-Remote 式虚拟屏（需 Shizuku / 无线调试）</small></span></label>
+<label class="opt" for="D02-3"><input id="D02-3" type="radio" name="D02" value="D"><span class="opt-key">D</span><span class="opt-body"><b>三块同时做</b><small>范围最大，最慢</small></span></label>
+</div>
+<p class="dec-tip">建议 A。现有代码约 80% 集中在 A；B 需要桌面屏幕采集 + Android 解码渲染；C 需要 shell 权限路线。</p>
+<textarea class="dec-note" data-note="D02" rows="1" placeholder="补充说明 / 自定义（可选）"></textarea>
+</div>
+<div class="dec" id="d03" data-dec="D03" data-type="single">
+<div class="dec-head"><span class="dec-id">D03</span><h3>是否引入「虚拟屏幕 + shell 身份」（DD-Remote 的差异化）</h3><span class="dec-kind">单选</span><span class="dec-state">未选</span></div>
+<div class="opts">
+<label class="opt" for="D03-0"><input id="D03-0" type="radio" name="D03" value="A"><span class="opt-key">A</span><span class="opt-body"><b>不做</b><small>继续 MediaProjection + 无障碍</small></span></label>
+<label class="opt rec" for="D03-1"><input id="D03-1" type="radio" name="D03" value="B"><span class="opt-key">B</span><span class="opt-body"><b>作为高级模式</b><small>用户可选 Shizuku / 无线调试；普通模式保留（放 V2）</small></span><span class="opt-rec">★ 推荐</span></label>
+<label class="opt" for="D03-2"><input id="D03-2" type="radio" name="D03" value="C"><span class="opt-key">C</span><span class="opt-body"><b>完全改用虚拟屏</b><small>需要 Android 13+ 与 shell 权限，门槛最高</small></span></label>
+</div>
+<p class="dec-tip">建议 B（放 V2）。价值：可锁屏远程用手机 App、只放行指定 App；代价：需开无线调试或装 Shizuku。参考 demo/DD-Remote 的 VirtualDisplayController.java / EngineLaunch.kt。</p>
+<textarea class="dec-note" data-note="D03" rows="1" placeholder="补充说明 / 自定义（可选）"></textarea>
+</div>
+<div class="dec" id="d04" data-dec="D04" data-type="single">
+<div class="dec-head"><span class="dec-id">D04</span><h3>是否走「无服务器」路线（DD-Remote 内嵌 Tailscale）</h3><span class="dec-kind">单选</span><span class="dec-state">未选</span></div>
+<div class="opts">
+<label class="opt rec" for="D04-0"><input id="D04-0" type="radio" name="D04" value="A"><span class="opt-key">A</span><span class="opt-body"><b>坚持自建服务器</b><small>信令 + 中继，你已有</small></span><span class="opt-rec">★ 推荐</span></label>
+<label class="opt" for="D04-1"><input id="D04-1" type="radio" name="D04" value="B"><span class="opt-key">B</span><span class="opt-body"><b>增加「零服务器」模式</b><small>内嵌 Tailscale 或 iroh 等</small></span></label>
+<label class="opt" for="D04-2"><input id="D04-2" type="radio" name="D04" value="C"><span class="opt-key">C</span><span class="opt-body"><b>两者都支持</b><small>工作量最大</small></span></label>
+</div>
+<p class="dec-tip">建议 A：你已经有域名 / nginx / 中继；B 作为可选实验，不进 MVP。</p>
+<textarea class="dec-note" data-note="D04" rows="1" placeholder="补充说明 / 自定义（可选）"></textarea>
+</div>
+</div>
+<div class="group">
+<div class="group-head"><h2>平台与客户端形态</h2><p>两套桌面壳、两套 Android 壳，是「乱」的最大来源。</p><span class="group-count" data-group="平台与客户端形态"></span></div>
+<div class="dec" id="d05" data-dec="D05" data-type="multi">
+<div class="dec-head"><span class="dec-id">D05</span><h3>首版支持哪些平台？（可多选）</h3><span class="dec-kind">多选</span><span class="dec-state">未选</span></div>
+<div class="opts">
+<label class="opt rec" for="D05-0"><input id="D05-0" type="checkbox" name="D05" value="Windows"><span class="opt-check"></span><span class="opt-body"><b>Windows</b><small>现有，Rust + Slint；可打包</small></span><span class="opt-rec">★ 推荐</span></label>
+<label class="opt rec" for="D05-1"><input id="D05-1" type="checkbox" name="D05" value="Android"><span class="opt-check"></span><span class="opt-body"><b>Android</b><small>现有 shell，Java + JNI</small></span><span class="opt-rec">★ 推荐</span></label>
+<label class="opt" for="D05-2"><input id="D05-2" type="checkbox" name="D05" value="macOS"><span class="opt-check"></span><span class="opt-body"><b>macOS</b><small>未构建；GitHub runner 不可用</small></span></label>
+<label class="opt" for="D05-3"><input id="D05-3" type="checkbox" name="D05" value="Linux"><span class="opt-check"></span><span class="opt-body"><b>Linux</b><small>容器可构建，未产品化</small></span></label>
+<label class="opt" for="D05-4"><input id="D05-4" type="checkbox" name="D05" value="iOS"><span class="opt-check"></span><span class="opt-body"><b>iOS</b><small>未构建</small></span></label>
+<label class="opt" for="D05-5"><input id="D05-5" type="checkbox" name="D05" value="Web"><span class="opt-check"></span><span class="opt-body"><b>Web</b><small>未实现</small></span></label>
+<label class="opt" for="D05-6"><input id="D05-6" type="checkbox" name="D05" value="HarmonyOS"><span class="opt-check"></span><span class="opt-body"><b>HarmonyOS</b><small>未验证</small></span></label>
+</div>
+<p class="dec-tip">建议 Windows + Android 首发，随后 macOS，Linux 次之，iOS / HarmonyOS / Web 暂缓。</p>
+<textarea class="dec-note" data-note="D05" rows="1" placeholder="补充说明 / 自定义（可选）"></textarea>
+</div>
+<div class="dec" id="d06" data-dec="D06" data-type="single">
+<div class="dec-head"><span class="dec-id">D06</span><h3>桌面客户端用哪套 UI（现状两套并存）</h3><span class="dec-kind">单选</span><span class="dec-state">未选</span></div>
+<div class="opts">
+<label class="opt rec" for="D06-0"><input id="D06-0" type="radio" name="D06" value="A"><span class="opt-key">A</span><span class="opt-body"><b>Rust + Slint 一套</b><small>crates/sglink-ui；把旧 C++ 壳独有的能力迁过来，然后删旧壳</small></span><span class="opt-rec">★ 推荐</span></label>
+<label class="opt" for="D06-1"><input id="D06-1" type="radio" name="D06" value="B"><span class="opt-key">B</span><span class="opt-body"><b>Rust core + Web UI</b><small>DD-Remote 路线：桌面只做 WebView 壳，界面 HTML/JS，一套界面给所有端</small></span></label>
+<label class="opt" for="D06-2"><input id="D06-2" type="radio" name="D06" value="C"><span class="opt-key">C</span><span class="opt-body"><b>保留两套</b><small>旧壳继续维护</small></span></label>
+</div>
+<p class="dec-tip">建议 A。Slint 界面已成型（截图见下）。旧壳唯一独有价值是 MiniRTC 远程控制链路（见 D07）。B 长期跨平台成本更低，但要重写约 1100 行 Slint。</p>
+<textarea class="dec-note" data-note="D06" rows="1" placeholder="补充说明 / 自定义（可选）"></textarea>
+</div>
+<div class="dec" id="d07" data-dec="D07" data-type="single">
+<div class="dec-head"><span class="dec-id">D07</span><h3>旧桌面壳的「远程控制（MiniRTC）」能力怎么办</h3><span class="dec-kind">单选</span><span class="dec-state">未选</span></div>
+<div class="opts">
+<label class="opt rec" for="D07-0"><input id="D07-0" type="radio" name="D07" value="A"><span class="opt-key">A</span><span class="opt-body"><b>迁移到 Rust 新架构</b><small>迁完删旧壳</small></span><span class="opt-rec">★ 推荐</span></label>
+<label class="opt" for="D07-1"><input id="D07-1" type="radio" name="D07" value="B"><span class="opt-key">B</span><span class="opt-body"><b>保留旧壳作「高级远程控制」入口</b><small>不再加功能</small></span></label>
+<label class="opt" for="D07-2"><input id="D07-2" type="radio" name="D07" value="C"><span class="opt-key">C</span><span class="opt-body"><b>直接删旧壳，不做「电脑被控」</b><small>放弃手机控电脑能力</small></span></label>
+</div>
+<p class="dec-tip">旧壳 = C++ + Slint C++ + MiniRTC(WebRTC) + TURN，能把电脑屏幕给手机控制。新 Rust 路径目前没有「手机控电脑」。与 D01/D02 关联。</p>
+<textarea class="dec-note" data-note="D07" rows="1" placeholder="补充说明 / 自定义（可选）"></textarea>
+</div>
+<div class="dec" id="d08" data-dec="D08" data-type="single">
+<div class="dec-head"><span class="dec-id">D08</span><h3>Android 客户端形态</h3><span class="dec-kind">单选</span><span class="dec-state">未选</span></div>
+<div class="opts">
+<label class="opt rec" for="D08-0"><input id="D08-0" type="radio" name="D08" value="A"><span class="opt-key">A</span><span class="opt-body"><b>继续精简 Java shell</b><small>apps/android-shell；删/冻结 Gradle 全量 App（client/apps/android）</small></span><span class="opt-rec">★ 推荐</span></label>
+<label class="opt" for="D08-1"><input id="D08-1" type="radio" name="D08" value="B"><span class="opt-key">B</span><span class="opt-body"><b>Kotlin + Compose 重写正式 App</b><small>工作量大，但更「正式」</small></span></label>
+<label class="opt" for="D08-2"><input id="D08-2" type="radio" name="D08" value="C"><span class="opt-key">C</span><span class="opt-body"><b>两套都保留</b><small>现状</small></span></label>
+</div>
+<p class="dec-tip">建议 A。已重做的新界面就在 shell 里（截图 36–39）。将来要上架或大量系统集成再考虑 B。</p>
+<textarea class="dec-note" data-note="D08" rows="1" placeholder="补充说明 / 自定义（可选）"></textarea>
+</div>
+<div class="dec" id="d26" data-dec="D26" data-type="single">
+<div class="dec-head"><span class="dec-id">D26</span><h3>是否做 Web 控制端（浏览器打开就能远控）</h3><span class="dec-kind">单选</span><span class="dec-state">未选</span></div>
+<div class="opts">
+<label class="opt" for="D26-0"><input id="D26-0" type="radio" name="D26" value="A"><span class="opt-key">A</span><span class="opt-body"><b>不做</b><small>先聚焦桌面与 Android</small></span></label>
+<label class="opt" for="D26-1"><input id="D26-1" type="radio" name="D26" value="B"><span class="opt-key">B</span><span class="opt-body"><b>做</b><small>需补 WebSocket 中继 + 浏览器端播放</small></span></label>
+<label class="opt rec" for="D26-2"><input id="D26-2" type="radio" name="D26" value="C"><span class="opt-key">C</span><span class="opt-body"><b>只做管理台</b><small>看设备/日志，不做控制（或直接不做）</small></span><span class="opt-rec">★ 推荐</span></label>
+</div>
+<p class="dec-tip">建议暂缓（A 或 C）。要做的话见 D15 中继 WebSocket。</p>
+<textarea class="dec-note" data-note="D26" rows="1" placeholder="补充说明 / 自定义（可选）"></textarea>
+</div>
+</div>
+<div class="group">
+<div class="group-head"><h2>连接与安全</h2><p>这是当前「看起来能用、实际很松」的部分，最需要你定标准。</p><span class="group-count" data-group="连接与安全"></span></div>
+<div class="dec" id="d09" data-dec="D09" data-type="single">
+<div class="dec-head"><span class="dec-id">D09</span><h3>用户怎么连（对外连接模型）</h3><span class="dec-kind">单选</span><span class="dec-state">未选</span></div>
+<div class="opts">
+<label class="opt rec" for="D09-0"><input id="D09-0" type="radio" name="D09" value="A"><span class="opt-key">A</span><span class="opt-body"><b>设备 ID + 密码</b><small>本机显示 9 位 ID + 访问密码；连对方输入 ID + 密码（ToDesk 模型）</small></span><span class="opt-rec">★ 推荐</span></label>
+<label class="opt" for="D09-1"><input id="D09-1" type="radio" name="D09" value="B"><span class="opt-key">B</span><span class="opt-body"><b>设备 ID + 6 位连接码（现状）</b><small>连接码由 ID 派生、唯一确定，不是一次性码</small></span></label>
+<label class="opt" for="D09-2"><input id="D09-2" type="radio" name="D09" value="C"><span class="opt-key">C</span><span class="opt-body"><b>二维码 + 校验码 + 密码 + 公钥白名单</b><small>DD-Remote 模型，最安全</small></span></label>
+<label class="opt" for="D09-3"><input id="D09-3" type="radio" name="D09" value="D"><span class="opt-key">D</span><span class="opt-body"><b>信令发放一次性令牌</b><small>RustDesk RequestRelay 的 uuid 模型</small></span></label>
+</div>
+<p class="dec-tip">建议 A 为产品门面（简单直觉），内部叠加 C 的安全要素（首次确认 + 公钥白名单）。现状提醒：当前「连接码」不是随机一次性码，容易被误当成安全码。</p>
+<textarea class="dec-note" data-note="D09" rows="1" placeholder="补充说明 / 自定义（可选）"></textarea>
+</div>
+<div class="dec" id="d10" data-dec="D10" data-type="single">
+<div class="dec-head"><span class="dec-id">D10</span><h3>是否做账号体系</h3><span class="dec-kind">单选</span><span class="dec-state">未选</span></div>
+<div class="opts">
+<label class="opt rec" for="D10-0"><input id="D10-0" type="radio" name="D10" value="A"><span class="opt-key">A</span><span class="opt-body"><b>不做账号</b><small>纯设备 ID + 本地配对</small></span><span class="opt-rec">★ 推荐</span></label>
+<label class="opt" for="D10-1"><input id="D10-1" type="radio" name="D10" value="B"><span class="opt-key">B</span><span class="opt-body"><b>登录账号</b><small>设备列表云同步、多设备管理</small></span></label>
+<label class="opt" for="D10-2"><input id="D10-2" type="radio" name="D10" value="C"><span class="opt-key">C</span><span class="opt-body"><b>可选登录</b><small>不登录也能用；想以后加就选这个</small></span></label>
+</div>
+<p class="dec-tip">建议 A 或 C（MVP 不做账号，但预留数据结构）。</p>
+<textarea class="dec-note" data-note="D10" rows="1" placeholder="补充说明 / 自定义（可选）"></textarea>
+</div>
+<div class="dec" id="d11" data-dec="D11" data-type="single">
+<div class="dec-head"><span class="dec-id">D11</span><h3>安全基线做到哪一档</h3><span class="dec-kind">单选</span><span class="dec-state">未选</span></div>
+<div class="opts">
+<label class="opt rec" for="D11-0"><input id="D11-0" type="radio" name="D11" value="A"><span class="opt-key">A</span><span class="opt-body"><b>补齐安全基线</b><small>传输层加密 + 设备密钥认证 + 密码校验 + 首次配对确认 + 公钥白名单 + 密码错误锁定</small></span><span class="opt-rec">★ 推荐</span></label>
+<label class="opt" for="D11-1"><input id="D11-1" type="radio" name="D11" value="B"><span class="opt-key">B</span><span class="opt-body"><b>先做密码校验 + 配对确认</b><small>传输加密以后再说</small></span></label>
+<label class="opt" for="D11-2"><input id="D11-2" type="radio" name="D11" value="C"><span class="opt-key">C</span><span class="opt-body"><b>保持现状</b><small>LAN/中继明文；握手不验签；无密码校验</small></span></label>
+</div>
+<p class="dec-tip">现状：LAN 与中继是明文 TCP；P2P 是 QUIC 加密；握手只交换 device_id/名称/能力，没有密码校验与签名；设置页「端到端加密」文案与实现不符。建议 A（可拆两步：先密码校验+配对确认，再补传输加密）。</p>
+<textarea class="dec-note" data-note="D11" rows="1" placeholder="补充说明 / 自定义（可选）"></textarea>
+</div>
+<div class="dec" id="d12" data-dec="D12" data-type="single">
+<div class="dec-head"><span class="dec-id">D12</span><h3>是否做局域网自动发现（mDNS）</h3><span class="dec-kind">单选</span><span class="dec-state">未选</span></div>
+<div class="opts">
+<label class="opt rec" for="D12-0"><input id="D12-0" type="radio" name="D12" value="A"><span class="opt-key">A</span><span class="opt-body"><b>做</b><small>同一 Wi-Fi 自动列出设备，点击即连</small></span><span class="opt-rec">★ 推荐</span></label>
+<label class="opt" for="D12-1"><input id="D12-1" type="radio" name="D12" value="B"><span class="opt-key">B</span><span class="opt-body"><b>不做</b><small>手填 IP / 设备 ID</small></span></label>
+</div>
+<p class="dec-tip">建议 A。参考 demo/DD-Remote/controller/core/lan.go（mDNS 224.0.0.251:5353）、LocalSend。会让「远程」页多出「附近设备」区块（需你确认界面接受）。</p>
+<textarea class="dec-note" data-note="D12" rows="1" placeholder="补充说明 / 自定义（可选）"></textarea>
+</div>
+</div>
+<div class="group">
+<div class="group-head"><h2>传输</h2><p>传输已经有三条路；要定的是保留哪几条、怎么部署。</p><span class="group-count" data-group="传输"></span></div>
+<div class="dec" id="d13" data-dec="D13" data-type="single">
+<div class="dec-head"><span class="dec-id">D13</span><h3>传输路线</h3><span class="dec-kind">单选</span><span class="dec-state">未选</span></div>
+<div class="opts">
+<label class="opt rec" for="D13-0"><input id="D13-0" type="radio" name="D13" value="A"><span class="opt-key">A</span><span class="opt-body"><b>保持三级自动回落</b><small>局域网 TCP → P2P（STUN+房间信令+UDP 打洞+QUIC）→ 服务器中继 19090</small></span><span class="opt-rec">★ 推荐</span></label>
+<label class="opt" for="D13-1"><input id="D13-1" type="radio" name="D13" value="B"><span class="opt-key">B</span><span class="opt-body"><b>局域网 + 中继</b><small>去掉 P2P</small></span></label>
+<label class="opt" for="D13-2"><input id="D13-2" type="radio" name="D13" value="C"><span class="opt-key">C</span><span class="opt-body"><b>改用 WebRTC</b><small>DD-Remote / RustDesk 做法：DataChannel 传 H.264 分片</small></span></label>
+<label class="opt" for="D13-3"><input id="D13-3" type="radio" name="D13" value="D"><span class="opt-key">D</span><span class="opt-body"><b>引入 iroh 等现成库</b><small>换底层</small></span></label>
+</div>
+<p class="dec-tip">建议 A：已有完整实现与测试；但 P2P 真实跨网尚未验证，验证后可能再调整。风险：中继明文 TCP、P2P 是 QUIC 加密，安全等级不一致（见 D11）。</p>
+<textarea class="dec-note" data-note="D13" rows="1" placeholder="补充说明 / 自定义（可选）"></textarea>
+</div>
+<div class="dec" id="d14" data-dec="D14" data-type="multi">
+<div class="dec-head"><span class="dec-id">D14</span><h3>中继部署形态（可多选）</h3><span class="dec-kind">多选</span><span class="dec-state">未选</span></div>
+<div class="opts">
+<label class="opt rec" for="D14-0"><input id="D14-0" type="checkbox" name="D14" value="自建"><span class="opt-check"></span><span class="opt-body"><b>自建（默认）</b><small>你的服务器：sglink-relay 19090 + nginx；客户端默认 sglink.jdouzi.net</small></span><span class="opt-rec">★ 推荐</span></label>
+<label class="opt rec" for="D14-1"><input id="D14-1" type="checkbox" name="D14" value="用户可填"><span class="opt-check"></span><span class="opt-body"><b>允许用户填自己的服务器</b><small>界面留「服务器地址」高级项</small></span><span class="opt-rec">★ 推荐</span></label>
+<label class="opt" for="D14-2"><input id="D14-2" type="checkbox" name="D14" value="公共中继"><span class="opt-check"></span><span class="opt-body"><b>公共中继 / 社区共享</b><small>不是我们的路线</small></span></label>
+</div>
+<p class="dec-tip">建议自建 + 允许用户填。现状：中继 19090 已在本机 docker 跑；services/server/compose.yaml 已加 sglink-relay；公网映射（443 信令 + 19090 中继）等你做。</p>
+<textarea class="dec-note" data-note="D14" rows="1" placeholder="补充说明 / 自定义（可选）"></textarea>
+</div>
+<div class="dec" id="d15" data-dec="D15" data-type="single">
+<div class="dec-head"><span class="dec-id">D15</span><h3>中继要不要 WebSocket 端口（浏览器 / 受限网络）</h3><span class="dec-kind">单选</span><span class="dec-state">未选</span></div>
+<div class="opts">
+<label class="opt" for="D15-0"><input id="D15-0" type="radio" name="D15" value="A"><span class="opt-key">A</span><span class="opt-body"><b>做</b><small>像 RustDesk hbbr 的 21119，监听 port+2（如 19092）</small></span></label>
+<label class="opt rec" for="D15-1"><input id="D15-1" type="radio" name="D15" value="B"><span class="opt-key">B</span><span class="opt-body"><b>暂不做</b><small>桌面 / Android 用裸 TCP 够</small></span><span class="opt-rec">★ 推荐</span></label>
+<label class="opt" for="D15-2"><input id="D15-2" type="radio" name="D15" value="C"><span class="opt-key">C</span><span class="opt-body"><b>不做，也不计划</b></span></label>
+</div>
+<p class="dec-tip">建议 B：先把裸 TCP 跨网跑通。参考 demo/rustdesk/rustdesk-server/src/relay_server.rs（let port2 = port + 2; 注释 “Listening on websocket”）。</p>
+<textarea class="dec-note" data-note="D15" rows="1" placeholder="补充说明 / 自定义（可选）"></textarea>
+</div>
+<div class="dec" id="d16" data-dec="D16" data-type="single">
+<div class="dec-head"><span class="dec-id">D16</span><h3>自建 STUN（你的 coturn 3480 已在跑）</h3><span class="dec-kind">单选</span><span class="dec-state">未选</span></div>
+<div class="opts">
+<label class="opt rec" for="D16-0"><input id="D16-0" type="radio" name="D16" value="A"><span class="opt-key">A</span><span class="opt-body"><b>已实现：自建 STUN 优先 + 公共回退</b><small>sglink.jdouzi.net:3480 → 公共 STUN；SGLINK_STUN_SERVERS 可覆盖</small></span><span class="opt-rec">★ 推荐</span></label>
+<label class="opt" for="D16-1"><input id="D16-1" type="radio" name="D16" value="B"><span class="opt-key">B</span><span class="opt-body"><b>只用公共 STUN</b></span></label>
+<label class="opt" for="D16-2"><input id="D16-2" type="radio" name="D16" value="C"><span class="opt-key">C</span><span class="opt-body"><b>不用 STUN（仅局域网）</b></span></label>
+</div>
+<p class="dec-tip">无需你决定，仅告知：当前默认顺序就是 A，已实现。</p>
+<textarea class="dec-note" data-note="D16" rows="1" placeholder="补充说明 / 自定义（可选）"></textarea>
+</div>
+</div>
+<div class="group">
+<div class="group-head"><h2>功能取舍</h2><p>圈出要保留的；不想要的直接删。</p><span class="group-count" data-group="功能取舍"></span></div>
+<div class="dec" id="d17" data-dec="D17" data-type="multi">
+<div class="dec-head"><span class="dec-id">D17</span><h3>互联功能清单（可多选）</h3><span class="dec-kind">多选</span><span class="dec-state">未选</span></div>
+<div class="opts">
+<label class="opt rec" for="D17-0"><input id="D17-0" type="checkbox" name="D17" value="通知"><span class="opt-check"></span><span class="opt-body"><b>通知镜像</b><small>Android 通知 → 电脑</small></span><span class="opt-rec">★ 推荐</span></label>
+<label class="opt rec" for="D17-1"><input id="D17-1" type="checkbox" name="D17" value="剪贴板"><span class="opt-check"></span><span class="opt-body"><b>剪贴板同步</b><small>双向</small></span><span class="opt-rec">★ 推荐</span></label>
+<label class="opt rec" for="D17-2"><input id="D17-2" type="checkbox" name="D17" value="文件"><span class="opt-check"></span><span class="opt-body"><b>文件传输</b><small>分块 + blake3 校验</small></span><span class="opt-rec">★ 推荐</span></label>
+<label class="opt rec" for="D17-3"><input id="D17-3" type="checkbox" name="D17" value="电量"><span class="opt-check"></span><span class="opt-body"><b>电量显示</b><small>电量 / 充电状态</small></span><span class="opt-rec">★ 推荐</span></label>
+<label class="opt rec" for="D17-4"><input id="D17-4" type="checkbox" name="D17" value="镜像"><span class="opt-check"></span><span class="opt-body"><b>镜像（手机→电脑）</b><small>核心</small></span><span class="opt-rec">★ 推荐</span></label>
+<label class="opt rec" for="D17-5"><input id="D17-5" type="checkbox" name="D17" value="聊天"><span class="opt-check"></span><span class="opt-body"><b>聊天（纯文本）</b><small>见 D18</small></span><span class="opt-rec">★ 推荐</span></label>
+<label class="opt" for="D17-6"><input id="D17-6" type="checkbox" name="D17" value="相册"><span class="opt-check"></span><span class="opt-body"><b>相册浏览</b><small>占位未做；放 P1</small></span></label>
+<label class="opt" for="D17-7"><input id="D17-7" type="checkbox" name="D17" value="找手机"><span class="opt-check"></span><span class="opt-body"><b>找手机 / 响铃</b><small>可选</small></span></label>
+<label class="opt" for="D17-8"><input id="D17-8" type="checkbox" name="D17" value="短信/通话"><span class="opt-check"></span><span class="opt-body"><b>短信 / 通话</b><small>权限重，建议不做</small></span></label>
+<label class="opt" for="D17-9"><input id="D17-9" type="checkbox" name="D17" value="摄像头"><span class="opt-check"></span><span class="opt-body"><b>摄像头</b><small>建议不做</small></span></label>
+</div>
+<p class="dec-tip">建议：前 6 项全选（通知、剪贴板、文件、电量、镜像、聊天），相册 P1，其余不做。</p>
+<textarea class="dec-note" data-note="D17" rows="1" placeholder="补充说明 / 自定义（可选）"></textarea>
+</div>
+<div class="dec" id="d18" data-dec="D18" data-type="single">
+<div class="dec-head"><span class="dec-id">D18</span><h3>聊天怎么做</h3><span class="dec-kind">单选</span><span class="dec-state">未选</span></div>
+<div class="opts">
+<label class="opt rec" for="D18-0"><input id="D18-0" type="radio" name="D18" value="A"><span class="opt-key">A</span><span class="opt-body"><b>纯文本（现状）</b></span><span class="opt-rec">★ 推荐</span></label>
+<label class="opt" for="D18-1"><input id="D18-1" type="radio" name="D18" value="B"><span class="opt-key">B</span><span class="opt-body"><b>纯文本 + 图片</b></span></label>
+<label class="opt" for="D18-2"><input id="D18-2" type="radio" name="D18" value="C"><span class="opt-key">C</span><span class="opt-body"><b>纯文本 + 文件</b></span></label>
+<label class="opt" for="D18-3"><input id="D18-3" type="radio" name="D18" value="D"><span class="opt-key">D</span><span class="opt-body"><b>砍掉聊天</b><small>不属于核心</small></span></label>
+</div>
+<p class="dec-tip">建议 A（你此前确认过纯文本）。</p>
+<textarea class="dec-note" data-note="D18" rows="1" placeholder="补充说明 / 自定义（可选）"></textarea>
+</div>
+<div class="dec" id="d19" data-dec="D19" data-type="single">
+<div class="dec-head"><span class="dec-id">D19</span><h3>远程控制（电脑 → 手机）做到哪一步</h3><span class="dec-kind">单选</span><span class="dec-state">未选</span></div>
+<div class="opts">
+<label class="opt" for="D19-0"><input id="D19-0" type="radio" name="D19" value="A"><span class="opt-key">A</span><span class="opt-body"><b>触控 + 系统键（现状）</b><small>点击、滑动、返回/主页/最近</small></span></label>
+<label class="opt rec" for="D19-1"><input id="D19-1" type="radio" name="D19" value="B"><span class="opt-key">B</span><span class="opt-body"><b>加文本输入（中文）</b><small>电脑键盘 → 手机输入框（参考 DD-Remote RemoteKeyboard）</small></span><span class="opt-rec">★ 推荐</span></label>
+<label class="opt" for="D19-2"><input id="D19-2" type="radio" name="D19" value="C"><span class="opt-key">C</span><span class="opt-body"><b>加键盘快捷键 / 组合键</b></span></label>
+<label class="opt" for="D19-3"><input id="D19-3" type="radio" name="D19" value="D"><span class="opt-key">D</span><span class="opt-body"><b>加「从电脑剪贴板粘贴到手机」</b></span></label>
+</div>
+<p class="dec-tip">建议 B 为 V1 重点（文本输入是刚需）；C / D 后续。</p>
+<textarea class="dec-note" data-note="D19" rows="1" placeholder="补充说明 / 自定义（可选）"></textarea>
+</div>
+<div class="dec" id="d20" data-dec="D20" data-type="single">
+<div class="dec-head"><span class="dec-id">D20</span><h3>蓝牙</h3><span class="dec-kind">单选</span><span class="dec-state">未选</span></div>
+<div class="opts">
+<label class="opt" for="D20-0"><input id="D20-0" type="radio" name="D20" value="A"><span class="opt-key">A</span><span class="opt-body"><b>砍掉</b><small>删除 sglink-ble</small></span></label>
+<label class="opt rec" for="D20-1"><input id="D20-1" type="radio" name="D20" value="B"><span class="opt-key">B</span><span class="opt-body"><b>保留为辅助通道</b><small>Beacon 唤醒 / 发现，不承载数据</small></span><span class="opt-rec">★ 推荐</span></label>
+<label class="opt" for="D20-2"><input id="D20-2" type="radio" name="D20" value="C"><span class="opt-key">C</span><span class="opt-body"><b>作为主要传输</b><small>不现实：BLE 几十 KB/s，镜像是 Mbps 级</small></span></label>
+</div>
+<p class="dec-tip">建议 B。现状只有 Beacon 编解码 + 可用性探测，没有真实广播/扫描。</p>
+<textarea class="dec-note" data-note="D20" rows="1" placeholder="补充说明 / 自定义（可选）"></textarea>
+</div>
+<div class="dec" id="d21" data-dec="D21" data-type="single">
+<div class="dec-head"><span class="dec-id">D21</span><h3>聊天记录 / 会话数据怎么存</h3><span class="dec-kind">单选</span><span class="dec-state">未选</span></div>
+<div class="opts">
+<label class="opt rec" for="D21-0"><input id="D21-0" type="radio" name="D21" value="A"><span class="opt-key">A</span><span class="opt-body"><b>只本地保存</b><small>会话缩略图（已有）、聊天记录（待加）、文件落盘</small></span><span class="opt-rec">★ 推荐</span></label>
+<label class="opt" for="D21-1"><input id="D21-1" type="radio" name="D21" value="B"><span class="opt-key">B</span><span class="opt-body"><b>不保存</b><small>会话结束即清</small></span></label>
+<label class="opt" for="D21-2"><input id="D21-2" type="radio" name="D21" value="C"><span class="opt-key">C</span><span class="opt-body"><b>云同步</b><small>需账号（见 D10）</small></span></label>
+</div>
+<p class="dec-tip">建议 A。现状：缩略图每次会话结束保存一张（~/.cache/SgLink/thumbs）；聊天记录只在内存里。</p>
+<textarea class="dec-note" data-note="D21" rows="1" placeholder="补充说明 / 自定义（可选）"></textarea>
+</div>
+</div>
+<div class="group">
+<div class="group-head"><h2>体验默认值</h2><p>不答就按默认（★）执行。</p><span class="group-count" data-group="体验默认值"></span></div>
+<div class="dec" id="d22" data-dec="D22" data-type="single">
+<div class="dec-head"><span class="dec-id">D22</span><h3>画质 / 性能目标</h3><span class="dec-kind">单选</span><span class="dec-state">未选</span></div>
+<div class="opts">
+<label class="opt rec" for="D22-0"><input id="D22-0" type="radio" name="D22" value="默认"><span class="opt-key">A</span><span class="opt-body"><b>720p–1080p @ 30fps，H.264，码率上限 4 Mbps</b><small>端到端延迟目标 &lt; 300ms（局域网）/ &lt; 500ms（跨网）</small></span><span class="opt-rec">★ 推荐</span></label>
+<label class="opt" for="D22-1"><input id="D22-1" type="radio" name="D22" value="720p"><span class="opt-key">B</span><span class="opt-body"><b>720p30 省带宽</b></span></label>
+<label class="opt" for="D22-2"><input id="D22-2" type="radio" name="D22" value="1080p60"><span class="opt-key">C</span><span class="opt-body"><b>1080p60 高刷</b><small>带宽/性能成本更高</small></span></label>
+</div>
+<p class="dec-tip">请确认数字是否可接受，或直接给目标。也可以在下方备注里写自定义目标。</p>
+<textarea class="dec-note" data-note="D22" rows="1" placeholder="补充说明 / 自定义（可选）"></textarea>
+</div>
+<div class="dec" id="d23" data-dec="D23" data-type="single">
+<div class="dec-head"><span class="dec-id">D23</span><h3>文件传输上限 / 断点续传</h3><span class="dec-kind">单选</span><span class="dec-state">未选</span></div>
+<div class="opts">
+<label class="opt" for="D23-0"><input id="D23-0" type="radio" name="D23" value="A"><span class="opt-key">A</span><span class="opt-body"><b>单文件 ≤ 100MB，不做续传</b></span></label>
+<label class="opt rec" for="D23-1"><input id="D23-1" type="radio" name="D23" value="B"><span class="opt-key">B</span><span class="opt-body"><b>按磁盘 + 断点续传</b><small>分块架构已有，续传约 1 天</small></span><span class="opt-rec">★ 推荐</span></label>
+<label class="opt" for="D23-2"><input id="D23-2" type="radio" name="D23" value="C"><span class="opt-key">C</span><span class="opt-body"><b>只做小文件（≤ 10MB）</b></span></label>
+</div>
+<p class="dec-tip">建议 B。</p>
+<textarea class="dec-note" data-note="D23" rows="1" placeholder="补充说明 / 自定义（可选）"></textarea>
+</div>
+<div class="dec" id="d24" data-dec="D24" data-type="single">
+<div class="dec-head"><span class="dec-id">D24</span><h3>发布渠道</h3><span class="dec-kind">单选</span><span class="dec-state">未选</span></div>
+<div class="opts">
+<label class="opt rec" for="D24-0"><input id="D24-0" type="radio" name="D24" value="A"><span class="opt-key">A</span><span class="opt-body"><b>自发布</b><small>GitHub Release：Windows zip/exe + Android APK</small></span><span class="opt-rec">★ 推荐</span></label>
+<label class="opt" for="D24-1"><input id="D24-1" type="radio" name="D24" value="B"><span class="opt-key">B</span><span class="opt-body"><b>应用商店</b><small>Microsoft Store / Google Play / 国内商店</small></span></label>
+<label class="opt" for="D24-2"><input id="D24-2" type="radio" name="D24" value="C"><span class="opt-key">C</span><span class="opt-body"><b>只内部使用</b></span></label>
+</div>
+<p class="dec-tip">建议 A。</p>
+<textarea class="dec-note" data-note="D24" rows="1" placeholder="补充说明 / 自定义（可选）"></textarea>
+</div>
+<div class="dec" id="d25" data-dec="D25" data-type="single">
+<div class="dec-head"><span class="dec-id">D25</span><h3>版本节奏</h3><span class="dec-kind">单选</span><span class="dec-state">未选</span></div>
+<div class="opts">
+<label class="opt rec" for="D25-0"><input id="D25-0" type="radio" name="D25" value="A"><span class="opt-key">A</span><span class="opt-body"><b>先定 MVP → 0.3 → 再迭代</b><small>1–2 周收口</small></span><span class="opt-rec">★ 推荐</span></label>
+<label class="opt" for="D25-1"><input id="D25-1" type="radio" name="D25" value="B"><span class="opt-key">B</span><span class="opt-body"><b>功能齐了再发</b></span></label>
+<label class="opt" for="D25-2"><input id="D25-2" type="radio" name="D25" value="C"><span class="opt-key">C</span><span class="opt-body"><b>无固定节奏</b></span></label>
+</div>
+<p class="dec-tip">建议 A。</p>
+<textarea class="dec-note" data-note="D25" rows="1" placeholder="补充说明 / 自定义（可选）"></textarea>
+</div>
+</div>
+  </form>
+
+  <details class="confirmed card" open>
+    <summary>✅ 已确认的决定（历史对话里定过，不再重复问）</summary>
+    <ul>
+      <li>传输方式自动判断，不暴露「服务器/中继」选择；远程页 = ID 连接 / IP 连接 + 单一「连接」按钮。</li>
+<li>远程页只保留本机 ID/密码 + 远程入口（＋ 添加设备）；互联页只放互联能力，不重复远程。</li>
+<li>中继 = 用户自己的服务器 sglink.jdouzi.net；对外 443 信令 + 19090 中继（不做 443 分流）。</li>
+<li>「直连」= P2P 打洞（STUN + 候选交换 + UDP 打洞 + QUIC）。</li>
+<li>端口收敛：对外只开 443；其余只绑 127.0.0.1（按需映射）。</li>
+<li>Android：4 Tab（远程/互联/聊天/我的）、玻璃底部导航、浅色默认 + 深色 + 跟随系统、状态栏同色、手势条适配、去 ActionBar、粘性大标题。</li>
+<li>个人中心在侧栏底部；最近连接卡片用缩略图；缩略图每次会话结束一张。</li>
+<li>互联概览卡片可排序/隐藏；聊天先只做纯文本；聊天参考 RustDesk。</li>
+<li>Rust 化路线：桌面 Slint Rust UI 优先。</li>
+    </ul>
+  </details>
+</section>
+
+<!-- ======================= 一页看懂 ======================= -->
+<section id="overview">
+  <h2 class="sec">§1 一页看懂</h2>
+  <p class="sec-sub">产品是什么、现在做到哪、问题在哪。</p>
+
+  <div class="grid-3">
+    <div class="card">
+      <h3 style="margin-top:0">是什么</h3>
+      <p style="font-size:13.5px;margin:0;color:#334155"><b>跨设备的「看 + 控 + 互联」</b>：把手机画面带到电脑上并能操作；通知、剪贴板、文件、电量在两端同步；连接自动选最优路径（局域网 → P2P → 中继），用户不需要懂网络。</p>
+    </div>
+    <div class="card">
+      <h3 style="margin-top:0">现在做到哪</h3>
+      <p style="font-size:13.5px;margin:0;color:#334155">手机 → 电脑镜像、反向控制、互联（通知/剪贴板/文件/电量/聊天）、自动三级传输<b>已实测</b>；P2P 真实跨网、设备身份、鉴权、加密<b>还没到位</b>。</p>
+    </div>
+    <div class="card">
+      <h3 style="margin-top:0">这次要定什么</h3>
+      <p style="font-size:13.5px;margin:0;color:#334155">方向（谁被控）、平台范围、两套壳怎么收敛、连接/配对模型、安全基线、功能取舍。<b>见上方 26 个决策。</b></p>
+    </div>
+  </div>
+
+  <h3>现状 6 个问题（为什么「很乱」）</h3>
+  <ol class="issues">
+    <li><b>功能线多、没主次</b>镜像 / 反向控制 / 通知 / 剪贴板 / 文件 / 相册 / 电量 / 聊天 / P2P / 中继 / 蓝牙同时存在。</li>
+    <li><b>多套壳、多套服务器</b>桌面：Slint 新 UI 与 C++ 旧壳（Legacy）；Android：shell 与 Gradle 全量 App；服务器：C++ 信令 + Rust 中继 + Web 控制台。</li>
+    <li><b>三个配对标识混用</b>9 位设备 ID、6 位连接码、中继 6 位房间号；用户不知道填哪个。</li>
+    <li><b>很多是演示级</b>设备 ID 用固定种子（所有安装相同）、密码写死 <code>Ab12Cd</code> 且不校验、无鉴权、聊天不落盘、相册占位、蓝牙无广播。</li>
+    <li><b>文案与实现不符</b>设置页写「端到端加密 / Ed25519 配对互信」，实际局域网与中继是明文、握手不验签。</li>
+    <li><b>文档散落</b>40 份 md、9 张设计稿、35 张截图，没有一份权威需求。</li>
+  </ol>
+
+  <h3>三条传输线路（已实现，自动选，用户无感）</h3>
+  <div class="paths">
+    <div class="path"><span class="pnum">① 局域网直连</span><b>TCP 19222</b><small>同一 Wi-Fi，最快</small></div>
+    <div class="arrow">→</div>
+    <div class="path"><span class="pnum">② P2P 打洞</span><b>STUN → 候选交换 → UDP 打洞 → QUIC</b><small>跨网点对点；真实跨 NAT 未验证</small></div>
+    <div class="arrow">→</div>
+    <div class="path"><span class="pnum">③ 服务器中继</span><b>sglink-relay 19090</b><small>兜底；你的服务器</small></div>
+  </div>
+  <p class="sec-sub" style="margin-top:0">用户不需要选；连接后只显示结果：直连 / 直连（P2P）/ 中继。</p>
+
+  <h3>产品架构（现状）</h3>
+  <div class="arch">
+    <div class="arch-col">
+      <h4>Android 被控端（Java shell + JNI）</h4>
+      <ul>
+        <li>MediaProjection 采集 + MediaCodec H.264 硬编</li>
+        <li>无障碍手势注入（点击/滑动/系统键）</li>
+        <li>通知监听 / 剪贴板 / 电量 / 文件</li>
+        <li>镜像发送 + 反向控制接收</li>
+      </ul>
+    </div>
+    <div class="arch-mid">
+      <div class="link">Media / Event / Chat 帧 →</div>
+      <div class="box">互联帧协议<small>LEB128 + CBOR · 帧 ≤ 256KB</small></div>
+      <div class="box">传输层<small>LAN TCP · P2P QUIC · 中继 TCP</small></div>
+      <div class="link">← Input 帧</div>
+    </div>
+    <div class="arch-col">
+      <h4>桌面主控端（Rust + Slint）</h4>
+      <ul>
+        <li>openh264 解码 → 镜像窗口</li>
+        <li>点击 / 按键 → Input 帧</li>
+        <li>互联页 7 Tab + 聊天</li>
+        <li>设置 / 个人中心 / 缩略图</li>
+      </ul>
+    </div>
+  </div>
+</section>
+
+<!-- ======================= 功能现状 ======================= -->
+<section id="features">
+  <h2 class="sec">§3 功能现状（需求 ↔ 实现）</h2>
+  <p class="sec-sub">按模块列出「做了什么、有没有真正做到」。<b>✅ 已实现并实测　🟡 部分 / 原型　❌ 未做 / 缺口</b></p>
+  <div class="tbl-wrap">
+    <table>
+      <thead><tr><th style="width:32%">能力</th><th style="width:16%">状态</th><th>说明 / 证据</th></tr></thead>
+      <tbody>
+        <tr class="grp"><td colspan="3">设备与连接</td></tr>
+<tr><td>本机 ID / 密码</td><td><span class="st bad">❌ 未做 / 缺口</span></td><td>演示数据：固定种子 → 所有安装同一个 ID；密码写死 Ab12Cd</td></tr>
+<tr><td>添加远程设备（ID / IP）</td><td><span class="st ok">✅ 已实现</span></td><td>支持；扫码未做</td></tr>
+<tr><td>自动传输（LAN→P2P→中继）</td><td><span class="st ok">✅ 已实现</span></td><td>已实现；状态显示 直连 / 直连（P2P）/ 中继</td></tr>
+<tr><td>设备目录（ID 自动寻址）</td><td><span class="st ok">✅ 已实现</span></td><td>SGLINK-REGISTER / LOOKUP，TTL 180s</td></tr>
+<tr><td>最近连接 / 已配对设备</td><td><span class="st mid">🟡 部分</span></td><td>缩略图有；设备列表 / 信任列表无</td></tr>
+<tr><td>局域网自动发现（mDNS）</td><td><span class="st bad">❌ 未做 / 缺口</span></td><td>未做（D12）</td></tr>
+<tr><td>配对确认 + 公钥白名单</td><td><span class="st bad">❌ 未做 / 缺口</span></td><td>未做（D11）</td></tr>
+<tr class="grp"><td colspan="3">镜像与远程控制</td></tr>
+<tr><td>手机 → 电脑 镜像（H.264）</td><td><span class="st ok">✅ 已实现</span></td><td>已实测</td></tr>
+<tr><td>镜像窗口（显示 / 关闭 / 状态）</td><td><span class="st ok">✅ 已实现</span></td><td>已实现</td></tr>
+<tr><td>会话缩略图</td><td><span class="st ok">✅ 已实现</span></td><td>每次会话结束一张</td></tr>
+<tr><td>反向控制：点击 / 滑动</td><td><span class="st ok">✅ 已实现</span></td><td>已实测</td></tr>
+<tr><td>反向控制：返回 / 主页 / 最近</td><td><span class="st ok">✅ 已实现</span></td><td>已实测</td></tr>
+<tr><td>反向控制：文本输入（中文）</td><td><span class="st bad">❌ 未做 / 缺口</span></td><td>未做（D19）</td></tr>
+<tr><td>手机 → 电脑（手机控电脑）</td><td><span class="st bad">❌ 未做 / 缺口</span></td><td>未做（D01 / D02）</td></tr>
+<tr class="grp"><td colspan="3">互联</td></tr>
+<tr><td>通知镜像</td><td><span class="st ok">✅ 已实现</span></td><td>已实现</td></tr>
+<tr><td>剪贴板同步</td><td><span class="st ok">✅ 已实现</span></td><td>已实现（「密码类剪贴板」开关未接）</td></tr>
+<tr><td>文件传输</td><td><span class="st ok">✅ 已实现</span></td><td>已实现（分块 + blake3）</td></tr>
+<tr><td>电量</td><td><span class="st ok">✅ 已实现</span></td><td>已实现</td></tr>
+<tr><td>相册</td><td><span class="st bad">❌ 未做 / 缺口</span></td><td>占位未做</td></tr>
+<tr><td>聊天（纯文本）</td><td><span class="st ok">✅ 已实现</span></td><td>已实现；记录只在内存</td></tr>
+<tr class="grp"><td colspan="3">传输</td></tr>
+<tr><td>局域网直连</td><td><span class="st ok">✅ 已实现</span></td><td>已实测</td></tr>
+<tr><td>P2P 打洞 + QUIC</td><td><span class="st mid">🟡 部分</span></td><td>单机两端 / 测试通过；真实跨 NAT 未验证</td></tr>
+<tr><td>服务器中继 19090</td><td><span class="st mid">🟡 部分</span></td><td>本机实测；公网映射待你做</td></tr>
+<tr><td>自建 STUN</td><td><span class="st ok">✅ 已实现</span></td><td>已实现（3480 优先 + 公共回退）</td></tr>
+<tr><td>中继 WebSocket</td><td><span class="st bad">❌ 未做 / 缺口</span></td><td>未做（D15）</td></tr>
+<tr><td>蓝牙辅助</td><td><span class="st mid">🟡 部分</span></td><td>编解码 + 可用性；无真实广播</td></tr>
+<tr class="grp"><td colspan="3">设置与安全</td></tr>
+<tr><td>主题（浅色 / 深色 / 跟随系统）</td><td><span class="st ok">✅ 已实现</span></td><td>Android 已实现，默认浅色</td></tr>
+<tr><td>传输方式切换</td><td><span class="st bad">❌ 未做 / 缺口</span></td><td>只记录，不改变连接</td></tr>
+<tr><td>安全开关（剪贴板密码 / 开机最小化）</td><td><span class="st bad">❌ 未做 / 缺口</span></td><td>仅 UI 状态，未落盘/生效</td></tr>
+<tr><td>传输加密 + 鉴权</td><td><span class="st bad">❌ 未做 / 缺口</span></td><td>未实现（LAN / 中继明文）</td></tr>
+<tr><td>账号体系</td><td><span class="st bad">❌ 未做 / 缺口</span></td><td>未做（D10）</td></tr>
+      </tbody>
+    </table>
+  </div>
+  <p class="sec-sub" style="margin-top:10px">完整需求编号（R-01…）与验收标准见 <a href="产品设计-v3.md">产品设计-v3.md</a> §4。</p>
+</section>
+
+<!-- ======================= 截图 ======================= -->
+<section id="gallery">
+  <h2 class="sec">§4 实测截图（点图放大）</h2>
+  <p class="sec-sub">全部是真实运行截图，来自 <code>docs/design/live/</code>；设计稿在 <code>docs/design/mockups/</code>（9 张 SVG）。</p>
+  <div class="gallery">
+    <figure class="shot" data-full="design/live/36-android-light-home.png" data-cap="Android 浅色首页（默认） — 本机 ID/密码 + 远程入口（＋）"><img src="design/live/36-android-light-home.png" alt="Android 浅色首页（默认）" loading="lazy"><figcaption><b>Android 浅色首页（默认）</b><span>本机 ID/密码 + 远程入口（＋）</span></figcaption></figure>
+<figure class="shot" data-full="design/live/38-android-dark-home.png" data-cap="Android 深色首页 — 深色主题"><img src="design/live/38-android-dark-home.png" alt="Android 深色首页" loading="lazy"><figcaption><b>Android 深色首页</b><span>深色主题</span></figcaption></figure>
+<figure class="shot" data-full="design/live/37-android-connect-remote.png" data-cap="Android 连接远程设备页 — 参考 ToDesk：设备代码 / 模式 / 免密·密码连接"><img src="design/live/37-android-connect-remote.png" alt="Android 连接远程设备页" loading="lazy"><figcaption><b>Android 连接远程设备页</b><span>参考 ToDesk：设备代码 / 模式 / 免密·密码连接</span></figcaption></figure>
+<figure class="shot" data-full="design/live/39-android-sticky-header.png" data-cap="Android 粘性大标题 — 滚动后标题钉顶"><img src="design/live/39-android-sticky-header.png" alt="Android 粘性大标题" loading="lazy"><figcaption><b>Android 粘性大标题</b><span>滚动后标题钉顶</span></figcaption></figure>
+<figure class="shot" data-full="design/live/31-auto-transport.png" data-cap="桌面远程页 — 自动直连 / 服务器 + 连接码"><img src="design/live/31-auto-transport.png" alt="桌面远程页" loading="lazy"><figcaption><b>桌面远程页</b><span>自动直连 / 服务器 + 连接码</span></figcaption></figure>
+<figure class="shot" data-full="design/live/16-interconnect-overview.png" data-cap="桌面互联概览 — 6 卡片（可排序 / 隐藏）"><img src="design/live/16-interconnect-overview.png" alt="桌面互联概览" loading="lazy"><figcaption><b>桌面互联概览</b><span>6 卡片（可排序 / 隐藏）</span></figcaption></figure>
+<figure class="shot" data-full="design/live/24-mirror-network-frames.png" data-cap="镜像窗口（网络帧） — 手机画面经链路到 PC 解码显示"><img src="design/live/24-mirror-network-frames.png" alt="镜像窗口（网络帧）" loading="lazy"><figcaption><b>镜像窗口（网络帧）</b><span>手机画面经链路到 PC 解码显示</span></figcaption></figure>
+<figure class="shot" data-full="design/live/25-reverse-control.png" data-cap="反向控制：点击 — PC 点击 → 手机无障碍注入"><img src="design/live/25-reverse-control.png" alt="反向控制：点击" loading="lazy"><figcaption><b>反向控制：点击</b><span>PC 点击 → 手机无障碍注入</span></figcaption></figure>
+<figure class="shot" data-full="design/live/26-system-keys.png" data-cap="反向控制：系统键 — 返回 / 主页 / 最近"><img src="design/live/26-system-keys.png" alt="反向控制：系统键" loading="lazy"><figcaption><b>反向控制：系统键</b><span>返回 / 主页 / 最近</span></figcaption></figure>
+<figure class="shot" data-full="design/live/29-relay-mirror.jpg" data-cap="经服务器中继串流 — 手机画面经 sglink-relay 到 PC"><img src="design/live/29-relay-mirror.jpg" alt="经服务器中继串流" loading="lazy"><figcaption><b>经服务器中继串流</b><span>手机画面经 sglink-relay 到 PC</span></figcaption></figure>
+<figure class="shot" data-full="design/live/19-chat-tab.png" data-cap="桌面聊天 Tab — 纯文本"><img src="design/live/19-chat-tab.png" alt="桌面聊天 Tab" loading="lazy"><figcaption><b>桌面聊天 Tab</b><span>纯文本</span></figcaption></figure>
+<figure class="shot" data-full="design/live/23-session-thumbnails.png" data-cap="会话缩略图 — 每次会话结束保存一张"><img src="design/live/23-session-thumbnails.png" alt="会话缩略图" loading="lazy"><figcaption><b>会话缩略图</b><span>每次会话结束保存一张</span></figcaption></figure>
+<figure class="shot" data-full="design/live/15-profile-page.png" data-cap="个人中心 — 侧栏底部"><img src="design/live/15-profile-page.png" alt="个人中心" loading="lazy"><figcaption><b>个人中心</b><span>侧栏底部</span></figcaption></figure>
+<figure class="shot" data-full="design/live/33-settings-ble.png" data-cap="设置页 — 传输方式 / 安全 / 关于"><img src="design/live/33-settings-ble.png" alt="设置页" loading="lazy"><figcaption><b>设置页</b><span>传输方式 / 安全 / 关于</span></figcaption></figure>
+<figure class="shot" data-full="design/live/35-android-fallback.png" data-cap="Android P2P 失败自动回落 — 已连接（服务器）"><img src="design/live/35-android-fallback.png" alt="Android P2P 失败自动回落" loading="lazy"><figcaption><b>Android P2P 失败自动回落</b><span>已连接（服务器）</span></figcaption></figure>
+<figure class="shot" data-full="design/live/22-android-chat.png" data-cap="Android 聊天 — 双向"><img src="design/live/22-android-chat.png" alt="Android 聊天" loading="lazy"><figcaption><b>Android 聊天</b><span>双向</span></figcaption></figure>
+  </div>
+</section>
+
+<!-- ======================= 技术 ======================= -->
+<section id="tech">
+  <h2 class="sec">§6 用的技术 + 参考 demo 代码</h2>
+  <p class="sec-sub">技术选型、为什么、以及对应参考实现（<code>demo/</code> 下已克隆）。</p>
+
+  <div class="tbl-wrap">
+    <table>
+      <thead><tr><th style="width:14%">层</th><th style="width:30%">用的技术</th><th style="width:24%">为什么</th><th>参考 demo</th></tr></thead>
+      <tbody>
+        <tr><td><b>桌面 UI</b></td><td>Rust 2024 + Slint 1.17（crates/sglink-ui）</td><td>单二进制、跨平台、已有实现</td><td>CrossDesk 也用 Slint；RustDesk 用 Flutter</td></tr>
+<tr><td><b>桌面/核心</b></td><td>Rust workspace，14 个 crate</td><td>性能 / 内存安全 / 无 GC</td><td>RustDesk（Rust core）</td></tr>
+<tr><td><b>视频编解码</b></td><td>H.264：Android MediaCodec 硬编，PC openh264 软解</td><td>兼容广、硬编普及</td><td>DD-Remote H264Encoder.java；RustDesk libs/scrap</td></tr>
+<tr><td><b>Android 采集</b></td><td>MediaProjection + MediaCodec</td><td>普通授权、无需 root</td><td>DD-Remote VirtualDisplayController.java（需 shell）</td></tr>
+<tr><td><b>Android 输入注入</b></td><td>AccessibilityService dispatchGesture + globalAction</td><td>无需 root</td><td>DD-Remote InputManager.injectInputEvent（shell）</td></tr>
+<tr><td><b>互联协议</b></td><td>自研 sglink-interconnect：LEB128 + CBOR，帧 ≤ 256KB</td><td>简单、可验证、少依赖</td><td>KDE Connect；NectarLink（iroh）；DD-Remote DataChannel</td></tr>
+<tr><td><b>P2P</b></td><td>自研 STUN + UDP 打洞 + QUIC（quinn 0.11）</td><td>复用打洞 socket、不依赖额外 NAT 库</td><td>PiuLink punch.go + engines/rust/tunnel；RustDesk hbbs</td></tr>
+<tr><td><b>信令</b></td><td>房间信箱 SGLINK-SIGNAL PUT/TAKE + 目录 REGISTER/LOOKUP</td><td>简单、可替换</td><td>RustDesk RequestRelay uuid；DD-Remote WebSocket</td></tr>
+<tr><td><b>中继</b></td><td>sglink-relay（Rust）：SGLINK-JOIN 配对 → 双向字节转发</td><td>与 RustDesk hbbr 同构</td><td>RustDesk relay_server.rs；CrossDesk coturn</td></tr>
+<tr><td><b>服务器</b></td><td>C++ 信令 9090/TLS + nginx 443 + Rust relay 19090 + coturn 3480</td><td>已有</td><td>CrossDesk services/server；RustDesk hbbs/hbbr</td></tr>
+<tr><td><b>Android UI</b></td><td>Java Views（无 Compose/Kotlin）</td><td>轻量、可控、已有</td><td>DD-Remote Kotlin/Compose；RustDesk Flutter</td></tr>
+<tr><td><b>身份</b></td><td>Ed25519（sglink-identity）</td><td>设备认证基础</td><td>DD-Remote 公钥白名单；RustDesk 设备 ID</td></tr>
+<tr><td><b>发现（计划）</b></td><td>mDNS</td><td>同 Wi-Fi 自动发现</td><td>DD-Remote controller/core/lan.go；LocalSend</td></tr>
+<tr><td><b>构建/CI</b></td><td>Cargo + GitHub Actions + Android 脚本 + xmake（旧壳）</td><td>已有</td><td>—</td></tr>
+      </tbody>
+    </table>
+  </div>
+
+  <h3>参考 demo 代码索引（<code>demo/</code>）</h3>
+  <div class="tbl-wrap">
+    <table>
+      <thead><tr><th style="width:16%">主题</th><th style="width:48%">demo 路径</th><th>看什么</th></tr></thead>
+      <tbody>
+        <tr><td><b>Android 虚拟屏</b></td><td><code class="path">demo/DD-Remote/host/android/app/src/main/java/com/ybblab/ddremote/engine/VirtualDisplayController.java</code></td><td>DisplayManager.createVirtualDisplay、InputManager 注入</td></tr>
+<tr><td><b>Android 硬编</b></td><td><code class="path">demo/DD-Remote/.../engine/H264Encoder.java、SurfaceTee.java</code></td><td>MediaCodec、EGL 管道、SPS 修补</td></tr>
+<tr><td><b>Android shell 提权</b></td><td><code class="path">demo/DD-Remote/host/android/app/src/main/java/com/ybblab/ddremote/EngineLaunch.kt</code></td><td>app_process、无线调试 / Shizuku</td></tr>
+<tr><td><b>Android 音频</b></td><td><code class="path">demo/DD-Remote/.../engine/AudioStreamer.java</code></td><td>AudioRecord + REMOTE_SUBMIX</td></tr>
+<tr><td><b>Android IME</b></td><td><code class="path">demo/DD-Remote/.../engine/RemoteKeyboard.java</code></td><td>会话切换输入法、候选写回</td></tr>
+<tr><td><b>WebRTC 数据通道</b></td><td><code class="path">demo/DD-Remote/controller/web/app.js</code></td><td>new RTCPeerConnection、createDataChannel（ctl/video/audio）</td></tr>
+<tr><td><b>手机端 WebRTC</b></td><td><code class="path">demo/DD-Remote/host/android/app/src/main/java/com/ybblab/ddremote/rtc/RtcLink.kt</code></td><td>DataChannel + 信令</td></tr>
+<tr><td><b>零服务器 / Tailscale</b></td><td><code class="path">demo/DD-Remote/controller/core/core.go、host/android/tsnet/</code></td><td>tsnet.Server、tailnet</td></tr>
+<tr><td><b>免账号邀请配对</b></td><td><code class="path">demo/DD-Remote/controller/core/tailcat_pairing.go、accountless.go</code></td><td>Tailcat 一次性邀请</td></tr>
+<tr><td><b>mDNS 发现</b></td><td><code class="path">demo/DD-Remote/controller/core/lan.go</code></td><td>mDNS 224.0.0.251:5353、47820</td></tr>
+<tr><td><b>配对安全</b></td><td><code class="path">demo/DD-Remote/controller/core/sealed.go、core.go（tokenStore）</code></td><td>令牌加密存储、失败锁定、白名单</td></tr>
+<tr><td><b>信令/中继端口</b></td><td><code class="path">demo/rustdesk/rustdesk-server/docker-compose.yml</code></td><td>21115–21119 端口布局</td></tr>
+<tr><td><b>双中继端口（TCP+WS）</b></td><td><code class="path">demo/rustdesk/rustdesk-server/src/relay_server.rs</code></td><td>let port2 = port + 2; make_pair_</td></tr>
+<tr><td><b>打洞</b></td><td><code class="path">demo/piulink/PiuLink-Community/services/rendezvous/punch.go</code></td><td>候选交换 + punch</td></tr>
+<tr><td><b>Rust tunnel</b></td><td><code class="path">demo/piulink/PiuLink-Community/engines/rust/tunnel/src/</code></td><td>stun / sim_nat / tunnel（quinn）</td></tr>
+<tr><td><b>跨端 UI</b></td><td><code class="path">demo/DD-Remote/controller/README.md</code></td><td>Go core + 一套 Web UI + 五端壳</td></tr>
+<tr><td><b>文件/发现</b></td><td><code class="path">demo/localsend/</code></td><td>局域网 HTTP 传输 + 发现</td></tr>
+<tr><td><b>互联能力模型</b></td><td><code class="path">demo/kdeconnect-kde/、demo/kdeconnect-android/</code></td><td>通知/剪贴板/文件/电量插件</td></tr>
+      </tbody>
+    </table>
+  </div>
+  <p class="sec-sub" style="margin-top:10px">说明：<code>demo/DD-Remote</code> 为 Apache-2.0，只作只读参考；<code>demo/</code> 不入库（<code>.gitignore</code>）。若要复制代码，需在 <code>third_party/ATTRIBUTION.md</code> 登记并保留版权头。</p>
+</section>
+
+<!-- ======================= 差距 ======================= -->
+<section id="gaps">
+  <h2 class="sec">§9 现状 ↔ 需求 差距清单</h2>
+  <p class="sec-sub">按优先级排序；P0 = MVP 必须，P1 = 紧随，P2 = 以后。</p>
+  <div class="tbl-wrap">
+    <table>
+      <thead><tr><th style="width:8%">优先级</th><th style="width:26%">差距</th><th style="width:26%">现状</th><th>建议动作</th></tr></thead>
+      <tbody>
+        <tr><td><span class="pri p0">P0</span></td><td><b>真实设备身份 + 密码</b></td><td>固定种子 / 写死 Ab12Cd</td><td>生成并持久化；密码校验</td></tr>
+<tr><td><span class="pri p0">P0</span></td><td><b>鉴权 / 配对确认</b></td><td>无</td><td>密码校验 + 首次允许 + 公钥信任</td></tr>
+<tr><td><span class="pri p0">P0</span></td><td><b>传输加密</b></td><td>LAN / 中继明文</td><td>TLS / Noise</td></tr>
+<tr><td><span class="pri p0">P0</span></td><td><b>Android「免密/密码连接」接线</b></td><td>只打日志</td><td>接 runRelay / runP2P</td></tr>
+<tr><td><span class="pri p0">P0</span></td><td><b>公网映射（443 + 19090）</b></td><td>待你做</td><td>nginx 配置已给（部署-nginx-中继配置.md）</td></tr>
+<tr><td><span class="pri p1">P1</span></td><td><b>真实跨网 P2P</b></td><td>未验证</td><td>映射后实测 4G ↔ 宽带</td></tr>
+<tr><td><span class="pri p1">P1</span></td><td><b>文本输入（R-22）</b></td><td>无</td><td>参考 DD-Remote RemoteKeyboard</td></tr>
+<tr><td><span class="pri p1">P1</span></td><td><b>设置项生效</b></td><td>假开关 / 仅记录</td><td>接入或删除</td></tr>
+<tr><td><span class="pri p1">P1</span></td><td><b>mDNS 发现</b></td><td>无</td><td>D12</td></tr>
+<tr><td><span class="pri p1">P1</span></td><td><b>聊天记录落盘</b></td><td>仅内存</td><td>D21</td></tr>
+<tr><td><span class="pri p1">P1</span></td><td><b>相册</b></td><td>占位</td><td>P1 / P2</td></tr>
+<tr><td><span class="pri p2">P2</span></td><td><b>中继 WS</b></td><td>无</td><td>D15</td></tr>
+<tr><td><span class="pri p2">P2</span></td><td><b>蓝牙真实广播</b></td><td>无</td><td>D20</td></tr>
+<tr><td><span class="pri p2">P2</span></td><td><b>手机 → 电脑</b></td><td>无</td><td>D01 / D02</td></tr>
+<tr><td><span class="pri p2">P2</span></td><td><b>Web 控制端</b></td><td>无</td><td>D26</td></tr>
+<tr><td><span class="pri p2">P2</span></td><td><b>macOS / iOS</b></td><td>未构建</td><td>D05</td></tr>
+      </tbody>
+    </table>
+  </div>
+</section>
+
+<!-- ======================= 路线 ======================= -->
+<section id="roadmap">
+  <h2 class="sec">§10 版本路线（建议，待 D02 确认）</h2>
+  <p class="sec-sub">先收口、再扩功能；每个里程碑都可独立验收。</p>
+  <div class="mile"><div class="mile-tag">M0</div><div class="mile-body"><h4>收口与修复 <small>约 1 周</small></h4><ul><li>真实设备身份 / 密码 / 密码校验</li><li>Android 连接页接线</li><li>修设置假开关与不实文案</li><li>清理死代码 / 归档旧文档 / 定稿端口</li><li>公网映射后真实跨网验证</li></ul></div></div>
+<div class="mile"><div class="mile-tag">MVP 0.3</div><div class="mile-body"><h4>电脑看/控 Android 手机 <small>约 2 周</small></h4><ul><li>镜像 + 反向控制（含文本输入）</li><li>剪贴板 / 通知 / 文件 / 电量</li><li>自动三级传输 + 状态显示</li><li>真实配对：ID + 密码 + 首次确认 + 信任列表</li><li>安装包：Windows zip + Android APK</li></ul></div></div>
+<div class="mile"><div class="mile-tag">0.4</div><div class="mile-body"><h4>下一步 <small>—</small></h4><ul><li>相册、聊天记录落盘、断点续传、mDNS、扫码</li><li>macOS 构建</li><li>手机 → 电脑（若 D01/D02 选 B）</li></ul></div></div>
+<div class="mile"><div class="mile-tag">0.5+</div><div class="mile-body"><h4>进阶 <small>—</small></h4><ul><li>虚拟屏高级模式（D03）</li><li>中继 WS（D15）</li><li>蓝牙唤醒（D20）</li><li>Web 端（D26）</li></ul></div></div>
+  <div class="note" style="margin-top:14px">
+    ⚠️ 风险与未验证项：P2P 真实跨 NAT ❌；中继公网可达性 ❌（待你映射 443 + 19090）；设备 ID 唯一性 ❌（固定种子）；密码校验 / 鉴权 ❌；端到端加密 ❌（文案与实现不一致）；中继明文 TCP ⚠️；macOS / iOS 未打通；蓝牙真实广播 ❌；相册 / 文本输入 / 手机控电脑 ❌。
+  </div>
+</section>
+
+<footer class="site">
+  <span>Sources of truth: <a href="产品设计-v3.md">docs/产品设计-v3.md</a> · <a href="README.md">docs/README.md</a></span>
+  <span class="sp">生成于 2026-12-21 · 修改需求请改 Markdown 再同步本页</span>
+</footer>
+
+</main>
+
+<!-- ======================= 底部操作条 ======================= -->
+<div class="dock" id="dock">
+  <div class="dock-inner">
+    <div class="prog">
+      <div class="prog-text"><span id="progress-text">已选 0 / 26</span> <span id="copy-result"></span></div>
+      <div class="progress"><i id="progress-bar-inner"></i></div>
+    </div>
+    <button class="btn primary" id="copy-btn" type="button">复制我的选择</button>
+    <button class="btn ghost" id="clear-btn" type="button">清空</button>
+    <div class="hint">选中会自动保存在本机浏览器；「复制我的选择」后粘贴回对话即可。</div>
+  </div>
+</div>
+
+<div class="copydlg" id="copydlg">
+  <div class="copydlg-box">
+    <h3>复制我的选择</h3>
+    <p>浏览器没有允许自动写入剪贴板。已把内容放进下面的文本框并全选，请按 <b>Ctrl / Cmd + C</b> 复制后粘贴回对话。</p>
+    <textarea id="copydlg-text" readonly></textarea>
+    <div class="copydlg-actions">
+      <button class="btn" id="copydlg-close" type="button">关闭</button>
+    </div>
+  </div>
+</div>
+
+<div class="lightbox" id="lightbox">
+  <span class="close" id="lightbox-close">×</span>
+  <img id="lightbox-img" alt="">
+  <div class="cap" id="lightbox-cap"></div>
+</div>
+
+<script>
+(function () {
+  var KEY = 'sglink-product-v3-decisions-v1';
+  var form = document.getElementById('dec-form');
+  var state = {};
+  try { state = JSON.parse(localStorage.getItem(KEY) || '{}') || {}; } catch (e) { state = {}; }
+  if (!state.notes) state.notes = {};
+
+  function allInputs() {
+    return Array.prototype.slice.call(form.querySelectorAll('input[type=radio],input[type=checkbox]'));
+  }
+  function allDecs() {
+    return Array.prototype.slice.call(document.querySelectorAll('.dec'));
+  }
+  function refreshLabels() {
+    Array.prototype.forEach.call(form.querySelectorAll('.opt'), function (label) {
+      var input = label.querySelector('input');
+      label.classList.toggle('selected', !!(input && input.checked));
+    });
+  }
+  function save() {
+    var next = { notes: {} };
+    allInputs().forEach(function (el) {
+      if (el.checked) {
+        if (!next[el.name]) next[el.name] = [];
+        next[el.name].push(el.value);
+      }
+    });
+    Array.prototype.forEach.call(form.querySelectorAll('textarea[data-note]'), function (el) {
+      var v = el.value.trim();
+      if (v) next.notes[el.dataset.note] = v;
+    });
+    state = next;
+    try { localStorage.setItem(KEY, JSON.stringify(state)); } catch (e) {}
+    updateProgress();
+  }
+  function answered() {
+    return Object.keys(state).filter(function (k) {
+      return k !== 'notes' && Array.isArray(state[k]) && state[k].length > 0;
+    }).length;
+  }
+  function updateProgress() {
+    var total = allDecs().length;
+    var n = answered();
+    document.getElementById('progress-text').textContent = '已选 ' + n + ' / ' + total;
+    document.getElementById('progress-bar-inner').style.width = (total ? (n / total * 100) : 0) + '%';
+    allDecs().forEach(function (d) {
+      var id = d.dataset.dec;
+      var picked = state[id] && state[id].length > 0;
+      d.classList.toggle('answered', !!picked);
+      var badge = d.querySelector('.dec-state');
+      if (badge) badge.textContent = picked ? ('已选 ' + state[id].join('+')) : '未选';
+    });
+    // group counters
+    Array.prototype.forEach.call(document.querySelectorAll('.group'), function (g) {
+      var decs = g.querySelectorAll('.dec');
+      var done = 0;
+      Array.prototype.forEach.call(decs, function (d) {
+        var id = d.dataset.dec;
+        if (state[id] && state[id].length) done++;
+      });
+      var badge = g.querySelector('.group-count');
+      if (badge) badge.textContent = done + ' / ' + decs.length + ' 已选';
+    });
+  }
+  function restore() {
+    allInputs().forEach(function (el) {
+      if (state[el.name] && state[el.name].indexOf(el.value) !== -1) el.checked = true;
+    });
+    Array.prototype.forEach.call(form.querySelectorAll('textarea[data-note]'), function (el) {
+      if (state.notes && state.notes[el.dataset.note]) el.value = state.notes[el.dataset.note];
+    });
+    refreshLabels();
+    updateProgress();
+  }
+  function summary() {
+    var parts = [];
+    allDecs().forEach(function (d) {
+      var id = d.dataset.dec;
+      var v = state[id];
+      if (v && v.length) parts.push(id + '=' + v.join('+'));
+    });
+    var noteKeys = Object.keys(state.notes || {});
+    if (noteKeys.length) {
+      parts.push('');
+      parts.push('备注：');
+      noteKeys.forEach(function (k) { parts.push(k + ': ' + state.notes[k]); });
+    }
+    return parts.join(' ');
+  }
+  function copyText(text) {
+    if (navigator.clipboard && navigator.clipboard.writeText) {
+      return navigator.clipboard.writeText(text).then(function () { return true; }, function () { return fallback(text); });
+    }
+    return Promise.resolve(fallback(text));
+  }
+  function fallback(text) {
+    try {
+      var ta = document.createElement('textarea');
+      ta.value = text; ta.style.position = 'fixed'; ta.style.opacity = '0';
+      document.body.appendChild(ta); ta.select();
+      var ok = document.execCommand('copy');
+      document.body.removeChild(ta);
+      return ok;
+    } catch (e) { return false; }
+  }
+
+  form.addEventListener('change', function () { save(); refreshLabels(); });
+  form.addEventListener('input', function (ev) {
+    if (ev.target && ev.target.matches && ev.target.matches('textarea[data-note]')) save();
+  });
+
+  document.getElementById('copy-btn').addEventListener('click', function () {
+    var text = summary() || '（还没有选择任何决策）';
+    copyText(text).then(function (ok) {
+      var el = document.getElementById('copy-result');
+      if (ok) {
+        el.textContent = '✓ 已复制，粘贴回对话即可';
+        setTimeout(function () { el.textContent = ''; }, 4000);
+      } else {
+        el.textContent = '已打开文本框，请手动复制';
+        var dlg = document.getElementById('copydlg');
+        var ta = document.getElementById('copydlg-text');
+        ta.value = text;
+        dlg.classList.add('open');
+        ta.focus(); ta.select();
+        setTimeout(function () { el.textContent = ''; }, 4000);
+      }
+    });
+  });
+  document.getElementById('clear-btn').addEventListener('click', function () {
+    if (!confirm('清空本页所有选择？（只影响本机浏览器里的勾选）')) return;
+    try { localStorage.removeItem(KEY); } catch (e) {}
+    state = { notes: {} };
+    allInputs().forEach(function (el) { el.checked = false; });
+    Array.prototype.forEach.call(form.querySelectorAll('textarea[data-note]'), function (el) { el.value = ''; });
+    refreshLabels(); updateProgress();
+  });
+
+  document.getElementById('copydlg-close').addEventListener('click', function () {
+    document.getElementById('copydlg').classList.remove('open');
+  });
+  document.getElementById('copydlg').addEventListener('click', function (ev) {
+    if (ev.target && ev.target.id === 'copydlg') ev.currentTarget.classList.remove('open');
+  });
+
+  // lightbox
+  var lb = document.getElementById('lightbox');
+  var lbImg = document.getElementById('lightbox-img');
+  var lbCap = document.getElementById('lightbox-cap');
+  Array.prototype.forEach.call(document.querySelectorAll('.shot'), function (fig) {
+    fig.addEventListener('click', function () {
+      lbImg.src = fig.dataset.full; lbCap.textContent = fig.dataset.cap || '';
+      lb.classList.add('open');
+    });
+  });
+  document.getElementById('lightbox-close').addEventListener('click', function () { lb.classList.remove('open'); });
+  lb.addEventListener('click', function (ev) { if (ev.target === lb) lb.classList.remove('open'); });
+  document.addEventListener('keydown', function (ev) { if (ev.key === 'Escape') lb.classList.remove('open'); });
+
+  restore();
+})();
+</script>
+</body>
+</html>
