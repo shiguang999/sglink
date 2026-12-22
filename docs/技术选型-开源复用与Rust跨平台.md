@@ -202,3 +202,25 @@
 ---
 
 *相关：[产品设计-v3.md](产品设计-v3.md) · [参考-DD-Remote-功能分析.md](参考-DD-Remote-功能分析.md) · [参考项目.md](参考项目.md) · [开发规范.md](开发规范.md)*
+
+---
+
+## 7. PiuLink 的能力边界（2026-12-22 复核）
+
+> 你问：PiuLink 有没有「电脑控制手机」？为什么看不到手机端的码？
+
+**没有。** 据 demo 源码与文档：
+
+- `docs/user-guide/quickstart.md:3`：「**Windows / macOS / Linux 桌面端**为单包一体化应用（同时集成控制端与被控端能力）；**Android / iOS / HarmonyOS 移动端均为纯控制端**」
+- `apps/android/README.md`：「PiuLink Android 使用标准 Moonlight 串流链路连接自己的电脑，提供局域网发现、手动地址、证书配对、键鼠、触控与手柄…」
+- `apps/` 目录下只有 `windows-host`、`linux-host`（macOS 一体），**没有 android-host**。
+- PiuLink 的**连接密码 / P2P 邀请链接 / 二维码都在 PC（Host）端**显示；手机是客户端——扫码或粘贴邀请链接、输入密码，然后串流电脑桌面。
+
+→ 「手机端的码」不存在，因为**手机不是被控端**。
+
+**对我们的含义**
+
+- 「电脑控制手机」（手机被控）**不能照 PiuLink 抄**——它的方向是反的（手机 → 电脑）。
+- PiuLink 对得上的是 D01 的另一半「**手机看/控电脑**」：可参考它的手机控制端 + PC Host「连接密码 + P2P 邀请」的流程。
+- 仍然只借它的 **Rust tunnel（quinn + ICE）/ 打洞** 思路；自有组件是 PolyForm-NC，不能抄。
+- 手机被控继续走我们自己的路线：MediaProjection（录屏授权）+ AccessibilityService（无障碍）+ NotificationListener。
