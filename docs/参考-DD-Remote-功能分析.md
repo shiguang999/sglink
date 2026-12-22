@@ -121,3 +121,30 @@ DD-Remote 在**「Android 被控」**这条线上做得比我们深：虚拟屏�
 1. **一套 core + 一套 Web UI** 取代多套原生壳
 2. **配对与设备发现的产品模型**（二维码 + 校验码 + 白名单）
 3. **「虚拟屏幕/锁屏远程」** 作为差异化能力（可做成高级模式）
+
+---
+
+## 十、门槛复核（2026-12-22）：必须拿到 shell 身份
+
+> 你实际部署后反馈「操作太麻烦」并问是不是都要开 USB 调试。核对 DD-Remote 的安装流程与字符串后：
+
+**结论：不是"必须打开 USB 调试"这一个开关，但四条路都绕不开 adb 级的 shell 身份。**
+
+| 启动方式 | 需要做什么 | 是否要 USB 线 |
+|---|---|---|
+| **无线调试**（README 推荐，普通未 Root 手机） | 开发者选项 → 无线调试 →「使用配对码配对设备」→ 输 6 位配对码（Android 13+ 主机） | 否（但要在开发者选项里） |
+| 网络调试 | 本机已开启的 ADB 端口（adb tcpip 之类） | 否，但要有基础 |
+| Shizuku | 先装并启动 Shizuku（它本身也靠无线调试/adb 启动） | 否 |
+| Root | Root 管理器授权 | 否 |
+
+- 部分机型即使有 shell 权限，**还要额外开「USB 调试（安全设置）/ 允许模拟输入」**，否则点击被拒
+  （DD-Remote 字符串：`ui_access_input_denied_desc`: “请在「开发者选项」开启允许模拟输入的开关…”）。
+- 代码证据：`demo/DD-Remote/host/android/app/src/main/res/values-zh/strings_access.xml` 的
+  `access_wireless_desc` / `setup_step_pair_desc` / `setup_step_developer_desc`；`EngineLaunch.kt` 用 `app_process` 起引擎。
+
+**所以：对普通用户门槛高 → 不参考这条路。** SgLink 继续走：
+MediaProjection（录屏授权弹窗）+ AccessibilityService（无障碍服务）+ NotificationListener（通知使用权）。
+这几步只要在系统设置里点授权，**不需要开发者选项 / USB 调试 / Shizuku / Root**。
+
+DD-Remote 中**不依赖 shell** 的部分仍可参考：Web 控制页 + WebRTC DataChannel（`controller/web`）、
+RemoteKeyboard 的 IME 思路（`InputMethodService`，普通权限）、Tailscale 零服务器、配对安全（校验码/白名单）。

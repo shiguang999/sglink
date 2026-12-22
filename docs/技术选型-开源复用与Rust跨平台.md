@@ -112,13 +112,18 @@
 
 ## 3. 「尽量不自研」——可以直接复用的开源清单
 
+> **2026-12-22 修订**：DD-Remote 的「虚拟屏 / 手机被控」需要 **shell 身份**（无线调试 / 网络调试 / Shizuku / Root，还要开发者选项与配对码）——
+> 门槛高，**不参考**（D03 改为 A 不做）。我们继续用 MediaProjection（录屏授权）+ 无障碍（AccessibilityService）+ NotificationListener——
+> 只要系统授权弹窗，**不需要 USB 调试 / 开发者选项**。DD-Remote 里不依赖 shell 的部分（Web 控制页、RemoteKeyboard 的 IME 思路、Tailscale 零服务器、配对安全）仍可参考。
+
 > 原则（沿用 `docs/开发规范.md` / AGENTS.md）：复制第三方代码必须登记 `third_party/ATTRIBUTION.md`，保留版权头与 SPDX；只复制需要的部分（最小 diff）。
 
 ### 3.1 建议直接抄 / 直接用的（按价值排序）
 
 | 能力 | 直接抄谁 | 语言 / 许可证 | 怎么用 | 对应决策 |
 |---|---|---|---|---|
-| **Android 被控引擎**（虚拟屏、硬编、音频、IME、shell 启动） | **DD-Remote** `host/android/.../engine/`：`VirtualDisplayController.java`、`H264Encoder.java`、`SurfaceTee.java`、`AudioStreamer.java`、`RemoteKeyboard.java`、`EngineLaunch.kt` | Kotlin/Java · **Apache-2.0** | 文件头保留 SPDX；改名进 Android 模块 | D03=B 虚拟屏、D19=B 文本输入 |
+| ~~Android 被控引擎（虚拟屏、shell 启动）~~ **不采用** | DD-Remote `engine/`（需 shell 身份：无线调试 / Shizuku / Root，门槛高） | Kotlin/Java · Apache-2.0 | **2026-12-22 决定不参考**（D03 改 A 不做） | D03 |
+| **文本输入**（IME / 远程键盘） | DD-Remote `RemoteKeyboard.java`（思路/实现可借；**不需要 shell**——它用 InputMethodService，普通权限） | Java · Apache-2.0 | D19=B 文本输入 | D19=B |
 | **Web 控制端 + WebRTC 数据通道** | **DD-Remote** `controller/web/app.js`（`new RTCPeerConnection`、`ctl/video/audio` DataChannel）+ `rtc/RtcLink.kt` | JS/Kotlin · **Apache-2.0** | D26 Web 端；或作 P2P 媒体备选 | D26=B、D15=A |
 | **桌面采集 / 注入 / 硬编（Rust）** | **RustDesk** `libs/scrap`（DXGI/ScreenCaptureKit/PipeWire/MediaCodec）、`libs/enigo`、`hwcodec` | Rust · **AGPL-3.0** | D07 迁 MiniRTC 到 Rust 时直接抄（同许可证） | D07=A |
 | **P2P 打洞 / QUIC tunnel** | **PiuLink** `engines/rust/tunnel`（stun/sim_nat/tunnel，quinn + ICE）；`services/rendezvous/punch.go` | Rust · **GPL-3.0** | 与我们 `sglink-p2p` 同构，可换/可借 | D13=A |
@@ -167,7 +172,7 @@
 | **D. Compose Multiplatform** | D06→Kotlin Compose、D08 已有 Compose | 1（+Web） | Android 原生 | 改桌面栈为 Kotlin；与 Rust 仍 JNI |
 
 **我的建议（不改也行）**：
-- 短期：按你已选做——**保留 Slint 桌面**（已成型），Android 先用现有 Java shell 跑 MVP（F02 默认），**Android Compose 重写与 Web 端排 V1**；
+- 短期：按你已选做——**保留 Slint 桌面**（已成型），Android 先用现有 Java shell 跑 MVP，**Android Compose 重写与 Web 端排 V1**；
 - 长期若觉得三套 UI 太累，再考虑 C（Web UI + 薄壳，DD-Remote 的成熟做法，Apache 可直接抄）。
 
 ---
