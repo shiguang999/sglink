@@ -132,6 +132,11 @@
   .wall-toolbar{display:flex;align-items:center;gap:8px;flex-wrap:wrap}
   .wall-toolbar .count{font-size:12px;color:var(--muted)}
   .wall-toolbar .sp{flex:1}
+  .wall-stat{display:inline-flex;align-items:center;gap:5px;font-size:12px;font-weight:700;color:#15803d;background:#ecfdf5;border-radius:999px;padding:3px 11px;white-space:nowrap}
+  .wall-stat i{width:7px;height:7px;border-radius:50%;background:var(--ok);display:inline-block}
+  .wall-stat b{font-weight:800}
+  .wall-stat .sep{color:#86efac;font-weight:400}
+  .wall-metrics{font-size:11.5px;color:#64748b;white-space:nowrap}
   .wall-grid{display:grid;grid-template-columns:repeat(3,1fr);gap:12px;margin-top:12px}
   .tile{background:#fff;border-radius:14px;overflow:hidden;display:flex;flex-direction:column}
   .tile .screen{position:relative;height:142px;background:#0f172a;overflow:hidden}
@@ -237,7 +242,7 @@
       <div class="tabs" role="tablist">
         <button class="tab active" data-tab="id" role="tab"><span class="ico">⌁</span>ID 连接</button>
         <button class="tab" data-tab="ip" role="tab"><span class="ico">⌂</span>IP 连接</button>
-        <button class="tab" data-tab="wall" role="tab"><span class="ico">▦</span>屏幕墙<span class="n">3</span></button>
+        <button class="tab" data-tab="wall" role="tab"><span class="ico">▦</span>屏幕墙<span class="n">5</span></button>
         <button class="tab" data-tab="devices" role="tab"><span class="ico">◉</span>我的设备<span class="n">4</span></button>
         <span class="tab-hint">ID 连接 · IP 连接 · 屏幕墙 · 我的设备</span>
       </div>
@@ -256,11 +261,12 @@
             </div>
 
             <div class="card conn">
-              <div class="card-title"><h3>连接设备</h3><span class="side-note">对端 ID + 连接码</span></div>
-              <div class="desc">输入对方的设备 ID 与连接码；也可以切到 IP 连接 按 <span class="kbd">IP:端口</span> 直连。</div>
-              <div class="seg"><span class="on">设备 ID</span><span>IP:端口</span></div>
+              <div class="card-title"><h3>连接设备</h3><span class="side-note">ID 连接</span></div>
+              <div class="desc">输入对方 <b>9 位设备 ID</b> 与 <b>6 位连接码</b>；自动尝试 局域网 → P2P → 中继。</div>
+              <div class="lbl">对端 ID</div>
               <div class="field"><span class="ph grow">请输入 9 位设备 ID</span></div>
-              <div class="field" style="margin-top:8px"><span class="ph grow">6 位连接码（对方本机显示的那串）</span></div>
+              <div class="lbl">连接码</div>
+              <div class="field"><span class="ph grow">6 位连接码（对方本机显示的那串）</span></div>
               <button class="btn" style="margin-top:10px">连接</button>
               <div class="result">输入后按回车 / 点连接 · 自动尝试 局域网 → P2P → 中继</div>
             </div>
@@ -300,11 +306,12 @@
             </div>
 
             <div class="card conn">
-              <div class="card-title"><h3>连接设备</h3><span class="side-note">IP 直连</span></div>
-              <div class="desc">远端 IP 或域名，例如 <span class="kbd">192.168.1.20:19222</span> · <span class="kbd">home.example.net:19222</span></div>
-              <div class="seg"><span>设备 ID</span><span class="on">IP:端口</span></div>
-              <div class="field"><span class="ph grow">例如 192.168.1.238:19222</span></div>
-              <div class="field" style="margin-top:8px"><span class="ph grow">6 位连接码</span></div>
+              <div class="card-title"><h3>连接设备</h3><span class="side-note">IP 连接</span></div>
+              <div class="desc">输入远端 <b>IP 或域名</b>（可带端口），例如 <span class="kbd">192.168.1.20:19222</span> · <span class="kbd">home.example.net:19222</span></div>
+              <div class="lbl">远端 IP / 域名</div>
+              <div class="field"><span class="ph grow">例如 192.168.1.20:19222</span></div>
+              <div class="lbl">连接码</div>
+              <div class="field"><span class="ph grow">6 位连接码（对方本机显示的那串）</span></div>
               <button class="btn" style="margin-top:10px">连接</button>
               <div class="result">不经过信令服务器 · 局域网 / 已知公网地址可用</div>
             </div>
@@ -334,7 +341,8 @@
         <section class="panel" data-panel="wall">
           <div class="wall-toolbar">
             <h4 style="margin:0;font-size:15px;font-weight:800">屏幕墙</h4>
-            <span class="count">3 台设备 · 2 直连 / 1 中继</span>
+            <span class="wall-stat"><i></i>已连接 <b>5</b> 台 <span class="sep">·</span> 2 台只读</span>
+            <span class="wall-metrics">3 直连 / 2 中继 · 下行 3.2 MB/s · 平均 26 ms</span>
             <span class="sp"></span>
             <span class="select">全部设备</span>
             <span class="btn sm ghost">精简模式</span>
@@ -372,7 +380,6 @@
             <div class="tile add"><span class="plus">＋</span><span style="font-size:12px">添加设备到屏幕墙</span></div>
           </div>
 
-          <div class="wall-status"><i></i><span>已连接 <span class="num">5</span> 台</span><span>· 2 台只读</span><span class="sp"></span><span>下行 3.2 MB/s · 平均 26 ms</span></div>
         </section>
 
         <!-- ===================================================== 我的设备 -->
@@ -436,15 +443,15 @@
   <div class="notes">
     <div class="note-card">
       <h4>① ID 连接（默认）</h4>
-      <p>沿用 v3 的「本机 ID + 连接码」卡 + 「连接设备」卡（对端 ID + 6 位连接码）；下方「近期连接」参考图 2 的卡片：缩略图 / 在线状态 / 名称 / ID / 连接箭头 / 全部设备筛选。</p>
+      <p>「连接设备」卡随 Tab 拆分：ID 连接 下是 <b>对端 ID + 连接码</b>（不需要二级切换）；IP 连接 下换成 <b>远端 IP / 域名 + 连接码</b>。下方「近期连接」参考图 2：缩略图 / 在线状态 / 名称 / ID / 连接箭头 / 全部设备筛选。</p>
     </div>
     <div class="note-card">
       <h4>② IP 连接</h4>
-      <p>把「本机」换成 <b>本机地址 IP:端口</b>，「连接设备」换成 <b>远端 IP / 域名</b> 输入；IP 直连不经过信令服务器（图 2 的 IP 连接）。</p>
+      <p>本机卡换成 <b>本机地址 IP:端口</b>；「连接设备」卡只保留 IP 表单：<b>远端 IP / 域名 + 连接码</b>。IP 直连不经过信令服务器（图 2 的 IP 连接）。</p>
     </div>
     <div class="note-card">
       <h4>③ 屏幕墙</h4>
-      <p>参考 CrossDesk DeskHub：网格多画面 + 只读 / 接管操控 + 分组 + 批量 + 网络状态。按你的要求做成<b>主窗口 Tab</b>（不是独立窗口）。</p>
+      <p>参考 CrossDesk DeskHub：网格多画面 + 只读 / 接管操控 + 分组 + 批量 + 网络状态。按你的要求做成<b>主窗口 Tab</b>（不是独立窗口）；<b>已连接 N 台 / 只读 / 网络状态移到顶部工具栏</b>。</p>
     </div>
     <div class="note-card">
       <h4>④ 我的设备</h4>
