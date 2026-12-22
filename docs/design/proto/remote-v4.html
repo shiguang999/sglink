@@ -1,0 +1,473 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>SgLink · 远程页 v4 原型</title>
+<style>
+  :root{
+    --canvas:#f4f7fb; --card:#ffffff; --ink:#0f172a; --muted:#64748b; --faint:#94a3b8;
+    --line:#e2e8f0; --accent:#2563eb; --accent-soft:#eff6ff; --navy:#0f172a;
+    --ok:#16a34a; --warn:#d97706;
+  }
+  *{box-sizing:border-box}
+  html{scroll-behavior:smooth}
+  body{margin:0;background:#e7ecf4;color:var(--ink);
+    font-family:-apple-system,BlinkMacSystemFont,"Segoe UI","PingFang SC","Hiragino Sans GB","Microsoft YaHei",sans-serif;
+    font-size:14px;line-height:1.55}
+  .stage{max-width:1320px;margin:0 auto;padding:26px 20px 80px}
+  .stage-head{max-width:1280px;margin:0 auto 14px;display:flex;align-items:baseline;gap:12px;flex-wrap:wrap}
+  .stage-head h1{font-size:20px;margin:0}
+  .stage-head .badge{background:#fbbf24;color:#422006;font-size:11.5px;font-weight:700;border-radius:999px;padding:2px 10px}
+  .stage-head .sub{color:#64748b;font-size:12.5px}
+  .stage-head .sp{flex:1}
+  .stage-head a{color:#2563eb;font-size:12.5px;text-decoration:none}
+
+  /* ---------- window ---------- */
+  .window{width:1280px;height:800px;background:var(--canvas);border-radius:18px;overflow:hidden;
+    display:flex;box-shadow:0 30px 80px rgba(15,23,42,.22),0 2px 0 rgba(255,255,255,.6) inset}
+  .sidebar{width:216px;flex:none;background:var(--navy);color:#cbd5e1;display:flex;flex-direction:column;padding:22px 16px 14px}
+  .logo{display:flex;align-items:center;gap:10px;color:#fff;font-weight:800;font-size:16px;padding:0 4px}
+  .logo .mark{width:30px;height:30px;border-radius:9px;background:var(--accent);display:grid;place-items:center;font-size:13px;font-weight:800}
+  .nav{margin-top:20px;display:flex;flex-direction:column;gap:4px}
+  .nav-item{display:flex;align-items:center;gap:10px;padding:9px 12px;border-radius:10px;font-size:13.5px;color:#94a3b8}
+  .nav-item .dot{width:8px;height:8px;border-radius:50%;background:#64748b;flex:none}
+  .nav-item.active{background:#1e293b;color:#fff;font-weight:600}
+  .nav-item.active .dot{background:#38bdf8}
+  .nav-item.off{opacity:.55}
+  .nav-badge{margin-left:auto;font-size:10px;border:1px solid #334155;border-radius:999px;padding:0 6px;color:#94a3b8}
+  .side-spacer{flex:1}
+  .side-status{font-size:11.5px;color:#94a3b8;display:flex;gap:6px;align-items:center;padding:0 4px 10px}
+  .side-status i{width:7px;height:7px;border-radius:50%;background:#64748b;display:inline-block}
+  .side-user{border-top:1px solid #1e293b;padding-top:12px;display:flex;gap:9px;align-items:center;padding-left:4px;padding-right:4px}
+  .side-user .ava{width:34px;height:34px;border-radius:50%;background:var(--accent);color:#fff;display:grid;place-items:center;font-weight:700;font-size:14px}
+  .side-user b{display:block;font-size:12.5px;color:#f8fafc}
+  .side-user span{font-size:10.5px;color:#64748b}
+  .side-ver{font-size:10.5px;color:#475569;padding:10px 4px 0}
+
+  .main{flex:1;min-width:0;padding:20px 24px 14px;display:flex;flex-direction:column;overflow:hidden}
+  .top{display:flex;align-items:center;gap:10px}
+  .top h2{font-size:22px;margin:0;font-weight:800;letter-spacing:-.01em}
+  .top .sub{font-size:12.5px;color:var(--muted)}
+  .top .right{margin-left:auto;display:flex;align-items:center;gap:10px}
+  .pill{display:inline-flex;align-items:center;gap:6px;font-size:12px;color:#64748b;background:#f1f5f9;border-radius:999px;padding:5px 12px;font-weight:600}
+  .pill i{width:8px;height:8px;border-radius:50%;background:#94a3b8;display:inline-block}
+  .pill.on{background:#ecfdf5;color:#15803d}
+  .pill.on i{background:var(--ok)}
+
+  /* ---------- tabs ---------- */
+  .tabs{display:flex;gap:6px;margin-top:16px;border-bottom:1px solid var(--line);align-items:stretch}
+  .tab{appearance:none;border:1px solid transparent;border-bottom:none;background:transparent;cursor:pointer;
+    padding:9px 16px;font-size:13.5px;font-weight:600;color:var(--muted);border-radius:12px 12px 0 0;
+    display:flex;align-items:center;gap:7px;font-family:inherit;position:relative;top:1px}
+  .tab:hover{color:var(--accent)}
+  .tab .ico{font-size:14px;opacity:.8}
+  .tab.active{color:var(--accent);background:#fff;border-color:var(--line)}
+  .tab .n{font-size:10.5px;font-weight:700;background:#f1f5f9;color:#64748b;border-radius:999px;padding:0 6px}
+  .tab.active .n{background:var(--accent-soft);color:var(--accent)}
+  .tab-spacer{flex:1}
+  .tab-hint{margin-left:auto;align-self:center;font-size:11px;color:var(--faint);padding-bottom:7px}
+
+  .panels{margin-top:14px;flex:1;min-height:0;overflow:hidden;position:relative}
+  .panel{display:none;height:100%}
+  .panel.active{display:block}
+
+  /* ---------- common ---------- */
+  .cards{display:flex;gap:16px;align-items:stretch}
+  .card{background:var(--card);border-radius:18px;padding:20px 22px}
+  .card.self{width:430px;flex:none}
+  .card.conn{flex:1;min-width:0}
+  .card-title{display:flex;align-items:baseline;gap:10px}
+  .card-title h3{margin:0;font-size:17px;font-weight:800}
+  .card-title .side-note{margin-left:auto;font-size:11px;color:var(--faint)}
+  .lbl{font-size:11.5px;color:var(--faint);margin:10px 0 4px}
+  .field{height:46px;border-radius:12px;background:#f1f5f9;display:flex;align-items:center;padding:0 14px;gap:10px}
+  .field.big{font-size:22px;font-weight:800;letter-spacing:.01em}
+  .field .ph{color:var(--faint);font-size:13px;font-weight:400}
+  .field .grow{flex:1;min-width:0}
+  .field .ico-btn{color:#94a3b8;font-size:15px;cursor:default}
+  .ctx-row{display:flex;align-items:center;gap:8px;margin-top:8px;font-size:11px;color:var(--faint)}
+  .ctx-row .link{margin-left:auto;color:var(--accent);font-weight:600}
+  .note{font-size:11px;color:var(--faint);margin-top:8px;line-height:1.5}
+  .desc{font-size:11.5px;color:var(--muted);margin:5px 0 8px}
+
+  .seg{display:flex;gap:0;background:#f1f5f9;border-radius:10px;padding:3px;width:fit-content;margin-bottom:10px}
+  .seg span{font-size:11.5px;padding:5px 12px;border-radius:8px;color:#64748b;font-weight:600}
+  .seg span.on{background:#fff;color:var(--accent);box-shadow:0 1px 2px rgba(15,23,42,.1)}
+
+  .btn{border:none;border-radius:12px;background:var(--accent);color:#fff;font-weight:700;font-size:14px;
+    height:42px;display:flex;align-items:center;justify-content:center;gap:8px;font-family:inherit;width:100%;cursor:default}
+  .btn.sm{height:32px;font-size:12px;border-radius:9px;padding:0 13px;width:auto;font-weight:600}
+  .btn.ghost{background:#fff;color:#334155;border:1px solid var(--line);font-weight:600}
+  .btn.soft{background:var(--accent-soft);color:var(--accent)}
+  .btn.danger{background:#fff;color:#b91c1c;border:1px solid #fecaca}
+
+  .result{font-size:11px;color:var(--muted);margin-top:8px;min-height:16px}
+
+  /* ---------- recent ---------- */
+  .section-head{display:flex;align-items:center;gap:10px;margin-top:16px}
+  .section-head h4{margin:0;font-size:15px;font-weight:800}
+  .section-head .sp{flex:1}
+  .select{font-size:11.5px;color:#475569;border:1px solid var(--line);border-radius:9px;padding:5px 10px;background:#fff}
+  .select::after{content:" ▾";color:var(--faint)}
+  .recent{display:flex;gap:12px;margin-top:10px}
+  .rcard{background:#fff;border-radius:14px;padding:10px;flex:1;min-width:0}
+  .rcard .thumb{height:92px;border-radius:10px;overflow:hidden;position:relative;background:#0f172a}
+  .rcard .thumb img{width:100%;height:100%;object-fit:cover;object-position:top center;display:block}
+  .rcard .thumb .online{position:absolute;left:8px;top:8px;background:rgba(255,255,255,.92);color:#15803d;
+    font-size:10px;font-weight:700;border-radius:999px;padding:2px 8px;display:flex;align-items:center;gap:4px}
+  .rcard .thumb .online i{width:6px;height:6px;border-radius:50%;background:var(--ok);display:inline-block}
+  .rcard .thumb .more{position:absolute;right:8px;top:8px;width:24px;height:24px;border-radius:50%;background:rgba(255,255,255,.92);
+    display:grid;place-items:center;color:#475569;font-size:14px}
+  .rcard .meta{display:flex;align-items:center;gap:8px;margin-top:8px}
+  .rcard .meta b{font-size:12.5px;display:block;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+  .rcard .meta span{font-size:11px;color:var(--faint)}
+  .rcard .go{margin-left:auto;width:32px;height:32px;border-radius:10px;background:var(--accent-soft);color:var(--accent);
+    display:grid;place-items:center;font-size:15px;flex:none}
+
+  .footnote{display:flex;gap:8px;font-size:11px;color:var(--faint);padding:8px 2px 0}
+  .footnote .sp{flex:1}
+
+  /* ---------- wall ---------- */
+  .wall-toolbar{display:flex;align-items:center;gap:8px;flex-wrap:wrap}
+  .wall-toolbar .count{font-size:12px;color:var(--muted)}
+  .wall-toolbar .sp{flex:1}
+  .wall-grid{display:grid;grid-template-columns:repeat(3,1fr);gap:12px;margin-top:12px}
+  .tile{background:#fff;border-radius:14px;overflow:hidden;display:flex;flex-direction:column}
+  .tile .screen{position:relative;height:142px;background:#0f172a;overflow:hidden}
+  .tile .screen img{width:100%;height:100%;object-fit:cover;object-position:top center;display:block;opacity:.96}
+  .tile .screen .tag{position:absolute;left:8px;top:8px;font-size:10px;font-weight:700;border-radius:999px;padding:2px 8px;background:rgba(255,255,255,.92);color:#15803d;display:flex;align-items:center;gap:4px}
+  .tile .screen .tag i{width:6px;height:6px;border-radius:50%;background:var(--ok);display:inline-block}
+  .tile .screen .tag.ro{color:#475569}
+  .tile .screen .tag.ro i{background:#94a3b8}
+  .tile .screen .ov{position:absolute;inset:0;background:rgba(15,23,42,.38);display:flex;align-items:center;justify-content:center;gap:8px;color:#fff;font-size:12px;font-weight:700;opacity:0;transition:opacity .15s}
+  .tile:hover .screen .ov{opacity:1}
+  .tile .overlay-btn{background:#fff;color:#0f172a;border-radius:9px;padding:5px 11px;font-size:11.5px;font-weight:700}
+  .tile .overlay-btn.pri{background:var(--accent);color:#fff}
+  .tile .info{padding:9px 12px 11px;display:flex;align-items:center;gap:8px}
+  .tile .info b{font-size:12.5px;display:block}
+  .tile .info small{font-size:10.5px;color:var(--faint);display:block}
+  .tile .info .st{margin-left:auto;font-size:10px;color:#64748b;text-align:right;line-height:1.45}
+  .tile.add{justify-content:center;align-items:center;border:1.5px dashed #cbd5e1;background:#fff;color:#64748b;min-height:206px;cursor:default}
+  .tile.add .plus{width:34px;height:34px;border-radius:50%;background:var(--accent-soft);color:var(--accent);display:grid;place-items:center;font-size:20px;margin-bottom:6px}
+  .wall-status{margin-top:12px;background:#fff;border-radius:12px;padding:9px 14px;display:flex;align-items:center;gap:8px;font-size:11.5px;color:#475569}
+  .wall-status i{width:7px;height:7px;border-radius:50%;background:var(--ok);display:inline-block}
+  .wall-status .sp{flex:1}
+  .wall-status .num{color:#334155;font-weight:700}
+
+  /* ---------- devices ---------- */
+  .dev-toolbar{display:flex;align-items:center;gap:8px;flex-wrap:wrap}
+  .search{flex:1;min-width:180px;height:34px;border-radius:10px;border:1px solid var(--line);background:#fff;display:flex;align-items:center;gap:8px;padding:0 11px;font-size:12px;color:var(--faint)}
+  .chips{display:flex;gap:6px;flex-wrap:wrap;margin-top:10px}
+  .chip{font-size:11.5px;padding:4px 11px;border-radius:999px;background:#fff;border:1px solid var(--line);color:#475569;font-weight:600}
+  .chip.on{background:var(--accent);border-color:var(--accent);color:#fff}
+  .dev-table{margin-top:10px;background:#fff;border-radius:14px;overflow:hidden}
+  .dev-row{display:flex;align-items:center;gap:12px;padding:10px 14px;border-bottom:1px solid var(--line)}
+  .dev-row:last-child{border-bottom:none}
+  .dev-ava{width:36px;height:36px;border-radius:10px;background:#f1f5f9;display:grid;place-items:center;font-size:16px;flex:none}
+  .dev-name{flex:1.3;min-width:0}
+  .dev-name b{font-size:13px;display:block;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+  .dev-name span{font-size:11px;color:var(--faint)}
+  .dev-id{width:96px;font-size:12px;color:#475569;font-variant-numeric:tabular-nums}
+  .dev-group{width:64px}
+  .tag{display:inline-block;font-size:10.5px;background:#f1f5f9;color:#475569;border-radius:999px;padding:2px 8px;font-weight:600}
+  .dev-when{width:86px;font-size:11px;color:var(--faint)}
+  .dev-trust{width:74px}
+  .trust{font-size:10.5px;font-weight:700;border-radius:999px;padding:2px 8px;display:inline-block}
+  .trust.ok{background:#ecfdf5;color:#15803d}
+  .trust.no{background:#f8fafc;color:#94a3b8;border:1px solid var(--line)}
+  .dev-actions{display:flex;gap:6px;margin-left:auto}
+  .act{font-size:11.5px;border-radius:8px;padding:5px 11px;font-weight:700;background:var(--accent-soft);color:var(--accent)}
+  .act.more{background:#f8fafc;color:#64748b;border:1px solid var(--line);padding:5px 9px}
+  .dev-count{font-size:11.5px;color:var(--faint);margin-top:8px;display:flex;gap:8px}
+  .dev-count .sp{flex:1}
+
+  /* ---------- notes below window ---------- */
+  .notes{max-width:1280px;margin:24px auto 0;display:grid;grid-template-columns:repeat(4,1fr);gap:12px}
+  .note-card{background:#fff;border:1px solid #dbe3ef;border-radius:14px;padding:13px 15px}
+  .note-card h4{margin:0 0 5px;font-size:13px}
+  .note-card p{margin:0;font-size:11.5px;color:#64748b;line-height:1.6}
+  .note-card code{font-size:10.5px;background:#f1f5f9;border-radius:4px;padding:0 4px}
+  .proto-legend{max-width:1280px;margin:0 auto 10px;font-size:11.5px;color:#64748b}
+  .proto-legend b{color:#0f172a}
+  .kbd{font-family:ui-monospace,Menlo,monospace;font-size:10.5px;background:#f1f5f9;border:1px solid #e2e8f0;border-radius:4px;padding:0 4px}
+
+  @media print{
+    body{background:#fff}
+    .stage-head .badge{...}
+    .tab{display:none}
+    .panel{display:block !important;page-break-inside:avoid;margin-bottom:30px}
+    .window{height:auto}
+  }
+</style>
+</head>
+<body>
+<div class="stage">
+  <div class="proto-legend">
+    <b>SgLink · 远程页 v4 原型</b> · 2026-12-22 · 基于 v3 远程页（图 1）+ CrossDesk 参考（图 2：ID 连接 / IP 连接 / 桌面墙 / 近期设备）
+    · 点击上方 <b>4 个切换栏</b> 查看每个页面 · 纯 HTML 静态演示，不是最终实现
+  </div>
+
+  <div class="window" id="app">
+    <!-- ============ sidebar ============ -->
+    <aside class="sidebar">
+      <div class="logo"><span class="mark">sg</span> SgLink</div>
+      <nav class="nav">
+        <div class="nav-item active"><span class="dot"></span>远程</div>
+        <div class="nav-item off"><span class="dot"></span>互联<span class="nav-badge">下一期</span></div>
+        <div class="nav-item"><span class="dot"></span>设置</div>
+      </nav>
+      <div class="side-spacer"></div>
+      <div class="side-status"><i></i>未连接</div>
+      <div class="side-user">
+        <div class="ava">我</div>
+        <div><b>本地用户</b><span>已登录 · sglink.jdouzi.net</span></div>
+      </div>
+      <div class="side-ver">SgLink 0.2.0 · Rust + Slint</div>
+    </aside>
+
+    <!-- ============ main ============ -->
+    <main class="main">
+      <div class="top">
+        <h2>远程</h2>
+        <span class="sub">连接另一台设备 · 自动选择最快链路</span>
+        <div class="right"><span class="pill"><i></i>未连接</span></div>
+      </div>
+
+      <div class="tabs" role="tablist">
+        <button class="tab active" data-tab="id" role="tab"><span class="ico">⌁</span>ID 连接</button>
+        <button class="tab" data-tab="ip" role="tab"><span class="ico">⌂</span>IP 连接</button>
+        <button class="tab" data-tab="wall" role="tab"><span class="ico">▦</span>屏幕墙<span class="n">3</span></button>
+        <button class="tab" data-tab="devices" role="tab"><span class="ico">◉</span>我的设备<span class="n">4</span></button>
+        <span class="tab-hint">ID 连接 · IP 连接 · 屏幕墙 · 我的设备</span>
+      </div>
+
+      <div class="panels">
+        <!-- ===================================================== ID 连接 -->
+        <section class="panel active" data-panel="id">
+          <div class="cards">
+            <div class="card self">
+              <div class="card-title"><h3>本机</h3><span class="side-note">让别人连接这台电脑</span></div>
+              <div class="lbl">本机 ID</div>
+              <div class="field big"><span class="grow">BD9 360 3B6</span><span class="ico-btn">⧉</span></div>
+              <div class="ctx-row"><span>连接码</span><span class="link">重新生成</span></div>
+              <div class="field big"><span class="grow">LQMLRC</span><span class="ico-btn">⧉</span></div>
+              <div class="note">把这串连接码告诉对方。首次连接需要在本机确认，之后加入信任设备。</div>
+            </div>
+
+            <div class="card conn">
+              <div class="card-title"><h3>连接设备</h3><span class="side-note">对端 ID + 连接码</span></div>
+              <div class="desc">输入对方的设备 ID 与连接码；也可以切到 IP 连接 按 <span class="kbd">IP:端口</span> 直连。</div>
+              <div class="seg"><span class="on">设备 ID</span><span>IP:端口</span></div>
+              <div class="field"><span class="ph grow">请输入 9 位设备 ID</span></div>
+              <div class="field" style="margin-top:8px"><span class="ph grow">6 位连接码（对方本机显示的那串）</span></div>
+              <button class="btn" style="margin-top:10px">连接</button>
+              <div class="result">输入后按回车 / 点连接 · 自动尝试 局域网 → P2P → 中继</div>
+            </div>
+          </div>
+
+          <div class="section-head">
+            <h4>近期连接</h4><span class="sp"></span><span class="select">全部设备</span>
+          </div>
+          <div class="recent">
+            <div class="rcard">
+              <div class="thumb"><img src="../live/36-android-light-home.png" alt=""><span class="online"><i></i>在线</span><span class="more">⋯</span></div>
+              <div class="meta"><div><b>我的手机 · Pixel 8</b><span>621 359 144 · 2 分钟前</span></div><span class="go">→</span></div>
+            </div>
+            <div class="rcard">
+              <div class="thumb"><img src="../live/41-desktop-remote-v3.png" alt=""><span class="online"><i></i>在线</span><span class="more">⋯</span></div>
+              <div class="meta"><div><b>办公室电脑</b><span>870 123 456 · 昨天</span></div><span class="go">→</span></div>
+            </div>
+            <div class="rcard">
+              <div class="thumb"><img src="../live/24-mirror-network-frames.png" alt=""><span class="online" style="color:#64748b"><i style="background:#94a3b8"></i>离线</span><span class="more">⋯</span></div>
+              <div class="meta"><div><b>MacBook Pro</b><span>246 813 579 · 3 天前</span></div><span class="go">→</span></div>
+            </div>
+          </div>
+
+          <div class="footnote">服务器 sglink.jdouzi.net:443 · 传输自动：局域网 → P2P → 中继<span class="sp"></span>互联功能下一期上线</div>
+        </section>
+
+        <!-- ===================================================== IP 连接 -->
+        <section class="panel" data-panel="ip">
+          <div class="cards">
+            <div class="card self">
+              <div class="card-title"><h3>本机地址</h3><span class="side-note">同一 Wi-Fi 可直接连接</span></div>
+              <div class="lbl">IP:端口</div>
+              <div class="field big" style="font-size:20px"><span class="grow">192.168.1.238:19222</span><span class="ico-btn">⧉</span></div>
+              <div class="ctx-row"><span>连接码</span><span class="link">重新生成</span></div>
+              <div class="field big"><span class="grow">LQMLRC</span><span class="ico-btn">⧉</span></div>
+              <div class="note">对方输入上面的地址 + 连接码就能连进来；允许"IP 直连"可在设置里开关。</div>
+            </div>
+
+            <div class="card conn">
+              <div class="card-title"><h3>连接设备</h3><span class="side-note">IP 直连</span></div>
+              <div class="desc">远端 IP 或域名，例如 <span class="kbd">192.168.1.20:19222</span> · <span class="kbd">home.example.net:19222</span></div>
+              <div class="seg"><span>设备 ID</span><span class="on">IP:端口</span></div>
+              <div class="field"><span class="ph grow">例如 192.168.1.238:19222</span></div>
+              <div class="field" style="margin-top:8px"><span class="ph grow">6 位连接码</span></div>
+              <button class="btn" style="margin-top:10px">连接</button>
+              <div class="result">不经过信令服务器 · 局域网 / 已知公网地址可用</div>
+            </div>
+          </div>
+
+          <div class="section-head">
+            <h4>近期连接</h4><span class="sp"></span><span class="select">IP 记录</span>
+          </div>
+          <div class="recent">
+            <div class="rcard">
+              <div class="thumb"><img src="../live/22-android-chat.png" alt=""><span class="online"><i></i>在线</span><span class="more">⋯</span></div>
+              <div class="meta"><div><b>192.168.1.20:19222</b><span>家里 · 昨天</span></div><span class="go">→</span></div>
+            </div>
+            <div class="rcard">
+              <div class="thumb"><img src="../live/29-relay-mirror.jpg" alt=""><span class="online" style="color:#64748b"><i style="background:#94a3b8"></i>离线</span><span class="more">⋯</span></div>
+              <div class="meta"><div><b>office.example.net:19222</b><span>办公室 · 3 天前</span></div><span class="go">→</span></div>
+            </div>
+            <div class="rcard" style="background:#f8fafc;border:1px dashed #cbd5e1;display:flex;align-items:center;justify-content:center;color:#94a3b8;font-size:11.5px">
+              连接过的 IP 会出现在这里
+            </div>
+          </div>
+
+          <div class="footnote">同一 Wi-Fi 下无需服务器；跨网可用 ID 连接（自动 P2P / 中继）<span class="sp"></span>互联功能下一期上线</div>
+        </section>
+
+        <!-- ===================================================== 屏幕墙 -->
+        <section class="panel" data-panel="wall">
+          <div class="wall-toolbar">
+            <h4 style="margin:0;font-size:15px;font-weight:800">屏幕墙</h4>
+            <span class="count">3 台设备 · 2 直连 / 1 中继</span>
+            <span class="sp"></span>
+            <span class="select">全部设备</span>
+            <span class="btn sm ghost">精简模式</span>
+            <span class="btn sm ghost">全屏</span>
+            <span class="btn sm ghost">选择</span>
+            <span class="btn sm">＋ 添加设备</span>
+          </div>
+
+          <div class="wall-grid">
+            <div class="tile">
+              <div class="screen"><img src="../live/36-android-light-home.png" alt=""><span class="tag"><i></i>在线</span>
+                <div class="ov"><span class="overlay-btn pri">接管操控</span><span class="overlay-btn">放大</span></div></div>
+              <div class="info"><div><b>我的手机 · Pixel 8</b><small>621 359 144</small></div><span class="st">P2P 直连<br>1080p30 · 12 ms</span></div>
+            </div>
+            <div class="tile">
+              <div class="screen"><img src="../live/41-desktop-remote-v3.png" alt=""><span class="tag"><i></i>在线</span>
+                <div class="ov"><span class="overlay-btn pri">接管操控</span><span class="overlay-btn">放大</span></div></div>
+              <div class="info"><div><b>办公室电脑</b><small>870 123 456</small></div><span class="st">P2P 直连<br>1080p30 · 20 ms</span></div>
+            </div>
+            <div class="tile">
+              <div class="screen"><img src="../live/24-mirror-network-frames.png" alt=""><span class="tag ro"><i></i>只读</span>
+                <div class="ov"><span class="overlay-btn pri">接管操控</span><span class="overlay-btn">放大</span></div></div>
+              <div class="info"><div><b>MacBook Pro</b><small>246 813 579</small></div><span class="st">中继<br>1080p30 · 48 ms</span></div>
+            </div>
+            <div class="tile">
+              <div class="screen"><img src="../live/14-android-mirror-received.jpg" alt=""><span class="tag"><i></i>在线</span>
+                <div class="ov"><span class="overlay-btn pri">接管操控</span><span class="overlay-btn">放大</span></div></div>
+              <div class="info"><div><b>客厅平板</b><small>512 908 337</small></div><span class="st">P2P 直连<br>1080p30 · 16 ms</span></div>
+            </div>
+            <div class="tile">
+              <div class="screen"><img src="../live/37-android-connect-remote.png" alt=""><span class="tag ro"><i></i>只读</span>
+                <div class="ov"><span class="overlay-btn pri">接管操控</span><span class="overlay-btn">放大</span></div></div>
+              <div class="info"><div><b>备用手机</b><small>335 700 218</small></div><span class="st">中继<br>720p30 · 60 ms</span></div>
+            </div>
+            <div class="tile add"><span class="plus">＋</span><span style="font-size:12px">添加设备到屏幕墙</span></div>
+          </div>
+
+          <div class="wall-status"><i></i><span>已连接 <span class="num">5</span> 台</span><span>· 2 台只读</span><span class="sp"></span><span>下行 3.2 MB/s · 平均 26 ms</span></div>
+        </section>
+
+        <!-- ===================================================== 我的设备 -->
+        <section class="panel" data-panel="devices">
+          <div class="dev-toolbar">
+            <h4 style="margin:0;font-size:15px;font-weight:800">我的设备</h4>
+            <span class="dev-count" style="margin-top:0">4 台 · 2 已信任</span>
+            <span class="sp" style="flex:1"></span>
+            <span class="search">⌕ 搜索名称 / ID</span>
+            <span class="btn sm">＋ 添加设备</span>
+          </div>
+          <div class="chips">
+            <span class="chip on">全部 4</span><span class="chip">已信任 2</span><span class="chip">办公 2</span><span class="chip">家里 1</span><span class="chip">未分组 1</span>
+          </div>
+
+          <div class="dev-table">
+            <div class="dev-row">
+              <div class="dev-ava">📱</div>
+              <div class="dev-name"><b>我的手机 · Pixel 8</b><span>设备 ID 621 359 144</span></div>
+              <div class="dev-group"><span class="tag">未分组</span></div>
+              <div class="dev-when">2 分钟前</div>
+              <div class="dev-trust"><span class="trust ok">已信任</span></div>
+              <div class="dev-actions"><span class="act">连接</span><span class="act more">⋯</span></div>
+            </div>
+            <div class="dev-row">
+              <div class="dev-ava">🖥️</div>
+              <div class="dev-name"><b>办公室电脑</b><span>设备 ID 870 123 456</span></div>
+              <div class="dev-group"><span class="tag">办公</span></div>
+              <div class="dev-when">昨天</div>
+              <div class="dev-trust"><span class="trust ok">已信任</span></div>
+              <div class="dev-actions"><span class="act">连接</span><span class="act more">⋯</span></div>
+            </div>
+            <div class="dev-row">
+              <div class="dev-ava">💻</div>
+              <div class="dev-name"><b>MacBook Pro</b><span>设备 ID 246 813 579</span></div>
+              <div class="dev-group"><span class="tag">办公</span></div>
+              <div class="dev-when">3 天前</div>
+              <div class="dev-trust"><span class="trust no">未信任</span></div>
+              <div class="dev-actions"><span class="act">连接</span><span class="act more">⋯</span></div>
+            </div>
+            <div class="dev-row">
+              <div class="dev-ava">📱</div>
+              <div class="dev-name"><b>客厅平板</b><span>设备 ID 512 908 337</span></div>
+              <div class="dev-group"><span class="tag">家里</span></div>
+              <div class="dev-when">上周</div>
+              <div class="dev-trust"><span class="trust ok">已信任</span></div>
+              <div class="dev-actions"><span class="act">连接</span><span class="act more">⋯</span></div>
+            </div>
+          </div>
+
+          <div class="dev-count">
+            <span>设备记录保存在本机：<code>~/.config/sglink/devices.json</code></span><span class="sp"></span>
+            <span>分组 / 别名 / 信任 可在此管理</span>
+          </div>
+          <div class="footnote">「我的设备」= 本机保存的设备档案；账号与云同步下一阶段再做<span class="sp"></span>互联功能下一期上线</div>
+        </section>
+      </div>
+    </main>
+  </div>
+
+  <div class="notes">
+    <div class="note-card">
+      <h4>① ID 连接（默认）</h4>
+      <p>沿用 v3 的「本机 ID + 连接码」卡 + 「连接设备」卡（对端 ID + 6 位连接码）；下方「近期连接」参考图 2 的卡片：缩略图 / 在线状态 / 名称 / ID / 连接箭头 / 全部设备筛选。</p>
+    </div>
+    <div class="note-card">
+      <h4>② IP 连接</h4>
+      <p>把「本机」换成 <b>本机地址 IP:端口</b>，「连接设备」换成 <b>远端 IP / 域名</b> 输入；IP 直连不经过信令服务器（图 2 的 IP 连接）。</p>
+    </div>
+    <div class="note-card">
+      <h4>③ 屏幕墙</h4>
+      <p>参考 CrossDesk DeskHub：网格多画面 + 只读 / 接管操控 + 分组 + 批量 + 网络状态。按你的要求做成<b>主窗口 Tab</b>（不是独立窗口）。</p>
+    </div>
+    <div class="note-card">
+      <h4>④ 我的设备</h4>
+      <p>本机设备档案：别名、分组、信任、最近连接；支持搜索 / 筛选 / 添加 / 连接 / 更多（重命名、改分组、删除）。先本地存储，账号后置。</p>
+    </div>
+  </div>
+</div>
+
+<script>
+(function () {
+  var tabs = Array.prototype.slice.call(document.querySelectorAll('.tab'));
+  var panels = Array.prototype.slice.call(document.querySelectorAll('.panel'));
+  function show(name) {
+    tabs.forEach(function (t) { t.classList.toggle('active', t.dataset.tab === name); });
+    panels.forEach(function (p) { p.classList.toggle('active', p.dataset.panel === name); });
+    try { history.replaceState(null, '', '#' + name); } catch (e) {}
+  }
+  tabs.forEach(function (t) {
+    t.addEventListener('click', function () { show(t.dataset.tab); });
+  });
+  var initial = (location.hash || '').replace('#', '');
+  if (initial && panels.some(function (p) { return p.dataset.panel === initial; })) show(initial);
+})();
+</script>
+</body>
+</html>
