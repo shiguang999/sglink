@@ -37,6 +37,7 @@
 | [远程与信令配置.md](远程与信令配置.md) | 客户端服务器地址、端口、证书 |
 | [开发规范.md](开发规范.md) | 构建 / 测试 / CI / 提交规范 |
 | [参考-许可审计-desk-gitea-demo.md](参考-许可审计-desk-gitea-demo.md) | `desk-gitea-demo` 许可审计（逐项目许可矩阵 / 义务 / 红线） |
+| [参考-实测问题-CrossDesk模糊与mxpyrd内网IP.md](参考-实测问题-CrossDesk模糊与mxpyrd内网IP.md) | 实测问题排查：CrossDesk 内网画面糊（中继/已知 bug/默认码率）、mxpyrd 内网 IP 连不上（防火墙 9527/IP 填错） |
 
 ## 归档（历史，仅备查）
 
