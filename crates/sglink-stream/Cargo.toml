@@ -1,0 +1,28 @@
+[package]
+name = "sglink-stream"
+description = "SgLink media stream over flow connection: Media/Input frames over DataChannel"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+authors.workspace = true
+repository.workspace = true
+license.workspace = true
+
+[dependencies]
+sglink-flow = { path = "../sglink-flow" }
+sglink-interconnect.workspace = true
+sglink-media = { path = "../sglink-media" }
+serde.workspace = true
+thiserror.workspace = true
+
+[dev-dependencies]
+# End-to-end tests: real in-process sglink-server (random ports, :memory: DB) +
+# two FlowClients that connect over L2 WebRTC with RtcConfig::loopback().
+sglink-connect = { path = "../sglink-connect" }
+sglink-rtc = { path = "../sglink-rtc" }
+sglink-server = { path = "../sglink-server" }
+serde_json.workspace = true
+tokio = { workspace = true, features = ["rt-multi-thread", "macros", "time"] }
+
+[lints]
+workspace = true

@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 //! # sglink-media
 //!
-//! SgLink 媒体质量与软件编解码（WP7e）：
+//! SgLink 媒体质量、软件编解码与屏幕采集（WP7e / WP7l）：
 //!
 //! - [`quality`]：画质档位（低/中/高）、画面偏好（画质/平衡/帧率）、按分辨率 × 帧率的
 //!   码率预算表（对齐 CrossDesk `USER_GUIDE.md`）、用户上限、LAN 高清档（10–100 Mbps）；
@@ -9,11 +9,15 @@
 //!   帧率、分辨率建议），带滞回、恢复窗口与上下限；
 //! - [`codec`]：OpenH264 0.9 封装（[`codec::VideoEncoder`] / [`codec::VideoDecoder`]，
 //!   YUV420 → Annex-B，可配置码率/帧率/分辨率；运行时改参数通过重建编码器实现）。
+//! - [`capture`]：xcap 0.11 屏幕采集（[`capture::list_monitors`] /
+//!   [`capture::ScreenCapture`] / [`capture::CapturedFrame`]），RGBA → BT.601 limited-range
+//!   I420，可直接喂 [`codec::VideoEncoder`]；需要系统屏幕录制/共享权限（macOS 见模块文档）。
 //!
 //! 对应文档：
 //! - [技术框架选型 v5 · §5 画质「清晰 / 流畅 / 跟手」](../../docs/技术框架选型-v5-全平台与音视频.md)
 //! - [调研 · CrossDesk vs mxpyrd 画质与框架对比](../../docs/调研-CrossDesk-vs-mxpyrd-画质与框架对比.md)
 //! - [实施计划 v8 · §9 S2 WP7e](../../docs/计划-v8-实施计划.md)
+//! - [实施计划 v8 · §15 S5 WP7l](../../docs/计划-v8-实施计划.md)
 //!
 //! ## 最小用法
 //!
@@ -49,13 +53,15 @@
 //!     .with_fps(60);
 //! ```
 //!
-//! 设计细节与限制见 [`quality`]、[`qos`]、[`codec`] 模块文档及 `README.md`。
+//! 设计细节与限制见 [`quality`]、[`qos`]、[`codec`]、[`capture`] 模块文档及 `README.md`。
 
+pub mod capture;
 pub mod codec;
 pub mod error;
 pub mod qos;
 pub mod quality;
 
+pub use capture::{CaptureError, CapturedFrame, MonitorInfo, ScreenCapture};
 pub use codec::{
     EncodedFrame, EncodedFrameKind, H264Profile, VideoDecoder, VideoEncoder, VideoEncoderConfig,
     YuvFrame,

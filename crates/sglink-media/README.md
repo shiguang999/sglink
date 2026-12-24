@@ -2,22 +2,26 @@
 
 # sglink-media
 
-> SgLink 媒体质量与软件编解码（WP7e / WP7g）：**画质档位 / 码率阶梯 / QoS 自适应 /
-> OpenH264 封装 / 媒体 ↔ WebRTC 联动**。
+> SgLink 媒体质量与软件编解码 + 屏幕采集（WP7e / WP7g / WP7l）：**画质档位 / 码率阶梯 /
+> QoS 自适应 / OpenH264 封装 / 媒体 ↔ WebRTC 联动 / xcap 屏幕采集 → I420**。
 > 对应 [实施计划 v8 · §9 S2 WP7e](../../docs/计划-v8-实施计划.md)、
 > [实施计划 v8 · §11 S3 WP7g](../../docs/计划-v8-实施计划.md)、
+> [实施计划 v8 · §15 S5 WP7l](../../docs/计划-v8-实施计划.md)、
 > [技术框架选型 v5 · §5 清晰/流畅/跟手](../../docs/技术框架选型-v5-全平台与音视频.md)、
 > [调研 · CrossDesk vs mxpyrd 画质与框架对比](../../docs/调研-CrossDesk-vs-mxpyrd-画质与框架对比.md)。
-> 许可：AGPL-3.0-or-later。OpenH264 为 BSD-2（通过 `openh264 0.9.10` 的 `source` 特性源码编译）。
+> 许可：AGPL-3.0-or-later。OpenH264 为 BSD-2（通过 `openh264 0.9.10` 的 `source` 特性源码编译）；
+> xcap 0.11 为 Apache-2.0。
 
-本 crate 只做**媒体策略与编解码**：不采集屏幕、不打包 RTP、不做传输（后续由
-`sglink-rtc` / 采集层 / 平台硬编接入）。纯逻辑部分（画质模型、QoS）无 I/O、无时钟、
-可完全单测；编解码部分封装 `openh264`，测试在本机离线跑。
+本 crate 负责**媒体策略、软件编解码与屏幕采集**：画质模型 / QoS / OpenH264 封装，
+以及 WP7l 新增的 xcap 屏幕采集（RGBA → I420，可直接喂 `VideoEncoder`）。仍不打包 RTP、
+不做传输（后续由 `sglink-rtc` / 平台硬编接入）。纯逻辑部分（画质模型、QoS）无 I/O、
+无时钟、可完全单测；编解码封装 `openh264`，转换/缩放测试用合成 RGBA 离线跑。
 
 WP7g 起，crate 额外带有与 `sglink-rtc` 的联动集成测试（`sglink-rtc` 仅为
 **dev-dependency**，库本身仍不依赖 WebRTC）：`VideoEncoder` → H.264 `SampleTrack`
 → 两个 `RtcPeer` 本机回环 → `VideoDecoder`，以及 QoS 降档/升档 → 编码器重建 →
-下一帧关键帧。详见 §5。
+下一帧关键帧。详见 §5。WP7l 新增屏幕采集（xcap 0.11），真实抓帧需要系统权限，
+默认测试对权限/无桌面环境容错（详见 §6）。
 
 ## 1. 文件与能力
 
@@ -26,10 +30,13 @@ WP7g 起，crate 额外带有与 `sglink-rtc` 的联动集成测试（`sglink-rt
 | `src/quality.rs` | `QualityPreset`、`Preference`、`Resolution`、`VideoSettings`、`ResolvedSettings`、`LanHd`、`bitrate_budget` / `bitrate_cap`、完整 CrossDesk 码率表 |
 | `src/qos.rs` | `QosSample`、`QosConfig`、`QosBounds`、`QosTarget`、`QosAction`、`QosDecision`、`QosController`（纯逻辑滞回状态机） |
 | `src/codec.rs` | `YuvFrame`、`VideoEncoderConfig`、`H264Profile`、`VideoEncoder`、`VideoDecoder`、`EncodedFrame` / `EncodedFrameKind` |
+| `src/capture.rs` | `MonitorInfo`、`CaptureError`、`list_monitors`、`ScreenCapture`、`CapturedFrame`（RGBA→I420 BT.601、可选双线性缩放、`test_pattern`） |
 | `src/error.rs` | `MediaError`（`Encode` / `Decode` / `InvalidFrame` / `InvalidConfig`） |
 | `src/lib.rs` | 模块导出与 crate 文档示例 |
+| `examples/capture_once.rs` | 真实枚举显示器并抓 1 帧，打印尺寸/耗时/结果，可选保存 P6 PPM（WP7l） |
 | `tests/rtc_loopback.rs` | 媒体 ↔ WebRTC 回环集成测试（编码 → H.264 SampleTrack → RTP → 解码，WP7g） |
 | `tests/qos_apply.rs` | QoS observe → `apply_qos_target` → 编码器重建/关键帧/解码（WP7g） |
+| `tests/capture_smoke.rs` | 真实采集容错 smoke（成功断言尺寸/BT.601 范围；失败/无权限打印并跳过，WP7l） |
 
 常用导出都在 crate 根（`use sglink_media::...`），也可以按模块取。
 
@@ -293,8 +300,9 @@ assert_eq!(decoded.dimensions(), (320, 240));
    VLC/内存溢出）。真实桌面/渐变内容与 720p 以上未复现；本 crate 把错误原样上抛为
    `MediaError::Encode`，调用方可降码率/切档或使用硬编重试。码率效果测试因此使用
    1280×720 噪声内容（低 300 kbps vs 高 4 Mbps，30 帧总字节数差 >2×）。
-4. **软件编码**：只支持 OpenH264 软件编码；硬件（NVENC/AMF/QSV/VideoToolbox/VAAPI/
-   MediaCodec）与采集不在本 crate 范围。OpenH264 最大 3840×2160（或 2160×3840）；
+4. **软件编码**：只支持 OpenH264 软件编码；硬件编码（NVENC/AMF/QSV/VideoToolbox/VAAPI/
+   MediaCodec）与「采集 → 编码 → 发送」管线接线不在本 crate 范围（屏幕采集本身见 §6）。
+   OpenH264 最大 3840×2160（或 2160×3840）；
    `VideoEncoderConfig::validate` 会拒绝超限尺寸、奇数宽高、fps 0/`>240`、码率 0/`>1 Gbps`。
 5. **Profile**：默认 High（压缩效率），可切 Main/Baseline（WebRTC 兼容性兜底）；
    三种 profile 的 roundtrip 均有测试。无 B 帧（OpenH264 低延迟）。
@@ -380,9 +388,145 @@ VideoDecoder ◀──Annex-B 访问单元── H264Packet.depacketize ◀─�
 - QoS 联动用的是合成 `QosSample`，`sglink-rtc` 尚未暴露 RTT/丢包/接收估计/帧耗时
   统计，真实反馈回灌未接线；
 - 测试中 `VideoDecoder` 直接消费重组后的完整访问单元（本机回环下无乱序/丢包）；
-- 硬件编码、采集、渲染仍不在本 crate 范围。
+- 硬件编码、渲染与音频采集（麦克风/系统声音）仍不在本 crate 范围；屏幕采集见 §6。
 
-## 6. 验证
+## 6. 屏幕采集（`capture`，WP7l）
+
+xcap 0.11（Apache-2.0）提供跨平台显示器枚举与单帧抓取；本 crate 把结果统一为
+`CapturedFrame`（紧凑 RGBA），再转成 `YuvFrame`（I420，BT.601 limited range），
+可直接交给 `VideoEncoder::encode`。
+
+### 6.1 API
+
+```rust
+use sglink_media::capture::{CapturedFrame, ScreenCapture, list_monitors};
+
+// 1. 枚举显示器（顺序即 ScreenCapture 的下标；macOS 枚举本身不需要录屏权限）
+let monitors = list_monitors()?;
+for (index, m) in monitors.iter().enumerate() {
+    println!(
+        "[{index}] id={} name={:?} {}x{} x={:?} y={:?} scale={:?} primary={:?}",
+        m.id, m.name, m.width, m.height, m.x, m.y, m.scale_factor, m.is_primary
+    );
+}
+assert!(monitors[0].width > 0);
+
+// 2. 抓一帧 RGBA（下标 0 起；不是 MonitorInfo::id）
+let frame = ScreenCapture::new(0).capture()?; // CapturedFrame { width, height, rgba }
+let yuv = frame.to_yuv420();                  // YuvFrame（I420，奇数尺寸补成偶数）
+
+// 3. 可选：抓帧后缩放到目标分辨率（宽高必须为正偶数；RGBA 双线性）
+let capture = ScreenCapture::new(0).with_target_size(1280, 720)?;
+let frame = capture.capture()?;               // 1280×720 RGBA
+let yuv = frame.to_yuv420();
+// 或一步到位（再抓一帧并转 I420）：let yuv = capture.capture_yuv()?;
+```
+
+- **`MonitorInfo`**：`id: usize`、`name: String`、`width: u32`、`height: u32` 为必需字段；
+  可选字段 `x: Option<i32>`、`y: Option<i32>`、`scale_factor: Option<f32>`、
+  `rotation: Option<f32>`、`is_primary: Option<bool>`、`is_builtin: Option<bool>`。
+  可选元数据取不到时为 `None`，不会让整个 `list_monitors()` 失败；`id/name/width/height`
+  取不到才返回 `CaptureError::Xcap`。
+- **名称**：用 `Monitor::name()`（macOS 形如 `Display #<model>`，Linux 为输出名）。
+  **没有**调用 xcap 的 `friendly_name()`：其 macOS 实现会在任意线程调用 AppKit
+  `NSScreen`（xcap 内部 `MainThreadMarker::new_unchecked`），而 `list_monitors()` 可能
+  在任意线程被调用（如 `cargo test` 的测试线程）。
+- **尺寸语义**：`MonitorInfo::width/height` 是 xcap 报告的显示器尺寸（macOS / 部分
+  Linux 为逻辑单位，`scale_factor` 可换算）；**实际抓帧像素尺寸以
+  `CapturedFrame::width/height` 为准**（macOS 高分屏可能不同）。本机实测 2560×1440、
+  scale=1.0，元数据与抓帧尺寸一致。
+- **下标与热插拔**：`ScreenCapture::new(index)` 是枚举下标；每次 `capture()` 都重新
+  `Monitor::all()`，显示器变动后下标可能变化。下标越界返回
+  `CaptureError::MonitorNotFound { index, available }`。
+- **缩放**：`ScreenCapture::with_target_size(w, h)` / `CapturedFrame::resized(w, h)` 对
+  RGBA 四通道做双线性插值（中心对齐、边缘 clamp、非预乘 alpha）；目标宽高必须为正偶数
+  （I420 约束），`0`/奇数返回 `CaptureError::InvalidTargetSize`；同尺寸不重采样。
+- **构造与校验**：`CapturedFrame::from_rgba(w, h, rgba)` 校验 `rgba.len() == w×h×4`
+  （防溢出）；`test_pattern(w, h)` 生成合成渐变（R←x、G←y、B=128、A=255），用于无录屏
+  权限时联调编码/渲染——**不会**用它冒充真实采集。
+- **错误**：`CaptureError::{Xcap(#[from] XCapError), MonitorNotFound { index, available },
+  InvalidFrame(String), InvalidTargetSize { width, height }}`；xcap 错误原样透传
+  （保留 `source()`），`hint()` 对 `Xcap` 给出 macOS 录屏权限 / Wayland portal 提示。
+- `capture()` 返回 `Result<CapturedFrame, CaptureError>`；`to_yuv420()` 是**不会失败**的
+  纯转换（不合法的 `CapturedFrame` 只能由绕过 `from_rgba` 的结构体字面量产生，此时
+  `to_yuv420()` 会 panic 并说明原因；`capture()`/`from_rgba()`/`test_pattern()` 不会）。
+
+### 6.2 RGBA → I420（BT.601 limited range）
+
+采用 ITU-R BT.601 **limited / TV range** 的整数实现（与编码器默认 `VuiConfig::bt709()`
+的 `video_full_range_flag=false` 在**范围**上一致；注意矩阵是 BT.601，不是 BT.709）：
+
+```text
+Y = 16  + ( 66·R + 129·G +  25·B + 128) >> 8     ∈ [16, 235]
+U = 128 + (-38·R -  74·G + 112·B + 128) >> 8     ∈ [16, 240]
+V = 128 + (112·R -  94·G -  18·B + 128) >> 8     ∈ [16, 240]
+```
+
+- Y 逐像素计算（alpha 忽略，不做预乘/合成）；U/V 每 **2×2 像素块**先对 R/G/B 做
+  四舍五入平均 `(sum + 2) / 4`，再套公式（盒式色度下采样）。
+- 宽高为奇数时向**右/向下复制最后一行/列**补 1 像素后按偶数尺寸输出
+  `(w + w%2, h + h%2)`（`YuvFrame` 要求正偶数；不丢像素、不裁剪）；`CapturedFrame`
+  保留原始尺寸。1×1 → 2×2 也成立。即使宽高为偶数，也不裁剪/填充。
+- **未做** dithering、sRGB/BT.709 矩阵转换、full-range、alpha 合成；后续接硬编/浏览器
+  需要统一色彩矩阵与范围（见 §8 遗留）。
+
+### 6.3 平台与权限（xcap 0.11）
+
+| 平台 | xcap 后端 | 授权/限制 |
+|---|---|---|
+| macOS | CoreGraphics `CGWindowListCreateImage`（`all()` 走 `CGGetActiveDisplayList`） | **需要「屏幕录制」权限**。路径：系统设置 → 隐私与安全性 → 录屏 → 为运行本程序的终端/IDE/打包 app 打开开关，然后**重启**该程序（TCC 权限通常要求重启进程生效）。未授权时 xcap 常见报错 `Failed to copy data`；也可能返回黑屏/仅壁纸图。 |
+| Windows | DXGI Desktop Duplication（可选 `wgc` 特性走 Windows.Graphics.Capture） | 一般无需额外授权；锁屏、独占全屏、UAC 安全桌面下可能失败/黑屏。 |
+| Linux X11 | XRandR 枚举 + XGetImage/XShm | 需要 `DISPLAY`；无图形会话时 `list_monitors()` 返回 `CaptureError::Xcap`。 |
+| Linux Wayland | PipeWire portal / 合成器原生截屏 | 首次采集可能弹屏幕共享授权（portal）；拒绝授权/合成器不支持时返回错误。 |
+
+- **错误透传**：xcap 的错误文本不稳定，本 crate 不解析权限状态、也不重试；调用方把
+  `CaptureError` 当作「采集不可用」处理（日志、权限提示 `err.hint()`、回退测试图案/暂停采集）。
+- **黑屏不等于成功**：未授权时 xcap 也可能返回尺寸合法的黑屏/仅壁纸图；本模块无法可靠
+  区分「空桌面」与「未授权黑屏」。`tests/capture_smoke.rs` 的尺寸断言只验证后端返回了
+  合法帧，**不构成权限正常/画面正确的证明**；需人工看示例输出或 PPM。
+- **本机实测**（2026-12-25，macOS，1 台 2560×1440 显示器，该终端已授权屏幕录制）：
+
+```text
+[1/3] list_monitors: 1 个显示器，耗时 31.86 ms
+  [0] id=1127232354 name="Display #49675" size=2560x1440 x=Some(0) y=Some(0) scale=Some(1.0) rotation=Some(0.0) primary=Some(true) builtin=Some(false)
+[2/3] capture 成功: 2560x1440，RGBA 14.06 MiB，耗时 525.91 ms
+[3/3] I420: 2560x1440，Y 3686400 字节 / U 921600 字节 / V 921600 字节，耗时 790.83 ms
+已保存 PPM: target/capture_once.ppm（11059217 字节，RGB24）
+结果: 成功
+```
+
+  PPM 抽样 920 像素全部非黑，R/G/B 范围 16–138 / 4–77 / 31–185（非纯色、非全黑），
+  确认是真实桌面内容而非空帧。**未验证**「权限被拒绝」时 macOS 的实际报错文本
+  （本机已授权）；该路径由 `CaptureError::Xcap` 原样透传 + `hint()` + 文档覆盖。
+
+### 6.4 示例 `capture_once` 与容错 smoke
+
+```bash
+# 真实枚举 + 抓 1 帧；可选缩放/存 P6 PPM（RGB24，不引图片编码库）
+cargo run -p sglink-media --example capture_once
+cargo run -p sglink-media --example capture_once -- --monitor 0 --target 1280x720 --ppm /tmp/frame.ppm
+```
+
+示例打印三段：① 显示器列表（id/name/size/x/y/scale/rotation/primary/builtin，枚举耗时）；
+② `capture()` 成功/失败（尺寸、RGBA MiB、耗时；失败打印错误 + hint）；③ I420 平面字节数
+与转换耗时。失败时以**非零退出码**结束，绝不伪造成功。`--help` 查看参数；`--ppm PATH`
+手写 PPM 头 `P6\n<w> <h>\n255\n` + RGB24 数据。
+
+`tests/capture_smoke.rs`（4 个真实调用测试）：
+
+- 成功：断言 `width > 0`、RGBA 长度、I420 偶数尺寸/平面长度/BT.601 范围；`with_target_size
+  (320, 180)` 后实际抓帧为 320×180 且 `capture_yuv` 尺寸正确；越界下标返回
+  `MonitorNotFound { index, available }`。
+- 失败（无权限/无显示器/无图形会话）：打印 `[capture_smoke 容错跳过] 原因` 后**通过**，
+  不让默认 `cargo test` 因环境变红。
+- 环境开关：`SGLINK_CAPTURE_REQUIRE=1` 把不可用改为失败（在有权限机器上严格验收）；
+  `SGLINK_CAPTURE_SKIP=1` 完全不调用真实 xcap（无头/Wayland 可能弹 portal 的 CI）。
+- 默认 `cargo test` 会真的尝试抓 1 帧（本机已授权时 ~2s）；若终端未授权，macOS TCC 可能
+  弹一次授权提示，测试本身仍容错通过。不想触发时加 `SGLINK_CAPTURE_SKIP=1`。
+- 本机在 `SGLINK_CAPTURE_REQUIRE=1` 下 4 个 smoke 全部真实通过（capture 2560×1440
+  约 560 ms；320×180 缩放约 589 ms；越界下标 2 / available=1 返回 `MonitorNotFound`）。
+
+## 7. 验证
 
 ```bash
 export PATH="$HOME/.cargo/bin:$PATH" CARGO_HOME=/tmp/cargo-home
@@ -391,15 +535,25 @@ cargo clippy -p sglink-media --all-targets -- -D warnings
 cargo fmt -p sglink-media --check
 ```
 
-单独跑联动测试：
+单独跑联动/采集测试：
 
 ```bash
 cargo test -p sglink-media --test rtc_loopback -- --nocapture
 cargo test -p sglink-media --test qos_apply -- --nocapture
+cargo test -p sglink-media --test capture_smoke -- --nocapture
+cargo run -p sglink-media --example capture_once -- --ppm target/capture_once.ppm
+
+# 有录屏权限/真实显示器时，严格要求采集成功（失败即红）：
+SGLINK_CAPTURE_REQUIRE=1 cargo test -p sglink-media --test capture_smoke -- --nocapture
+# 无头/无权限环境完全跳过真实采集（默认是容错跳过，不会红）：
+SGLINK_CAPTURE_SKIP=1 cargo test -p sglink-media
 ```
 
-当前结果：**45 个单元测试 + 2 个集成测试（`rtc_loopback` / `qos_apply`）+ 1 个文档测试
-全部通过**；clippy `-D warnings` 干净。
+当前结果：**58 个单元测试 + 6 个集成测试（`capture_smoke` 4 / `rtc_loopback` 1 /
+`qos_apply` 1）+ 3 个文档测试全部通过**；clippy `-D warnings` 干净。
+（58 = 原有 45 + `capture` 13 个合成 RGBA 单测；4 个 smoke 在本机已授权桌面真实通过，
+也已在 `SGLINK_CAPTURE_REQUIRE=1` 下验证。另有 `examples/capture_once.rs` 内 3 个示例
+单测（参数解析 / PPM 写出），用 `cargo test -p sglink-media --examples` 运行，同样通过。）
 
 测试覆盖摘要：
 
@@ -426,11 +580,25 @@ cargo test -p sglink-media --test qos_apply -- --nocapture
 - **QoS → 编码器联动**（`tests/qos_apply.rs`）：默认 1080p30 配置；3 连坏样本 →
   Downgrade（1080p15/4.2M）→ `apply_qos_target` 重建 → 下一帧关键帧可解、序号单调、
   同目标不重复重建；3 秒好窗口 → Upgrade（1080p30/6.3M）→ 重建 → 下一帧关键帧可解。
+- **屏幕采集转换**（`src/capture.rs` 13 个单测，纯合成 RGBA、不调用 xcap）：纯色 BT.601
+  limited range 精确值（黑 16/128/128、白 235/128/128、红 82/90/240、绿 144/54/34、
+  蓝 41/240/110）；64×48 渐变对照浮点参考（Y/U/V ≤1 误差）+ 逆变换 roundtrip MAE<5、
+  最大误差≤24；2×2 色度平均/互不影响；奇数 3×3、5×4、4×5、1×1 补边复制与偶数不变；
+  伪随机 + 全灰阶 limited-range 范围；双线性缩放（纯色/四角/中心权重/alpha/同尺寸/
+  非法目标）；`test_pattern` 确定性；`CapturedFrame` 校验；`CaptureError` 透传/hint。
+- **真实采集 smoke**（`tests/capture_smoke.rs` 4 个，默认容错）：`list_monitors` 元数据；
+  `capture` 2560×1440 + `to_yuv420`；`with_target_size(320,180)` + `capture_yuv`；越界
+  下标 `MonitorNotFound`。本机 `SGLINK_CAPTURE_REQUIRE=1` 下 4/4 真实通过。
 
-## 7. 遗留 / 后续
+## 8. 遗留 / 后续
 
-- **接入真实采集/硬编**：`sglink-media` 目前只给策略 + OpenH264 软编；后续由
-  `sglink-rtc` / 平台层接 DXGI/ScreenCaptureKit/MediaProjection 与硬编（v5 §5.1）。
+- **采集 → 编码 → 发送管线**：WP7l 已提供 xcap 0.11 单帧采集（DXGI/ScreenCaptureKit/
+  X11/Wayland）与 RGBA→I420；但尚未接进 `sglink-stream`/`sglink-rtc` 的发送环（帧率节拍、
+  连续采集/VideoRecorder、光标、多显示器选择、编码器联动）。平台硬编（NVENC/AMF/QSV/
+  VideoToolbox/VAAPI/MediaCodec）仍不在本 crate 范围（v5 §5.1）。
+- **采集只做单帧、不做增量/视频录制**：`capture_image()` 每次完整抓帧（本机 2560×1440
+  约 0.53s，转换约 0.79s，仅用于功能/转换验证，**不是实时帧率**）；实时路径后续应评估
+  xcap `video_recorder`/平台原生流与增量编码。macOS 未授权/黑屏的自动检测也未实现。
 - **运行时参数切换不重建**：等 openh264 提供安全 `SetOption` 接口（或改用硬编后天然支持）。
 - **RTP 打包/关键帧请求/NACK/FEC**：在 `sglink-rtc` / 传输层；本 crate 只输出 Annex-B。
 - **自定义分辨率**：目前 `Resolution` 为 CrossDesk 表内 8 档；`nearest_at_most` 可先映射。
@@ -439,9 +607,14 @@ cargo test -p sglink-media --test qos_apply -- --nocapture
 - **媒体联动仅本机回环**：`tests/rtc_loopback.rs` 走 `loopback()` host 候选与真实
   UDP/DTLS/SRTP，但未验证 STUN/TURN 真实链路、跨机、浏览器互通、丢包/NACK/PLI 恢复、
   抖动缓冲与音画同步；接收端反打包在测试里完成，尚未封装成库 API。
-- **原生 4:2:0 色彩范围**：默认 VUI bt709；屏幕内容若走 RGB→YUV 全范围转换，需要
-  在采集/转换层统一并考虑 `VuiConfig` 的 full_range 设置。
+- **色彩矩阵/范围统一**：`capture::to_yuv420` 用 **BT.601 limited range**（Y 16–235、
+  U/V 16–240），编码器 VUI 是 `bt709` + `video_full_range_flag=false`：范围一致但矩阵
+  是 601；Windows DXGI 抓帧通常是 RGB/sRGB，macOS 还有 Display P3 的可能。接硬编/
+  浏览器前需统一为 BT.709（或按内容转换）并决定 limited/full range；当前没有做色域转换。
+- **权限拒绝路径实测**：本机终端已授权，所以「拒绝屏幕录制 → xcap 报错/黑屏」只按 xcap
+  源码与文档处理并透传，**未在本机实测**；`CaptureError::hint()` 已给出授权路径。
 - 未改 `sglink-ui/src/video.rs`（保留其现有 openh264 封装），也未改根 `Cargo.toml`
-  或其它 crate；本 crate 只新增 `openh264` 依赖（与 `sglink-ui` 同版本，已在
-  `Cargo.lock`）和 dev-dependencies：`serde_json`、`sglink-rtc`（path）、
-  `rtc = "=0.21.5"`（测试端 H.264 RTP 反打包）、`tokio`（测试 runtime）。
+  或其它 crate；本 crate 依赖：`openh264`（与 `sglink-ui` 同版本）、**`xcap = "0.11"`**
+  （WP7l，新增；带入 `image 0.25.10` 等传递依赖，`Cargo.lock` 随依赖更新），
+  dev-dependencies：`serde_json`、`sglink-rtc`（path）、`rtc = "=0.21.5"`（测试端
+  H.264 RTP 反打包）、`tokio`（测试 runtime）。

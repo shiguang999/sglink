@@ -2,7 +2,7 @@
 
 **跨平台设备互联 + 远程控制**（Rust 为主）。
 
-> **当前阶段（2026-12-25，goal round 3）**：**只做远程控制**（Windows / macOS / Linux / Android + Web 客户端），**互联下一期**。开发中（**S0–S4 已完成**，S5 待继续）。
+> **当前阶段（2026-12-25，goal round 3）**：**只做远程控制**（Windows / macOS / Linux / Android + Web 客户端），**互联下一期**。开发中（**S0–S5 已完成**，S6 待继续）。
 > 权威设计：[连接与端口方案 v7](docs/连接与端口方案-v7-四级回落.md) · [技术框架选型 v5](docs/技术框架选型-v5-全平台与音视频.md) · [开发计划 v8](docs/计划-v8-实施计划.md) · [远程页 v4 原型](docs/design/proto/remote-v4.html) · [文档索引](docs/README.md)
 
 许可证：**AGPL-3.0-or-later**（见 [LICENSE](LICENSE)）。第三方许可见 [ATTRIBUTION](third_party/ATTRIBUTION.md)；参考项目许可审计见 [参考-许可审计](docs/参考-许可审计-desk-gitea-demo.md)。
@@ -63,9 +63,12 @@
 | **Web 客户端（9589，`apps/web-v7/`）** | ✅ 登录/设备/WebRTC；**Chrome ↔ Rust L2 互通 19/19**；截图 `design/live/50–51` |
 | **UI 连接接线**（`sglink-ui` → `sglink-flow`） | ✅ 设备 ID 规范化、flow 连接、在线保活、层级/attempts 显示 |
 | **音频**（`sglink-audio`，Opus 0.4 + libopus） | ✅ 18 tests（FEC/PLC/DTX/码率；Opus RTP track 回环 corr 0.999） |
-| 采集/硬编/注入、Android 控制端、真实 STUN/TURN、wss、AEC/麦克风 | ⏳ S5+ |
+| **屏幕流**（`sglink-stream`，Media/Input 经 flow DataChannel） | ✅ 18 tests（8 帧 L2 回环解码 + 输入往返 + L3 变体） |
+| **桌面输入**（`sglink-input`，enigo 注入 + 映射） | ✅ 24 tests（真实注入待 macOS 辅助功能授权） |
+| **屏幕采集**（`sglink-media::capture`，xcap） | ✅ 真实抓帧 2560×1440（macOS）；58 unit + smoke |
+| Android 控制端、真实 STUN/TURN、wss、AEC/麦克风、采集→UI 接线 | ⏳ S6+ |
 
-**验证**：`cargo test --workspace` → **487 passed, 0 failed**（S4 末）；新/改 crate clippy 干净；fmt。
+**验证**：`cargo test --workspace` → **551 passed, 0 failed**（S5 末）；新/改 crate clippy 干净；fmt。
 
 ---
 

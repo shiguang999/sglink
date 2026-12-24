@@ -1,0 +1,21 @@
+[package]
+name = "sglink-input"
+description = "SgLink desktop input model + injection (enigo) + phone InputEvent mapping"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+authors.workspace = true
+repository.workspace = true
+license.workspace = true
+
+[dependencies]
+sglink-interconnect.workspace = true
+serde.workspace = true
+thiserror.workspace = true
+enigo = "0.6.1"
+
+[dev-dependencies]
+serde_json.workspace = true
+
+[lints]
+workspace = true

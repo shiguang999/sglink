@@ -18,10 +18,12 @@ members = [
     "crates/sglink-connect",
     "crates/sglink-devices",
     "crates/sglink-flow",
+    "crates/sglink-input",
     "crates/sglink-link",
     "crates/sglink-media",
     "crates/sglink-rtc",
     "crates/sglink-server",
+    "crates/sglink-stream",
     "crates/sglink-ui",
 ]
 
