@@ -16,7 +16,7 @@
 | [调研-T05-传输方案对比与端口.md](调研-T05-传输方案对比与端口.md) | **T05 追加调研**：需要开放的端口（最少 443 + 19090，可选 3480/UDP）；MiniRTC / WebRTC / sglink-p2p 对比 |
 | [调研-T06-Android控制端开源项目.md](调研-T06-Android控制端开源项目.md) | **T06 追加调研**：哪些开源项目支持 Android 控制端（CrossDesk / RustDesk / NectarLink / PiuLink / mxpyrd / DD-Remote）与借鉴建议 |
 | [design/proto/remote-v4.html](design/proto/remote-v4.html) | **远程页 v4 原型**（HTML，可点击切换 4 个 Tab）：ID 连接 / IP 连接 / 屏幕墙 / 我的设备 |
-| 原型截图 | `design/live/42-remote-v4-id.png`、`43-…-ip.png`、`44-…-wall.png`、`45-…-devices.png` |
+| 原型截图 | HTML 原型：`design/live/42-…-id.png`、`43-…-ip.png`、`44-…-wall.png`、`45-…-devices.png`；**Slint 落地（2026-12-24）**：`46-slint-remote-v4-id.png`、`47-…-ip.png`、`48-…-wall.png`、`49-…-devices.png` |
 
 > 2026-12-23：**T01–T14 已全部确认**（全部按建议）；T05/T06 追加调研见上。**目前按你要求「先确认，不执行开发」**，等发话后从 M0 开工。
 
