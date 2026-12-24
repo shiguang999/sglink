@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 //! 9585/TCP listener: WebSocket signaling (`GET /ws`), the self-hosted relay
 //! upgrade (`GET /relay?token=...`), relay token issuance
-//! (`POST /api/relay-token`) and `/health`.
+//! (`POST /api/relay-token`), account/device/TURN APIs and `/health`.
 //!
 //! Signaling messages are JSON text frames (see `README.md` for the protocol
 //! table). The online-device directory lives in memory only.
@@ -9,12 +9,11 @@
 use std::collections::HashMap;
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, Mutex, MutexGuard};
-use std::time::{Duration, Instant};
+use std::time::Duration;
 
 use axum::body::Bytes;
 use axum::extract::ws::{Message, WebSocket, WebSocketUpgrade};
 use axum::extract::{Query, State};
-use axum::http::StatusCode;
 use axum::response::{IntoResponse, Response};
 use axum::routing::{get, post};
 use axum::{Json, Router};
@@ -22,43 +21,27 @@ use serde::Deserialize;
 use serde_json::{Value, json};
 use tokio::sync::mpsc;
 
-use crate::config::{Role, ServerConfig};
+use crate::api;
+use crate::auth;
+use crate::devices;
 use crate::health_json;
 use crate::relay::{ClaimError, RelayClaim, RelayHub};
+use crate::state::AppState;
+use crate::turn;
 
 type DeviceConnections = HashMap<u64, mpsc::UnboundedSender<String>>;
 
-#[derive(Clone)]
-pub(crate) struct AppState {
-    signal: Arc<SignalHub>,
-    relay: Arc<RelayHub>,
-    started_at: Instant,
-    role: Role,
-}
-
-impl AppState {
-    fn new(config: &ServerConfig, started_at: Instant) -> Self {
-        Self {
-            signal: Arc::new(SignalHub::default()),
-            relay: Arc::new(RelayHub::new(
-                config.relay_token_ttl,
-                config.relay_pair_timeout,
-            )),
-            started_at,
-            role: config.role,
-        }
-    }
-}
-
 /// Build the router served on the 9585/TCP listener.
-pub(crate) fn router(config: &ServerConfig, started_at: Instant) -> Router {
-    let state = AppState::new(config, started_at);
+pub(crate) fn router(state: AppState) -> Router {
     Router::new()
         .route("/", get(root))
         .route("/health", get(health))
         .route("/ws", get(signal_ws))
         .route("/relay", get(relay_ws))
         .route("/api/relay-token", post(issue_relay_token))
+        .merge(auth::routes())
+        .merge(devices::routes())
+        .merge(turn::routes())
         .with_state(state)
 }
 
@@ -70,6 +53,9 @@ async fn root() -> Json<Value> {
         "signal": "/ws",
         "relay": "/relay?token=<token>",
         "relay_token": "POST /api/relay-token",
+        "auth": "/api/auth/register, /api/auth/login, /api/auth/me, /api/auth/logout",
+        "devices": "/api/devices, /api/devices/{id}",
+        "turn_credentials": "POST /api/turn-credentials",
     }))
 }
 
@@ -284,7 +270,7 @@ fn handle_text(
 
     match request {
         ClientRequest::Register { device_id } => {
-            if let Err(reason) = validate_device_id(&device_id) {
+            if let Err(reason) = api::validate_device_id(&device_id) {
                 return error_message("invalid_request", reason, Some("register")).to_string();
             }
             if let Some(previous) = current.take() {
@@ -302,7 +288,7 @@ fn handle_text(
             .to_string()
         }
         ClientRequest::Lookup { device_id } => {
-            if let Err(reason) = validate_device_id(&device_id) {
+            if let Err(reason) = api::validate_device_id(&device_id) {
                 return error_message("invalid_request", reason, Some("lookup")).to_string();
             }
             match hub.lookup(&device_id) {
@@ -333,7 +319,7 @@ fn handle_text(
                 )
                 .to_string();
             };
-            if let Err(reason) = validate_device_id(&to) {
+            if let Err(reason) = api::validate_device_id(&to) {
                 return error_message("invalid_request", reason, Some("signal")).to_string();
             }
             let forwarded = json!({
@@ -396,22 +382,6 @@ fn handle_text(
     }
 }
 
-fn validate_device_id(device_id: &str) -> Result<(), &'static str> {
-    if device_id.is_empty() {
-        return Err("device_id must not be empty");
-    }
-    if device_id.len() > 128 {
-        return Err("device_id must be at most 128 bytes");
-    }
-    if device_id
-        .chars()
-        .any(|character| character.is_control() || character.is_whitespace())
-    {
-        return Err("device_id must not contain whitespace or control characters");
-    }
-    Ok(())
-}
-
 fn error_message(code: &str, message: &str, op: Option<&str>) -> Value {
     let mut payload = json!({
         "type": "error",
@@ -441,14 +411,14 @@ async fn issue_relay_token(State(state): State<AppState>, body: Bytes) -> Respon
         match serde_json::from_slice::<RelayTokenRequest>(&body) {
             Ok(request) => request.device_id,
             Err(error) => {
-                return bad_request("invalid_json", &format!("invalid JSON body: {error}"));
+                return api::bad_request("invalid_json", format!("invalid JSON body: {error}"));
             }
         }
     };
     if let Some(device_id) = &device_id
-        && let Err(reason) = validate_device_id(device_id)
+        && let Err(reason) = api::validate_device_id(device_id)
     {
-        return bad_request("invalid_request", reason);
+        return api::bad_request("invalid_request", reason);
     }
 
     let token = state.relay.issue_token();
@@ -462,18 +432,6 @@ async fn issue_relay_token(State(state): State<AppState>, body: Bytes) -> Respon
         "device_id": device_id,
     }))
     .into_response()
-}
-
-fn bad_request(code: &str, message: &str) -> Response {
-    (
-        StatusCode::BAD_REQUEST,
-        Json(json!({
-            "ok": false,
-            "error": code,
-            "message": message,
-        })),
-    )
-        .into_response()
 }
 
 // ---------------------------------------------------------------------------
@@ -492,7 +450,7 @@ async fn relay_ws(
     State(state): State<AppState>,
 ) -> Response {
     let Some(token) = query.token.filter(|token| !token.is_empty()) else {
-        return bad_request("missing_token", "query parameter `token` is required");
+        return api::bad_request("missing_token", "query parameter `token` is required");
     };
     let relay = Arc::clone(&state.relay);
     ws.on_upgrade(move |socket| relay_session(socket, relay, token))

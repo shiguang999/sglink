@@ -13,13 +13,14 @@ use std::io;
 use std::path::{Path, PathBuf};
 
 use sglink_identity::DeviceKey;
+use sglink_identity::auth::{is_valid_connection_code, random_connection_code};
 
 const KEY_FILE: &str = "identity.key";
 const CODE_FILE: &str = "access.code";
-/// 去掉 0/O/1/I 等易混字符的 32 字符表。
-pub const CODE_ALPHABET: &[u8] = b"ABCDEFGHJKLMNPQRSTUVWXYZ23456789";
+/// 去掉 0/O/1/I 等易混字符的 32 字符表（与 sglink-identity 的握手鉴权共用一份定义）。
+pub use sglink_identity::auth::CONNECTION_CODE_ALPHABET as CODE_ALPHABET;
 /// 连接码长度。
-pub const CODE_LEN: usize = 6;
+pub use sglink_identity::auth::CONNECTION_CODE_LEN as CODE_LEN;
 
 /// 配置目录（不创建）。
 pub fn config_dir() -> PathBuf {
@@ -75,20 +76,14 @@ pub fn regenerate_code(dir: &Path) -> io::Result<String> {
     Ok(code)
 }
 
-/// 随机 6 位连接码。
+/// 随机 6 位连接码（复用 sglink-identity 的无偏随机实现）。
 pub fn random_code() -> String {
-    // 复用 DeviceKey::generate 的 CSPRNG（rand），不额外引依赖。
-    let seed = DeviceKey::generate().seed();
-    let mut out = String::with_capacity(CODE_LEN);
-    for byte in seed.iter().take(CODE_LEN) {
-        out.push(CODE_ALPHABET[(*byte as usize) % CODE_ALPHABET.len()] as char);
-    }
-    out
+    random_connection_code()
 }
 
 /// 是否为合法连接码（6 位、全部在字符表内）。
 pub fn is_valid_code(code: &str) -> bool {
-    code.len() == CODE_LEN && code.bytes().all(|b| CODE_ALPHABET.contains(&b))
+    is_valid_connection_code(code)
 }
 
 fn parse_key(text: &str) -> Option<DeviceKey> {

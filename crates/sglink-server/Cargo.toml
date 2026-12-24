@@ -15,11 +15,18 @@ serde.workspace = true
 serde_json.workspace = true
 thiserror.workspace = true
 rand.workspace = true
+argon2 = "0.6"
+base64 = "0.23"
+hmac.workspace = true
+rusqlite = { version = "0.44", default-features = false, features = ["bundled"] }
+sha1 = "0.10"
+sha2.workspace = true
 
 [dev-dependencies]
 # WS client used by the local loopback integration tests (already in Cargo.lock via axum's `ws` feature).
 futures-util = "0.3"
 tokio-tungstenite = "0.29"
+tempfile = "3"
 
 [lints]
 workspace = true

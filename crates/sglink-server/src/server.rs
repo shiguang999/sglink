@@ -4,6 +4,7 @@
 
 use std::fmt;
 use std::net::SocketAddr;
+use std::path::{Path, PathBuf};
 use std::time::{Duration, Instant};
 
 use axum::Router;
@@ -12,9 +13,11 @@ use tokio::net::TcpListener;
 use tokio::sync::watch;
 use tokio::task::JoinHandle;
 
-use crate::config::{Role, ServerConfig};
+use crate::config::{ConfigError, Role, ServerConfig, ServerOptions};
+use crate::db::StoreError;
 use crate::pages;
 use crate::signal;
+use crate::state::AppState;
 
 /// How long [`RunningServer::shutdown`] waits for the listener tasks to stop
 /// before aborting them.
@@ -43,6 +46,19 @@ pub enum ServerError {
         #[source]
         source: std::io::Error,
     },
+    /// The SQLite database could not be opened or initialized.
+    #[error("failed to open the SQLite database at {path}: {source}")]
+    Database {
+        /// Database path from the configuration.
+        path: PathBuf,
+        /// Underlying SQLite / filesystem error.
+        #[source]
+        source: StoreError,
+    },
+    /// v2 settings from the environment (used by the [`RunningServer::start`]
+    /// convenience constructor) are invalid.
+    #[error("invalid configuration: {0}")]
+    Config(#[from] ConfigError),
 }
 
 /// A running server: one listener per role, each on its own tokio task.
@@ -54,6 +70,7 @@ pub struct RunningServer {
     signal_addr: Option<SocketAddr>,
     admin_addr: Option<SocketAddr>,
     web_addr: Option<SocketAddr>,
+    db_path: PathBuf,
     shutdown_tx: Option<watch::Sender<bool>>,
     handles: Vec<JoinHandle<()>>,
 }
@@ -66,6 +83,7 @@ impl fmt::Debug for RunningServer {
             .field("signal_addr", &self.signal_addr)
             .field("admin_addr", &self.admin_addr)
             .field("web_addr", &self.web_addr)
+            .field("db_path", &self.db_path)
             .finish_non_exhaustive()
     }
 }
@@ -78,7 +96,25 @@ impl RunningServer {
     /// `:0` address) binds an ephemeral port; the actual addresses are
     /// available through the accessors on the returned value.
     pub async fn start(config: ServerConfig) -> Result<Self, ServerError> {
+        let options = ServerOptions::from_env()?;
+        Self::start_with(config, options).await
+    }
+
+    /// Like [`RunningServer::start`], but takes explicit v2 [`ServerOptions`]
+    /// (database path, admin token, TURN secret/URLs/TTL, session TTL) instead
+    /// of reading them from the environment. This is what the binary uses and
+    /// what tests should use to stay independent of process-wide variables.
+    pub async fn start_with(
+        config: ServerConfig,
+        options: ServerOptions,
+    ) -> Result<Self, ServerError> {
         let started_at = Instant::now();
+        let state = AppState::new(&config, &options, started_at).map_err(|source| {
+            ServerError::Database {
+                path: options.db_path.clone(),
+                source,
+            }
+        })?;
         let (signal_on, admin_on, web_on) = config.role.listeners();
 
         let signal_listener = if signal_on {
@@ -104,7 +140,7 @@ impl RunningServer {
         let mut web_addr = None;
 
         if let Some((listener, addr)) = signal_listener {
-            let router = signal::router(&config, started_at);
+            let router = signal::router(state.clone());
             handles.push(spawn_listener(
                 "signal",
                 listener,
@@ -114,7 +150,7 @@ impl RunningServer {
             signal_addr = Some(addr);
         }
         if let Some((listener, addr)) = admin_listener {
-            let router = pages::admin_router(config.role, started_at);
+            let router = pages::admin_router(state.clone());
             handles.push(spawn_listener(
                 "admin",
                 listener,
@@ -124,7 +160,7 @@ impl RunningServer {
             admin_addr = Some(addr);
         }
         if let Some((listener, addr)) = web_listener {
-            let router = pages::web_router(config.role, started_at);
+            let router = pages::web_router(state.clone());
             handles.push(spawn_listener("web", listener, router, shutdown_rx.clone()));
             web_addr = Some(addr);
         }
@@ -134,6 +170,7 @@ impl RunningServer {
             signal_addr,
             admin_addr,
             web_addr,
+            db_path: options.db_path,
             shutdown_tx: Some(shutdown_tx),
             handles,
         })
@@ -157,6 +194,11 @@ impl RunningServer {
     /// Actual web placeholder listener address, if this role started it.
     pub fn web_addr(&self) -> Option<SocketAddr> {
         self.web_addr
+    }
+
+    /// SQLite database file this server opened (may be `:memory:`).
+    pub fn db_path(&self) -> &Path {
+        &self.db_path
     }
 
     /// Stop accepting connections and wait up to two seconds for the listener
@@ -210,7 +252,10 @@ fn spawn_listener(
     mut shutdown: watch::Receiver<bool>,
 ) -> JoinHandle<()> {
     tokio::spawn(async move {
-        let server = axum::serve(listener, router).with_graceful_shutdown(async move {
+        // `into_make_service_with_connect_info` lets the TURN handler key its
+        // per-IP rate limiter on the real TCP peer address.
+        let make_service = router.into_make_service_with_connect_info::<SocketAddr>();
+        let server = axum::serve(listener, make_service).with_graceful_shutdown(async move {
             let _ = shutdown.wait_for(|stopped| *stopped).await;
         });
         if let Err(error) = server.await {

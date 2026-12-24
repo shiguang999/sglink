@@ -16,6 +16,8 @@ members = [
     "crates/sglink-control",
     "crates/sglink-connect",
     "crates/sglink-devices",
+    "crates/sglink-link",
+    "crates/sglink-rtc",
     "crates/sglink-server",
     "crates/sglink-ui",
 ]

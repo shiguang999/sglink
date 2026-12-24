@@ -8,6 +8,7 @@
 
 | 文档 | 内容 |
 |---|---|
+| [调研-WebRTC-spike.md](调研-WebRTC-spike.md) | **WebRTC 选型 spike**：webrtc-rs 0.21.5（推荐，含 TURN）vs str0m 0.26（已验证回环）vs datachannel；构建耗时/能力/建议 |
 | [计划-v8-实施计划.md](计划-v8-实施计划.md) | **2026-12-24 开发计划（实施）**：WP1–WP10 工作流 + S0 本轮 Sprint（connect/auth/devices/server/ui）+ 质量门 |
 | [技术方案-v4-远程控制.md](技术方案-v4-远程控制.md) | **基于 `desk-gitea-demo` 7 个参考项目重新生成的技术方案**：范围 / 平台角色 / 参考项目盘点 / 技术选型 / 架构 / 流程 / 平台差异 / 安全 / 许可 / 风险 |
 | [计划-v4-远程控制.md](计划-v4-远程控制.md) | **开发计划**：现状基线 → M0 地基 → M1 Win 控 Android → M2 桌面被控 + Android 控制端 → M3 屏幕墙 + 我的设备 → M4 全组合；含验收与排期 |

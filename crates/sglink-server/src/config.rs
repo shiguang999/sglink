@@ -4,8 +4,17 @@
 //! Settings come from three sources, in increasing order of precedence:
 //! built-in defaults → environment variables → CLI flags. See `README.md` for
 //! the full table.
+//!
+//! [`ServerConfig`] is the original WP4 surface (roles, bind addresses and
+//! relay timings) and keeps its exact field set for compatibility. The v2
+//! settings (SQLite path, admin token, TURN secret/URLs/TTL and session TTL)
+//! live in the separate [`ServerOptions`] struct so existing struct literals
+//! keep compiling. `sglink-server`'s binary resolves both with
+//! [`ServerOptions::from_sources`]; embedders can use
+//! [`RunningServer::start_with`](crate::RunningServer::start_with).
 
 use std::net::SocketAddr;
+use std::path::PathBuf;
 use std::time::Duration;
 
 use thiserror::Error;
@@ -21,6 +30,16 @@ pub const DEFAULT_RELAY_TOKEN_TTL: Duration = Duration::from_secs(30);
 /// Default time the first relay client waits for the second, counted from the
 /// first client connecting.
 pub const DEFAULT_RELAY_PAIR_TIMEOUT: Duration = Duration::from_secs(15);
+/// Default SQLite database file, relative to the process working directory.
+pub const DEFAULT_DB_PATH: &str = "sglink.db";
+/// Default TURN credential lifetime, in seconds (coturn REST convention: 600).
+pub const DEFAULT_TURN_TTL_SECS: u64 = 600;
+/// Largest TURN credential lifetime accepted by the API, in seconds.
+pub const MAX_TURN_TTL_SECS: u64 = 3600;
+/// Default session lifetime: 30 days.
+pub const DEFAULT_SESSION_TTL_SECS: u64 = 30 * 24 * 60 * 60;
+/// Default TURN URL advertised when `SGLINK_TURN_URLS` is not set.
+pub const DEFAULT_TURN_URL: &str = "turn:9586?transport=udp";
 
 /// Invalid configuration value or unknown CLI argument.
 #[derive(Debug, Clone, PartialEq, Eq, Error)]
@@ -37,7 +56,7 @@ pub enum Role {
     All,
     /// Signal + relay listener only (9585/TCP). `relay` is an alias of this role.
     Signal,
-    /// Admin placeholder listener only (9588/TCP).
+    /// Admin API + console listener only (9588/TCP).
     Admin,
     /// Web client placeholder listener only (9589/TCP).
     Web,
@@ -78,11 +97,15 @@ impl Role {
     }
 }
 
-/// Resolved configuration for one `sglink-server` process.
+/// Resolved v1 configuration for one `sglink-server` process.
 ///
 /// The bind addresses are always present, even when [`Role`] does not start
 /// that listener; `127.0.0.1:0` asks the OS for an ephemeral port (the actual
 /// address is printed at startup and available through [`RunningServer`]).
+///
+/// v2 settings (SQLite path, admin token, TURN configuration, session TTL) are
+/// in [`ServerOptions`]; this struct's fields intentionally stay unchanged so
+/// existing callers that build it with a struct literal keep compiling.
 ///
 /// [`RunningServer`]: crate::RunningServer
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -91,7 +114,7 @@ pub struct ServerConfig {
     pub role: Role,
     /// Signaling + relay listener address (default `0.0.0.0:9585`).
     pub bind_signal: SocketAddr,
-    /// Admin placeholder listener address (default `0.0.0.0:9588`).
+    /// Admin listener address (default `0.0.0.0:9588`).
     pub bind_admin: SocketAddr,
     /// Web placeholder listener address (default `0.0.0.0:9589`).
     pub bind_web: SocketAddr,
@@ -114,95 +137,225 @@ impl Default for ServerConfig {
     }
 }
 
+/// Resolved v2 settings, kept separate from [`ServerConfig`] for API
+/// compatibility.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ServerOptions {
+    /// SQLite database file (default `sglink.db`; `:memory:` is accepted for
+    /// ephemeral runs and tests). Parent directories are created on startup.
+    pub db_path: PathBuf,
+    /// Admin API token from `SGLINK_ADMIN_TOKEN`. `None` (the default) disables
+    /// `/api/admin/*` on the 9588 listener with `503 admin_disabled`; the HTML
+    /// console itself stays available because it carries no data.
+    pub admin_token: Option<String>,
+    /// Shared coturn REST secret from `SGLINK_TURN_SECRET`. `None` (the
+    /// default) makes `POST /api/turn-credentials` answer `503 turn_disabled`.
+    pub turn_secret: Option<String>,
+    /// TURN URLs returned by `POST /api/turn-credentials` (default
+    /// `turn:9586?transport=udp`; `SGLINK_TURN_URLS` is a comma-separated list).
+    pub turn_urls: Vec<String>,
+    /// Default TURN credential lifetime (default 600s; 1–3600s).
+    pub turn_ttl: Duration,
+    /// Login session lifetime (default 30 days).
+    pub session_ttl: Duration,
+}
+
+impl Default for ServerOptions {
+    fn default() -> Self {
+        Self {
+            db_path: PathBuf::from(DEFAULT_DB_PATH),
+            admin_token: None,
+            turn_secret: None,
+            turn_urls: vec![DEFAULT_TURN_URL.to_string()],
+            turn_ttl: Duration::from_secs(DEFAULT_TURN_TTL_SECS),
+            session_ttl: Duration::from_secs(DEFAULT_SESSION_TTL_SECS),
+        }
+    }
+}
+
+impl ServerOptions {
+    /// Resolve both the v1 [`ServerConfig`] and the v2 [`ServerOptions`] from a
+    /// CLI argument iterator (without `argv[0]`) and an environment lookup
+    /// function. CLI flags override environment variables, which override the
+    /// built-in defaults. This is what the `sglink-server` binary uses.
+    pub fn from_sources<I, F>(args: I, env: F) -> Result<(ServerConfig, ServerOptions), ConfigError>
+    where
+        I: IntoIterator<Item = String>,
+        F: Fn(&str) -> Option<String>,
+    {
+        parse_sources(args, env)
+    }
+
+    /// Read v2 settings from the current process environment for the
+    /// library convenience constructor [`RunningServer::start`].
+    ///
+    /// When `SGLINK_DB_PATH` is not set, the database defaults to `:memory:`
+    /// here (so calling `start(config)` from tests or embedders does not drop
+    /// `sglink.db` into the working directory); the shipped binary and
+    /// [`ServerOptions::from_sources`] default to `sglink.db` instead.
+    ///
+    /// [`RunningServer::start`]: crate::RunningServer::start
+    pub fn from_env() -> Result<Self, ConfigError> {
+        let env = |key: &str| std::env::var(key).ok();
+        let mut options = Self::default();
+        if !apply_env_options(&mut options, &env)? {
+            options.db_path = PathBuf::from(":memory:");
+        }
+        Ok(options)
+    }
+}
+
 impl ServerConfig {
-    /// Resolve configuration from an argument iterator (without `argv[0]`) and
-    /// an environment lookup function. CLI flags override environment
+    /// Resolve v1 configuration from an argument iterator (without `argv[0]`)
+    /// and an environment lookup function. CLI flags override environment
     /// variables, which override the built-in defaults.
     ///
-    /// `--help` / `--version` are handled by the binary before this function is
-    /// called; they are treated as unknown arguments here.
+    /// This is the v1-compatible entry point: it accepts the v2 flags too, but
+    /// discards the v2 values (use [`ServerOptions::from_sources`] to keep
+    /// them). `--help` / `--version` are handled by the binary before this
+    /// function is called; they are treated as unknown arguments here.
     pub fn from_sources<I, F>(args: I, env: F) -> Result<Self, ConfigError>
     where
         I: IntoIterator<Item = String>,
         F: Fn(&str) -> Option<String>,
     {
-        let mut config = Self::default();
-        let env_value = |key: &str| {
-            env(key)
-                .map(|value| value.trim().to_string())
-                .filter(|value| !value.is_empty())
-        };
-
-        if let Some(value) = env_value("SGLINK_ROLE") {
-            config.role = Role::parse(&value)?;
-        }
-        if let Some(value) = env_value("SGLINK_BIND_SIGNAL") {
-            config.bind_signal = parse_bind("SGLINK_BIND_SIGNAL", &value)?;
-        }
-        if let Some(value) = env_value("SGLINK_BIND_ADMIN") {
-            config.bind_admin = parse_bind("SGLINK_BIND_ADMIN", &value)?;
-        }
-        if let Some(value) = env_value("SGLINK_BIND_WEB") {
-            config.bind_web = parse_bind("SGLINK_BIND_WEB", &value)?;
-        }
-        if let Some(value) = env_value("SGLINK_RELAY_TOKEN_TTL_SECS") {
-            config.relay_token_ttl = parse_secs("SGLINK_RELAY_TOKEN_TTL_SECS", &value)?;
-        }
-        if let Some(value) = env_value("SGLINK_RELAY_PAIR_TIMEOUT_SECS") {
-            config.relay_pair_timeout = parse_secs("SGLINK_RELAY_PAIR_TIMEOUT_SECS", &value)?;
-        }
-
-        let args: Vec<String> = args.into_iter().collect();
-        let mut index = 0;
-        while index < args.len() {
-            let raw = &args[index];
-            let (flag, inline) = match raw.split_once('=') {
-                Some((flag, value)) if flag.starts_with("--") => {
-                    (flag.to_string(), Some(value.to_string()))
-                }
-                _ => (raw.clone(), None),
-            };
-            match flag.as_str() {
-                "--role" => {
-                    let value = flag_value(&flag, inline, &args, &mut index)?;
-                    config.role = Role::parse(&value)?;
-                }
-                "--bind-signal" => {
-                    let value = flag_value(&flag, inline, &args, &mut index)?;
-                    config.bind_signal = parse_bind(&flag, &value)?;
-                }
-                "--bind-admin" => {
-                    let value = flag_value(&flag, inline, &args, &mut index)?;
-                    config.bind_admin = parse_bind(&flag, &value)?;
-                }
-                "--bind-web" => {
-                    let value = flag_value(&flag, inline, &args, &mut index)?;
-                    config.bind_web = parse_bind(&flag, &value)?;
-                }
-                "--relay-token-ttl-secs" => {
-                    let value = flag_value(&flag, inline, &args, &mut index)?;
-                    config.relay_token_ttl = parse_secs(&flag, &value)?;
-                }
-                "--relay-pair-timeout-secs" => {
-                    let value = flag_value(&flag, inline, &args, &mut index)?;
-                    config.relay_pair_timeout = parse_secs(&flag, &value)?;
-                }
-                other => {
-                    return Err(ConfigError(format!(
-                        "unexpected argument {other:?}: expected --role, --bind-signal, --bind-admin, --bind-web, --relay-token-ttl-secs or --relay-pair-timeout-secs"
-                    )));
-                }
-            }
-            index += 1;
-        }
-        Ok(config)
+        parse_sources(args, env).map(|(config, _options)| config)
     }
 
-    /// Resolve configuration from the current process (`argv[1..]` and the
+    /// Resolve v1 configuration from the current process (`argv[1..]` and the
     /// `SGLINK_*` environment variables).
     pub fn from_process() -> Result<Self, ConfigError> {
         Self::from_sources(std::env::args().skip(1), |key| std::env::var(key).ok())
     }
+}
+
+fn parse_sources<I, F>(args: I, env: F) -> Result<(ServerConfig, ServerOptions), ConfigError>
+where
+    I: IntoIterator<Item = String>,
+    F: Fn(&str) -> Option<String>,
+{
+    let mut config = ServerConfig::default();
+    let mut options = ServerOptions::default();
+    let env_value = |key: &str| {
+        env(key)
+            .map(|value| value.trim().to_string())
+            .filter(|value| !value.is_empty())
+    };
+
+    if let Some(value) = env_value("SGLINK_ROLE") {
+        config.role = Role::parse(&value)?;
+    }
+    if let Some(value) = env_value("SGLINK_BIND_SIGNAL") {
+        config.bind_signal = parse_bind("SGLINK_BIND_SIGNAL", &value)?;
+    }
+    if let Some(value) = env_value("SGLINK_BIND_ADMIN") {
+        config.bind_admin = parse_bind("SGLINK_BIND_ADMIN", &value)?;
+    }
+    if let Some(value) = env_value("SGLINK_BIND_WEB") {
+        config.bind_web = parse_bind("SGLINK_BIND_WEB", &value)?;
+    }
+    if let Some(value) = env_value("SGLINK_RELAY_TOKEN_TTL_SECS") {
+        config.relay_token_ttl = parse_secs("SGLINK_RELAY_TOKEN_TTL_SECS", &value)?;
+    }
+    if let Some(value) = env_value("SGLINK_RELAY_PAIR_TIMEOUT_SECS") {
+        config.relay_pair_timeout = parse_secs("SGLINK_RELAY_PAIR_TIMEOUT_SECS", &value)?;
+    }
+    apply_env_options(&mut options, &env)?;
+
+    let args: Vec<String> = args.into_iter().collect();
+    let mut index = 0;
+    while index < args.len() {
+        let raw = &args[index];
+        let (flag, inline) = match raw.split_once('=') {
+            Some((flag, value)) if flag.starts_with("--") => {
+                (flag.to_string(), Some(value.to_string()))
+            }
+            _ => (raw.clone(), None),
+        };
+        match flag.as_str() {
+            "--role" => {
+                let value = flag_value(&flag, inline, &args, &mut index)?;
+                config.role = Role::parse(&value)?;
+            }
+            "--bind-signal" => {
+                let value = flag_value(&flag, inline, &args, &mut index)?;
+                config.bind_signal = parse_bind(&flag, &value)?;
+            }
+            "--bind-admin" => {
+                let value = flag_value(&flag, inline, &args, &mut index)?;
+                config.bind_admin = parse_bind(&flag, &value)?;
+            }
+            "--bind-web" => {
+                let value = flag_value(&flag, inline, &args, &mut index)?;
+                config.bind_web = parse_bind(&flag, &value)?;
+            }
+            "--relay-token-ttl-secs" => {
+                let value = flag_value(&flag, inline, &args, &mut index)?;
+                config.relay_token_ttl = parse_secs(&flag, &value)?;
+            }
+            "--relay-pair-timeout-secs" => {
+                let value = flag_value(&flag, inline, &args, &mut index)?;
+                config.relay_pair_timeout = parse_secs(&flag, &value)?;
+            }
+            "--db" => {
+                let value = flag_value(&flag, inline, &args, &mut index)?;
+                options.db_path = parse_db_path(&flag, &value)?;
+            }
+            "--turn-urls" => {
+                let value = flag_value(&flag, inline, &args, &mut index)?;
+                options.turn_urls = parse_turn_urls(&flag, &value)?;
+            }
+            "--turn-ttl-secs" => {
+                let value = flag_value(&flag, inline, &args, &mut index)?;
+                options.turn_ttl = parse_turn_ttl(&flag, &value)?;
+            }
+            "--session-ttl-secs" => {
+                let value = flag_value(&flag, inline, &args, &mut index)?;
+                options.session_ttl = parse_secs(&flag, &value)?;
+            }
+            other => {
+                return Err(ConfigError(format!(
+                    "unexpected argument {other:?}: expected --role, --bind-signal, --bind-admin, --bind-web, --relay-token-ttl-secs, --relay-pair-timeout-secs, --db, --turn-urls, --turn-ttl-secs or --session-ttl-secs"
+                )));
+            }
+        }
+        index += 1;
+    }
+    Ok((config, options))
+}
+
+/// Apply the v2 environment variables to `options`; returns whether
+/// `SGLINK_DB_PATH` was explicitly configured.
+fn apply_env_options<F>(options: &mut ServerOptions, env: &F) -> Result<bool, ConfigError>
+where
+    F: Fn(&str) -> Option<String>,
+{
+    let env_value = |key: &str| {
+        env(key)
+            .map(|value| value.trim().to_string())
+            .filter(|value| !value.is_empty())
+    };
+    let mut db_configured = false;
+    if let Some(value) = env_value("SGLINK_DB_PATH") {
+        options.db_path = parse_db_path("SGLINK_DB_PATH", &value)?;
+        db_configured = true;
+    }
+    if let Some(value) = env_value("SGLINK_ADMIN_TOKEN") {
+        options.admin_token = Some(value);
+    }
+    if let Some(value) = env_value("SGLINK_TURN_SECRET") {
+        options.turn_secret = Some(value);
+    }
+    if let Some(value) = env_value("SGLINK_TURN_URLS") {
+        options.turn_urls = parse_turn_urls("SGLINK_TURN_URLS", &value)?;
+    }
+    if let Some(value) = env_value("SGLINK_TURN_TTL_SECS") {
+        options.turn_ttl = parse_turn_ttl("SGLINK_TURN_TTL_SECS", &value)?;
+    }
+    if let Some(value) = env_value("SGLINK_SESSION_TTL_SECS") {
+        options.session_ttl = parse_secs("SGLINK_SESSION_TTL_SECS", &value)?;
+    }
+    Ok(db_configured)
 }
 
 fn default_bind(value: &str) -> SocketAddr {
@@ -248,4 +401,50 @@ fn parse_secs(key: &str, value: &str) -> Result<Duration, ConfigError> {
         )));
     }
     Ok(Duration::from_secs(seconds))
+}
+
+fn parse_db_path(key: &str, value: &str) -> Result<PathBuf, ConfigError> {
+    if value.trim().is_empty() {
+        return Err(ConfigError(format!(
+            "invalid {key} value {value:?}: path must not be empty"
+        )));
+    }
+    Ok(PathBuf::from(value))
+}
+
+fn parse_turn_urls(key: &str, value: &str) -> Result<Vec<String>, ConfigError> {
+    let urls: Vec<String> = value
+        .split(',')
+        .map(str::trim)
+        .filter(|url| !url.is_empty())
+        .map(str::to_string)
+        .collect();
+    if urls.is_empty() {
+        return Err(ConfigError(format!(
+            "invalid {key} value {value:?}: at least one TURN URL is required"
+        )));
+    }
+    for url in &urls {
+        if !(url.starts_with("turn:") || url.starts_with("turns:")) {
+            return Err(ConfigError(format!(
+                "invalid {key} value {value:?}: URL {url:?} must start with `turn:` or `turns:`"
+            )));
+        }
+        if url.len() > 512 {
+            return Err(ConfigError(format!(
+                "invalid {key} value {value:?}: URL {url:?} must be at most 512 bytes"
+            )));
+        }
+    }
+    Ok(urls)
+}
+
+fn parse_turn_ttl(key: &str, value: &str) -> Result<Duration, ConfigError> {
+    let seconds = parse_secs(key, value)?;
+    if seconds.as_secs() > MAX_TURN_TTL_SECS {
+        return Err(ConfigError(format!(
+            "invalid {key} value {value:?}: must be at most {MAX_TURN_TTL_SECS} seconds"
+        )));
+    }
+    Ok(seconds)
 }

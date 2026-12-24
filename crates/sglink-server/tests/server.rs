@@ -233,7 +233,7 @@ async fn all_role_serves_health_and_placeholder_pages() {
     assert_eq!(root.json()["signal"], json!("/ws"));
     assert_eq!(root.json()["health"], json!("/health"));
 
-    // 9588: admin placeholder HTML on / and /admin, JSON /health.
+    // 9588: admin console HTML on / and /admin, JSON /health.
     for path in ["/", "/admin"] {
         let reply = http_get(admin, path).await;
         assert_eq!(reply.status, 200, "GET admin {path}");
@@ -244,9 +244,15 @@ async fn all_role_serves_health_and_placeholder_pages() {
             "admin {path} content-type: {:?}",
             reply.header("content-type")
         );
+        // The WP4 placeholder was replaced by the real v2 console in WP4b; the
+        // title and the admin API references must be present.
         assert!(
-            reply.body.contains("SgLink 管理台 — 占位"),
-            "admin placeholder text missing at {path}"
+            reply.body.contains("SgLink 管理台"),
+            "admin console title missing at {path}"
+        );
+        assert!(
+            reply.body.contains("/api/admin/stats"),
+            "admin console does not reference the admin API at {path}"
         );
     }
     let health = http_get(admin, "/health").await;

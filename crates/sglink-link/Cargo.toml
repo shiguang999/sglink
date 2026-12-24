@@ -1,0 +1,26 @@
+[package]
+name = "sglink-link"
+description = "SgLink client-side link: server relay client (L3), auth handshake, media frames"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+authors.workspace = true
+repository.workspace = true
+license.workspace = true
+
+[dependencies]
+futures-util = "0.3"
+sglink-connect = { path = "../sglink-connect" }
+sglink-interconnect.workspace = true
+sglink-identity.workspace = true
+serde.workspace = true
+serde_json.workspace = true
+thiserror.workspace = true
+tokio = { workspace = true, features = ["net", "io-util", "rt", "macros", "time", "sync"] }
+tokio-tungstenite = "0.29"
+
+[dev-dependencies]
+sglink-server = { path = "../sglink-server" }
+
+[lints]
+workspace = true

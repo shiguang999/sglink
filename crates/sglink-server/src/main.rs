@@ -1,14 +1,14 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
-//! `sglink-server` binary: 9585/TCP signaling + relay, 9588 admin placeholder,
-//! 9589 web placeholder. TLS is terminated by a reverse proxy (nginx); this
-//! process listens plaintext HTTP/WS.
+//! `sglink-server` binary: 9585/TCP signaling + relay + account/device/TURN
+//! APIs, 9588 admin API + console, 9589 web placeholder. TLS is terminated by
+//! a reverse proxy (nginx); this process listens plaintext HTTP/WS.
 
 use std::process::ExitCode;
 
-use sglink_server::{RunningServer, ServerConfig};
+use sglink_server::{RunningServer, ServerOptions};
 
 const USAGE: &str = "\
-SgLink server — 9585 signaling + relay, 9588 admin, 9589 web (WP4 skeleton)
+SgLink server v2 — 9585 signaling + relay + APIs, 9588 admin, 9589 web
 
 USAGE:
     sglink-server [OPTIONS]
@@ -17,10 +17,14 @@ OPTIONS:
     --role <all|signal|relay|admin|web>  Listeners to start (default: all;
                                          `relay` is an alias of `signal`)
     --bind-signal <IP:PORT>              Signaling + relay listener (default: 0.0.0.0:9585)
-    --bind-admin <IP:PORT>               Admin placeholder listener (default: 0.0.0.0:9588)
+    --bind-admin <IP:PORT>               Admin console + API listener (default: 0.0.0.0:9588)
     --bind-web <IP:PORT>                 Web placeholder listener (default: 0.0.0.0:9589)
     --relay-token-ttl-secs <SECS>        Relay token lifetime (default: 30)
     --relay-pair-timeout-secs <SECS>     First relay client's wait for the second (default: 15)
+    --db <PATH>                          SQLite database file (default: sglink.db; `:memory:` supported)
+    --turn-urls <CSV>                    Comma-separated TURN URLs (default: turn:9586?transport=udp)
+    --turn-ttl-secs <SECS>               Default TURN credential TTL, 1-3600 (default: 600)
+    --session-ttl-secs <SECS>            Login session lifetime (default: 2592000 = 30 days)
     -h, --help                           Print this help
     -V, --version                        Print version
 
@@ -31,10 +35,21 @@ ENVIRONMENT (CLI flags take precedence over these; defaults apply when neither i
     SGLINK_BIND_WEB                      default 0.0.0.0:9589
     SGLINK_RELAY_TOKEN_TTL_SECS          default 30
     SGLINK_RELAY_PAIR_TIMEOUT_SECS       default 15
+    SGLINK_DB_PATH                       default sglink.db (parent directories are created)
+    SGLINK_TURN_URLS                     comma-separated turn:/turns: URLs, default turn:9586?transport=udp
+    SGLINK_TURN_TTL_SECS                 default 600 (1-3600)
+    SGLINK_SESSION_TTL_SECS              default 2592000 (30 days)
+    SGLINK_ADMIN_TOKEN                   bearer token for /api/admin/* on 9588; unset => 503 admin_disabled
+    SGLINK_TURN_SECRET                   coturn REST shared secret; unset => 503 turn_disabled
+
+Secrets are read from the environment only (never from argv) so they do not
+show up in the process list.
 
 TLS is terminated by nginx; this process serves plaintext HTTP/WS (GET /ws and
-GET /relay?token=... on 9585/TCP). Use port 0 (e.g. 127.0.0.1:0) for an
-ephemeral port; the bound addresses are printed on startup.
+GET /relay?token=... on 9585/TCP; /api/auth/*, /api/devices*, /api/turn-credentials
+and /api/relay-token on 9585; /, /admin and /api/admin/* on 9588). Use port 0
+(e.g. 127.0.0.1:0) for an ephemeral port; the bound addresses are printed on
+startup.
 ";
 
 #[tokio::main]
@@ -49,15 +64,19 @@ async fn main() -> ExitCode {
         return ExitCode::SUCCESS;
     }
 
-    let config = match ServerConfig::from_sources(args, |key| std::env::var(key).ok()) {
-        Ok(config) => config,
+    let (config, options) = match ServerOptions::from_sources(args, |key| std::env::var(key).ok()) {
+        Ok(parsed) => parsed,
         Err(error) => {
             eprintln!("error: {error}\n\n{USAGE}");
             return ExitCode::from(2);
         }
     };
 
-    let server = match RunningServer::start(config).await {
+    let db_path = options.db_path.display().to_string();
+    let admin_enabled = options.admin_token.is_some();
+    let turn_enabled = options.turn_secret.is_some();
+
+    let server = match RunningServer::start_with(config, options).await {
         Ok(server) => server,
         Err(error) => {
             eprintln!("error: {error}");
@@ -66,13 +85,26 @@ async fn main() -> ExitCode {
     };
 
     println!("[sglink-server] role {}", server.role().as_str());
+    println!("[sglink-server] sqlite database: {db_path}");
     if let Some(addr) = server.signal_addr() {
         println!(
-            "[sglink-server] signal + relay listening on {addr} (ws: /ws, relay: /relay?token=..., health: /health)"
+            "[sglink-server] signal + relay listening on {addr} (ws: /ws, relay: /relay?token=..., auth: /api/auth/*, devices: /api/devices*, turn: /api/turn-credentials [{}], health: /health)",
+            if turn_enabled {
+                "enabled"
+            } else {
+                "disabled: set SGLINK_TURN_SECRET"
+            }
         );
     }
     if let Some(addr) = server.admin_addr() {
-        println!("[sglink-server] admin placeholder listening on {addr} (/, /admin, /health)");
+        println!(
+            "[sglink-server] admin console + API listening on {addr} (/, /admin, /api/admin/*, /health){}",
+            if admin_enabled {
+                ""
+            } else {
+                " — admin API disabled: set SGLINK_ADMIN_TOKEN"
+            }
+        );
     }
     if let Some(addr) = server.web_addr() {
         println!("[sglink-server] web placeholder listening on {addr} (/, /app, /health)");

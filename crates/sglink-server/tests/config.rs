@@ -3,9 +3,10 @@
 //! validation. No sockets are opened here.
 
 use std::net::SocketAddr;
+use std::path::PathBuf;
 use std::time::Duration;
 
-use sglink_server::{Role, ServerConfig};
+use sglink_server::{Role, ServerConfig, ServerOptions};
 
 fn no_env(_key: &str) -> Option<String> {
     None
@@ -152,6 +153,95 @@ fn invalid_arguments_and_env_values_are_rejected() {
         assert!(
             ServerConfig::from_sources(Vec::<String>::new(), env).is_err(),
             "expected an error for {key}=nope"
+        );
+    }
+}
+
+#[test]
+fn v2_options_parse_from_env_and_cli_and_validate() {
+    let env = |key: &str| match key {
+        "SGLINK_DB_PATH" => Some("/tmp/from-env.db".to_string()),
+        "SGLINK_ADMIN_TOKEN" => Some("  admin-from-env  ".to_string()),
+        "SGLINK_TURN_SECRET" => Some("turn-secret-from-env".to_string()),
+        "SGLINK_TURN_URLS" => {
+            Some("turn:a.example:1?transport=udp, turns:b.example:2?transport=tcp ".to_string())
+        }
+        "SGLINK_TURN_TTL_SECS" => Some("120".to_string()),
+        "SGLINK_SESSION_TTL_SECS" => Some("90".to_string()),
+        _ => None,
+    };
+    let args = [
+        "--db",
+        "/tmp/from-cli.db",
+        "--turn-urls=turn:c.example:3?transport=udp",
+        "--turn-ttl-secs=60",
+        "--session-ttl-secs",
+        "45",
+    ]
+    .map(String::from);
+    let (config, options) = ServerOptions::from_sources(args, env).expect("valid v2 config");
+    // The v1 surface is unaffected by the v2 flags.
+    assert_eq!(config, ServerConfig::default());
+    // CLI wins over env for the v2 settings...
+    assert_eq!(options.db_path, PathBuf::from("/tmp/from-cli.db"));
+    assert_eq!(options.turn_urls, ["turn:c.example:3?transport=udp"]);
+    assert_eq!(options.turn_ttl, Duration::from_secs(60));
+    assert_eq!(options.session_ttl, Duration::from_secs(45));
+    // ...while env-only values (tokens and secrets, which are never CLI flags)
+    // are trimmed and applied.
+    assert_eq!(options.admin_token.as_deref(), Some("admin-from-env"));
+    assert_eq!(options.turn_secret.as_deref(), Some("turn-secret-from-env"));
+
+    let (_, defaults) =
+        ServerOptions::from_sources(Vec::<String>::new(), no_env).expect("default v2 options");
+    assert_eq!(defaults, ServerOptions::default());
+    assert_eq!(defaults.db_path, PathBuf::from("sglink.db"));
+    assert_eq!(defaults.admin_token, None);
+    assert_eq!(defaults.turn_secret, None);
+    assert_eq!(defaults.turn_urls, ["turn:9586?transport=udp"]);
+    assert_eq!(defaults.turn_ttl, Duration::from_secs(600));
+    assert_eq!(defaults.session_ttl, Duration::from_secs(30 * 24 * 60 * 60));
+
+    // Trimmed/blank env values are treated as unset.
+    let blank_tokens = |key: &str| match key {
+        "SGLINK_ADMIN_TOKEN" | "SGLINK_TURN_SECRET" | "SGLINK_DB_PATH" => Some("   ".to_string()),
+        _ => None,
+    };
+    let (_, defaults) = ServerOptions::from_sources(Vec::<String>::new(), blank_tokens)
+        .expect("blank env values are ignored");
+    assert_eq!(defaults, ServerOptions::default());
+
+    // Invalid v2 environment values are rejected.
+    for (key, value) in [
+        ("SGLINK_TURN_URLS", "http://not-a-turn-url"),
+        ("SGLINK_TURN_URLS", " , "),
+        ("SGLINK_TURN_TTL_SECS", "0"),
+        ("SGLINK_TURN_TTL_SECS", "3601"),
+        ("SGLINK_TURN_TTL_SECS", "soon"),
+        ("SGLINK_SESSION_TTL_SECS", "0"),
+        ("SGLINK_SESSION_TTL_SECS", "nope"),
+    ] {
+        let env = |lookup: &str| (lookup == key).then(|| value.to_string());
+        assert!(
+            ServerOptions::from_sources(Vec::<String>::new(), env).is_err(),
+            "expected an error for {key}={value:?}"
+        );
+    }
+
+    // Invalid v2 CLI values are rejected too.
+    for case in [
+        &["--db", ""][..],
+        &["--turn-urls", "stun:example.com:3478"],
+        &["--turn-urls", ""],
+        &["--turn-ttl-secs", "0"],
+        &["--turn-ttl-secs", "3601"],
+        &["--session-ttl-secs", "0"],
+        &["--db"],
+    ] {
+        let args: Vec<String> = case.iter().map(|value| (*value).to_string()).collect();
+        assert!(
+            ServerOptions::from_sources(args, no_env).is_err(),
+            "expected an error for {case:?}"
         );
     }
 }

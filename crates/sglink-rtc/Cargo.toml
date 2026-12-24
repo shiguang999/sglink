@@ -1,0 +1,18 @@
+[package]
+name = "sglink-rtc"
+description = "SgLink WebRTC transport (spike): ICE/DTLS/SRTP/DataChannel"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+authors.workspace = true
+repository.workspace = true
+license.workspace = true
+
+[dependencies]
+# WP7a 选型：str0m（纯 Rust、sans-IO）。仅启用 aws-lc-rs 加密后端，
+# 关闭默认的 examples feature（会拉 rouille 等 HTTP 示例依赖）。
+str0m = { version = "0.26.0", default-features = false, features = ["aws-lc-rs"] }
+thiserror = { workspace = true }
+
+[lints]
+workspace = true
