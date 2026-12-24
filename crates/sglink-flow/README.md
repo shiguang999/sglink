@@ -6,6 +6,9 @@
 > **四级回落引擎**、**WebRTC（L2 P2P / L4 TURN）** 与 **自研 TCP 中继（L3）** 串成
 > `connect_peer(peer_id)`（对等主动发起）、`connect_peer_as_offerer(peer_id)`（强制
 > offerer）与 `accept_incoming(timeout)`（被动接收）三种调用方式。
+> **TLS（WP7r）**：`Endpoint::new("wss://host:port", ...)` / `"https://host:port"` 走
+> `wss://` 信令与中继、`https://` TURN 凭据；系统 roots + 可选
+> `SGLINK_TLS_EXTRA_CA` / `FlowConfig::with_tls_extra_ca` 私有 CA。
 > 对应 [连接与端口方案 v7 · 四级回落](../../docs/连接与端口方案-v7-四级回落.md)、
 > [实施计划 v8 · §11 WP7f / §17 WP7m](../../docs/计划-v8-实施计划.md)。许可：AGPL-3.0-or-later。
 
@@ -13,8 +16,9 @@
 
 | 能力 | API |
 |---|---|
-| 本地端点：`SignalClient` 连接 `ws://<server>/ws` + `register(device_id)` | `Endpoint::new(server, device_id)` / `Endpoint::from_addr` / `Endpoint::connect() -> FlowClient` |
-| 回落配置：四级计划/超时 + L2/L4 的 RTC 参数 + TURN 凭据地址 | `FlowConfig`（`with_connect_config` / `disable_level` / `force_level` / `with_stun_host` / `with_turn_host` / `with_turn_url` / `with_udp_addrs` / `with_l2_rtc` / …） |
+| 本地端点：`SignalClient` 连接 `ws://<server>/ws`（TLS 时 `wss://`）+ `register(device_id)` | `Endpoint::new(server, device_id)` / `Endpoint::from_addr` / `Endpoint::connect() -> FlowClient` |
+| 回落配置：四级计划/超时 + L2/L4 的 RTC 参数 + TURN 凭据地址 + TLS 额外 CA | `FlowConfig`（`with_connect_config` / `disable_level` / `force_level` / `with_stun_host` / `with_turn_host` / `with_turn_url` / `with_udp_addrs` / `with_l2_rtc` / `with_tls_extra_ca` / …） |
+| **TLS（WP7r）** | `Endpoint::new("wss://host:port", ...)` 或 `"https://host:port"`：信令 `wss://`、中继 `wss://`、TURN 凭据 `https://`；系统 roots + `SGLINK_TLS_EXTRA_CA`（PEM）或 `FlowConfig::with_tls_extra_ca(path)`；`FlowClient::server()` 返回归一化 endpoint（TLS 为 `wss://host:port`） |
 | **L1 `LanDirect`** | 未实现（9587/mDNS 未接入）：探针直接返回 `UnimplementedLevel`，引擎继续 L2 |
 | **L2 `P2p`（WebRTC）** | `RtcConfig::l2(stun_host)`（`stun:<host>:9585`，策略 `All`，不带 TURN）；SDP/ICE 经 `/ws` `signal` 交换；等 `ChannelOpen` → `Connection::Rtc`（`level() == P2p`） |
 | **L3 `TcpRelay`** | 复用 `sglink_link::pair_via_signal`（字典序分角、`relay_token` 经 signal 交换）→ `Connection::Relay(RelayConnection)`；等待 SDP 时暂存的 `relay_token` 优先复用 |
@@ -24,12 +28,15 @@
 | **被动接收入站（被控端，S6 / WP7m）** | `FlowClient::accept_incoming(timeout)`：等待任意 peer 的 L2/L4 `rtc_offer` 或 L3 `relay_token` → 强制以 **answerer** 建连 → `IncomingConnection { peer_id, connection }`；超时 `Ok(None)`；无关 / 计划外信令忽略并缓存 |
 | **强制 offerer（控制端连被控端，S6 / WP7m）** | `FlowClient::connect_peer_as_offerer(peer_id)`：与 `connect_peer` 同计划/预检/报告，但强制 offerer（L2/L4 `rtc_offer`、L3 `offer_relay_token`），不按 `device_id` 字典序选举；与 `accept_incoming` 配对时被控端 id 大小无关 |
 | TURN 凭据 | `TurnCredentials { username, password, urls, ttl, expires_at }`；`FlowClient::last_turn_credentials()` 可观测；`Debug` 对密码打码 |
-| 错误模型 | `FlowError`：`Link` / `Rtc` / `Io` / `PeerOffline` / `ConnectFailed(ConnectReport)` / `Protocol` / `UnimplementedLevel` / `TurnCredentials{status,body}` / `TurnResponse` / `ConnectionFailed` / `Timeout` |
+| 错误模型 | `FlowError`：`Link` / `Rtc` / `Io` / `Tls` / `PeerOffline` / `ConnectFailed(ConnectReport)` / `Protocol` / `UnimplementedLevel` / `TurnCredentials{status,body}` / `TurnResponse` / `ConnectionFailed` / `Timeout` |
 | 预检 | `connect_peer` 默认先 `lookup(peer_id)`：离线快速返回 `FlowError::PeerOffline`（可用 `with_preflight_lookup(false)` 关闭） |
 
-**没有引入新的第三方运行时依赖**：新增 dev-dependency `sglink-server`（真实服务端回环测试）、
-`tokio` 的 `rt-multi-thread` feature（测试 runtime）以及 `rtc = "=0.21.5"`（mock TURN 夹具的
-STUN/TURN 协议类型；与 `sglink-rtc` 锁步、已在 `Cargo.lock` 中）。
+**没有引入新的第三方运行时依赖**：TLS 复用 `sglink-link` 的 `rustls` / `tokio-rustls`
+实现（`sglink_link::tls`）。dev-dependency 新增 `rcgen`（自签 CA / 服务器证书）、
+`rustls` / `tokio-rustls`（TLS HTTP 测试服务器）与 `tempfile`（CA PEM 临时文件）；
+另有 `sglink-server`（真实服务端回环测试）、`tokio` 的 `rt-multi-thread` feature
+（测试 runtime）以及 `rtc = "=0.21.5"`（mock TURN 夹具的 STUN/TURN 协议类型；
+与 `sglink-rtc` 锁步、已在 `Cargo.lock` 中）。
 
 ## 2. 快速开始
 
@@ -140,7 +147,8 @@ let l4_only = FlowConfig::default()
 pub struct Endpoint { /* server, device_id, FlowConfig */ }
 
 impl Endpoint {
-    /// server: "host:port" / "http://host:port" / "ws://host:port"（端口必填，无路径）
+    /// server: "host:port" / "http://host:port" / "https://host:port" /
+    ///         "ws://host:port" / "wss://host:port"（端口必填，无路径）
     pub fn new(server: impl Into<String>, device_id: impl Into<String>) -> Self;
     pub fn from_addr(addr: SocketAddr, device_id: impl Into<String>) -> Self;
     pub fn with_config(self, config: FlowConfig) -> Self;
@@ -148,15 +156,19 @@ impl Endpoint {
     pub fn device_id(&self) -> &str;
     pub fn config(&self) -> &FlowConfig;
 
-    /// 连接 ws://<server>/ws 并 register(device_id) → 已注册的 FlowClient。
+    /// 连接 ws://<server>/ws（TLS 时 wss://）并 register(device_id) → 已注册的 FlowClient。
     pub async fn connect(self) -> Result<FlowClient, FlowError>;
 }
 ```
 
 `Endpoint::connect` 用 `SignalClient::new(server)` 校验/规范化 endpoint，再 `open()` +
-`register(device_id)`；同时用同一 `host:port` 构造 `RelayClient`（`with_device_id` 仅随
-`/api/relay-token` 回显）。`server` 只接受明文 `ws://` / `http://`（TLS 由外部 nginx 终止，
-本 crate 沿用 `sglink-link` 的 `wss://` 限制，见 §11）。
+`register(device_id)`；同时用同一 endpoint 构造 `RelayClient`（`with_device_id` 仅随
+`/api/relay-token` 回显）。`server` 接受 `host:port` / `http://` / `ws://`（明文）与
+`https://` / `wss://`（TLS）；TLS endpoint 归一化为 `wss://host:port`，`FlowClient::server()`
+返回该归一化值。TLS 时：信令与 `/relay` 走 `wss://`，TURN 凭据默认走
+`https://<同一 host:port>/api/turn-credentials`。额外 CA 通过
+`FlowConfig::with_tls_extra_ca(path)`（优先）或 `SGLINK_TLS_EXTRA_CA=<pem>` 提供；
+系统 roots 始终保留。
 
 ### 3.2 `FlowConfig`
 
@@ -166,15 +178,17 @@ impl Endpoint {
 | `stun_host: Option<String>` | `None` → 信令 endpoint 的 host | L2：`RtcConfig::l2(stun_host)` → `stun:<host>:9585` |
 | `turn_host: Option<String>` | `None` → 信令 endpoint 的 host | L4：无主机 URL 时回退 `turn:<host>:9586?transport=udp` |
 | `turn_url: Option<String>` | `None` | 覆盖 L4 的 TURN URL（优先于服务端返回的 `urls`） |
-| `turn_credentials_url: Option<String>` | `None` → `http://<信令 endpoint>/api/turn-credentials` | TURN 凭据 HTTP 地址 |
+| `turn_credentials_url: Option<String>` | `None` → `http://<信令 endpoint>/api/turn-credentials`（TLS endpoint 时为 `https://`） | TURN 凭据 HTTP(S) 地址；支持 `http://` 与 `https://` |
 | `udp_addrs: Option<Vec<String>>` | `None` → `RtcConfig` 默认 `0.0.0.0:0` | L2/L4 的 RTC 本地 UDP 绑定（测试用 `127.0.0.1:0`） |
 | `l2_rtc: Option<RtcConfig>` | `None` | 完整覆盖 L2 的 `RtcConfig`（例如 `RtcConfig::loopback()`，忽略 `stun_host` / `udp_addrs`） |
+| `tls_extra_ca: Option<PathBuf>` | `None` | TLS 额外受信任 root 的 PEM 文件（优先于 `SGLINK_TLS_EXTRA_CA`）；同时用于 wss 信令 / 中继与 https TURN 凭据 |
 | `turn_http_timeout: Duration` | 5s | TURN 凭据 HTTP 超时 |
 | `preflight_lookup: bool` | `true` | `connect_peer` 前 `lookup` 对端是否在线 |
 
 便捷构造：`FlowConfig::new()`、`with_connect_config`、`force_level`、`disable_level`、
 `with_stun_host`、`with_turn_host`、`with_turn_url`、`with_turn_credentials_url`、
-`with_udp_addrs`、`with_l2_rtc`、`with_turn_http_timeout`、`with_preflight_lookup`。
+`with_udp_addrs`、`with_l2_rtc`、`with_tls_extra_ca`、`with_turn_http_timeout`、
+`with_preflight_lookup`。
 
 **L4 TURN URL 选择**（`ResolvedFlowConfig::turn_url`）：
 
@@ -196,7 +210,7 @@ pub struct FlowClient { /* 已注册的 SignalClient + RelayClient + 配置 + �
 impl FlowClient {
     pub async fn connect(endpoint: Endpoint) -> Result<Self, FlowError>; // = endpoint.connect()
     pub fn device_id(&self) -> &str;
-    pub fn server(&self) -> &str;                 // 规范化后的 host:port
+    pub fn server(&self) -> &str;                 // 明文 host:port；TLS 为 wss://host:port
     pub fn config(&self) -> &FlowConfig;
     pub fn last_report(&self) -> Option<&ConnectReport>;
     pub async fn last_turn_credentials(&self) -> Option<TurnCredentials>;
@@ -324,6 +338,7 @@ impl Connection {
 | `Link(LinkError)` | 信令 / 中继 / `pair_via_signal` / relay token HTTP 错误 |
 | `Rtc(PeerError)` | `RtcPeer` 创建 / SDP / gathering / DataChannel 错误（L2/L4） |
 | `Io(std::io::Error)` | TURN 凭据 HTTP 的 TCP 读写 |
+| `Tls(String)` | `https://` TURN 凭据请求的 TLS 配置 / 握手失败（额外 CA 缺失、证书不受信任等） |
 | `PeerOffline(String)` | 预检 `lookup` 返回 `device_not_found` |
 | `ConnectFailed(ConnectReport)` | 四级回落全部失败；`Display` 列出每级结果与 detail |
 | `Protocol(String)` | 信令缺少 `sdp` / 非法 `peer_id` / 报告与连接层级不一致等 |
@@ -388,9 +403,12 @@ answerer（等 `rtc_offer` → `accept_offer` → 发 `rtc_answer`）。两端�
 
 ### 4.5 L4 的 TURN 凭据
 
-- 地址：`FlowConfig::turn_credentials_url` 或 `http://<信令 endpoint>/api/turn-credentials`。
+- 地址：`FlowConfig::turn_credentials_url` 或默认
+  `http://<信令 endpoint>/api/turn-credentials`（信令 endpoint 为 TLS 的
+  `wss://` / `https://` 时为 `https://<同一 host:port>/api/turn-credentials`）。
 - 请求：`POST` + `Content-Type: application/json` + `Connection: close`；手写 HTTP/1.1
-  over `tokio::net::TcpStream`（不引入 `reqwest` / `hyper`），响应支持 `Content-Length`、
+  over `tokio::net::TcpStream`（`https://` 时先用 `sglink_link::tls::connect_stream`
+  建 TLS 流；不引入 `reqwest` / `hyper`），响应支持 `Content-Length`、
   `Transfer-Encoding: chunked` 与连接关闭。
 - 非 200 → `FlowError::TurnCredentials { status, body }`（探针 detail 会带 HTTP 状态与
   `turn_disabled` 等错误码）；200 但 JSON 非法 → `TurnResponse`。
@@ -470,24 +488,27 @@ cargo clippy -p sglink-flow --all-targets -- -D warnings
 cargo fmt -p sglink-flow -- --check
 ```
 
-最近一次结果：**29 unit + 16 e2e + 4 L4(mock TURN) + 3 doctest = 52 passed, 0 failed**
-（`cargo test -p sglink-flow`；e2e 约 1.1s、L4 约 2.1s；e2e + L4 连续跑 3 次均绿）。
+最近一次结果：**32 unit + 16 e2e + 4 L4(mock TURN) + 2 TLS + 3 doctest = 57 passed, 0 failed**
+（`cargo test -p sglink-flow`；e2e 约 1.1s、L4 约 2.1s、TLS 约 6s）。
 clippy / fmt 干净。
 
-### 7.1 单元测试（`src/**`，29 个）
+### 7.1 单元测试（`src/**`，32 个）
 
 - `config`：authority → host 提取（含 `[::1]`）、TURN URL 是否带主机、默认 host / 凭据地址
   推导、`stun_host` / `turn_host` / `turn_url` / `turn_credentials_url` 覆盖、默认 L2 配置
   （`stun:<host>:9585` + 策略 `All` + 无 TURN 凭据）与 `l2_rtc` 覆盖、L4 配置（`Relay` +
-  临时凭据 + URL 选择）、`turn_request_body` name 校验、`Endpoint` builder。
+  临时凭据 + URL 选择）、`turn_request_body` name 校验、`Endpoint` builder；
+  TLS endpoint（`wss://` / `https://`）推导 `https://` TURN 凭据地址、`with_tls_extra_ca`。
 - `connection`：中继 `0x01` / `0x02` 标记往返（含空 payload）、未知标记 / 空帧按原始
   `Bytes`、非法 UTF-8 文本 → `Protocol`、层级中文文案。
 - `flow`：L2 payload 恰为 `type`+`sdp`；L4 payload 带 `level:"turn"`；RTC 信令谓词
   （peer / type / level）；无关信令不匹配；`sdp` 字段校验；入站分类（只认 L2/L4
   `rtc_offer` 与 `relay_token`，拒绝 `rtc_answer` / 聊天 / 未知 level / 缺 sdp）与
   `ConnectConfig::plan()` 过滤（L2-only / L3-only / L4-only / L1-only）。
-- `http`：URL 解析（拒绝 `https://`、缺主机）、`Content-Length` / 503 / chunked 响应、
-  畸形输入、`TurnCredentials` 反序列化、`Debug` 密码打码。
+- `http`：URL 解析（`http://` 与 `https://`、缺主机 / 非法 scheme）、`Content-Length` / 503 /
+  chunked 响应、畸形输入、`TurnCredentials` 反序列化、`Debug` 密码打码；
+  **https TURN 凭据**：自签 CA + `tokio-rustls` 一次性 HTTPS 服务器，`fetch_turn_credentials`
+  带额外 CA 成功、用错 CA 失败为 `FlowError::Tls`。
 - `error`：`ConnectFailed` 的 Display 汇总、空报告、`connect_report()`。
 
 ### 7.2 端到端（`tests/e2e.rs`，16 个；真实 `sglink-server`）
@@ -532,7 +553,23 @@ username 动态派生密码**（`sglink_server::turn_password(secret, username)`
 | `accept_incoming_answers_l4_turn_offer_with_credentials` | 被动接收 L4：L4-only 两端；bob `accept_incoming` 作为 answerer 也 `POST /api/turn-credentials`（`last_turn_credentials().username` 以 `:bob` 结尾）→ mock TURN → 双向文本/二进制；`level == Turn` |
 | `forced_offerer_connects_to_smaller_id_acceptor_l4` | 发起方 id 更大（"zoe" > "alex"）的 L4：`connect_peer_as_offerer` 强制 offerer + 被控端 `accept_incoming`（answerer 也取凭据）→ mock TURN → 双向文本/二进制 |
 
-### 7.4 测试说明
+### 7.4 TLS（`tests/tls_e2e.rs` + `tests/support/tls_proxy.rs`，2 个）
+
+夹具：`tests/support/tls_proxy.rs` 用 `rcgen` 即时生成测试 CA + `127.0.0.1`/`localhost`
+服务器证书（CA PEM 写临时文件），`tokio-rustls` 起 TLS 终结代理，把解密后的字节转发到
+真实 `RunningServer` 的明文端口。两端 `Endpoint::new("wss://127.0.0.1:<proxy>", ...)`
+并 `FlowConfig::with_tls_extra_ca(ca_path)`；因此 wss 信令、https TURN 凭据都走真实
+`sglink-server`（不是 mock）。
+
+| 测试 | 覆盖 |
+|---|---|
+| `wss_l3_relay_through_tls_proxy` | `Endpoint::new("wss://...")` → 两端注册成功、`FlowClient::server() == wss://...`；禁用 L2/L4 → L3：wss 信令交换 relay token、**https `/api/relay-token`**、wss `/relay` → `Connection::Relay`；双向文本/二进制；报告 `[L1 Failed, L3 Succeeded]` |
+| `wss_l4_turn_fetches_https_credentials_through_tls_proxy` | L4-only：wss 信令 + **https `/api/turn-credentials`** 取凭据（`last_turn_credentials()` 的 username / password 与 `turn_password` 校验）→ mock TURN → DataChannel 双向文本/二进制；`level == Turn` |
+
+另在 `src/http.rs` 的单元测试里直接对 `fetch_turn_credentials("https://...")` 验证
+额外 CA 成功 / 错 CA 失败（见 §7.1）。**未做真实公网 / nginx TLS 实测**（见 §11）。
+
+### 7.5 测试说明
 
 - **L2 本机测试用 `RtcConfig::loopback()` 覆盖**：本机没有 9585/UDP STUN 服务，
   默认 `RtcConfig::l2("127.0.0.1")` 的 STUN 无法响应。默认 L2 配置构造（`stun:<host>:9585`、
@@ -592,18 +629,22 @@ crates/sglink-flow/
 └── tests/
     ├── e2e.rs               # 真实 sglink-server 回环：L2 / L3 / L2→L3 回落 / 重连 / 预检 / 非法 peer_id / accept_incoming / 强制 offerer（16）
     ├── l4_mock_turn.rs      # L4 mock TURN 端到端 + TURN 未配置 + accept_incoming L4 + 强制 offerer L4（4）
+    ├── tls_e2e.rs           # wss/https + 自签 CA + TLS 终结代理：L3 中继与 L4 TURN 凭据（2）
     └── support/
         ├── mod.rs
-        └── mock_turn.rs     # 最小 TURN UDP relay 夹具（按 username 派生密码）
+        ├── mock_turn.rs     # 最小 TURN UDP relay 夹具（按 username 派生密码）
+        └── tls_proxy.rs     # rcgen 测试 CA / 服务器证书 + tokio-rustls TLS 终结代理
 ```
 
 ## 10. 依赖与许可
 
 - 许可：**AGPL-3.0-or-later**（与仓库一致；所有源文件首行带 SPDX 头）。
-- 运行时依赖（crate 内部）：`sglink-connect`、`sglink-link`、`sglink-rtc`、
+- 运行时依赖（crate 内部）：`sglink-connect`、`sglink-link`（TLS 复用其 `tls` 模块）、`sglink-rtc`、
   `serde` / `serde_json`、`thiserror`、`tokio`（`net` / `rt` / `macros` / `time` / `sync` /
   `io-util`）。**没有引入新的第三方运行时 crate**。
 - dev-dependencies：`sglink-server`（端到端测试）、`tokio` 的 `rt-multi-thread`、
+  `rcgen`（测试 CA / 证书）、`rustls` / `tokio-rustls`（TLS HTTP 测试服务器）、`tempfile`
+  （CA PEM 临时文件）、
   `rtc = "=0.21.5"`（mock TURN 夹具的 STUN/TURN 协议类型；与 `sglink-rtc` 同版本，
   已在 `Cargo.lock` 中）。`Cargo.lock` 因新增 `sglink-flow` 包条目而更新（自动生成）。
 - mock TURN 夹具与 `crates/sglink-rtc/tests/mock_turn.rs` 同源（同仓库 AGPL）；其交互
@@ -619,9 +660,12 @@ crates/sglink-flow/
    `RtcConfig::loopback()`（L2）与 mock TURN（L4）验证编排与数据收发；**未连真实 coturn
    9586/UDP（multiplex-peer 补丁）、未做跨机 NAT 打洞**。真实环境需部署 STUN（9585/UDP）
    与 coturn（9586/UDP）后实测。
-3. **仅明文 `ws://` / `http://`**：沿用 `sglink-link`，不支持 `wss://` / `https://`
-   （`turn_credentials_url` 也只能是 `http://`）。公网部署需在 nginx 终止 TLS 或后续给
-   `sglink-link` / 本 crate 增加 TLS 客户端。
+3. **TLS（`wss://` / `https://`）的未做项**：已支持 `Endpoint::new("wss://...")` /
+   `"https://..."`（wss 信令与中继、https TURN 凭据），用自签 CA + 本地 TLS 终结代理
+   对真实 `sglink-server` 测试；**未做真实公网 / nginx 反代实测**，未做 mTLS / 证书
+   pinning / 自定义 SNI。`SGLINK_TLS_EXTRA_CA` 是进程级环境变量（每次建连读取），
+   测试/内网可用 `FlowConfig::with_tls_extra_ca` 显式覆盖。明文 `ws://` / `http://`
+   行为不变。
 4. **无自动重连 / 无会话 id**：一次 `connect_peer` 只做一轮回落；断线后由调用方再次
    `connect_peer`。一次**成功**连接后重连是干净的（已有测试）；但若上一次尝试**失败**并
    残留 `rtc_offer` / `rtc_answer`（协议未带 session id），下一次尝试可能先读到残留信令

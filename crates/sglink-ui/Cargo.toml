@@ -22,6 +22,7 @@ sglink-flow = { path = "../sglink-flow" }
 sglink-stream = { path = "../sglink-stream" }
 sglink-media = { path = "../sglink-media" }
 sglink-input = { path = "../sglink-input" }
+sglink-devices = { path = "../sglink-devices" } # 「我的设备」本机设备档案（WP5b）
 slint = { version = "1.17", default-features = false, features = [
     "compat-1-2",
     "backend-winit",

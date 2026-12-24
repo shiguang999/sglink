@@ -14,11 +14,13 @@
 slint::include_modules!();
 
 use sglink_stream::{ControllerSession, StreamError};
+use sglink_ui::devices::{self, DeviceArchive};
 use sglink_ui::frame;
 use sglink_ui::link_service::LinkService;
 use sglink_ui::remote_flow::{self, FlowSessionToken, RemoteFlowState};
 use sglink_ui::remote_session::{FlowInputChannel, key_events, tap_event};
 use sglink_ui::video;
+use slint::Model as _;
 
 use std::sync::Arc;
 use std::time::{Duration, Instant};
@@ -40,6 +42,29 @@ struct FlowUi {
     window: slint::Weak<MainWindow>,
     mirror: slint::Weak<MirrorWindow>,
     input: FlowInputChannel,
+}
+
+/// 一次 ID 模式连接请求（[`spawn_flow_connect`] 的参数打包，避免参数过多）。
+struct FlowConnectRequest {
+    token: FlowSessionToken,
+    server: String,
+    local_device_id: String,
+    remote_device_id: String,
+    devices: DeviceArchive,
+}
+
+/// 「连接」动作的共享上下文：远程页「连接」按钮与「我的设备」列表的「连接」
+/// 共用 [`connect_from_input`]（同一套校验 / flow 连接 / IP 回退），避免两处
+/// 行为漂移；`devices` 用于连接成功后写最近连接时间。
+#[derive(Clone)]
+struct ConnectContext {
+    service: Arc<LinkService>,
+    remote_state: RemoteFlowState,
+    mirror: slint::Weak<MirrorWindow>,
+    flow_input: FlowInputChannel,
+    local_device_id: String,
+    id_hex: String,
+    devices: DeviceArchive,
 }
 
 fn main() -> Result<(), slint::PlatformError> {
@@ -74,9 +99,22 @@ fn main() -> Result<(), slint::PlatformError> {
         }
     };
 
+    // 「我的设备」本机档案：与 identity 同配置目录的 devices.json（支持
+    // SGLINK_CONFIG_DIR）。只读加载：文件不存在 = 空档案（页面空态）；
+    // 损坏 / 未来版本不覆盖原文件，空态里显示原因。
+    let device_archive = DeviceArchive::load_default();
+    if let Some(error) = device_archive.load_error() {
+        eprintln!(
+            "[devices] 读取设备档案失败（{}）：{error}；保留原文件，本次不写入",
+            device_archive.path().display()
+        );
+    }
+
     let window = MainWindow::new()?;
     window.set_local_id(short_id.as_str().into());
     window.set_local_password(access_code.as_str().into());
+    // 真实档案 → 「我的设备」模型（默认 全部 + 空搜索）。
+    refresh_devices(&window, &device_archive);
 
     // 远程页：重新生成连接码（F01：固定可改、随机生成）
     {
@@ -240,100 +278,106 @@ fn main() -> Result<(), slint::PlatformError> {
             .unwrap_or(19222);
         service.start(port, id_hex.clone());
     }
+    // 连接上下文：「远程页连接按钮」与「我的设备 → 连接」共用 `connect_from_input`
+    // （同一套校验、ID 模式 flow 连接、IP 模式回退），避免两处逻辑漂移。
+    let connect_context = ConnectContext {
+        service: service.clone(),
+        remote_state: remote_state.clone(),
+        mirror: mirror.as_weak(),
+        flow_input: flow_input.clone(),
+        local_device_id: local_device_id.clone(),
+        id_hex: id_hex.clone(),
+        devices: device_archive.clone(),
+    };
     {
         let window_weak = window.as_weak();
-        let direct = service.clone();
-        let service_for_p2p = service.clone();
-        let service_for_relay = service.clone();
-        let id_for_relay = id_hex.clone();
-        let local_device_id_for_connect = local_device_id.clone();
-        let remote_state_for_connect = remote_state.clone();
-        let mirror_for_connect = mirror.as_weak();
-        let flow_input_for_connect = flow_input.clone();
+        let connect_context = connect_context.clone();
         window.on_connect_remote(move || {
+            if let Some(ui) = window_weak.upgrade() {
+                connect_from_input(&ui, &connect_context);
+            }
+        });
+    }
+
+    // 「我的设备」页：真实档案的筛选 / 搜索 / 连接 / 管理提示（WP5b）。
+    {
+        let window_weak = window.as_weak();
+        let archive = device_archive.clone();
+        window.on_device_filter_changed(move |filter| {
+            if let Some(ui) = window_weak.upgrade() {
+                ui.set_device_filter(filter);
+                refresh_devices(&ui, &archive);
+            }
+        });
+    }
+    {
+        let window_weak = window.as_weak();
+        let archive = device_archive.clone();
+        window.on_device_search_changed(move |_query| {
+            if let Some(ui) = window_weak.upgrade() {
+                refresh_devices(&ui, &archive);
+            }
+        });
+    }
+    {
+        let window_weak = window.as_weak();
+        let connect_context = connect_context.clone();
+        window.on_device_connect(move |index| {
             let Some(ui) = window_weak.upgrade() else {
                 return;
             };
-            let value = ui.get_remote_id_input().to_string().trim().to_string();
-            if value.is_empty() {
-                ui.set_remote_connect_result("请输入设备 ID 或 IP 后再连接".into());
+            let Ok(row) = usize::try_from(index) else {
                 return;
-            }
-            if ui.get_remote_tab() == 0 {
-                // 设备 ID：去空白/连字符、转大写后必须恰好 9 位 [A-Z0-9]。
-                let Some(remote_device_id) = remote_flow::canonical_device_id(&value) else {
-                    ui.set_remote_connect_result("设备 ID 需要 9 位字母或数字".into());
-                    return;
-                };
-                if remote_device_id == local_device_id_for_connect {
-                    ui.set_remote_connect_result("不能连接本机设备 ID".into());
-                    return;
-                }
-                // D09=B：设备 ID + 6 位连接码。连接码校验的握手接入在下一步（M0 安全基线）。
-                let code = ui.get_remote_code_input().to_string().trim().to_string();
-                if !sglink_ui::identity_store::is_valid_code(&code) {
-                    ui.set_remote_connect_result("请输入对方显示的 6 位连接码".into());
-                    return;
-                }
-                // ID 模式：新信令 + sglink-flow 四级回落（L1 未实现 → L2 P2P → L3 TCP 中继 → L4 TURN）。
-                let server = ui.get_relay_address().to_string();
-                let token = remote_state_for_connect.begin();
-                ui.set_remote_connect_result(format!("正在连接 {remote_device_id} …").into());
-                spawn_flow_connect(
-                    FlowUi {
-                        window: window_weak.clone(),
-                        mirror: mirror_for_connect.clone(),
-                        input: flow_input_for_connect.clone(),
-                    },
-                    remote_state_for_connect.clone(),
-                    direct.clone(),
-                    token,
-                    server,
-                    local_device_id_for_connect.clone(),
-                    remote_device_id,
-                );
+            };
+            let Some(record) = ui.get_device_records().row_data(row) else {
                 return;
-            }
-            if !value.contains(':') {
-                ui.set_remote_connect_result("IP 连接需要「IP:端口」格式".into());
+            };
+            let device_id = record.device_id.to_string();
+            ui.set_remote_id_input(device_id.as_str().into());
+            ui.set_remote_tab(0);
+            ui.set_device_notice(format!("已填入设备 ID：{device_id}（{}）", record.name).into());
+            // 与「连接」按钮完全相同的流程：缺 6 位连接码时切到 ID 连接页并提示补码，
+            // 用户填写后点「连接」（或重新点设备「连接」）即可继续。
+            connect_from_input(&ui, &connect_context);
+        });
+    }
+    {
+        let window_weak = window.as_weak();
+        let archive = device_archive.clone();
+        let service = service.clone();
+        window.on_device_more(move |index| {
+            let Some(ui) = window_weak.upgrade() else {
                 return;
-            }
-
-            // IP 模式：暂时保留旧路径——本地直接 TCP（connect_direct），
-            // 失败时仍沿用旧的 P2P / 中继回落；不走 sglink-flow。
-            remote_state_for_connect.cancel();
-            ui.set_remote_connect_result(format!("正在直连 {value} …").into());
-            let direct_service = direct.clone();
-            let p2p_service = service_for_p2p.clone();
-            let relay_service = service_for_relay.clone();
-            let relay_address = ui.get_relay_address().to_string();
-            let room = ui.get_relay_room().to_string();
-            let device = id_for_relay.clone();
-            let window_for_worker = window_weak.clone();
-            std::thread::spawn(move || {
-                let direct_ok = direct_service.connect_direct(value.clone(), device.clone());
-                let message = if direct_ok {
-                    format!("已直连 {value}")
-                } else {
-                    // 局域网直连不通 → 尝试 P2P 打洞（STUN + 候选交换 + QUIC）
-                    let p2p_ok = p2p_service.connect_p2p(
-                        relay_address.clone(),
-                        room.clone(),
-                        device.clone(),
-                    );
-                    if p2p_ok {
-                        "已建立 P2P 直连（打洞成功）".to_string()
-                    } else {
-                        relay_service.start_via_relay(relay_address.clone(), room.clone(), device);
-                        format!("直连与 P2P 均不可用，已走服务器中继（{relay_address}）")
-                    }
-                };
-                let _ = slint::invoke_from_event_loop(move || {
-                    if let Some(ui) = window_for_worker.upgrade() {
-                        ui.set_remote_connect_result(message.into());
-                    }
-                });
-            });
+            };
+            let Ok(row) = usize::try_from(index) else {
+                return;
+            };
+            let Some(record) = ui.get_device_records().row_data(row) else {
+                return;
+            };
+            let notice = format!(
+                "「{}」：重命名 / 分组 / 信任请在 {} 维护（管理菜单后续接入）",
+                record.name,
+                archive.display_path()
+            );
+            ui.set_device_notice(notice.clone().into());
+            service.log(format!("[设备] {notice}"));
+        });
+    }
+    {
+        let window_weak = window.as_weak();
+        let archive = device_archive.clone();
+        let service = service.clone();
+        window.on_add_device(move || {
+            let Some(ui) = window_weak.upgrade() else {
+                return;
+            };
+            let notice = format!(
+                "添加设备：连接一次后会自动记录到 {}；也可手动编辑档案（添加表单后续接入）",
+                archive.display_path()
+            );
+            ui.set_device_notice(notice.clone().into());
+            service.log(format!("[设备] {notice}"));
         });
     }
 
@@ -442,9 +486,12 @@ fn main() -> Result<(), slint::PlatformError> {
         let window_weak = window.as_weak();
         let service = service.clone();
         let remote_state = remote_state.clone();
+        let archive_for_timer = device_archive.clone();
         // 被控状态变化（None → Some / Some → None）时写一次 remote_connect_result；
         // 本地发起的 flow 连接（active）优先，不覆盖其连接文案。
         let last_host_peer = std::rc::Rc::new(std::cell::RefCell::new(None::<String>));
+        // 「我的设备」的相对时间（2 分钟前…）每 30s 重算一次；页面可见时才刷新。
+        let last_device_refresh = std::rc::Rc::new(std::cell::RefCell::new(Instant::now()));
         let timer = slint::Timer::default();
         timer.start(
             slint::TimerMode::Repeated,
@@ -452,6 +499,13 @@ fn main() -> Result<(), slint::PlatformError> {
             move || {
                 if let Some(ui) = window_weak.upgrade() {
                     refresh(&ui, &service, &remote_state);
+                    if ui.get_remote_tab() == 3 {
+                        let mut last = last_device_refresh.borrow_mut();
+                        if last.elapsed() >= std::time::Duration::from_secs(30) {
+                            refresh_devices(&ui, &archive_for_timer);
+                            *last = Instant::now();
+                        }
+                    }
                     let snapshot = remote_state.snapshot();
                     if !snapshot.active {
                         let peer = snapshot.host_peer;
@@ -673,6 +727,12 @@ fn main() -> Result<(), slint::PlatformError> {
         window.set_ic_tab(6);
     }
 
+    // 自动化/截图用：SGLINK_OPEN_DEVICES=1 启动即打开「远程 → 我的设备」。
+    if std::env::var("SGLINK_OPEN_DEVICES").as_deref() == Ok("1") {
+        window.set_page(0);
+        window.set_remote_tab(3);
+    }
+
     if std::env::var("SGLINK_OPEN_PROFILE").as_deref() == Ok("1") {
         window.set_page(4);
     }
@@ -680,6 +740,96 @@ fn main() -> Result<(), slint::PlatformError> {
     window.set_battery("86%".into());
     window.set_transport("局域网 · 5 GHz".into());
     window.run()
+}
+
+/// 用当前输入框内容发起一次连接（远程页「连接」按钮与「我的设备 → 连接」共用）。
+///
+/// - ID 模式（`remote-tab == 0`）：校验 9 位 canonical 设备 ID、非本机、6 位连接码 →
+///   `spawn_flow_connect`（新信令 + 四级回落）。
+/// - IP 模式：保留旧的直连 / P2P / 中继回落（不走 flow）。
+///
+/// 所有结果都写入 `remote_connect_result`；调用方负责先把设备 ID / tab 填好。
+fn connect_from_input(ui: &MainWindow, context: &ConnectContext) {
+    let value = ui.get_remote_id_input().to_string().trim().to_string();
+    if value.is_empty() {
+        ui.set_remote_connect_result("请输入设备 ID 或 IP 后再连接".into());
+        return;
+    }
+    if ui.get_remote_tab() == 0 {
+        // 设备 ID：去空白/连字符、转大写后必须恰好 9 位 [A-Z0-9]。
+        let Some(remote_device_id) = remote_flow::canonical_device_id(&value) else {
+            ui.set_remote_connect_result("设备 ID 需要 9 位字母或数字".into());
+            return;
+        };
+        if remote_device_id == context.local_device_id {
+            ui.set_remote_connect_result("不能连接本机设备 ID".into());
+            return;
+        }
+        // D09=B：设备 ID + 6 位连接码。连接码校验的握手接入在下一步（M0 安全基线）。
+        let code = ui.get_remote_code_input().to_string().trim().to_string();
+        if !sglink_ui::identity_store::is_valid_code(&code) {
+            ui.set_remote_connect_result("请输入对方显示的 6 位连接码".into());
+            return;
+        }
+        // ID 模式：新信令 + sglink-flow 四级回落（L1 未实现 → L2 P2P → L3 TCP 中继 → L4 TURN）。
+        let server = ui.get_relay_address().to_string();
+        let token = context.remote_state.begin();
+        ui.set_remote_connect_result(format!("正在连接 {remote_device_id} …").into());
+        spawn_flow_connect(
+            FlowUi {
+                window: ui.as_weak(),
+                mirror: context.mirror.clone(),
+                input: context.flow_input.clone(),
+            },
+            context.remote_state.clone(),
+            context.service.clone(),
+            FlowConnectRequest {
+                token,
+                server,
+                local_device_id: context.local_device_id.clone(),
+                remote_device_id,
+                devices: context.devices.clone(),
+            },
+        );
+        return;
+    }
+    if !value.contains(':') {
+        ui.set_remote_connect_result("IP 连接需要「IP:端口」格式".into());
+        return;
+    }
+
+    // IP 模式：暂时保留旧路径——本地直接 TCP（connect_direct），
+    // 失败时仍沿用旧的 P2P / 中继回落；不走 sglink-flow。
+    context.remote_state.cancel();
+    ui.set_remote_connect_result(format!("正在直连 {value} …").into());
+    let direct_service = context.service.clone();
+    let p2p_service = context.service.clone();
+    let relay_service = context.service.clone();
+    let relay_address = ui.get_relay_address().to_string();
+    let room = ui.get_relay_room().to_string();
+    let device = context.id_hex.clone();
+    let window_for_worker = ui.as_weak();
+    std::thread::spawn(move || {
+        let direct_ok = direct_service.connect_direct(value.clone(), device.clone());
+        let message = if direct_ok {
+            format!("已直连 {value}")
+        } else {
+            // 局域网直连不通 → 尝试 P2P 打洞（STUN + 候选交换 + QUIC）
+            let p2p_ok =
+                p2p_service.connect_p2p(relay_address.clone(), room.clone(), device.clone());
+            if p2p_ok {
+                "已建立 P2P 直连（打洞成功）".to_string()
+            } else {
+                relay_service.start_via_relay(relay_address.clone(), room.clone(), device);
+                format!("直连与 P2P 均不可用，已走服务器中继（{relay_address}）")
+            }
+        };
+        let _ = slint::invoke_from_event_loop(move || {
+            if let Some(ui) = window_for_worker.upgrade() {
+                ui.set_remote_connect_result(message.into());
+            }
+        });
+    });
 }
 
 /// 把远程连接的 UI 状态写回 Slint 事件循环线程（Slint 属性只能在 UI 线程写）。
@@ -716,11 +866,15 @@ fn spawn_flow_connect(
     ui: FlowUi,
     state: RemoteFlowState,
     service: Arc<LinkService>,
-    token: FlowSessionToken,
-    server: String,
-    local_device_id: String,
-    remote_device_id: String,
+    request: FlowConnectRequest,
 ) {
+    let FlowConnectRequest {
+        token,
+        server,
+        local_device_id,
+        remote_device_id,
+        devices,
+    } = request;
     let state_for_error = state.clone();
     let token_for_error = token.clone();
     let window_for_error = ui.window.clone();
@@ -775,6 +929,20 @@ fn spawn_flow_connect(
                 if state.mark_connected(&token, transport) {
                     service.log(format!("[远程] {message}"));
                     update_remote_ui(&window, &state, &token, true, transport, &message);
+                    // WP5b：连接成功 → 写「我的设备」最近连接时间并刷新列表
+                    // （设备不在档案里时 store 自动补一条 name = 设备 ID 的最小记录）。
+                    match devices.record_connection(&remote_device_id, devices::current_unix()) {
+                        Ok(()) => {
+                            let archive_for_ui = devices.clone();
+                            let window_for_devices = window.clone();
+                            let _ = slint::invoke_from_event_loop(move || {
+                                if let Some(ui) = window_for_devices.upgrade() {
+                                    refresh_devices(&ui, &archive_for_ui);
+                                }
+                            });
+                        }
+                        Err(error) => service.log(format!("[设备] {error}")),
+                    }
                 } else {
                     // 建连成功但会话已被取消：立即关闭，避免泄漏。
                     let mut connection = connection;
@@ -1002,4 +1170,32 @@ fn refresh(ui: &MainWindow, service: &LinkService, remote: &RemoteFlowState) {
         })
         .collect();
     ui.set_chat_bubbles(std::rc::Rc::new(slint::VecModel::from(chat_bubbles)).into());
+}
+
+/// 用真实设备档案重算「我的设备」列表：过滤/搜索 → Slint `DeviceRecord` 模型，
+/// 同时更新档案总数、已信任数、档案路径与加载错误（空态显示用）。
+///
+/// `device-records` 只是当前过滤/搜索的命中结果；`device-total-count` 与
+/// `trusted-device-count` 始终来自整份档案（不受过滤影响）。
+fn refresh_devices(ui: &MainWindow, archive: &DeviceArchive) {
+    let filter = ui.get_device_filter();
+    let query = ui.get_device_search_query().to_string();
+    let page = archive.page(filter, query.as_str(), devices::current_unix());
+    let records: Vec<DeviceRecord> = page
+        .items
+        .iter()
+        .map(|item| DeviceRecord {
+            name: item.name.as_str().into(),
+            device_id: item.display_id.as_str().into(),
+            group: item.group_label.as_str().into(),
+            last_seen: item.last_seen.as_str().into(),
+            trusted: item.trusted,
+            kind: item.kind,
+        })
+        .collect();
+    ui.set_device_records(std::rc::Rc::new(slint::VecModel::from(records)).into());
+    ui.set_device_total_count(i32::try_from(page.total).unwrap_or(i32::MAX));
+    ui.set_trusted_device_count(i32::try_from(page.trusted).unwrap_or(i32::MAX));
+    ui.set_device_store_path(archive.display_path().into());
+    ui.set_device_load_error(archive.load_error().unwrap_or("").into());
 }

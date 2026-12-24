@@ -9,6 +9,8 @@ repository.workspace = true
 license.workspace = true
 
 [dependencies]
+# Opus 音频帧（`CODEC_OPUS` / `AudioConfig` / 端到端测试的编解码）复用 sglink-audio。
+sglink-audio = { path = "../sglink-audio" }
 sglink-flow = { path = "../sglink-flow" }
 sglink-input = { path = "../sglink-input" }
 sglink-interconnect.workspace = true

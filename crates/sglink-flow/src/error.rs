@@ -26,6 +26,9 @@ pub enum FlowError {
     /// 本地 I/O 错误（TURN 凭据 HTTP 请求的 TCP 读写等）。
     #[error("i/o error: {0}")]
     Io(#[from] std::io::Error),
+    /// TLS 配置 / 握手错误（`https://` TURN 凭据请求的私有 CA 缺失、证书不受信任等）。
+    #[error("TLS error: {0}")]
+    Tls(String),
     /// 对端设备不在线（`lookup` 返回 `device_not_found`）。
     ///
     /// 仅在 [`FlowConfig::preflight_lookup`] 开启（默认）时由 `connect_peer`

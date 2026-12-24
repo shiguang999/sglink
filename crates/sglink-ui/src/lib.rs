@@ -2,6 +2,7 @@
 //! SgLink 新界面的核心模块（可测试）：镜像帧渲染、互联链路、视频编解码。
 #![allow(missing_debug_implementations)]
 
+pub mod devices;
 pub mod frame;
 pub mod identity_store;
 pub mod link_service;

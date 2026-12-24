@@ -2,7 +2,7 @@
 
 **跨平台设备互联 + 远程控制**（Rust 为主）。
 
-> **当前阶段（2026-12-25，goal round 3）**：**只做远程控制**（Windows / macOS / Linux / Android + Web 客户端），**互联下一期**。开发中（**S0–S7 已完成**，S8 待继续）。
+> **当前阶段（2026-12-25，goal round 3）**：**只做远程控制**（Windows / macOS / Linux / Android + Web 客户端），**互联下一期**。开发中（**S0–S8 已完成**，S9 待继续）。
 > 权威设计：[连接与端口方案 v7](docs/连接与端口方案-v7-四级回落.md) · [技术框架选型 v5](docs/技术框架选型-v5-全平台与音视频.md) · [开发计划 v8](docs/计划-v8-实施计划.md) · [远程页 v4 原型](docs/design/proto/remote-v4.html) · [文档索引](docs/README.md)
 
 许可证：**AGPL-3.0-or-later**（见 [LICENSE](LICENSE)）。第三方许可见 [ATTRIBUTION](third_party/ATTRIBUTION.md)；参考项目许可审计见 [参考-许可审计](docs/参考-许可审计-desk-gitea-demo.md)。
@@ -71,9 +71,12 @@
 | **真实 STUN/TURN 联调**（coturn 4.19.2 + 补丁 + webrtc-rs） | ✅ L2 STUN / L4 TURN 成功；F1 TURN URL→9585 已修；F2 → **标准 TURN 端口池**（推荐，已实测）；`relay-threads=2` 仅概率性 |
 | **UI 远程控制接线**（控制端收帧→镜像窗口→输入；被控端 accept→采集→编码→注入） | ✅ 26 unit + 7 integration；L3 冒烟 3 帧 1280×720 + Tap/Key |
 | **Web 客户端视频/输入**（WebCodecs H.264 + canvas + 输入） | ✅ Chrome↔Rust HostSession 30/30（30 帧 / 6 输入→18 DesktopInput）；截图 `design/live/52–54` |
-| Android 控制端、wss/https、AEC/麦克风、真实帧率/硬编、公网实测 | ⏳ S8+ |
+| **TLS/HTTPS**（`wss://`/`https://`，rustls + `SGLINK_TLS_EXTRA_CA`） | ✅ wss signal/relay + https token/turn creds 测试（rcgen 自签 CA + TLS 代理） |
+| **音频 I/O**（cpal 0.18 采集/播放 + Opus 音频帧） | ✅ 4 输入/5 输出枚举；真实采集 300ms 14 帧；stream Opus 13 帧 corr 0.998 |
+| **我的设备真实档案**（`sglink-devices` → UI 列表/筛选/搜索/连接/最近连接） | ✅ 36 unit + 7 integration；截图 `design/live/55–58` |
+| Android 控制端、AEC/NS/AGC、真实帧率/硬编、L1 9587、公网 TLS 实测 | ⏳ S9+ |
 
-**验证**：`cargo test --workspace` → **592 passed, 0 failed**（S7 末）；新/改 crate clippy 干净；fmt。
+**验证**：`cargo test --workspace` → **659 passed, 0 failed**（S8 末）；新/改 crate clippy 干净；fmt。
 
 ---
 

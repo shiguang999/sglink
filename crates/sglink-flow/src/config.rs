@@ -7,6 +7,7 @@
 //! [`FlowClient`]: crate::FlowClient
 
 use std::net::SocketAddr;
+use std::path::PathBuf;
 use std::time::Duration;
 
 use sglink_connect::{ConnectConfig, Level};
@@ -31,9 +32,11 @@ pub const DEFAULT_TURN_HTTP_TIMEOUT: Duration = Duration::from_secs(5);
 /// - `stun_host` / `turn_host`: `None` → 由 [`Endpoint`] 的信令服务器主机名推导；
 /// - `turn_url`: `None` → 优先用 `/api/turn-credentials` 返回的带主机 URL，否则
 ///   `turn:<turn_host>:9585?transport=udp`（与 `RtcConfig::l4` 一致）；
-/// - `turn_credentials_url`: `None` → `http://<信令 endpoint>/api/turn-credentials`；
+/// - `turn_credentials_url`: `None` → `http://<信令 endpoint>/api/turn-credentials`
+///   （信令 endpoint 是 TLS 的 `wss://` / `https://` 时为 `https://`）；
 /// - `udp_addrs`: `None` → 沿用 `RtcConfig` 的默认（`0.0.0.0:0`）；
 /// - `l2_rtc`: `None` → [`RtcConfig::l2`]（`stun:<stun_host>:9585`，策略 `All`）；
+/// - `tls_extra_ca`: `None` → 只用系统 roots（并尊重 `SGLINK_TLS_EXTRA_CA`）；
 /// - `preflight_lookup`: `true`。
 ///
 /// 测试/特殊部署可用 [`FlowConfig::with_l2_rtc`] 覆盖 L2 的完整 `RtcConfig`
@@ -50,12 +53,16 @@ pub struct FlowConfig {
     pub turn_host: Option<String>,
     /// 覆盖 L4 的 TURN URL（含端口/transport；优先于服务端返回的 `urls`）。
     pub turn_url: Option<String>,
-    /// 覆盖 TURN 凭据地址（默认 `http://<信令 endpoint>/api/turn-credentials`）。
+    /// 覆盖 TURN 凭据地址（默认 `http://<信令 endpoint>/api/turn-credentials`；
+    /// TLS 信令 endpoint 时默认 `https://`）。
     pub turn_credentials_url: Option<String>,
     /// 覆盖 RTC 本地 UDP 绑定地址（测试用 `127.0.0.1:0`；默认 `0.0.0.0:0`）。
     pub udp_addrs: Option<Vec<String>>,
     /// 覆盖 L2 的完整 `RtcConfig`（设置后忽略 `stun_host` 与 `udp_addrs` 对 L2 的影响）。
     pub l2_rtc: Option<RtcConfig>,
+    /// TLS 额外受信任 root 的 PEM 文件（优先于 `SGLINK_TLS_EXTRA_CA`）；默认只用系统 roots。
+    /// 同时用于信令 `wss://`、中继 `wss://` 与 TURN 凭据 `https://` 请求。
+    pub tls_extra_ca: Option<PathBuf>,
     /// TURN 凭据 HTTP 请求超时（默认 5s）。
     pub turn_http_timeout: Duration,
     /// `connect_peer` 前先 `lookup` 对端是否在线（默认 `true`）：
@@ -73,6 +80,7 @@ impl Default for FlowConfig {
             turn_credentials_url: None,
             udp_addrs: None,
             l2_rtc: None,
+            tls_extra_ca: None,
             turn_http_timeout: DEFAULT_TURN_HTTP_TIMEOUT,
             preflight_lookup: true,
         }
@@ -143,6 +151,14 @@ impl FlowConfig {
         self
     }
 
+    /// 使用指定的 PEM 文件作为 TLS 额外受信任 root（系统 roots 仍保留）。
+    ///
+    /// 覆盖 `SGLINK_TLS_EXTRA_CA`；用于私有 CA / 自签证书（测试或内网部署）。
+    pub fn with_tls_extra_ca(mut self, path: impl Into<PathBuf>) -> Self {
+        self.tls_extra_ca = Some(path.into());
+        self
+    }
+
     /// 设置 TURN 凭据 HTTP 超时。
     pub fn with_turn_http_timeout(mut self, timeout: Duration) -> Self {
         self.turn_http_timeout = timeout;
@@ -167,15 +183,22 @@ pub(crate) struct ResolvedFlowConfig {
 }
 
 impl ResolvedFlowConfig {
-    /// `signal_endpoint` 必须是 `SignalClient::endpoint()` 的规范化 `host:port`。
+    /// `signal_endpoint` 必须是 `SignalClient::endpoint()` 的规范化形式：
+    /// 明文 `host:port`，TLS 为 `wss://host:port`。
     pub(crate) fn resolve(signal_endpoint: &str, flow: FlowConfig) -> Self {
         let host = host_from_authority(signal_endpoint).to_string();
         let stun_host = flow.stun_host.clone().unwrap_or_else(|| host.clone());
         let turn_host = flow.turn_host.clone().unwrap_or_else(|| host.clone());
+        let scheme = if endpoint_is_tls(signal_endpoint) {
+            "https"
+        } else {
+            "http"
+        };
+        let authority = endpoint_authority(signal_endpoint);
         let turn_credentials_url = flow
             .turn_credentials_url
             .clone()
-            .unwrap_or_else(|| format!("http://{signal_endpoint}/api/turn-credentials"));
+            .unwrap_or_else(|| format!("{scheme}://{authority}/api/turn-credentials"));
         Self {
             flow,
             signal_endpoint: signal_endpoint.to_string(),
@@ -235,8 +258,30 @@ impl ResolvedFlowConfig {
     }
 }
 
-/// 从 `host:port` / `[::1]:port` 取主机部分（IPv6 保留方括号）。
+/// endpoint 是否带 TLS scheme（`wss://` / `https://`）。
+pub(crate) fn endpoint_is_tls(endpoint: &str) -> bool {
+    matches!(
+        endpoint
+            .split_once("://")
+            .map(|(scheme, _)| scheme.to_ascii_lowercase())
+            .as_deref(),
+        Some("wss" | "https")
+    )
+}
+
+/// 去掉可选 scheme（`ws://` / `wss://` / `http://` / `https://`）与尾部 `/`，
+/// 返回 `host:port` 部分。
+pub(crate) fn endpoint_authority(endpoint: &str) -> &str {
+    endpoint
+        .split_once("://")
+        .map(|(_, rest)| rest)
+        .unwrap_or(endpoint)
+        .trim_end_matches('/')
+}
+
+/// 从 `host:port` / `[::1]:port` / `wss://host:port` 取主机部分（IPv6 保留方括号）。
 pub(crate) fn host_from_authority(authority: &str) -> &str {
+    let authority = endpoint_authority(authority);
     match authority.rsplit_once(':') {
         Some((host, _port)) if !host.is_empty() => host,
         _ => authority,
@@ -297,7 +342,9 @@ pub struct Endpoint {
 
 impl Endpoint {
     /// `server` 与 [`sglink_link::SignalClient::new`] 接受的形式一致：
-    /// `host:port` / `http://host:port` / `ws://host:port`（端口必填，无路径）。
+    /// `host:port` / `http://host:port` / `https://host:port` / `ws://host:port` /
+    /// `wss://host:port`（端口必填，无路径）。`https://` 与 `wss://` 都选择 TLS：
+    /// 信令走 `wss://`、中继走 `wss://`、TURN 凭据默认走 `https://`。
     pub fn new(server: impl Into<String>, device_id: impl Into<String>) -> Self {
         Self {
             server: server.into(),
@@ -332,18 +379,25 @@ impl Endpoint {
         &self.config
     }
 
-    /// 连接信令服务器（`ws://<server>/ws`）并 `register(device_id)`。
+    /// 连接信令服务器（`ws://<server>/ws`；TLS endpoint 时 `wss://<server>/ws`）
+    /// 并 `register(device_id)`。
     ///
     /// 成功后返回已注册的 [`FlowClient`]，可立即 `connect_peer`。信令连接在
     /// `FlowClient` 生命周期内保持（用于 SDP / relay token 交换）；用
     /// [`FlowClient::close`] 主动关闭。
     pub async fn connect(self) -> Result<FlowClient, FlowError> {
-        let signal = SignalClient::new(&self.server)?;
+        let mut signal = SignalClient::new(&self.server)?;
+        if let Some(path) = &self.config.tls_extra_ca {
+            signal = signal.with_tls_extra_ca(path.clone());
+        }
         let signal_endpoint = signal.endpoint().to_string();
         let resolved = ResolvedFlowConfig::resolve(&signal_endpoint, self.config);
         let mut signal = signal.open().await?;
         signal.register(&self.device_id).await?;
-        let relay = RelayClient::new(&signal_endpoint)?.with_device_id(&self.device_id);
+        let mut relay = RelayClient::new(&signal_endpoint)?.with_device_id(&self.device_id);
+        if let Some(path) = &resolved.flow.tls_extra_ca {
+            relay = relay.with_tls_extra_ca(path.clone());
+        }
         Ok(FlowClient::from_parts(
             signal,
             relay,
@@ -377,6 +431,19 @@ mod tests {
         );
         assert_eq!(host_from_authority("[::1]:9585"), "[::1]");
         assert_eq!(host_from_authority("localhost"), "localhost");
+        assert_eq!(
+            host_from_authority("wss://relay.example.com:9585"),
+            "relay.example.com"
+        );
+        assert_eq!(
+            host_from_authority("https://relay.example.com:9585/"),
+            "relay.example.com"
+        );
+        assert_eq!(host_from_authority("wss://[::1]:9585"), "[::1]");
+        assert!(endpoint_is_tls("wss://127.0.0.1:9585"));
+        assert!(endpoint_is_tls("https://127.0.0.1:9585"));
+        assert!(!endpoint_is_tls("ws://127.0.0.1:9585"));
+        assert!(!endpoint_is_tls("127.0.0.1:9585"));
     }
 
     #[test]
@@ -402,6 +469,34 @@ mod tests {
         assert_eq!(
             resolved.turn_url(&credentials(&[])),
             "turn:127.0.0.1:9585?transport=udp"
+        );
+    }
+
+    #[test]
+    fn tls_endpoint_resolves_https_turn_credentials_url() {
+        let resolved =
+            ResolvedFlowConfig::resolve("wss://relay.example.com:9585", FlowConfig::default());
+        assert_eq!(resolved.stun_host, "relay.example.com");
+        assert_eq!(resolved.turn_host, "relay.example.com");
+        assert_eq!(
+            resolved.turn_credentials_url,
+            "https://relay.example.com:9585/api/turn-credentials"
+        );
+        assert_eq!(resolved.signal_endpoint, "wss://relay.example.com:9585");
+        assert_eq!(
+            resolved.turn_url(&credentials(&[])),
+            "turn:relay.example.com:9585?transport=udp"
+        );
+
+        // An explicit turn_credentials_url still wins (including plain http://).
+        let resolved = ResolvedFlowConfig::resolve(
+            "wss://relay.example.com:9585",
+            FlowConfig::default()
+                .with_turn_credentials_url("http://127.0.0.1:9585/api/turn-credentials"),
+        );
+        assert_eq!(
+            resolved.turn_credentials_url,
+            "http://127.0.0.1:9585/api/turn-credentials"
         );
     }
 
@@ -519,5 +614,12 @@ mod tests {
         assert_eq!(endpoint.server(), "127.0.0.1:9585");
         assert_eq!(endpoint.device_id(), "alice");
         assert!(endpoint.config().connect.is_disabled(Level::P2p));
+        let endpoint = Endpoint::new("wss://relay.example.com:9585", "alice")
+            .with_config(FlowConfig::default().with_tls_extra_ca("/etc/sglink/ca.pem"));
+        assert_eq!(endpoint.server(), "wss://relay.example.com:9585");
+        assert_eq!(
+            endpoint.config().tls_extra_ca.as_deref(),
+            Some(std::path::Path::new("/etc/sglink/ca.pem"))
+        );
     }
 }

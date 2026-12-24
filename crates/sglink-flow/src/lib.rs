@@ -132,7 +132,10 @@
 //!   L4 用 `/api/turn-credentials` + `RtcConfig::l4_url(...)`（`Relay` 策略）；测试用
 //!   `RtcConfig::loopback()`（L2）与仓库内 mock TURN（L4）验证编排与数据收发，
 //!   未连真实 coturn 9586/UDP。详见 crate README。
-//! - **仅明文 `ws://` / `http://`**：沿用 `sglink-link`，不支持 `wss://` / `https://`。
+//! - **TLS（`wss://` / `https://`）**：`Endpoint::new("wss://host:port", ...)` /
+//!   `"https://host:port"` 已支持（wss 信令与中继、https TURN 凭据；系统 roots +
+//!   可选 `SGLINK_TLS_EXTRA_CA` / `FlowConfig::with_tls_extra_ca`）；未做真实公网 /
+//!   nginx 反代实测、mTLS、证书 pinning、自定义 SNI。明文 `ws://` / `http://` 行为不变。
 //! - **无自动重连 / 无会话 id**：重连由调用方再次 `connect_peer`；一次成功连接后
 //!   重新连接是干净的；若上一次尝试失败并残留 `rtc_offer` / `rtc_answer`，下一次
 //!   尝试可能先读到残留信令（协议未带 session id）。需要严格隔离时请为每次尝试

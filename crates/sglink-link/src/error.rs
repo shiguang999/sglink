@@ -12,7 +12,7 @@ use thiserror::Error;
 #[derive(Debug, Error)]
 pub enum LinkError {
     /// The relay endpoint string is not a usable `host:port` / `http://` /
-    /// `ws://` base.
+    /// `https://` / `ws://` / `wss://` base.
     #[error("invalid relay endpoint {input:?}: {reason}")]
     Endpoint {
         /// The endpoint string as supplied by the caller.
@@ -23,6 +23,11 @@ pub enum LinkError {
     /// Transport-level failure while talking to `POST /api/relay-token`.
     #[error("relay token request failed: {0}")]
     Http(String),
+    /// TLS setup or handshake failure while talking to an `https://` /
+    /// `wss://` endpoint (for example an untrusted certificate or a missing
+    /// `SGLINK_TLS_EXTRA_CA` file).
+    #[error("TLS error: {0}")]
+    Tls(String),
     /// `POST /api/relay-token` answered with a non-200 status.
     #[error("relay token request returned HTTP {status}: {body}")]
     TokenHttp {
@@ -92,6 +97,12 @@ pub enum LinkError {
     /// for a different `op`).
     #[error("signaling protocol error: {0}")]
     SignalProtocol(String),
+}
+
+impl From<crate::tls::TlsError> for LinkError {
+    fn from(error: crate::tls::TlsError) -> Self {
+        Self::Tls(error.to_string())
+    }
 }
 
 impl LinkError {

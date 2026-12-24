@@ -72,6 +72,81 @@ pub enum AudioError {
     #[error("FEC recovery requires the next (non-empty) packet")]
     EmptyFecPacket,
 
+    /// 重采样 / 设备 I/O 用了无效采样率（必须大于 0）。
+    #[error("invalid sample rate {0} Hz (must be greater than 0)")]
+    InvalidSampleRate(u32),
+
+    /// 交错样本长度不是声道数的整数倍。
+    #[error("sample buffer length {len} is not a multiple of {channels} channel(s)")]
+    InvalidChannelAlignment {
+        /// 传入的交错样本数。
+        len: usize,
+        /// 声道数。
+        channels: u16,
+    },
+
+    /// 设备 / 流采用的采样格式不在本 crate 支持范围内（例如 24-bit / DSD）。
+    #[error("unsupported device sample format: {0}")]
+    UnsupportedSampleFormat(String),
+
+    /// 找不到默认音频设备（输入或输出）。
+    #[error("no default {direction} audio device available")]
+    NoDefaultDevice {
+        /// `"input"` 或 `"output"`。
+        direction: &'static str,
+    },
+
+    /// 按名称 / ID 指定的音频设备不存在。
+    #[error("audio device not found: {0}")]
+    DeviceNotFound(String),
+
+    /// 设备没有可用的输入 / 输出流配置。
+    #[error("no supported {direction} audio stream configuration found")]
+    NoSupportedConfig {
+        /// `"input"` 或 `"output"`。
+        direction: &'static str,
+    },
+
+    /// cpal 音频 I/O 操作失败（设备不可用 / 权限拒绝 / 配置不支持 / 流错误）。
+    #[error("audio I/O `{operation}` failed: {source}")]
+    AudioIo {
+        /// 失败的 I/O 操作（`default_input_device` / `build_input_stream` / `play` 等）。
+        operation: &'static str,
+        /// 原始 `cpal::Error`（可用 `kind()` 区分 `PermissionDenied` / `DeviceBusy` 等）。
+        #[source]
+        source: cpal::Error,
+    },
+
+    /// 采集通道已关闭（采集器被停止并丢弃，或发送端全部释放）。
+    #[error("audio capture channel closed (capture stopped or dropped)")]
+    CaptureClosed,
+
+    /// 等待采集帧超时。
+    #[error("timed out waiting for a captured audio frame after {timeout_ms} ms")]
+    CaptureTimeout {
+        /// 等待毫秒数。
+        timeout_ms: u64,
+    },
+
+    /// 采集接收端已被 `spawn_reader` / `take_receiver` 取走。
+    #[error("capture receiver has already been taken")]
+    ReceiverTaken,
+
+    /// 有界队列的容量为 0（至少保留 1 帧）。
+    #[error("invalid audio queue capacity {0} frames (expected >= 1)")]
+    InvalidQueueCapacity(usize),
+
+    /// 入队样本数不是 `AudioConfig` 整帧（20 ms 交错）的整数倍。
+    #[error(
+        "PCM length {len} is not a multiple of the frame size {frame_samples} interleaved samples"
+    )]
+    InvalidFrameAlignment {
+        /// 实际传入的交错样本数。
+        len: usize,
+        /// 一帧的交错样本数（`samples_per_frame_interleaved()`）。
+        frame_samples: usize,
+    },
+
     /// libopus 返回了错误。
     #[error("libopus {operation} failed: {source}")]
     Opus {

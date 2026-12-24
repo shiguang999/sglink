@@ -2,9 +2,12 @@
 //! 最小 HTTP/1.1 POST 客户端：只用于 `POST /api/turn-credentials`。
 //!
 //! `sglink-link` 的 token HTTP 辅助函数是私有的，本 crate 按需自带一份更小的实现，
-//! 不引入 `reqwest` / `hyper`。只支持 `http://`（本仓库当前无 TLS 客户端），
+//! 不引入 `reqwest` / `hyper`。支持 `http://` 与 `https://`：明文直接用
+//! `tokio::net::TcpStream`，TLS 复用 `sglink_link::tls::connect_stream`
+//! （rustls 系统 roots + 可选 `SGLINK_TLS_EXTRA_CA` / `FlowConfig::with_tls_extra_ca`）。
 //! 响应支持 `Content-Length`、`Transfer-Encoding: chunked` 与连接关闭三种结束方式。
 
+use std::path::Path;
 use std::time::Duration;
 
 use serde::{Deserialize, Serialize};
@@ -50,14 +53,31 @@ impl std::fmt::Debug for TurnCredentials {
     }
 }
 
-/// 把 `http://host:port/path` 拆成 `(authority, path)`；拒绝 `https://` 与缺主机。
-pub(crate) fn parse_http_url(url: &str) -> Result<(String, String), FlowError> {
+/// 解析后的 TURN 凭据 HTTP URL。
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) struct ParsedHttpUrl {
+    pub(crate) authority: String,
+    pub(crate) path: String,
+    pub(crate) tls: bool,
+}
+
+/// 把 `http(s)://host:port/path` 拆成 authority / path / tls；拒绝其它 scheme 与缺主机。
+pub(crate) fn parse_http_url(url: &str) -> Result<ParsedHttpUrl, FlowError> {
     let trimmed = url.trim();
-    let rest = trimmed.strip_prefix("http://").ok_or_else(|| {
+    let (scheme, rest) = trimmed.split_once("://").ok_or_else(|| {
         FlowError::Protocol(format!(
-            "unsupported URL `{url}`: only http:// is supported for TURN credentials"
+            "unsupported URL `{url}`: expected http:// or https:// for TURN credentials"
         ))
     })?;
+    let tls = match scheme.to_ascii_lowercase().as_str() {
+        "http" => false,
+        "https" => true,
+        _ => {
+            return Err(FlowError::Protocol(format!(
+                "unsupported URL `{url}`: expected http:// or https:// for TURN credentials"
+            )));
+        }
+    };
     let (authority, path) = match rest.split_once('/') {
         Some((authority, path)) => (authority, format!("/{path}")),
         None => (rest, "/".to_string()),
@@ -67,7 +87,11 @@ pub(crate) fn parse_http_url(url: &str) -> Result<(String, String), FlowError> {
             "invalid HTTP URL `{url}`: missing host:port"
         )));
     }
-    Ok((authority.to_string(), path))
+    Ok(ParsedHttpUrl {
+        authority: authority.to_string(),
+        path,
+        tls,
+    })
 }
 
 /// 发送一个 JSON POST 并返回 `(status, body)`。
@@ -75,23 +99,32 @@ pub(crate) async fn post_json(
     url: &str,
     body: &serde_json::Value,
     timeout: Duration,
+    tls_extra_ca: Option<&Path>,
 ) -> Result<(u16, String), FlowError> {
-    let (authority, path) = parse_http_url(url)?;
+    let parsed = parse_http_url(url)?;
     let payload = serde_json::to_vec(body)
         .map_err(|error| FlowError::Protocol(format!("encode request body: {error}")))?;
     let request = format!(
-        "POST {path} HTTP/1.1\r\nHost: {authority}\r\nContent-Type: application/json\r\nAccept: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n",
+        "POST {} HTTP/1.1\r\nHost: {}\r\nContent-Type: application/json\r\nAccept: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n",
+        parsed.path,
+        parsed.authority,
         payload.len()
     );
 
     let exchange = async {
-        let mut stream = TcpStream::connect(&authority).await?;
+        let mut stream: Box<dyn sglink_link::tls::AsyncStream> = if parsed.tls {
+            sglink_link::tls::connect_stream(&parsed.authority, true, tls_extra_ca)
+                .await
+                .map_err(|error| FlowError::Tls(error.to_string()))?
+        } else {
+            Box::new(TcpStream::connect(&parsed.authority).await?)
+        };
         stream.write_all(request.as_bytes()).await?;
         stream.write_all(&payload).await?;
         stream.flush().await?;
         let mut raw = Vec::new();
         stream.read_to_end(&mut raw).await?;
-        Ok::<Vec<u8>, std::io::Error>(raw)
+        Ok::<Vec<u8>, FlowError>(raw)
     };
     let raw = tokio::time::timeout(timeout, exchange)
         .await
@@ -195,8 +228,9 @@ pub(crate) async fn fetch_turn_credentials(
     url: &str,
     body: &serde_json::Value,
     timeout: Duration,
+    tls_extra_ca: Option<&Path>,
 ) -> Result<TurnCredentials, FlowError> {
-    let (status, body) = post_json(url, body, timeout).await?;
+    let (status, body) = post_json(url, body, timeout, tls_extra_ca).await?;
     if status != 200 {
         return Err(FlowError::TurnCredentials { status, body });
     }
@@ -207,28 +241,53 @@ pub(crate) async fn fetch_turn_credentials(
 #[cfg(test)]
 mod tests {
     use super::*;
+    use std::net::SocketAddr;
 
     #[test]
     fn http_url_parser_accepts_http_and_rejects_other_schemes() {
         assert_eq!(
             parse_http_url("http://127.0.0.1:9585/api/turn-credentials").unwrap(),
-            (
-                "127.0.0.1:9585".to_string(),
-                "/api/turn-credentials".to_string()
-            )
+            ParsedHttpUrl {
+                authority: "127.0.0.1:9585".to_string(),
+                path: "/api/turn-credentials".to_string(),
+                tls: false,
+            }
         );
         assert_eq!(
             parse_http_url("http://example.com:9585").unwrap(),
-            ("example.com:9585".to_string(), "/".to_string())
+            ParsedHttpUrl {
+                authority: "example.com:9585".to_string(),
+                path: "/".to_string(),
+                tls: false,
+            }
         );
-        assert!(matches!(
-            parse_http_url("https://example.com/api/turn-credentials"),
-            Err(FlowError::Protocol(_))
-        ));
-        assert!(matches!(
-            parse_http_url("http:///api/turn-credentials"),
-            Err(FlowError::Protocol(_))
-        ));
+        assert_eq!(
+            parse_http_url("https://example.com:9585/api/turn-credentials").unwrap(),
+            ParsedHttpUrl {
+                authority: "example.com:9585".to_string(),
+                path: "/api/turn-credentials".to_string(),
+                tls: true,
+            }
+        );
+        assert_eq!(
+            parse_http_url("HTTPS://example.com:9585").unwrap(),
+            ParsedHttpUrl {
+                authority: "example.com:9585".to_string(),
+                path: "/".to_string(),
+                tls: true,
+            }
+        );
+        for bad in [
+            "ftp://example.com:9585/api/turn-credentials",
+            "example.com:9585/api/turn-credentials",
+            "http:///api/turn-credentials",
+            "https:///api/turn-credentials",
+        ] {
+            assert!(
+                matches!(parse_http_url(bad), Err(FlowError::Protocol(_))),
+                "{bad:?} must be rejected"
+            );
+        }
     }
 
     #[test]
@@ -316,5 +375,132 @@ mod tests {
         assert_eq!(credentials.urls, vec!["turn:9585?transport=udp"]);
         assert_eq!(credentials.ttl, Some(300));
         assert_eq!(credentials.expires_at, Some(1766574600));
+    }
+
+    // -----------------------------------------------------------------------
+    // https:// TURN credentials with a self-signed CA (rcgen + tokio-rustls)
+    // -----------------------------------------------------------------------
+
+    struct TestPki {
+        _dir: tempfile::TempDir,
+        ca_path: std::path::PathBuf,
+        server_config: rustls::ServerConfig,
+    }
+
+    fn test_pki() -> TestPki {
+        use rcgen::{BasicConstraints, CertificateParams, DnType, IsCa, Issuer, KeyPair};
+        use rustls::pki_types::{CertificateDer, PrivateKeyDer, PrivatePkcs8KeyDer};
+
+        let mut ca_params = CertificateParams::new(Vec::new()).expect("CA params");
+        ca_params.is_ca = IsCa::Ca(BasicConstraints::Unconstrained);
+        ca_params
+            .distinguished_name
+            .push(DnType::CommonName, "SgLink Flow Test CA");
+        let ca_key = KeyPair::generate().expect("CA key");
+        let ca_cert = ca_params.self_signed(&ca_key).expect("CA cert");
+        let issuer = Issuer::from_params(&ca_params, &ca_key);
+
+        let mut server_params =
+            CertificateParams::new(vec!["127.0.0.1".to_string(), "localhost".to_string()])
+                .expect("server params");
+        server_params
+            .distinguished_name
+            .push(DnType::CommonName, "127.0.0.1");
+        let server_key = KeyPair::generate().expect("server key");
+        let server_cert = server_params
+            .signed_by(&server_key, &issuer)
+            .expect("server cert signed by CA");
+
+        let dir = tempfile::tempdir().expect("tempdir");
+        let ca_path = dir.path().join("ca.pem");
+        std::fs::write(&ca_path, ca_cert.pem()).expect("write CA PEM");
+
+        let certs = vec![CertificateDer::from(server_cert.der().to_vec())];
+        let key = PrivateKeyDer::Pkcs8(PrivatePkcs8KeyDer::from(server_key.serialize_der()));
+        #[allow(deprecated)]
+        let provider = std::sync::Arc::new(rustls::crypto::ring::default_provider());
+        let server_config = rustls::ServerConfig::builder_with_provider(provider)
+            .with_safe_default_protocol_versions()
+            .expect("protocol versions")
+            .with_no_client_auth()
+            .with_single_cert(certs, key)
+            .expect("TLS server config");
+        TestPki {
+            _dir: dir,
+            ca_path,
+            server_config,
+        }
+    }
+
+    /// Start a one-shot HTTPS server that answers `POST /api/turn-credentials`.
+    async fn serve_turn_credentials_once(server_config: rustls::ServerConfig) -> SocketAddr {
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0")
+            .await
+            .expect("bind TLS HTTP listener");
+        let addr = listener.local_addr().expect("local addr");
+        let acceptor = tokio_rustls::TlsAcceptor::from(std::sync::Arc::new(server_config));
+        tokio::spawn(async move {
+            let (tcp, _) = listener.accept().await.expect("accept TLS connection");
+            let mut tls = acceptor.accept(tcp).await.expect("TLS handshake");
+            let mut request = vec![0u8; 8192];
+            let read = tls.read(&mut request).await.expect("read request");
+            let request = String::from_utf8_lossy(&request[..read]);
+            assert!(
+                request.starts_with("POST /api/turn-credentials HTTP/1.1\r\n"),
+                "unexpected request: {request}"
+            );
+            assert!(request.contains("\"name\":\"alice\""), "request: {request}");
+            let body = r#"{"ok":true,"username":"1766574600:alice","password":"PCD++NhbVgx17+CEIAyy5f8jVb4=","urls":["turn:127.0.0.1:9585?transport=udp"],"ttl":300,"expires_at":1766574600}"#;
+            let response = format!(
+                "HTTP/1.1 200 OK\r\ncontent-type: application/json\r\ncontent-length: {}\r\nconnection: close\r\n\r\n{body}",
+                body.len()
+            );
+            tls.write_all(response.as_bytes())
+                .await
+                .expect("write response");
+            tls.flush().await.expect("flush response");
+            let _ = tls.shutdown().await;
+        });
+        addr
+    }
+
+    #[tokio::test]
+    async fn https_turn_credentials_succeed_with_extra_ca() {
+        let pki = test_pki();
+        let addr = serve_turn_credentials_once(pki.server_config).await;
+        let url = format!("https://{addr}/api/turn-credentials");
+        let credentials = fetch_turn_credentials(
+            &url,
+            &serde_json::json!({"name": "alice"}),
+            Duration::from_secs(5),
+            Some(&pki.ca_path),
+        )
+        .await
+        .expect("fetch TURN credentials over https");
+        assert_eq!(credentials.username, "1766574600:alice");
+        assert_eq!(credentials.password, "PCD++NhbVgx17+CEIAyy5f8jVb4=");
+        assert_eq!(credentials.urls, vec!["turn:127.0.0.1:9585?transport=udp"]);
+        assert_eq!(credentials.ttl, Some(300));
+        assert_eq!(credentials.expires_at, Some(1766574600));
+    }
+
+    #[tokio::test]
+    async fn https_turn_credentials_reject_an_untrusted_ca() {
+        let pki = test_pki();
+        let wrong = test_pki();
+        let addr = serve_turn_credentials_once(pki.server_config).await;
+        let url = format!("https://{addr}/api/turn-credentials");
+        let error = fetch_turn_credentials(
+            &url,
+            &serde_json::json!({"name": "alice"}),
+            Duration::from_secs(5),
+            Some(&wrong.ca_path),
+        )
+        .await
+        .expect_err("a different CA must not be trusted");
+        assert!(
+            matches!(error, FlowError::Tls(_)),
+            "unexpected error: {error:?}"
+        );
     }
 }

@@ -271,7 +271,7 @@ impl FlowClient {
         &self.shared.device_id
     }
 
-    /// 信令服务器地址（规范化后的 `host:port`）。
+    /// 信令服务器地址（明文为规范化后的 `host:port`，TLS 为 `wss://host:port`）。
     pub fn server(&self) -> &str {
         &self.config.signal_endpoint
     }
@@ -665,6 +665,7 @@ async fn obtain_turn_credentials(
         &config.turn_credentials_url,
         &body,
         config.flow.turn_http_timeout,
+        config.flow.tls_extra_ca.as_deref(),
     )
     .await?;
     *shared.last_turn_credentials.lock().await = Some(credentials.clone());

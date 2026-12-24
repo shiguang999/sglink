@@ -423,10 +423,18 @@ async fn token_request_echoes_device_id_and_validates_endpoint() {
     assert_eq!(parsed.endpoint(), "127.0.0.1:9585");
     let parsed = RelayClient::new("ws://relay.example.com:9585").expect("ws base accepted");
     assert_eq!(parsed.endpoint(), "relay.example.com:9585");
-    for bad in [
+    for tls in [
         "wss://relay.example.com:9585",
+        "https://relay.example.com:9585",
+    ] {
+        let parsed = RelayClient::new(tls).unwrap_or_else(|error| panic!("{tls:?}: {error}"));
+        assert_eq!(parsed.endpoint(), "wss://relay.example.com:9585");
+        assert!(parsed.is_tls(), "{tls:?}");
+    }
+    for bad in [
         "relay.example.com",
         "http://127.0.0.1:9585/path",
+        "wss://relay.example.com:9585/relay",
     ] {
         assert!(RelayClient::new(bad).is_err(), "{bad:?} must be rejected");
     }

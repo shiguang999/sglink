@@ -8,14 +8,17 @@
 //! （[`HostSession`] / [`ControllerSession`]）。
 //!
 //! ```text
-//! 发端：YuvFrame ──VideoEncoder::encode──▶ EncodedFrame(Annex-B)
+//! 发端（视频）：YuvFrame ──VideoEncoder::encode──▶ EncodedFrame(Annex-B)
 //!        ──MediaPacket{codec:1, flags, width, height, pts_ms, payload}──
 //!        ──LinkMessage::Media──▶ to_frame()（uleb128(len)||CBOR）──▶ conn.send_bytes
+//! 发端（音频）：Opus 包（sglink-audio 编码）──MediaPacket{codec:2, width=channels,
+//!        height=frame_duration_ms, payload=Opus}──▶ LinkMessage::Media ──▶ send_bytes
 //!
 //! 收端：conn.recv* ──Message::Bytes──▶ LinkMessage::from_frame
-//!        ├─ Media  ──VideoDecoder::decode──▶ DecodedFrame（I420 + 元数据）
-//!        ├─ Input  ────────────────────────▶ InputEvent
-//!        └─ 其它   ────────────────────────▶ Incoming::Other(LinkMessage)
+//!        ├─ Media(codec=1) ──VideoDecoder::decode──▶ DecodedFrame（I420 + 元数据）
+//!        ├─ Media(codec=2) ───────────────────────▶ OpusFrame（原始包，未解码）
+//!        ├─ Input  ────────────────────────────────▶ InputEvent
+//!        └─ 其它   ────────────────────────────────▶ Incoming::Other(LinkMessage)
 //!
 //! 会话：HostSession：FrameSource → 编码 → 发送；同时 InputEvent → map → InputInjector
 //!       ControllerSession：StreamReceiver → DecodedFrame；send_input → LinkMessage::Input
@@ -65,14 +68,18 @@
 //! |---|---|
 //! | [`StreamSender::new`] / [`StreamSender::from_config`] | 持有 [`sglink_media::VideoEncoder`]；自动 PTS |
 //! | [`StreamSender::send_video`] / [`send_video_at`](StreamSender::send_video_at) | 编码 → `MediaPacket` → `LinkMessage::Media` → `send_bytes`；返回 [`MediaStats`] |
+//! | [`StreamSender::send_audio`] / [`send_audio_at`](StreamSender::send_audio_at) | Opus 包 → `MediaPacket{codec:2}` → `LinkMessage::Media` → `send_bytes`；自动音频 PTS（20 ms 步进）；返回 [`AudioStats`] |
+//! | [`send_opus_frame`] | 无状态发送一帧 Opus 音频（显式 PTS），返回整帧字节数 |
 //! | [`send_input`] | `LinkMessage::Input(event).to_frame()` → `send_bytes` |
 //! | [`send_link_message`] | 发送任意 `LinkMessage`（`Chat` 等） |
 //! | [`StreamReceiver::new`] | 持有 [`sglink_media::VideoDecoder`] + 缓存队列 |
 //! | [`StreamReceiver::next_message`] / [`next_message_timeout`](StreamReceiver::next_message_timeout) | 下一条 [`Incoming`]（`Video` / `Input` / `Other`） |
 //! | [`StreamReceiver::recv_video`] / [`recv_video_timeout`](StreamReceiver::recv_video_timeout) | 只等视频帧（返回 [`DecodedFrame`]） |
+//! | [`StreamReceiver::recv_audio`] / [`recv_audio_timeout`](StreamReceiver::recv_audio_timeout) | 只等 Opus 音频帧（返回 [`OpusFrame`]） |
 //! | [`StreamReceiver::recv_input`] / [`recv_input_timeout`](StreamReceiver::recv_input_timeout) | 只等输入事件 |
-//! | [`media_packet_from_encoded`] | `EncodedFrame` → `MediaPacket`（协议字段映射） |
-//! | [`MediaStats`] / [`ReceiverStats`] | 收发统计（可 serde JSON） |
+//! | [`media_packet_from_encoded`] | `EncodedFrame` → `MediaPacket`（H.264 字段映射） |
+//! | [`media_packet_from_opus`] | `AudioConfig` + Opus 包 → `MediaPacket{codec:2}`（`width=channels`、`height=frame_duration_ms`） |
+//! | [`MediaStats`] / [`AudioStats`] / [`ReceiverStats`] | 收发统计（可 serde JSON） |
 //! | [`StreamError`] | flow / 帧 / 媒体 / 协议 / 超时错误 |
 //! | [`FrameSource`] / [`TestPatternSource`] / [`XcapFrameSource`] | 会话帧源：N 帧测试图案 / xcap 屏幕采集 |
 //! | [`HostSession::run`] | 被控端循环：按 fps 取帧→编码→发送；读 `InputEvent`→映射→注入；返回 [`HostSummary`] |
@@ -84,8 +91,11 @@
 //! - 一帧 = `uleb128(len) || CBOR(LinkMessage)`（`LinkMessage::to_frame()`），作为
 //!   **一条二进制消息** 交给 `Connection::send_bytes`；接收端必须拿到
 //!   `Message::Bytes` 再 `LinkMessage::from_frame`。
-//! - 媒体：`LinkMessage::Media(MediaPacket { codec: 1, flags, width, height, pts_ms,
+//! - 视频：`LinkMessage::Media(MediaPacket { codec: 1, flags, width, height, pts_ms,
 //!   payload })`；`flags` bit0 = 关键帧；`payload` = H.264 Annex-B。
+//! - 音频：`LinkMessage::Media(MediaPacket { codec: 2, flags: 0, width: channels,
+//!   height: frame_duration_ms, pts_ms, payload: Opus 包 })`；48 kHz，一包一帧；
+//!   收端交付 [`Incoming::Audio`]（[`OpusFrame`]，原始包不在这里解码）。
 //! - 输入：`LinkMessage::Input(InputEvent)`（`Tap` / `Swipe` / `Key` / `Text`）。
 //! - 其它 `LinkMessage` 原样透传为 [`Incoming::Other`]。
 //! - RTC（L2/L4）DataChannel 直接是 binary；L3 中继的 `send_bytes` 会加 `0x02` 标记、
@@ -96,7 +106,9 @@
 //!
 //! - 整帧受 `sglink-interconnect::channel::MAX_INTERCONNECT_FRAME`（**256 KiB**）限制，
 //!   没有分片/重组；高分辨率关键帧可能超限（`StreamError::Frame`）。
-//! - 只支持 codec 1（H.264 Annex-B 软件编解码）；无音频、无渲染/采集/硬编。
+//! - 视频 codec 1（H.264 Annex-B 软件编解码）+ 音频 codec 2（Opus 原始包透传；
+//!   编码 / 解码由 `sglink-audio` 完成，本 crate 不内置音频编解码器）；无渲染 /
+//!   采集 / 硬编；音频帧不参与音画同步（PTS 独立时间线，`pts_ms` 仅透传）。
 //! - 无 NACK/FEC/PLI/抖动缓冲/QoS 反馈；依赖 DataChannel 的可靠有序传输。
 //! - 端到端测试只覆盖本机 L2 loopback（`RtcConfig::loopback()`），未验证真实
 //!   STUN/TURN、跨机网络、浏览器 WebCodecs 互通。
@@ -112,9 +124,14 @@ mod session;
 mod source;
 
 pub use error::StreamError;
-pub use protocol::{CODEC_H264, DecodedFrame, FLAG_KEYFRAME, Incoming, media_packet_from_encoded};
+pub use protocol::{
+    CODEC_H264, CODEC_OPUS, DecodedFrame, FLAG_KEYFRAME, Incoming, OpusFrame,
+    media_packet_from_encoded, media_packet_from_opus,
+};
 pub use receiver::{ReceiverStats, StreamReceiver};
-pub use sender::{MediaStats, StreamSender, send_input, send_link_message};
+pub use sender::{
+    AudioStats, MediaStats, StreamSender, send_input, send_link_message, send_opus_frame,
+};
 pub use session::{
     ControllerSession, HostSession, HostSessionConfig, HostStats, HostStopReason, HostSummary,
 };

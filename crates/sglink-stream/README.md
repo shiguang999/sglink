@@ -2,26 +2,31 @@
 
 # sglink-stream
 
-> SgLink 屏幕流（S5 / WP7j + S6 / WP7n）：把**媒体帧**（H.264 Annex-B）与**输入事件**经
+> SgLink 屏幕流（S5 / WP7j + S6 / WP7n + S8 / **WP8b 音频帧**）：把**视频帧**（H.264 Annex-B）、
+> **Opus 音频帧**（`MediaPacket.codec = 2`）与**输入事件**经
 > [`sglink-flow::Connection`](../sglink-flow/README.md)（WebRTC DataChannel；也兼容
 > L3 中继的 `send_bytes` 语义）端到端传输，并提供把
 > `帧源 → 编码 → 发送` / `接收 → 解码` / `输入 → 映射 → 注入` 串起来的**会话循环**
 > （`HostSession` / `ControllerSession`，见 §3.5）。
-> 对应 [实施计划 v8 · §15 S5 WP7j / §17 S6 WP7n](../../docs/计划-v8-实施计划.md) 与
+> 对应 [实施计划 v8 · §15 S5 WP7j / §17 S6 WP7n / §21 S8 WP8b](../../docs/计划-v8-实施计划.md)、
 > [连接与端口方案 v7 · 四级回落](../../docs/连接与端口方案-v7-四级回落.md)。
 > 许可：AGPL-3.0-or-later。
 
 本 crate 负责**媒体/输入消息的打包、发送、解包与解码**，以及在其上的**会话循环**：
 
 ```text
-发端：YuvFrame ──VideoEncoder::encode──▶ EncodedFrame(Annex-B)
+发端（视频）：YuvFrame ──VideoEncoder::encode──▶ EncodedFrame(Annex-B)
        ──MediaPacket{codec:1, flags, width, height, pts_ms, payload}──
        ──LinkMessage::Media──▶ to_frame()（uleb128(len)||CBOR）──▶ conn.send_bytes
+发端（音频）：Opus 包（sglink-audio 编码）──MediaPacket{codec:2, flags:0,
+       width=channels, height=frame_duration_ms, payload=Opus}──▶ LinkMessage::Media
+       ──▶ send_bytes
 
 收端：conn.recv* ──Message::Bytes──▶ LinkMessage::from_frame
-       ├─ Media  ──VideoDecoder::decode──▶ DecodedFrame（I420 + 元数据）
-       ├─ Input  ────────────────────────▶ InputEvent
-        └─ 其它   ────────────────────────▶ Incoming::Other(LinkMessage)
+       ├─ Media(codec=1) ──VideoDecoder::decode──▶ DecodedFrame（I420 + 元数据）
+       ├─ Media(codec=2) ───────────────────────▶ OpusFrame（原始包，未解码）
+       ├─ Input  ────────────────────────────────▶ InputEvent
+        └─ 其它   ────────────────────────────────▶ Incoming::Other(LinkMessage)
 
 会话（WP7n）：
 HostSession：FrameSource ──▶ YuvFrame ──StreamSender──▶ Connection
@@ -29,6 +34,9 @@ HostSession：FrameSource ──▶ YuvFrame ──StreamSender──▶ Connect
                         ──map_interconnect_event──▶ DesktopInput ──InputInjector──▶ 桌面
 ControllerSession：Connection ──StreamReceiver──▶ DecodedFrame
                    InputEvent ──send_input──▶ Connection
+
+音频（WP8b）：sglink_audio::OpusEncoder → StreamSender::send_audio ──▶ MediaPacket codec=2
+              ──▶ StreamReceiver::recv_audio → sglink_audio::OpusDecoder → 播放
 ```
 
 除 `XcapFrameSource` 对 `sglink-media::capture::ScreenCapture` 的薄适配外，不实现采集后端、
@@ -44,11 +52,14 @@ ControllerSession：Connection ──StreamReceiver──▶ DecodedFrame
 | 跳帧处理 | `EncodedFrameKind::Skipped` 不发送、不计入 `frames_sent`，只增加 `frames_skipped` |
 | 输入事件发送 | `send_input(&mut conn, &InputEvent)`（自由函数）或 `StreamSender::send_input`；覆盖 `Tap` / `Swipe` / `Key` / `Text` |
 | 任意 `LinkMessage` 发送 | `send_link_message(&mut conn, &LinkMessage)`（例如 `Chat`） |
-| 收端解包 + 解码 | `StreamReceiver::new()`；`next_message` / `next_message_timeout` → `Incoming::{Video, Input, Other}` |
-| 按类型等待 | `recv_video[_timeout]` → `DecodedFrame`；`recv_input[_timeout]` → `InputEvent`；期间不匹配消息**缓存不丢** |
-| 收发统计 | `MediaStats`（发端累计，含 payload/wire 字节、关键帧、跳帧）；`ReceiverStats`（收端累计）；均可 serde JSON |
+| 收端解包 + 解码 | `StreamReceiver::new()`；`next_message` / `next_message_timeout` → `Incoming::{Video, Audio, Input, Other}` |
+| 按类型等待 | `recv_video[_timeout]` → `DecodedFrame`；`recv_audio[_timeout]` → `OpusFrame`；`recv_input[_timeout]` → `InputEvent`；期间不匹配消息**缓存不丢** |
+| 收发统计 | `MediaStats`（发端视频累计，含 payload/wire 字节、关键帧、跳帧）；`AudioStats`（发端音频累计）；`ReceiverStats`（收端累计，含 `audio_frames_received`）；均可 serde JSON |
 | 错误模型 | `StreamError::{Flow, Frame, Media, Capture, Input, Source, Protocol, Timeout}`（`FlowError::Timeout` 映射为 `Timeout`） |
-| 协议常量 / 映射 | `CODEC_H264`（=1）、`FLAG_KEYFRAME`（bit0）、`media_packet_from_encoded(encoded, pts_ms)` |
+| 协议常量 / 映射 | `CODEC_H264`（=1）、`CODEC_OPUS`（=2）、`FLAG_KEYFRAME`（bit0）、`media_packet_from_encoded(encoded, pts_ms)`、`media_packet_from_opus(config, packet, pts_ms)` |
+| **Opus 音频帧发送（WP8b）** | `StreamSender::send_audio(&mut conn, &packet, config)` / `send_audio_at(..., pts_ms)` → `Result<AudioStats, StreamError>`；自动音频 PTS `0, 20, 40, …`（按 `config.frame_duration_ms`）；`send_opus_frame(&mut conn, &packet, config, pts_ms)` 无状态、显式 PTS |
+| **Opus 音频帧接收（WP8b）** | `StreamReceiver::recv_audio[_timeout]` → `OpusFrame { packet, pts_ms, config, sequence }`（`MediaPacket.codec = 2`，原始包，**不解码**）；`Incoming::Audio(OpusFrame)`；非法音频元数据 / 空包 → `StreamError::Protocol`，不计数 |
+| **音频 e2e 测试（WP8b）** | `tests/audio_e2e.rs`：真实 server + 两个 FlowClient L2 loopback → 13 帧 Opus（12 自动 PTS + 1 显式）→ `recv_audio` → `OpusDecoder`；包逐字节一致，`corr=0.9980`、`SNR=23.99 dB` |
 | 端到端测试 | 真实 `sglink-server` + 两个 `FlowClient` L2 loopback DataChannel：8 帧 320×240 → 解码校验 + 输入往返 + `Chat` 透传；另含交错消息缓存与 L3 中继兼容用例 |
 | **会话循环（WP7n）** | `FrameSource`（`TestPatternSource` N 帧测试图案 / `XcapFrameSource` xcap 屏幕采集 / `Box<dyn FrameSource>`）；`HostSession::{new, with_config, run}`；`ControllerSession::{new, recv_frame*, send_input}` |
 | Host 循环 | 按编码器 fps 节奏取帧 → 编码 → 发送；每个帧间隔用 `recv_input_timeout` 读 `InputEvent` → `map_interconnect_event(event, w, h)` → `InputInjector::inject_all`；帧源耗尽 / `max_frames` / 连接关闭 / 调用方取消 时结束 |
@@ -56,11 +67,17 @@ ControllerSession：Connection ──StreamReceiver──▶ DecodedFrame
 | 会话统计 | `HostStats` / `HostSummary`（`stop_reason`、帧/输入计数、`MediaStats`、`ReceiverStats`、`connection_closed`），可 serde JSON；`HostSession::stats()` 取消后仍可读 |
 | 会话 e2e 测试 | `tests/session_e2e.rs`：`HostSession`（8 帧 320×240 + `MockInjector`）↔ `ControllerSession`：解码 8 帧 + 收帧中交错发 `Tap`/`Swipe`/`Key`/`Tap` → Host 按序注入 18 条 `DesktopInput`；另含 `tokio::time::timeout` 取消 + `ConnectionClosed` 与 `max_frames=3` 结束条件用例 |
 
-**运行时依赖**只新增了同仓库的 `sglink-input`（`InputInjector` / `map_interconnect_event`；
-它传递引入的 `enigo 0.6` 已在 workspace 锁定），其余复用 `sglink-flow`、`sglink-interconnect`、
-`sglink-media`、`serde`、`thiserror`；dev-dependencies 为 `sglink-server`、`sglink-rtc`、
-`sglink-connect`、`serde_json` 与 `tokio`（`rt-multi-thread` / `macros` / `time`，测试 runtime）。
-没有新增外部 crate 版本（`Cargo.lock` 只给 `sglink-stream` 的依赖列表加了 `sglink-input` 一行）。
+**运行时依赖**：同仓库 `sglink-input`（`InputInjector` / `map_interconnect_event`；传递引入的
+`enigo 0.6` 已在 workspace 锁定）、**`sglink-audio`（WP8b：`AudioConfig` / `OpusEncoder` 类型复用；
+传递引入 `opus` / `cpal` 等，见其 README）**、`sglink-flow`、`sglink-interconnect`、`sglink-media`、
+`serde`、`thiserror`；dev-dependencies 为 `sglink-server`、`sglink-rtc`、`sglink-connect`、
+`serde_json` 与 `tokio`（`rt-multi-thread` / `macros` / `time`，测试 runtime）。
+没有新增外部 crate 版本（`Cargo.lock` 只给 `sglink-stream` 的依赖列表加了 `sglink-audio` 一行，
+其传递依赖 `cpal` 等由 `sglink-audio` 引入）。
+
+> **WP8b 音频增量**：`sglink-stream` 只做 **Opus 原始包**的分发（`MediaPacket{codec:2}` → `OpusFrame`），
+> 不内置编解码器；编码 / 解码由 `sglink-audio` 负责。`CODEC_H264` / `Incoming::Video` / 会话循环
+> 行为**未改动**（原有 35 个测试全绿）。
 
 ## 2. 线上协议
 
@@ -105,6 +122,29 @@ uleb128(len) || CBOR(LinkMessage)
   `to_frame()` 返回 `ChannelError::Protocol("frame too large")`，本 crate 上抛为
   `StreamError::Frame`。没有分片/重组，见 §6。
 
+**音频：`codec = 2`（`CODEC_OPUS`，WP8b）**
+
+`MediaPacket` 没有音频专用字段，约定复用 `width` / `height`：
+
+| `MediaPacket` 字段 | 音频含义 |
+|---|---|
+| `codec: u8` | **`2`** = Opus（`CODEC_OPUS`） |
+| `flags: u8` | 恒 `0`（音频没有关键帧概念） |
+| `width: u16` | `config.channels`（1 或 2） |
+| `height: u16` | `config.frame_duration_ms`（5 / 10 / 20 / 40 / 60） |
+| `pts_ms: u64` | 发送端时间戳（毫秒）：`send_audio` 自动 `0, 20, 40, …`（按帧长）；`send_audio_at` / `send_opus_frame` 原样透传 |
+| `payload: Vec<u8>` | **原始 Opus 包**（一个帧，默认 20 ms；由 `sglink_audio::OpusEncoder` 产出） |
+
+- 采样率固定 48 kHz（`AudioConfig` 当前只支持 48 kHz）；`media_packet_from_opus` 会校验
+  `config` 与非空包，非法 → `StreamError::Protocol`。
+- 收端 `StreamReceiver` 对 codec=2 **不解码**：校验 `width`/`height` 能否组成合法 `AudioConfig`
+  （`AudioConfig::new(48_000, width, height).validate()`）且负载非空，然后交付
+  `Incoming::Audio(OpusFrame { packet, pts_ms, config, sequence })`；`sequence` 是本接收端
+  音频到达序号（从 0 起）。校验失败 → `StreamError::Protocol`，**不计入任何统计**。
+- codec=1 仍走 `VideoDecoder` → `Incoming::Video`；未知 codec → `Protocol`。
+- 这是**本项目内部约定**（不是标准 RTP / WebRTC 音频布局）；两端必须同为 WP8b 及以上版本。
+  音频 PTS 与视频 PTS 是**两条独立时间线**（`next_pts_ms` / `next_audio_pts_ms`），不做音画同步。
+
 ### 2.3 输入：`LinkMessage::Input(InputEvent)`
 
 `InputEvent` 原样序列化在 `LinkMessage::Input` 中（`sglink-interconnect::channel`）：
@@ -116,7 +156,8 @@ uleb128(len) || CBOR(LinkMessage)
 
 除 `Media` / `Input` 外的任何 `LinkMessage`（`Chat` / `Pong` / `Event` / `Hello` …）
 不解析、不改写，作为 `Incoming::Other(LinkMessage)` 交付；`Chat` 已在端到端测试中验证。
-`StreamError::Protocol` 用于：文本帧、未知 `MediaPacket.codec`、超范围宽高。
+`StreamError::Protocol` 用于：文本帧、未知 `MediaPacket.codec`、超范围宽高、非法音频
+`width`/`height` 元数据、空 Opus 包。
 
 ### 2.5 到达顺序与缓存
 
@@ -154,11 +195,17 @@ impl StreamSender {
     pub fn stats(&self) -> MediaStats;
     pub fn next_pts_ms(&self) -> u64;
     pub fn pts_step_ms(&self) -> u64; // max(1, 1000 / encoder.config().fps)
+    pub fn audio_stats(&self) -> AudioStats;
+    pub fn next_audio_pts_ms(&self) -> u64;
 
     pub async fn send_video(&mut self, conn: &mut Connection, frame: &YuvFrame)
         -> Result<MediaStats, StreamError>;
     pub async fn send_video_at(&mut self, conn: &mut Connection, frame: &YuvFrame, pts_ms: u64)
         -> Result<MediaStats, StreamError>;
+    pub async fn send_audio(&mut self, conn: &mut Connection, packet: &[u8], config: AudioConfig)
+        -> Result<AudioStats, StreamError>;
+    pub async fn send_audio_at(&mut self, conn: &mut Connection, packet: &[u8],
+        config: AudioConfig, pts_ms: u64) -> Result<AudioStats, StreamError>;
     pub async fn send_input(&mut self, conn: &mut Connection, event: &InputEvent)
         -> Result<usize, StreamError>;
 }
@@ -174,6 +221,12 @@ impl StreamSender {
   `last_frame_index`、`last_was_keyframe`。`last_*` 只描述最近一次**成功发送**的帧。
 - 通过 `encoder_mut()` 调 `set_fps` / `apply_qos_target` 重建编码器后，下一帧是 IDR
   （`EncodedFrame::is_keyframe()` → flags bit0=1），`pts_step_ms()` 自动跟随新 fps。
+- **`send_audio`（WP8b）**：发送**已编码**的 Opus 包（`sglink-audio::OpusEncoder::encode` 的产物）。
+  自动音频 PTS 首帧 0，之后每帧 `+ config.frame_duration_ms`（默认 20 ms）；
+  `next_audio_pts_ms` 独立于视频 `next_pts_ms`；`audio_stats()` 与 `stats()` 独立。
+  `send_audio_at` 可显式 PTS（发送后 `next_audio_pts_ms = pts_ms + frame_duration_ms`）。
+- `AudioStats` 字段：`frames_sent`、`payload_bytes_sent`、`wire_bytes_sent`、
+  `last_payload_bytes`、`last_pts_ms`。发送失败时不增加统计。
 
 ### 3.2 自由函数
 
@@ -182,13 +235,20 @@ pub async fn send_link_message(conn: &mut Connection, message: &LinkMessage)
     -> Result<usize, StreamError>; // 整帧字节数
 pub async fn send_input(conn: &mut Connection, event: &InputEvent)
     -> Result<usize, StreamError>;
+pub async fn send_opus_frame(conn: &mut Connection, packet: &[u8], config: AudioConfig,
+    pts_ms: u64) -> Result<usize, StreamError>; // 无状态：显式 PTS，返回整帧字节数
 pub fn media_packet_from_encoded(encoded: EncodedFrame, pts_ms: u64)
+    -> Result<MediaPacket, StreamError>;
+pub fn media_packet_from_opus(config: AudioConfig, packet: Vec<u8>, pts_ms: u64)
     -> Result<MediaPacket, StreamError>;
 ```
 
 `send_input(conn, &event)` 等价于
 `send_link_message(conn, &LinkMessage::Input(event.clone()))`，返回整帧字节数（`Tap` 约
 29 字节）。不需要编码器的一端（例如只发输入的控制端）可直接用它。
+`send_opus_frame` 同理是纯音频发送端的无状态入口（不维护自动 PTS / 统计）。
+**音频编码器 `sglink_audio::OpusEncoder` 需要调用方持有**（本 crate 不代管编码器）：
+`packet = encoder.encode(pcm_frame)` → `sender.send_audio(&mut conn, &packet, config)`。
 
 ### 3.3 `StreamReceiver`
 
@@ -210,6 +270,11 @@ impl StreamReceiver {
     pub async fn recv_video_timeout(&mut self, conn: &mut Connection, timeout: Duration)
         -> Result<Option<DecodedFrame>, StreamError>;
 
+    pub async fn recv_audio(&mut self, conn: &mut Connection)
+        -> Result<Option<OpusFrame>, StreamError>;
+    pub async fn recv_audio_timeout(&mut self, conn: &mut Connection, timeout: Duration)
+        -> Result<Option<OpusFrame>, StreamError>;
+
     pub async fn recv_input(&mut self, conn: &mut Connection)
         -> Result<Option<InputEvent>, StreamError>;
     pub async fn recv_input_timeout(&mut self, conn: &mut Connection, timeout: Duration)
@@ -217,15 +282,20 @@ impl StreamReceiver {
 }
 ```
 
-- 入站 `LinkMessage` 的分类语义：`Media` → 校验 codec → `VideoDecoder::decode`；若
-  `decode` 返回 `Ok(None)`（空负载 / 仅 SPS/PPS）则计数 `undecoded_media` 并继续读下一条，
-  不产出 `Incoming`。`Input` → `Incoming::Input`；其余 → `Incoming::Other`。
-- `ReceiverStats`：`frames_received`、`frames_decoded`、`keyframes_received`、
-  `undecoded_media`、`input_events`、`other_messages`、`wire_bytes_received`。
+- 入站 `LinkMessage` 的分类语义：`Media` → 按 codec 分派：codec=1 → `VideoDecoder::decode`，
+  若 `decode` 返回 `Ok(None)`（空负载 / 仅 SPS/PPS）则计数 `undecoded_media` 并继续读下一条，
+  不产出 `Incoming`；**codec=2 → 校验音频元数据 / 非空负载 → `Incoming::Audio(OpusFrame)`**
+  （原始包，不解码）。`Input` → `Incoming::Input`；其余 → `Incoming::Other`。
+- `ReceiverStats`：`frames_received`（视频）、`frames_decoded`、`audio_frames_received`（音频，
+  不计入 `frames_received`）、`keyframes_received`、`undecoded_media`、`input_events`、
+  `other_messages`、`wire_bytes_received`。音频校验失败不计入 `audio_frames_received`。
 - `DecodedFrame`：`yuv: YuvFrame`（紧凑 I420，`validate()` 可用）、`width`、`height`、
   `keyframe`（来自 `MediaPacket.flags` bit0）、`pts_ms`、`codec`、`payload_len`（收到的
   Annex-B 字节数）、`sequence`（本接收端解码成功序号，从 0 起）。
-- `Incoming`：`Video(DecodedFrame)` / `Input(InputEvent)` / `Other(LinkMessage)`。
+- `Incoming`：`Video(DecodedFrame)` / **`Audio(OpusFrame)`** / `Input(InputEvent)` /
+  `Other(LinkMessage)`。
+  `OpusFrame`：`packet`（原始 Opus 包）、`pts_ms`、`config: AudioConfig`、`sequence`（音频到达
+  序号，从 0 起）。解码示例：`decoder.decode(Some(&frame.packet), frame.config.samples_per_frame())`。
 
 ### 3.4 `StreamError`
 
@@ -237,7 +307,7 @@ impl StreamReceiver {
 | `Capture(CaptureError)` | `XcapFrameSource::next_frame` 的屏幕采集失败（权限/显示器/目标尺寸） |
 | `Input(InputError)` | `HostSession::run` 中 `InputInjector::inject_all` 失败（权限/后端/参数，遇错即停） |
 | `Source(String)` | 本地帧源配置错误（如 `TestPatternSource` 宽高不是正偶数） |
-| `Protocol(String)` | 文本帧、未知 `MediaPacket.codec`、宽高超出 `u16` 等协议违例 |
+| `Protocol(String)` | 文本帧、未知 `MediaPacket.codec`、宽高超出 `u16`、非法音频元数据 / 空 Opus 包等协议违例 |
 | `Timeout { operation, elapsed }` | `recv_*_timeout` / `next_message_timeout` 超时（`FlowError::Timeout` 也会映射到这里） |
 
 ### 3.5 会话循环（HostSession / ControllerSession）
@@ -538,9 +608,11 @@ cargo clippy -p sglink-stream --all-targets -- -D warnings
 cargo fmt -p sglink-stream -- --check
 ```
 
-最近一次结果：**24 unit + 3 e2e + 3 session e2e + 5 doctest = 35 passed, 0 failed**；
-`tests/e2e.rs` 约 0.5s、`tests/session_e2e.rs` 约 2.5s（主用例含 2s 收尾输入宽限）；
-clippy `-D warnings` 干净、fmt 干净（2026-12-25，本机 macOS）。
+最近一次结果（WP8b 后）：**28 unit + 1 audio e2e + 3 e2e + 3 session e2e + 5 doctest = 40 passed,
+0 failed**；`tests/audio_e2e.rs` 约 0.18s、`tests/e2e.rs` 约 0.48s、`tests/session_e2e.rs` 约 2.49s
+（主用例含 2s 收尾输入宽限）；clippy `-D warnings` 干净、fmt 干净（2026-12-25，本机 macOS）。
+（WP8b 前为 24 unit + 3 e2e + 3 session + 5 doctest = 35 passed；音频增量新增 4 个 unit + 1 个 audio e2e，
+旧用例未改动、全绿。）
 
 ### 5.1 端到端（`tests/e2e.rs`，3 个；真实 `sglink-server`）
 
@@ -561,19 +633,25 @@ bob.connect_peer("alice"))`，断言 `Connection::Rtc`、`Level::P2p`、`transpo
 超时：每个用例整体 20s 截止（`tokio::time::timeout`），单次接收 15s（`recv_*_timeout`）；
 本机通常 < 1s。失败信息带 phase/已收帧数，便于 CI 复跑定位。
 
-### 5.2 单元测试（`src/**`，24 个）
+### 5.2 单元测试（`src/**`，28 个）
 
 - `protocol`：`EncodedFrame` → `MediaPacket` 的 codec/flags/宽高/PTS/payload 映射
   （首帧关键帧、后续出现 flags=0 的增量帧）；`MediaPacket` / 4 种 `InputEvent` / `Chat`
   经 `to_frame` → `from_frame` 往返；> 256 KiB 的媒体帧被 `to_frame` 拒绝并映射为
-  `StreamError::Frame`。
+  `StreamError::Frame`。**WP8b**：`media_packet_from_opus` → `MediaPacket{codec:2, width=channels,
+  height=frame_duration_ms, flags:0}`、`LinkMessage` 往返、`opus_frame_from_media` 还原
+  （`sequence` / `pts_ms` / `config`）；非法 config（44.1k / 3ch）/ 空包 / 坏元数据
+  （3ch、25 ms）/ 空负载 → `Protocol`。
 - `sender`：`pts_step_ms` 随 fps 变化（30→33、60→16、15→66），`encoder_mut().set_fps`
   后自动跟随且 `next_pts_ms` 保留；`from_config`；`MediaStats` JSON 往返与缺省字段回落；
   `encoder_mut().encode` / `force_keyframe` 可用。
 - `receiver`：真实 OpenH264 编码帧经 `handle_link_message` 解出 `DecodedFrame`
   （尺寸/I420 校验/关键帧/PTS/序号/亮度范围/MAE）；`Input` → `Incoming::Input`；
   `Chat`/`Pong` → `Incoming::Other`；空负载媒体 → `Ok(None)` + `undecoded_media`；
-  未知 codec → `Protocol` 且不计帧；`ReceiverStats` JSON 往返。
+  未知 codec → `Protocol` 且不计帧；`ReceiverStats` JSON 往返（含 `audio_frames_received`）。
+  **WP8b**：codec=2 帧 → `Incoming::Audio(OpusFrame)`，包逐字节原样、config / pts / sequence 正确，
+  `audio_frames_received=2` 且 `frames_received=0`；3ch / 25 ms / 空负载 → `Protocol` 且
+  `audio_frames_received` 仍为 0。
 - `error`：`FlowError::Timeout` → `StreamError::Timeout` 映射；`Protocol` 的 Display。
 - `source`（5 个）：`TestPatternSource` 恰好 N 帧、phase 递增、逐帧等于
   `test_pattern(phase)`、耗尽后恒 `Ok(None)` 且不前进；`frames=0` 立即耗尽；
@@ -602,6 +680,27 @@ bob.connect_peer("alice"))`，断言 `Connection::Rtc`、`Level::P2p`、`transpo
 33ms 下一帧等待 + 2s `input_grace`），三用例并行共约 2.5s。失败信息带 phase/帧序号与错误，
 便于复跑定位。
 
+### 5.4 Opus 音频 e2e（`tests/audio_e2e.rs`，1 个；真实 `sglink-server` + L2 loopback）
+
+夹具与 §5.1 相同（helper 在测试文件内复制一份）：`RunningServer`（`:memory:`、随机端口）+
+`alice` / `bob` 两个 `FlowClient`，`RtcConfig::loopback()` + 并发 `connect_peer`。发送端用
+`StreamSender::from_config(...)`（只发音频、不编码视频）+ `sglink_audio::OpusEncoder`
+（mono / 48 kHz / 20 ms / 默认 64 kbps OpusConfig）逐帧编码 13 帧连续相位的 440 + 660 Hz 正弦：
+前 12 帧走 `sender.send_audio(&mut a, &packet, config)`（自动 PTS `0, 20, …, 220`），最后 1 帧走
+`send_opus_frame(&mut a, &packet, config, 1_000)`（显式 PTS，不计入 `AudioStats`）。
+
+| 断言 | 实测 / 期望 |
+|---|---|
+| 收端 `recv_audio_timeout(15s)` 逐帧收 13 帧 | 13 帧；`sequence = 0..12`；`config = mono/48k/20ms` |
+| Opus 负载逐字节一致 | 13/13 相等 |
+| PTS | 前 12 帧 `0, 20, …, 220`；第 13 帧 `1000` |
+| 发端 `audio_stats()` | `frames_sent=12`、`payload_bytes_sent=1877`（落在 12 帧上；第 13 帧由自由函数发送）、`wire_bytes_sent > payload`、`last_pts_ms=220`、`next_audio_pts_ms=240` |
+| 收端 `ReceiverStats` | `audio_frames_received=13`、`frames_received=0`、`frames_decoded=0`、`undecoded_media=0`、`input_events=0`、`other_messages=0`、`wire_bytes_received > 0` |
+| `OpusDecoder` 顺序解码 13 帧 → 对比原始 PCM | `lag=307`、`corr=0.9980`、`SNR=23.99 dB`（断言 corr>0.9、SNR>8 dB） |
+| 整帧字节数（CBOR + ULEB128） | `wire=2682 B`（13 帧合计），`payload=1877 B`（12 帧自动 + 1 帧显式） |
+
+超时：整体 20s、单次接收 15s（同 §5.1）；本机实测 0.18 s。失败信息带帧序号。
+
 ## 6. 限制 / 遗留 / 未验证
 
 1. **大帧 / 分片未实现**：整帧受 `MAX_INTERCONNECT_FRAME = 256 KiB` 限制（CBOR body，
@@ -609,8 +708,12 @@ bob.connect_peer("alice"))`，断言 `Connection::Rtc`、`Level::P2p`、`transpo
    增量帧 payload 93–361 B / 整帧 158–427 B，`Tap` 整帧 29 B——本用例远低于上限；但
    1080p/4K 高码率关键帧可能超限并得到 `StreamError::Frame`。没有把 `MediaPacket`
    拆成多片/重组的协议；后续可在 `LinkMessage` 外另加分片层，或改用 RTP/媒体轨。
-2. **仅 codec 1（H.264 Annex-B）**：OpenH264 软件编解码；无 H.265/AV1、无硬编、无音频。
-   未知 codec 的入站帧报 `StreamError::Protocol`。
+2. **视频 codec 1 + 音频 codec 2（WP8b 增量）**：视频为 H.264 Annex-B（OpenH264 软件编解码，无
+   H.265/AV1、无硬编）；音频为 **Opus 原始包**（`MediaPacket.codec = 2`）——本 crate **只透传**，
+   不内置 Opus 编解码器（编码 / 解码由 `sglink-audio` 完成），不做 jitter buffer / 乱序重排 /
+   丢包隐藏 / 音画同步（PLC / FEC 由调用方用 `sglink_audio` 手工驱动）；`width=channels`、
+   `height=frame_duration_ms` 是本项目内部约定（不是标准 RTP 布局）；`Incoming::Audio` 是新增变体，
+   下游穷举 `match` 需补分支。未知 codec 的入站帧报 `StreamError::Protocol`。
 3. **无重传/丢包恢复/QoS 反馈**：依赖 DataChannel（SCTP）的可靠有序传输；没有
    NACK/FEC/PLI/关键帧请求/抖动缓冲/码率自适应，也没有利用 `QosController`——它属于
    `sglink-media`，需要上层把反馈采样接进来（本 crate 只提供 `encoder_mut()` 供
@@ -694,20 +797,22 @@ crates/sglink-stream/
 ├── src/
 │   ├── lib.rs       # crate 文档、模块与 re-export、协议摘要
 │   ├── error.rs     # StreamError + FlowError::Timeout 映射
-│   ├── protocol.rs  # CODEC_H264 / FLAG_KEYFRAME、media_packet_from_encoded、DecodedFrame、Incoming
-│   ├── sender.rs    # StreamSender、MediaStats、send_input、send_link_message
-│   ├── receiver.rs  # StreamReceiver、ReceiverStats、缓存队列、超时接收
+│   ├── protocol.rs  # CODEC_H264 / CODEC_OPUS / FLAG_KEYFRAME、media_packet_from_encoded / from_opus、DecodedFrame、OpusFrame、Incoming
+│   ├── sender.rs    # StreamSender、MediaStats / AudioStats、send_video* / send_audio*、send_input、send_link_message、send_opus_frame
+│   ├── receiver.rs  # StreamReceiver、ReceiverStats（含 audio_frames_received）、缓存队列、recv_video / recv_audio / recv_input、超时接收
 │   ├── source.rs    # FrameSource、TestPatternSource、XcapFrameSource
 │   └── session.rs   # HostSession（取帧→编码→发 + 输入→映射→注入）、ControllerSession、HostSummary
 └── tests/
     ├── e2e.rs       # RunningServer + 两个 FlowClient：L2 视频/输入/其它、交错缓存、L3 中继
-    └── session_e2e.rs # 会话循环：HostSession↔ControllerSession 8 帧 + 交错 Tap/Swipe/Key/Tap；取消/关闭
+    ├── session_e2e.rs # 会话循环：HostSession↔ControllerSession 8 帧 + 交错 Tap/Swipe/Key/Tap；取消/关闭
+    └── audio_e2e.rs # WP8b：L2 音频 13 帧（MediaPacket codec=2）→ recv_audio → OpusDecoder 校验
 ```
 
 ## 8. 依赖与许可
 
 - 许可：**AGPL-3.0-or-later**（所有源文件首行带 SPDX 头）。
-- 运行时依赖：`sglink-flow`（`Connection` / `Message` / `FlowError`）、
+- 运行时依赖：`sglink-audio`（WP8b：`AudioConfig`、`OpusEncoder` 等；传递引入 `cpal` 0.18.2 等，
+  见 `crates/sglink-audio/README.md`）、`sglink-flow`（`Connection` / `Message` / `FlowError`）、
   `sglink-input`（`InputInjector` / `MockInjector` / `EnigoInjector` / `map_interconnect_event` /
   `InputError`；传递引入已锁定的 `enigo 0.6`——这是本 crate 唯一新增的直接依赖）、
   `sglink-interconnect`（`LinkMessage` / `MediaPacket` / `InputEvent` / `ChannelError`）、

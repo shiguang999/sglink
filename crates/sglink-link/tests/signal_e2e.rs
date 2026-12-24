@@ -763,11 +763,19 @@ async fn connect_reports_unreachable_server_and_validates_endpoint() {
     assert_eq!(parsed.endpoint(), "signal.example.com:9585");
     let parsed = SignalClient::new("127.0.0.1:9585").expect("host:port accepted");
     assert_eq!(parsed.endpoint(), "127.0.0.1:9585");
-    for bad in [
+    for tls in [
         "wss://signal.example.com:9585",
         "https://signal.example.com:9585",
+        "wss://signal.example.com:9585/ws",
+    ] {
+        let parsed = SignalClient::new(tls).unwrap_or_else(|error| panic!("{tls:?}: {error}"));
+        assert_eq!(parsed.endpoint(), "wss://signal.example.com:9585");
+        assert!(parsed.is_tls(), "{tls:?}");
+    }
+    for bad in [
         "signal.example.com",
         "http://127.0.0.1:9585/path",
+        "wss://signal.example.com:9585/relay",
         "ws://signal.example.com:9585/ws/extra",
         "ws://signal.example.com:9585/relay",
         "ftp://signal.example.com:9585",

@@ -1,15 +1,17 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 //! 接收侧：`Connection::recv*` → `Message::Bytes` → `LinkMessage::from_frame`
-//! → `Media` 经 [`VideoDecoder`] 解码 / `Input` 原样交付 / 其它 `LinkMessage` 作为
+//! → `Media` 按 `codec` 分派（1 = H.264 经 [`VideoDecoder`] 解码；2 = Opus 音频原样
+//! 交付为 [`Incoming::Audio`]）/ `Input` 原样交付 / 其它 `LinkMessage` 作为
 //! [`Incoming::Other`]。
 //!
 //! 入站 API 分两类：
 //!
 //! - [`StreamReceiver::next_message`] / [`StreamReceiver::next_message_timeout`]：
-//!   按到达顺序返回下一条 [`Incoming`]（`Video` / `Input` / `Other`）；
-//! - [`StreamReceiver::recv_video`] / [`StreamReceiver::recv_input`]（及 `_timeout`
-//!   变体）：只等待指定类型，期间读到的不匹配消息会缓存在内部队列里，之后由
-//!   `next_message`（或对应类型的 `recv_*`）按到达顺序交付，不会丢失。
+//!   按到达顺序返回下一条 [`Incoming`]（`Video` / `Audio` / `Input` / `Other`）；
+//! - [`StreamReceiver::recv_video`] / [`StreamReceiver::recv_audio`] /
+//!   [`StreamReceiver::recv_input`]（及 `_timeout` 变体）：只等待指定类型，期间读到的
+//!   不匹配消息会缓存在内部队列里，之后由 `next_message`（或对应类型的 `recv_*`）
+//!   按到达顺序交付，不会丢失。
 
 use std::collections::VecDeque;
 use std::time::{Duration, Instant};
@@ -20,16 +22,20 @@ use sglink_interconnect::channel::{InputEvent, LinkMessage, MediaPacket};
 use sglink_media::VideoDecoder;
 
 use crate::error::StreamError;
-use crate::protocol::{CODEC_H264, DecodedFrame, Incoming};
+use crate::protocol::{
+    CODEC_H264, CODEC_OPUS, DecodedFrame, Incoming, OpusFrame, opus_frame_from_media,
+};
 
 /// 一个 [`StreamReceiver`] 的累计接收统计。
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(default)]
 pub struct ReceiverStats {
-    /// 收到的 `LinkMessage::Media` 帧数（含未能解出画面的帧，如仅 SPS/PPS）。
+    /// 收到的 H.264 视频 `LinkMessage::Media`（codec=1）帧数（含未能解出画面的帧，如仅 SPS/PPS）。
     pub frames_received: u64,
-    /// 成功解码并交付的帧数（`Incoming::Video` / `recv_video` 返回的帧）。
+    /// 成功解码并交付的视频帧数（`Incoming::Video` / `recv_video` 返回的帧）。
     pub frames_decoded: u64,
+    /// 收到的 Opus 音频 `LinkMessage::Media`（codec=2）帧数（`Incoming::Audio`）。
+    pub audio_frames_received: u64,
     /// 收到的媒体帧中 `MediaPacket.flags` bit0 标记为关键帧的数量。
     pub keyframes_received: u64,
     /// 收到但 `VideoDecoder::decode` 返回 `Ok(None)` 的媒体帧数（例如仅参数集）。
@@ -133,6 +139,35 @@ impl StreamReceiver {
             .await
     }
 
+    /// 等待下一帧 Opus 音频（`Incoming::Audio`）；期间读到的视频 / 输入 / 其它消息会
+    /// 缓存在内部队列（不丢）。
+    ///
+    /// 返回 `Ok(None)` 表示对端关闭；若缓存里已有音频帧则立即返回。
+    ///
+    /// # Errors
+    ///
+    /// 同 [`StreamReceiver::next_message`]。
+    pub async fn recv_audio(
+        &mut self,
+        conn: &mut Connection,
+    ) -> Result<Option<OpusFrame>, StreamError> {
+        self.recv_audio_deadline(conn, None).await
+    }
+
+    /// 同 [`StreamReceiver::recv_audio`]，但整个等待过程有 `timeout` 上限。
+    ///
+    /// # Errors
+    ///
+    /// 超时返回 [`StreamError::Timeout`]；其它同 [`StreamReceiver::next_message`]。
+    pub async fn recv_audio_timeout(
+        &mut self,
+        conn: &mut Connection,
+        timeout: Duration,
+    ) -> Result<Option<OpusFrame>, StreamError> {
+        self.recv_audio_deadline(conn, Some((Instant::now() + timeout, timeout)))
+            .await
+    }
+
     /// 等待下一条输入事件；期间读到的视频帧 / 其它消息会缓存在内部队列。
     ///
     /// 返回 `Ok(None)` 表示对端关闭。
@@ -187,6 +222,26 @@ impl StreamReceiver {
             match self.read_from_connection(conn, deadline).await? {
                 None => return Ok(None),
                 Some(Incoming::Video(frame)) => return Ok(Some(frame)),
+                Some(other) => self.pending.push_back(other),
+            }
+        }
+    }
+
+    async fn recv_audio_deadline(
+        &mut self,
+        conn: &mut Connection,
+        deadline: Option<(Instant, Duration)>,
+    ) -> Result<Option<OpusFrame>, StreamError> {
+        // 先看缓存里是否已有音频帧（例如之前调用 recv_video / recv_input 时暂存的）。
+        if let Some(Incoming::Audio(frame)) =
+            self.take_pending(|item| matches!(item, Incoming::Audio(_)))
+        {
+            return Ok(Some(frame));
+        }
+        loop {
+            match self.read_from_connection(conn, deadline).await? {
+                None => return Ok(None),
+                Some(Incoming::Audio(frame)) => return Ok(Some(frame)),
                 Some(other) => self.pending.push_back(other),
             }
         }
@@ -261,12 +316,26 @@ impl StreamReceiver {
     }
 
     fn decode_media(&mut self, packet: MediaPacket) -> Result<Option<Incoming>, StreamError> {
-        if packet.codec != CODEC_H264 {
-            return Err(StreamError::Protocol(format!(
-                "unsupported media codec {} (only 1 = H.264 Annex-B is supported)",
-                packet.codec
-            )));
+        match packet.codec {
+            CODEC_H264 => self.decode_video(packet),
+            CODEC_OPUS => self.decode_audio(packet),
+            other => Err(StreamError::Protocol(format!(
+                "unsupported media codec {other} (supported: 1 = H.264 Annex-B, 2 = Opus audio)"
+            ))),
         }
+    }
+
+    /// codec=2：校验音频元数据并交付原始 Opus 包（不在这里解码）。
+    ///
+    /// 校验失败（声道 / 帧长非法、空包）时不增加任何音频统计。
+    fn decode_audio(&mut self, packet: MediaPacket) -> Result<Option<Incoming>, StreamError> {
+        let sequence = self.stats.audio_frames_received;
+        let frame = opus_frame_from_media(packet, sequence)?;
+        self.stats.audio_frames_received += 1;
+        Ok(Some(Incoming::Audio(frame)))
+    }
+
+    fn decode_video(&mut self, packet: MediaPacket) -> Result<Option<Incoming>, StreamError> {
         self.stats.frames_received += 1;
         if packet.is_keyframe() {
             self.stats.keyframes_received += 1;
@@ -328,7 +397,8 @@ async fn recv_raw(
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::protocol::media_packet_from_encoded;
+    use crate::protocol::{media_packet_from_encoded, media_packet_from_opus};
+    use sglink_audio::AudioConfig;
     use sglink_interconnect::channel::ChatMessage;
     use sglink_media::{VideoEncoder, VideoEncoderConfig, YuvFrame};
 
@@ -458,6 +528,87 @@ mod tests {
     }
 
     #[test]
+    fn audio_media_packets_are_delivered_as_opus_frames_without_decoding() {
+        let mut receiver = StreamReceiver::new().expect("receiver");
+        let config = AudioConfig::stereo();
+        let packets = [vec![0x78, 0x01, 0x02], vec![0xaa, 0xbb, 0xcc, 0xdd]];
+        let mut frames = Vec::new();
+        for (index, packet) in packets.iter().enumerate() {
+            let media = media_packet_from_opus(config, packet.clone(), 20 * index as u64)
+                .expect("audio media packet");
+            let incoming = receiver
+                .handle_link_message(LinkMessage::Media(media))
+                .expect("handle audio")
+                .expect("audio frame delivered");
+            let Incoming::Audio(frame) = incoming else {
+                panic!("expected Audio, got {incoming:?}");
+            };
+            assert_eq!(
+                frame.packet, *packet,
+                "raw Opus packet must be forwarded unchanged"
+            );
+            assert_eq!(frame.config, config);
+            assert_eq!(frame.pts_ms, 20 * index as u64);
+            assert_eq!(frame.sequence, index as u64);
+            frames.push(frame);
+        }
+        assert_eq!(frames.len(), 2);
+
+        let stats = receiver.stats();
+        assert_eq!(stats.audio_frames_received, 2);
+        assert_eq!(
+            stats.frames_received, 0,
+            "audio is not counted as video frames"
+        );
+        assert_eq!(stats.frames_decoded, 0);
+        assert_eq!(stats.undecoded_media, 0);
+        assert_eq!(stats.input_events, 0);
+        assert_eq!(stats.other_messages, 0);
+    }
+
+    #[test]
+    fn invalid_audio_media_packets_are_protocol_errors_and_uncounted() {
+        let mut receiver = StreamReceiver::new().expect("receiver");
+        // 3 声道 / 25 ms / 空负载：都在元数据校验阶段被拒，且不计数。
+        let invalid = [
+            MediaPacket {
+                codec: CODEC_OPUS,
+                flags: 0,
+                width: 3,
+                height: 20,
+                pts_ms: 0,
+                payload: vec![1],
+            },
+            MediaPacket {
+                codec: CODEC_OPUS,
+                flags: 0,
+                width: 1,
+                height: 25,
+                pts_ms: 0,
+                payload: vec![1],
+            },
+            MediaPacket {
+                codec: CODEC_OPUS,
+                flags: 0,
+                width: 1,
+                height: 20,
+                pts_ms: 0,
+                payload: Vec::new(),
+            },
+        ];
+        for packet in invalid {
+            let error = receiver
+                .handle_link_message(LinkMessage::Media(packet))
+                .expect_err("invalid audio media must fail");
+            assert!(
+                matches!(error, StreamError::Protocol(_)),
+                "unexpected error: {error}"
+            );
+        }
+        assert_eq!(receiver.stats().audio_frames_received, 0);
+    }
+
+    #[test]
     fn unsupported_codec_is_a_protocol_error() {
         let mut receiver = StreamReceiver::new().expect("receiver");
         let packet = MediaPacket {
@@ -486,6 +637,7 @@ mod tests {
         let stats = ReceiverStats {
             frames_received: 8,
             frames_decoded: 8,
+            audio_frames_received: 3,
             keyframes_received: 1,
             undecoded_media: 0,
             input_events: 2,

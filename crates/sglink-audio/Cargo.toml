@@ -13,6 +13,9 @@ license.workspace = true
 # 源码并用 cmake 编译，不依赖系统 libopus。见 README「选库」。
 opus = "0.4"
 thiserror = { workspace = true }
+# 音频 I/O（设备枚举 / 采集 / 播放）。最新稳定版 0.18.2（2026-08-16）；
+# macOS 走 CoreAudio（objc2-core-audio），Linux 走 ALSA，Windows 走 WASAPI。
+cpal = "0.18"
 
 [dev-dependencies]
 # 仅集成测试（tests/rtc_loopback.rs）用：把编码后的 Opus 包经 sglink-rtc 的

@@ -38,6 +38,7 @@
 use std::collections::VecDeque;
 use std::fmt;
 use std::net::SocketAddr;
+use std::path::PathBuf;
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::Duration;
@@ -48,12 +49,13 @@ use serde_json::{Value, json};
 use tokio::net::TcpStream;
 use tokio::sync::{mpsc, oneshot};
 use tokio_tungstenite::tungstenite::Message as WsMessage;
-use tokio_tungstenite::{MaybeTlsStream, WebSocketStream, connect_async};
+use tokio_tungstenite::{MaybeTlsStream, WebSocketStream};
 
 use crate::error::LinkError;
 use crate::relay::{
     DEFAULT_CONNECT_TIMEOUT, RelayClient, RelayConnection, RelayToken, parse_endpoint,
 };
+use crate::tls;
 
 /// Default timeout for one signaling request (register / lookup / signal /
 /// unregister ack, ping or close).
@@ -228,9 +230,11 @@ impl RelayTokenOffer {
 /// performs the WebSocket upgrade and spawns the background dispatcher.
 ///
 /// The endpoint follows exactly the same rules as [`RelayClient`]: a
-/// `host:port` authority optionally prefixed with `http://` or `ws://`. A path
-/// is rejected; the client always opens `ws://<authority>/ws`. TLS
-/// (`https://` / `wss://`) is not enabled in this build.
+/// `host:port` authority optionally prefixed with `http://`, `https://`,
+/// `ws://` or `wss://`. A path is rejected; the client always opens
+/// `ws://<authority>/ws` (or `wss://<authority>/ws` when TLS is selected).
+/// TLS uses the system roots plus an optional `SGLINK_TLS_EXTRA_CA` PEM file
+/// (or an explicit [`SignalClient::with_tls_extra_ca`] path).
 ///
 /// After `open`, request methods (`register`, `lookup`, `send_signal`,
 /// `unregister`, `ping`) take `&mut self`, await the matching server reply and
@@ -240,6 +244,9 @@ impl RelayTokenOffer {
 /// request timeout (default 5 s, [`DEFAULT_SIGNAL_REQUEST_TIMEOUT`]).
 pub struct SignalClient {
     endpoint: String,
+    authority: String,
+    tls: bool,
+    tls_extra_ca: Option<PathBuf>,
     connect_timeout: Duration,
     request_timeout: Duration,
     pair_timeout: Duration,
@@ -273,20 +280,23 @@ struct SignalInner {
 impl SignalClient {
     /// Validate `endpoint` and return an unconnected client.
     ///
-    /// `endpoint` is `host:port`, `http://host:port` or `ws://host:port` (the
-    /// port is required). The `/ws` path is appended by the client; a trailing
-    /// `/ws` on the input is accepted and stripped, any other path/query is
-    /// rejected. Call [`SignalClient::open`] to connect, or use
-    /// [`SignalClient::connect`] to do both in one step.
+    /// `endpoint` is `host:port`, `http://host:port`, `https://host:port`,
+    /// `ws://host:port` or `wss://host:port` (the port is required). The `/ws`
+    /// path is appended by the client; a trailing `/ws` on the input is
+    /// accepted and stripped, any other path/query is rejected. Call
+    /// [`SignalClient::open`] to connect, or use [`SignalClient::connect`] to
+    /// do both in one step.
     ///
     /// # Errors
     ///
-    /// [`LinkError::Endpoint`] for an invalid endpoint or a `https://` /
-    /// `wss://` scheme.
+    /// [`LinkError::Endpoint`] for an invalid endpoint or an unsupported scheme.
     pub fn new(endpoint: impl AsRef<str>) -> Result<Self, LinkError> {
-        let endpoint = parse_endpoint(strip_ws_path(endpoint.as_ref()))?;
+        let parsed = parse_endpoint(strip_ws_path(endpoint.as_ref()))?;
         Ok(Self {
-            endpoint,
+            endpoint: parsed.normalized(),
+            authority: parsed.authority,
+            tls: parsed.tls,
+            tls_extra_ca: None,
             connect_timeout: DEFAULT_CONNECT_TIMEOUT,
             request_timeout: DEFAULT_SIGNAL_REQUEST_TIMEOUT,
             pair_timeout: DEFAULT_SIGNAL_PAIR_TIMEOUT,
@@ -299,8 +309,12 @@ impl SignalClient {
 
     /// Create an unconnected client from an already-resolved socket address.
     pub fn from_addr(addr: SocketAddr) -> Self {
+        let authority = addr.to_string();
         Self {
-            endpoint: addr.to_string(),
+            endpoint: authority.clone(),
+            authority,
+            tls: false,
+            tls_extra_ca: None,
             connect_timeout: DEFAULT_CONNECT_TIMEOUT,
             request_timeout: DEFAULT_SIGNAL_REQUEST_TIMEOUT,
             pair_timeout: DEFAULT_SIGNAL_PAIR_TIMEOUT,
@@ -353,7 +367,21 @@ impl SignalClient {
         self
     }
 
-    /// The normalized `host:port` authority this client talks to.
+    /// Use a specific PEM file of extra trusted root certificates (in addition
+    /// to the system roots) for TLS connections. Takes precedence over
+    /// `SGLINK_TLS_EXTRA_CA`.
+    pub fn with_tls_extra_ca(mut self, path: impl Into<PathBuf>) -> Self {
+        self.tls_extra_ca = Some(path.into());
+        self
+    }
+
+    /// Whether this endpoint selects TLS (`wss://` / `https://`).
+    pub fn is_tls(&self) -> bool {
+        self.tls
+    }
+
+    /// The normalized endpoint: `host:port` for plaintext, `wss://host:port`
+    /// when TLS is selected.
     pub fn endpoint(&self) -> &str {
         &self.endpoint
     }
@@ -394,9 +422,10 @@ impl SignalClient {
                 "signal client is already connected".to_string(),
             ));
         }
-        let url = format!("ws://{}/ws", self.endpoint);
-        let upgrade = connect_async(url.as_str());
-        let (stream, _response) = tokio::time::timeout(self.connect_timeout, upgrade)
+        let scheme = if self.tls { "wss" } else { "ws" };
+        let url = format!("{scheme}://{}/ws", self.authority);
+        let upgrade = tls::connect_websocket(&url, self.tls, self.tls_extra_ca.as_deref());
+        let stream = tokio::time::timeout(self.connect_timeout, upgrade)
             .await
             .map_err(|_| LinkError::Timeout {
                 operation: "signal websocket connect",
@@ -1287,12 +1316,33 @@ mod tests {
             SignalClient::from_addr("127.0.0.1:9585".parse().expect("addr")).endpoint(),
             "127.0.0.1:9585"
         );
+
+        // TLS schemes are accepted and normalized to wss:// (https:// included).
+        for tls_input in [
+            "wss://signal.example.com:9585",
+            "https://signal.example.com:9585",
+            "wss://signal.example.com:9585/ws",
+            "https://signal.example.com:9585/ws/",
+        ] {
+            let client = SignalClient::new(tls_input)
+                .unwrap_or_else(|error| panic!("{tls_input:?}: {error}"));
+            assert_eq!(client.endpoint(), "wss://signal.example.com:9585");
+            assert!(client.is_tls(), "{tls_input:?}");
+        }
+        for plain_input in [
+            "http://127.0.0.1:9585",
+            "ws://127.0.0.1:9585",
+            "127.0.0.1:9585",
+        ] {
+            let client = SignalClient::new(plain_input).expect("plain endpoint accepted");
+            assert_eq!(client.endpoint(), "127.0.0.1:9585");
+            assert!(!client.is_tls(), "{plain_input:?}");
+        }
         for bad in [
             "",
             "signal.example.com",
-            "wss://signal.example.com:9585",
-            "https://signal.example.com:9585",
             "http://127.0.0.1:9585/path",
+            "wss://signal.example.com:9585/relay",
             "ws://signal.example.com:9585/ws/extra",
             "ws://signal.example.com:9585/relay",
             "ws://signal.example.com:9585/ws?token=1",

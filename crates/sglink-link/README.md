@@ -7,6 +7,9 @@
 > `register` / `lookup` / `signal`；经信令交换 relay token 后，双方连
 > `ws://<host>:9585/relay?token=...` 配对，然后用 `sglink-interconnect` 的
 > `LinkMessage`（Media / Input / Chat / …）经二进制 WebSocket 帧收发。
+> **TLS（WP7r）**：上述 `ws://` 与 `POST /api/relay-token` 都可换成
+> `wss://host:port` / `https://host:port`（rustls + 系统 roots，另支持
+> `SGLINK_TLS_EXTRA_CA` 追加私有 CA）。
 > 对应 [连接与端口方案 v7 · L3](../../docs/连接与端口方案-v7-四级回落.md)、
 > [实施计划 v8 · S1 WP7b / S2 WP7d](../../docs/计划-v8-实施计划.md)。
 > 许可：AGPL-3.0-or-later。
@@ -15,21 +18,24 @@
 
 | 能力 | API |
 |---|---|
-| `POST /api/relay-token`（手写 HTTP/1.1 over `tokio::net::TcpStream`，不引入 `reqwest`） | `RelayClient::request_token() -> Result<RelayToken, LinkError>` |
-| 连接 `ws://<host>:9585/relay?token=...`（`tokio-tungstenite 0.29`） | `RelayClient::connect_with_token(token)`、`RelayClient::connect()` |
+| `POST /api/relay-token`（手写 HTTP/1.1；明文 `TcpStream`，`https://` 用 `tokio-rustls`；不引入 `reqwest`） | `RelayClient::request_token() -> Result<RelayToken, LinkError>` |
+| 连接 `ws://` / `wss://<host>:9585/relay?token=...`（`tokio-tungstenite 0.29` + `rustls-tls-native-roots`） | `RelayClient::connect_with_token(token)`、`RelayClient::connect()` |
 | 配对后收发 `LinkMessage`（`to_frame` / `from_frame`，二进制帧） | `RelayConnection::send_message(&LinkMessage)`、`recv_message() -> Result<Option<LinkMessage>, LinkError>` |
 | 底层裸二进制帧 | `RelayConnection::send_raw(&[u8])`、`recv_raw() -> Result<Option<Vec<u8>>, LinkError>` |
 | 关闭 | `RelayConnection::close()`；对端关闭时 `recv_*` 返回 `Ok(None)` |
 | 错误类型 | `LinkError`（含 `relay_code()`，可判断 `relay_token_invalid` / `relay_token_expired` / `relay_pair_timeout`） |
 | 接入四级回落引擎（可选） | `TcpRelayProbe` 实现 `sglink_connect::Probe`；`connect_with(&probe, &config)` 回落到 L3 后 `take_connection()` |
 | 连接码握手（可选） | `RelayConnection::handshake_initiator_with_code()` / `handshake_responder_with_code()` |
-| `/ws` 信令（JSON 文本帧，`tokio-tungstenite 0.29`） | `SignalClient::connect(endpoint)`；`register` / `lookup` / `send_signal` / `recv_signal` / `unregister` / `ping` / `close`（每个请求带超时） |
+| `/ws` 信令（JSON 文本帧，`ws://` / `wss://`，`tokio-tungstenite 0.29`） | `SignalClient::connect(endpoint)`；`register` / `lookup` / `send_signal` / `recv_signal` / `unregister` / `ping` / `close`（每个请求带超时） |
+| TLS / 私有 CA（WP7r） | endpoint 接受 `wss://` / `https://`（与 `ws://` / `http://` / `host:port`）；`SGLINK_TLS_EXTRA_CA=<pem>` 或 `with_tls_extra_ca(path)` 追加受信任 root；`RelayClient::is_tls()` / `SignalClient::is_tls()`、`endpoint()` 对 TLS 归一化为 `wss://host:port` |
 | relay token 经信令交换 | `RelayTokenOffer`（`signal.data` 的 JSON 约定）；`SignalClient::offer_relay_token(&relay, peer)` / `accept_relay_token(&relay, peer)`；对称便捷入口 `pair_via_signal(&mut signal, &relay, peer)` |
 | 信令错误 | `LinkError::Signal { code, message }`（`signal_code()` 判 `device_not_found` / `device_offline` / `not_registered` / `invalid_request`）、`SignalClosed`、`SignalProtocol` |
 
-不依赖 `reqwest`；新增依赖只有 `tokio-tungstenite 0.29`、`futures-util 0.3`，以及同仓库的
-`sglink-connect`（Probe 适配，可选能力）和 dev-dependency `sglink-server`（端到端测试）。
-信令客户端复用同一个 `tokio-tungstenite` / `serde_json`，没有引入额外依赖。
+不依赖 `reqwest`；依赖只有 `tokio-tungstenite 0.29`、`futures-util 0.3`、
+`rustls 0.23` / `tokio-rustls 0.26` / `rustls-native-certs 0.8` / `rustls-pemfile 2`
+（TLS，WP7r），以及同仓库的 `sglink-connect`（Probe 适配，可选能力）和
+dev-dependency `sglink-server`（端到端测试）、`rcgen` / `tempfile`（自签证书与临时 CA 文件）。
+信令客户端复用同一个 `tokio-tungstenite` / `serde_json`。
 
 ## 2. 协议流程（v7 L3）
 
@@ -146,16 +152,19 @@ A（发起方）                 sglink-server /ws                  B（响应�
 ### 3.1 `RelayClient`
 
 ```rust
-pub struct RelayClient { /* endpoint, device_id, http/connect timeouts */ }
+pub struct RelayClient { /* endpoint, tls, extra CA, device_id, http/connect timeouts */ }
 
 impl RelayClient {
-    /// "127.0.0.1:9585" / "http://127.0.0.1:9585" / "ws://host:9585"（端口必填）
+    /// "127.0.0.1:9585" / "http://..." / "https://..." / "ws://..." / "wss://..."（端口必填）
+    /// https:// 与 wss:// 都选 TLS；TLS endpoint 归一化为 wss://host:port
     pub fn new(endpoint: impl AsRef<str>) -> Result<Self, LinkError>;
     pub fn from_addr(addr: SocketAddr) -> Self;
     pub fn with_device_id(self, device_id: impl Into<String>) -> Self; // 仅随 token 请求回显
     pub fn with_http_timeout(self, timeout: Duration) -> Self;       // 默认 5s
     pub fn with_connect_timeout(self, timeout: Duration) -> Self;    // 默认 10s
-    pub fn endpoint(&self) -> &str;
+    pub fn with_tls_extra_ca(self, path: impl Into<PathBuf>) -> Self; // 追加私有 CA，优先于 SGLINK_TLS_EXTRA_CA
+    pub fn endpoint(&self) -> &str;  // 明文 host:port；TLS 为 wss://host:port
+    pub fn is_tls(&self) -> bool;
 
     pub async fn request_token(&self) -> Result<RelayToken, LinkError>;
     /// = request_token() + connect_with_token()；token 保留在 connection.token()
@@ -309,15 +318,17 @@ let b_link = b_link?;
 pub struct SignalClient { /* endpoint, timeouts, dispatcher, backlog */ }
 
 impl SignalClient {
-    // 构造（不连网）；endpoint: "host:port" / "http://host:port" / "ws://host:port"
-    // （端口必填；可带尾部 /ws，客户端自动拼 /ws；其它路径拒绝；https:// / wss:// 被拒绝——本 build 无 TLS）
+    // 构造（不连网）；endpoint: "host:port" / "http://..." / "https://..." / "ws://..." / "wss://..."
+    // （端口必填；可带尾部 /ws，客户端自动拼 /ws；其它路径拒绝；TLS endpoint 归一化为 wss://host:port）
     pub fn new(endpoint: impl AsRef<str>) -> Result<Self, LinkError>;
     pub fn from_addr(addr: SocketAddr) -> Self;
     pub fn with_connect_timeout(self, timeout: Duration) -> Self;     // 默认 10s
     pub fn with_request_timeout(self, timeout: Duration) -> Self;     // 默认 5s
     pub fn with_pair_timeout(self, timeout: Duration) -> Self;        // 默认 30s
     pub fn with_heartbeat_interval(self, interval: Duration) -> Self; // 默认不发
-    pub fn endpoint(&self) -> &str;
+    pub fn with_tls_extra_ca(self, path: impl Into<PathBuf>) -> Self; // 追加私有 CA，优先于 SGLINK_TLS_EXTRA_CA
+    pub fn endpoint(&self) -> &str;  // 明文 host:port；TLS 为 wss://host:port
+    pub fn is_tls(&self) -> bool;
     pub fn registered_device(&self) -> Option<&str>;
     pub fn is_connected(&self) -> bool;
     pub fn is_closed(&self) -> bool;
@@ -434,12 +445,65 @@ let (a, b) = tokio::join!(
 - 所有请求方法在未连接 / 已关闭时返回 `SignalClosed`；服务端错误帧返回
   `LinkError::Signal`；`recv_signal` 在 clean close 后 `Ok(None)`。
 
+### 3.7 TLS（`wss://` / `https://`，WP7r）
+
+`RelayClient` 与 `SignalClient` 都接受 5 种 endpoint 写法：
+
+| 输入 | TLS | 实际连接 |
+|---|---|---|
+| `host:port` | 否 | `ws://host:port/...` + `http://host:port/api/relay-token` |
+| `ws://host:port` | 否 | 同上 |
+| `http://host:port` | 否 | 同上 |
+| `wss://host:port` | 是 | `wss://host:port/...` + `https://host:port/api/relay-token` |
+| `https://host:port` | 是 | 同上（`https://` 与 `wss://` 等价，均选 TLS） |
+
+`endpoint()` 返回归一化字符串：明文仍是 `host:port`，TLS 是 `wss://host:port`
+（所以 `flow` 等上层可以把它直接再传给 `RelayClient::new` 或用于推导 `https://`
+TURN 凭据地址）。`is_tls()` 可直接判断。
+
+**根证书**：默认使用系统信任库（`rustls-native-certs`：macOS Keychain / Linux
+CA bundle）。私有 CA / 自签证书用以下任一方式追加（系统 roots 仍保留）：
+
+```rust
+// 1) 环境变量（所有新连接生效；每次建连时读取，不缓存）：
+//    SGLINK_TLS_EXTRA_CA=/etc/sglink/private-ca.pem
+let client = RelayClient::new("wss://relay.example.com:9585")?;
+
+// 2) 显式路径（优先于环境变量）：
+let client = RelayClient::new("wss://relay.example.com:9585")?
+    .with_tls_extra_ca("/etc/sglink/private-ca.pem");
+let signal = SignalClient::new("wss://relay.example.com:9585")?
+    .with_tls_extra_ca("/etc/sglink/private-ca.pem");
+```
+
+`SGLINK_TLS_EXTRA_CA` 指向 PEM 文件（可含多个 `CERTIFICATE` 块）；文件不存在 /
+为空 / 证书不可解析时连接失败并返回 `LinkError::Tls`。证书按标准 rustls 规则校验
+（主机名 / IP SAN、有效期、链），不会跳过验证。
+
+**实现**：
+
+- WebSocket：`tokio-tungstenite 0.29` 开 `rustls-tls-native-roots` feature；
+  明文仍用 `connect_async`，TLS 用 `connect_async_tls_with_config` +
+  `Connector::Rustls(自建 ClientConfig)`（以便注入额外 CA）。
+- HTTP（`POST /api/relay-token`）：手写 HTTP/1.1 逻辑不变；`https://` 先用
+  `sglink_link::tls::connect_stream`（`tokio-rustls`）建立 TLS 字节流，再写同一份
+  请求 / 读响应。明文仍直接用 `tokio::net::TcpStream`，行为与错误类型不变。
+- rustls 使用 `ring` crypto provider（与 workspace 其它 crate 一致，便于
+  Android/OHOS 交叉编译）；启用 TLS 1.2 + 1.3。
+- `sglink_link::tls` 模块公开了 `client_config(extra_ca)`、`connect_stream(...)`、
+  `split_authority(...)` 与 `AsyncStream`，供 `sglink-flow` 的 TURN 凭据 HTTPS
+  请求复用同一套 TLS 配置（同一能力只有一套实现）。
+
+**未做**：客户端证书（mTLS）、证书固定（pinning）、自定义 SNI 覆盖；未对公网
+nginx 反代做实测（本地用自签 CA + TLS 终结代理验证，见 §5）。
+
 ## 4. 错误模型（`LinkError`）
 
 | 变体 | 何时 |
 |---|---|
-| `Endpoint { input, reason }` | endpoint 非法 / 缺端口 / 带路径 / 用了不支持的 `https://`、`wss://` |
+| `Endpoint { input, reason }` | endpoint 非法 / 缺端口 / 带路径 / 用了不支持的 scheme（`https://`、`wss://` 已支持） |
 | `Http(String)` | token 请求的 TCP 连接、写、读失败 |
+| `Tls(String)` | `https://` token 请求的 TLS 配置 / 握手失败（私有 CA 缺失、证书不受信任等）；`wss://` 握手失败表现为 `WebSocket` |
 | `TokenHttp { status, body }` | `/api/relay-token` 非 200（如 400 `invalid_request`） |
 | `TokenResponse(String)` | 200 但响应不是预期 JSON / HTTP 格式坏 |
 | `Timeout { operation, elapsed }` | token HTTP 或 WS 连接超过配置超时 |
@@ -489,7 +553,7 @@ cargo fmt -p sglink-link -- --check
 | `relay_reports_pair_timeout_and_cancelled_token` | 单端等待 `pair_timeout`（250 ms）→ `relay_pair_timeout`；迟到第二方 → `relay_token_invalid` |
 | `relay_reports_expired_token` | TTL 150 ms 过期后首次连入 → `relay_token_expired` |
 | `relay_reports_unreachable_server_and_timeouts` | 端口已关闭 → token 请求 `LinkError::Http` / WS `LinkError::WebSocket`；只 listen 不 accept 的端口 → 两个客户端侧 `LinkError::Timeout` |
-| `token_request_echoes_device_id_and_validates_endpoint` | `device_id` 回显；非法 `device_id` → 400 `invalid_request`；endpoint 解析（`http://`/`ws://`/`host:port`、拒绝 `wss://` 与带路径） |
+| `token_request_echoes_device_id_and_validates_endpoint` | `device_id` 回显；非法 `device_id` → 400 `invalid_request`；endpoint 解析（`http://`/`ws://`/`host:port`、`wss://`/`https://` 归一化为 `wss://host:port`、拒绝带路径） |
 | `auth_handshake_succeeds_then_media_flows` | `Hello`/`AuthChallenge`/`AuthResponse` 成功；返回 `Link` 对端信息；同一连接继续收发 `Media` |
 | `auth_handshake_rejects_wrong_connection_code` | 发起方错码 → `Auth(InvalidChallengeProof)`；响应方不通过握手 |
 | `connect_with_falls_back_to_tcp_relay_probe` | `sglink-connect::connect_with`：L1/L2 失败 → L3 成功；`TcpRelayProbe` 取回连接并收发 `Media` |
@@ -506,14 +570,28 @@ cargo fmt -p sglink-link -- --check
 | `relay_token_offer_and_accept_helpers_pair_and_exchange_media_input` | `tokio::join!(offer_relay_token, accept_relay_token)`：A 取 token→signal→连 `/relay`，B 收 offer→连 `/relay`；返回 `RelayConnection` 配对；`Media`/`Input` 往返；配对后信令仍可用 |
 | `pair_via_signal_auto_elects_offerer_and_preserves_other_signals` | 未注册 / 自配对 → `SignalProtocol`；双方并发 `pair_via_signal` 自动分角（alice offer、bob accept）；配对前发的 chat signal 在 accept 后仍由 `recv_signal` 取回（backlog）；`Media`/`Input` 往返 |
 | `accept_relay_token_times_out_without_an_offer` | 无 offer 时 `accept_relay_token` 在 `with_pair_timeout(150ms)` 后 `Timeout { operation: "relay token exchange" }`；超时后信令仍可 lookup；offer 给离线 peer → `device_offline` |
-| `connect_reports_unreachable_server_and_validates_endpoint` | endpoint 解析（http/ws/host:port、接受尾部 `/ws` 并归一化为 authority、拒绝 wss/https 与其它路径、ftp）；端口关闭 → `LinkError::WebSocket`；只 listen 不 accept → `connect` 超时（`signal websocket connect`） |
+| `connect_reports_unreachable_server_and_validates_endpoint` | endpoint 解析（http/ws/host:port、接受尾部 `/ws` 并归一化为 authority、`wss://`/`https://` 归一化为 `wss://host:port`、拒绝其它路径与 ftp）；端口关闭 → `LinkError::WebSocket`；只 listen 不 accept → `connect` 超时（`signal websocket connect`） |
 | `heartbeat_and_ping_keep_idle_signaling_usable` | `with_heartbeat_interval(20ms)` 空闲期间持续发 WS Ping；`ping()` 成功；随后 lookup / signal 正常 |
+
+`tests/tls_e2e.rs` / `tests/tls_env_e2e.rs` 使用 `tests/support/mod.rs` 的夹具：`rcgen`
+即时生成测试 CA + `127.0.0.1`/`localhost` 服务器证书（写临时 PEM），`tokio-rustls`
+起 TLS 终结代理（接受 TLS 后把明文字节双向转发到真实 `RunningServer` 端口），
+因此 `wss://127.0.0.1:<proxy>` 的 `/ws`、`/relay` 与 `https://.../api/relay-token`
+都走完整真实流程（不 mock 协议）：
+
+| 测试 | 覆盖 |
+|---|---|
+| `tls_e2e::wss_signal_and_relay_roundtrip_through_tls_proxy` | `wss://` 与 `https://` endpoint 各连一条信令；`endpoint()` 归一化为 `wss://host:port`、`is_tls()`；register / lookup / 双向 signal；`pair_via_signal` 经 wss 交换 token → `RelayClient` 走 **https token 请求 + wss `/relay`** 配对 → 双向 `Media`（8 KiB H.264 Annex-B）/`Input(Swipe)`；unregister + close |
+| `tls_e2e::tls_rejects_untrusted_ca_for_wss_and_https` | 用**另一个 CA** 信任：wss 握手失败 → `LinkError::WebSocket`；https token 请求失败 → `LinkError::Tls`；额外 CA 文件不存在 → `LinkError::Tls`；同时验证明文 `ws://` 行为未变 |
+| `tls_env_e2e::wss_and_https_trust_extra_ca_from_environment` | 只设 `SGLINK_TLS_EXTRA_CA=<CA PEM>`（不传 `with_tls_extra_ca`）：`SignalClient::connect` 走 wss、`RelayClient::connect()` 走 https token + wss relay 并配对收发；测试结束后移除环境变量（该文件只有 1 个测试，避免进程内 env 竞争） |
 
 `src/relay.rs` 内另有 5 个纯单测：endpoint 解析、query 编码、token HTTP 响应解析、
 relay 错误文本帧解析、`relay_path` 规范化；`src/signal.rs` 内 4 个纯单测：
 `RelayTokenOffer` 序列化/解析/Debug 打码与拒绝非 offer、`Signal`/lookup 字段与
 ack 字段解析、`SignalClient` endpoint 校验与 relay 风格一致、dispatcher 对
-`signal` / `ack` / `lookup_result` / `error` / malformed / 未知帧的路由与错位检测。
+`signal` / `ack` / `lookup_result` / `error` / malformed / 未知帧的路由与错位检测；
+`src/tls.rs` 内 4 个纯单测：authority 拆分（IPv4/DNS/IPv6/非法）、额外 CA 缺失、
+非 PEM 文件、合法 CA PEM 构建 `ClientConfig`。
 
 ## 6. 文件结构
 
@@ -526,28 +604,33 @@ crates/sglink-link/
 │   ├── error.rs      # LinkError + relay_code() / signal_code()
 │   ├── relay.rs      # RelayClient / RelayToken / RelayConnection、手写 HTTP token 请求、endpoint 解析
 │   ├── signal.rs     # SignalClient（/ws 后台 dispatcher + 请求/收 signal）、RelayTokenOffer、pair_via_signal
+│   ├── tls.rs        # rustls ClientConfig（系统 roots + SGLINK_TLS_EXTRA_CA）、HTTP/TLS 流、wss 连接
 │   ├── handshake.rs  # 连接码握手（RelayConnection 上的 async 方法）
 │   └── probe.rs      # TcpRelayProbe（sglink-connect::Probe 适配）
 └── tests/
     ├── relay_e2e.rs   # 对真实 sglink-server 的 L3 中继端到端测试（10 个）
-    └── signal_e2e.rs  # 信令 + relay token 经信令交换 + /relay 联合端到端测试（9 个）
+    ├── signal_e2e.rs  # 信令 + relay token 经信令交换 + /relay 联合端到端测试（9 个）
+    ├── tls_e2e.rs     # wss/https + 自签 CA + TLS 终结代理（2 个）
+    ├── tls_env_e2e.rs # SGLINK_TLS_EXTRA_CA 环境变量（1 个）
+    └── support/
+        └── mod.rs     # rcgen 测试 CA / 服务器证书 + tokio-rustls TLS 终结代理
 ```
 
 ## 7. 遗留 / 已知限制
 
-1. **不支持 `wss://`（TLS）**：本 crate 只编译了明文 `ws://`，`RelayClient::new`
-   会显式拒绝 `https://` / `wss://`。v7 生产部署由 nginx 在 9585 终止 TLS，
-   公网客户端应连 `wss://`；要补齐需给 `tokio-tungstenite` 开
-   `rustls-tls-webpki-roots`（或 `native-tls`）并扩展 `RelayClient::open()`，
-   本轮未做、未测。当前适用于本机 / 内网直连 `ws://host:9585` 或本地 TLS 隧道。
+1. **TLS 覆盖范围与未做项**：`wss://` / `https://` 已支持，测试用自签 CA + 本地 TLS
+   终结代理验证了真实 `sglink-server` 的 `/ws`、`/relay`、`/api/relay-token`。
+   未做：客户端证书（mTLS）、证书固定（pinning）、自定义 SNI 覆盖；**未在真实公网 /
+   nginx 反代上实测**（测试代理终结 TLS 后转发明文到 server）。`SGLINK_TLS_EXTRA_CA`
+   是进程级环境变量（每次建连读取，不缓存），生产需保证 CA 文件可读；测试/内网可用
+   `with_tls_extra_ca(path)` 显式覆盖。明文 `ws://` / `http://` 行为不变。
 2. **信令 `register` 未认证**：sglink-server 的 `/ws` 不要求登录 token，也不校验
    `device_id` 归属；`online` / `lookup_result` 只表示"有人用这个 id 在线"。
    客户端按协议发送，不做身份绑定（server 侧限制，后续要接 Bearer / 设备挑战响应）。
-3. **信令仅明文 `ws://` / 无自动重连 / 无 pong 超时**：与 `RelayClient` 同一限制
-   （见第 1 条）。`with_heartbeat_interval` 只是定期发 WS Ping 保活，**不检查 pong
-   超时**，也不自动重连 / 重新 register / 刷新 token；断线后由上层重新走
-   register + lookup + pair 流程。`SignalClient` 的请求带单独超时，断线时在途
-   请求得到 `SignalClosed`。
+3. **无自动重连 / 无 pong 超时**（明文与 TLS 均适用）：`with_heartbeat_interval` 只是
+   定期发 WS Ping 保活，**不检查 pong 超时**，也不自动重连 / 重新 register / 刷新
+   token；断线后由上层重新走 register + lookup + pair 流程。`SignalClient` 的请求
+   带单独超时，断线时在途请求得到 `SignalClosed`。
 4. **信令回复依赖服务端 FIFO**：`/ws` 回复不带 request id；本客户端按"每个客户端
    文本帧恰好一条回复、且按请求顺序"匹配（sglink-server 当前实现如此）。若服务端
    改为乱序或一请求多回复，需要协议加 id 并扩展 `dispatch_server_frame`。
@@ -574,7 +657,7 @@ crates/sglink-link/
    chunked 需扩展 `parse_token_response()`。
 12. **连接码握手仅覆盖认证本身**：没有额外的设备公钥/身份绑定，也没有失败限速；
    6 位连接码的离线猜测风险见 `sglink-identity` 文档。服务端对中继内容不感知。
-13. **未做真实公网 / nginx TLS 实测**；未与 UI 的 `link_service` 接线（本 crate
+13. **未做真实公网 / nginx TLS 实测**（本地 TLS 终结代理测试见 §5）；未与 UI 的 `link_service` 接线（本 crate
    只提供库 API 与测试）。信令客户端也未与 UI / 连接流程（L1/L2 候选交换）接线，
    目前只提供库 API 与对真实 sglink-server 的测试。
 

@@ -1,12 +1,19 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 //! # sglink-audio
 //!
-//! SgLink 的音频编解码层（WP8a）：**Opus 编码 / 解码**（48 kHz、1 / 2 声道、20 ms 帧、
-//! 码率 / FEC / DTX / complexity 可配、PLC 丢包隐藏、带内 FEC 恢复）。
+//! SgLink 的音频层（WP8a + WP8b）：**Opus 编解码** + **`cpal` 设备 I/O**。
 //!
-//! 底层用 `opus` 0.4（`opusic-sys` 的 bundled libopus，源码随 crate 提供、cmake 编译，
-//! **不依赖系统 libopus**）。本 crate 只负责「PCM ↔ Opus 包」；采集 / 播放（`cpal`）、
-//! 回声消除（WebRTC APM）、抖动缓冲、重采样尚未实现，见 README「限制与遗留」。
+//! - WP8a：Opus 编码 / 解码（48 kHz、1 / 2 声道、20 ms 帧、码率 / FEC / DTX / complexity
+//!   可配、PLC 丢包隐藏、带内 FEC 恢复）。底层用 `opus` 0.4（`opusic-sys` 的 bundled
+//!   libopus，源码随 crate 提供、cmake 编译，**不依赖系统 libopus**）。
+//! - WP8b：`cpal` 0.18 设备枚举（[`enumerate_inputs`] / [`enumerate_outputs`]）、麦克风
+//!   采集（[`MicCapture`]）、扬声器播放（[`SpeakerPlayback`]）、采样格式转换（[`f32_to_i16`]
+//!   等）、线性重采样（[`LinearResampler`] / [`resample_linear`]）、20 ms 分帧
+//!   （[`FrameChunker`]）、有界队列与溢出丢帧（[`PcmQueue`] / [`OverflowPolicy`]），以及
+//!   `采集 → 20ms 帧 → Opus → … → 解码 → 播放` 的便捷组合 [`AudioPipe`]。
+//!
+//! **没有做**：AEC / NS / AGC（通话前必须补）、系统声音 loopback 采集、自适应抖动缓冲、
+//! 设备热插拔重建、RTP 层 NACK/FEC。见 README「限制与遗留」。
 //!
 //! ## 快速开始
 //!
@@ -44,7 +51,10 @@
 //! - [`OpusConfig`]：码率、FEC、DTX、complexity、丢包率估计、应用模式、VBR。
 //! - [`PcmFrame`]：与 `AudioConfig` 对齐的一帧交错 `i16` PCM。
 //! - [`OpusEncoder`] / [`OpusDecoder`]：有状态编解码器，`&mut self` 串行使用。
-//! - [`AudioError`]：配置 / 帧长 / libopus 错误。
+//! - [`AudioError`]：配置 / 帧长 / libopus 错误 / 音频 I/O（`AudioIo`）错误。
+//! - [`MicCapture`] / [`SpeakerPlayback`]：cpal 采集 / 播放（目标 48 kHz，自动重采样与混声道）。
+//! - [`AudioPipe`]：`PcmFrame ↔ Opus 包` 的编解码组合（含 PLC / FEC）。
+//! - [`enumerate_inputs`] / [`enumerate_outputs`]：设备枚举（名称 / ID / 是否默认）。
 //!
 //! ## 与 WebRTC 的关系
 //!
@@ -54,8 +64,13 @@
 
 mod codec;
 mod config;
+mod convert;
 mod error;
 mod frame;
+mod io;
+mod pipe;
+mod queue;
+mod resample;
 
 pub use codec::{OpusDecoder, OpusEncoder};
 pub use config::{
@@ -63,6 +78,24 @@ pub use config::{
     MAX_SAMPLES_PER_CHANNEL, MIN_BITRATE, OpusApplication, OpusConfig, SAMPLE_RATE,
     SAMPLES_PER_FRAME, SUPPORTED_FRAME_DURATIONS_MS,
 };
+pub use convert::{
+    PcmSample, f32_to_i16, f64_to_i16, i8_to_i16, i16_to_f32, i16_to_f64, i16_to_i8, i16_to_i32,
+    i16_to_i64, i16_to_u8, i16_to_u16, i16_to_u32, i16_to_u64, i32_to_i16, i64_to_i16,
+    is_supported_sample_format, mix_channels, samples_from_i16, samples_to_i16, u8_to_i16,
+    u16_to_i16, u32_to_i16, u64_to_i16,
+};
+/// CPAL 的采样格式枚举（`AudioSampleFormat::F32` 等）；供 [`SelectedStreamFormat`] 使用。
+pub use cpal::SampleFormat as AudioSampleFormat;
 pub use error::AudioError;
 pub use frame::PcmFrame;
+pub use io::{
+    AudioDeviceInfo, AudioInput, AudioOutput, CaptureConfig, CaptureStats, MicCapture,
+    PlaybackConfig, PlaybackStats, SelectedStreamFormat, SpeakerPlayback, choose_stream_format,
+    enumerate_inputs, enumerate_outputs,
+};
 pub use opus::{ErrorCode as OpusErrorCode, version as opus_version};
+pub use pipe::AudioPipe;
+pub use queue::{
+    DEFAULT_QUEUE_CAPACITY_FRAMES, FrameChunker, OverflowPolicy, PcmQueue, PushReport, QueueStats,
+};
+pub use resample::{LinearResampler, resample_linear};

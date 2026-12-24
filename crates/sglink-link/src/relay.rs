@@ -22,6 +22,7 @@
 
 use std::fmt;
 use std::net::SocketAddr;
+use std::path::PathBuf;
 use std::time::Duration;
 
 use futures_util::{SinkExt, StreamExt};
@@ -30,9 +31,10 @@ use sglink_interconnect::channel::LinkMessage;
 use tokio::io::{AsyncReadExt, AsyncWriteExt};
 use tokio::net::TcpStream;
 use tokio_tungstenite::tungstenite::Message as WsMessage;
-use tokio_tungstenite::{MaybeTlsStream, WebSocketStream, connect_async};
+use tokio_tungstenite::{MaybeTlsStream, WebSocketStream};
 
 use crate::error::LinkError;
+use crate::tls;
 
 /// Default timeout for `POST /api/relay-token`.
 pub const DEFAULT_HTTP_TIMEOUT: Duration = Duration::from_secs(5);
@@ -76,11 +78,17 @@ impl fmt::Debug for RelayToken {
 /// Client for the L3 self-hosted TCP relay on sglink-server's 9585 listener.
 ///
 /// The endpoint is a plain `host:port` authority (the port is required), or
-/// the same authority with an `http://` / `ws://` prefix. TLS (`wss://`) is
-/// not compiled in yet: see the crate README for the TLS limitation.
+/// the same authority with an `http://` / `https://` / `ws://` / `wss://`
+/// prefix. `https://` and `wss://` both select TLS: the token request uses
+/// `https://` and the `/relay` WebSocket uses `wss://`. Root certificates come
+/// from the system store plus an optional `SGLINK_TLS_EXTRA_CA` PEM file (or
+/// an explicit [`RelayClient::with_tls_extra_ca`] path).
 #[derive(Debug, Clone)]
 pub struct RelayClient {
+    endpoint: String,
     authority: String,
+    tls: bool,
+    tls_extra_ca: Option<PathBuf>,
     device_id: Option<String>,
     http_timeout: Duration,
     connect_timeout: Duration,
@@ -88,17 +96,21 @@ pub struct RelayClient {
 
 impl RelayClient {
     /// Create a client for `endpoint`, e.g. `127.0.0.1:9585`,
-    /// `http://127.0.0.1:9585` or `ws://relay.example.com:9585`.
+    /// `http://127.0.0.1:9585`, `ws://relay.example.com:9585`,
+    /// `wss://relay.example.com:9585` or `https://relay.example.com:9585`.
+    /// TLS schemes are normalized to a `wss://` [`RelayClient::endpoint`].
     ///
     /// # Errors
     ///
     /// Returns [`LinkError::Endpoint`] when the string has no usable host and
-    /// port, carries a path/query, or asks for a `https://` / `wss://` scheme
-    /// that this build cannot speak.
+    /// port, carries a path/query, or uses an unsupported scheme.
     pub fn new(endpoint: impl AsRef<str>) -> Result<Self, LinkError> {
-        let authority = parse_endpoint(endpoint.as_ref())?;
+        let parsed = parse_endpoint(endpoint.as_ref())?;
         Ok(Self {
-            authority,
+            endpoint: parsed.normalized(),
+            authority: parsed.authority,
+            tls: parsed.tls,
+            tls_extra_ca: None,
             device_id: None,
             http_timeout: DEFAULT_HTTP_TIMEOUT,
             connect_timeout: DEFAULT_CONNECT_TIMEOUT,
@@ -107,12 +119,29 @@ impl RelayClient {
 
     /// Create a client from an already-resolved socket address.
     pub fn from_addr(addr: SocketAddr) -> Self {
+        let authority = addr.to_string();
         Self {
-            authority: addr.to_string(),
+            endpoint: authority.clone(),
+            authority,
+            tls: false,
+            tls_extra_ca: None,
             device_id: None,
             http_timeout: DEFAULT_HTTP_TIMEOUT,
             connect_timeout: DEFAULT_CONNECT_TIMEOUT,
         }
+    }
+
+    /// Use a specific PEM file of extra trusted root certificates (in addition
+    /// to the system roots) for TLS connections. Takes precedence over
+    /// `SGLINK_TLS_EXTRA_CA`.
+    pub fn with_tls_extra_ca(mut self, path: impl Into<PathBuf>) -> Self {
+        self.tls_extra_ca = Some(path.into());
+        self
+    }
+
+    /// Whether this endpoint selects TLS (`wss://` / `https://`).
+    pub fn is_tls(&self) -> bool {
+        self.tls
     }
 
     /// Include `device_id` in the `/api/relay-token` request body. The server
@@ -135,9 +164,10 @@ impl RelayClient {
         self
     }
 
-    /// The normalized `host:port` authority this client talks to.
+    /// The normalized endpoint: `host:port` for plaintext, `wss://host:port`
+    /// when TLS is selected.
     pub fn endpoint(&self) -> &str {
-        &self.authority
+        &self.endpoint
     }
 
     /// Request a fresh single-use relay token with `POST /api/relay-token`.
@@ -162,9 +192,16 @@ impl RelayClient {
             body
         );
         let exchange = async {
-            let mut stream = TcpStream::connect(&self.authority).await.map_err(|error| {
-                LinkError::Http(format!("connect to {}: {error}", self.authority))
-            })?;
+            let mut stream =
+                tls::connect_stream(&self.authority, self.tls, self.tls_extra_ca.as_deref())
+                    .await
+                    .map_err(|error| {
+                        if self.tls {
+                            LinkError::Tls(error.to_string())
+                        } else {
+                            LinkError::Http(error.to_string())
+                        }
+                    })?;
             stream
                 .write_all(request.as_bytes())
                 .await
@@ -230,16 +267,20 @@ impl RelayClient {
     }
 
     async fn open(&self, relay_path: &str) -> Result<RelayConnection, LinkError> {
-        let url = format!("ws://{}{relay_path}", self.authority);
-        let upgrade = connect_async(url.as_str());
-        let (stream, _response) = tokio::time::timeout(self.connect_timeout, upgrade)
+        let scheme = if self.tls { "wss" } else { "ws" };
+        let url = format!("{scheme}://{}{relay_path}", self.authority);
+        let upgrade = tls::connect_websocket(&url, self.tls, self.tls_extra_ca.as_deref());
+        let stream = tokio::time::timeout(self.connect_timeout, upgrade)
             .await
             .map_err(|_| LinkError::Timeout {
                 operation: "relay websocket connect",
                 elapsed: self.connect_timeout,
             })??;
         Ok(RelayConnection {
-            stream,
+            // Box the WebSocket stream: the TLS variant of `MaybeTlsStream` is
+            // large, and keeping `RelayConnection` small keeps downstream enums
+            // such as `sglink-flow`'s `Connection` compact.
+            stream: Box::new(stream),
             relay_path: relay_path.to_string(),
             token: None,
             closed: false,
@@ -255,7 +296,7 @@ impl RelayClient {
 /// caller wants to own framing. Text frames are reserved for relay error
 /// frames from sglink-server.
 pub struct RelayConnection {
-    stream: WebSocketStream<MaybeTlsStream<TcpStream>>,
+    stream: Box<WebSocketStream<MaybeTlsStream<TcpStream>>>,
     relay_path: String,
     token: Option<RelayToken>,
     closed: bool,
@@ -368,7 +409,7 @@ impl RelayConnection {
             return Ok(());
         }
         self.closed = true;
-        self.stream.close(None).await?;
+        WebSocketStream::close(&mut self.stream, None).await?;
         Ok(())
     }
 
@@ -408,30 +449,46 @@ enum Incoming {
     Text(String),
 }
 
-/// Parse a `host:port` authority, optionally prefixed with `http://` or
-/// `ws://`. TLS schemes are rejected explicitly (this build has no TLS).
+/// A parsed endpoint: normalized `host:port` authority plus whether TLS
+/// (`https://` / `wss://`) was requested.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) struct ParsedEndpoint {
+    pub(crate) authority: String,
+    pub(crate) tls: bool,
+}
+
+impl ParsedEndpoint {
+    /// Canonical endpoint string: `host:port` for plaintext, `wss://host:port`
+    /// for TLS.
+    pub(crate) fn normalized(&self) -> String {
+        if self.tls {
+            format!("wss://{}", self.authority)
+        } else {
+            self.authority.clone()
+        }
+    }
+}
+
+/// Parse a `host:port` authority, optionally prefixed with `http://`,
+/// `https://`, `ws://` or `wss://`. `https://` and `wss://` both select TLS;
+/// plaintext schemes keep `tls = false`.
 ///
 /// Shared with the `/ws` signaling client in [`crate::signal`] so both
 /// endpoints are parsed the same way.
-pub(crate) fn parse_endpoint(input: &str) -> Result<String, LinkError> {
+pub(crate) fn parse_endpoint(input: &str) -> Result<ParsedEndpoint, LinkError> {
     let trimmed = input.trim();
-    let endpoint = match trimmed.split_once("://") {
+    let (endpoint, tls) = match trimmed.split_once("://") {
         Some((scheme, rest)) => match scheme.to_ascii_lowercase().as_str() {
-            "http" | "ws" => rest,
-            "https" | "wss" => {
-                return Err(LinkError::Endpoint {
-                    input: trimmed.to_string(),
-                    reason: "TLS is not enabled in this build; use ws:// (or a local TLS tunnel) instead",
-                });
-            }
+            "http" | "ws" => (rest, false),
+            "https" | "wss" => (rest, true),
             _ => {
                 return Err(LinkError::Endpoint {
                     input: trimmed.to_string(),
-                    reason: "unsupported scheme; expected http://, ws:// or host:port",
+                    reason: "unsupported scheme; expected http://, https://, ws://, wss:// or host:port",
                 });
             }
         },
-        None => trimmed,
+        None => (trimmed, false),
     };
     let authority = endpoint.trim_end_matches('/');
     if authority.is_empty()
@@ -457,7 +514,10 @@ pub(crate) fn parse_endpoint(input: &str) -> Result<String, LinkError> {
             reason: "invalid host or port; expected `host:port`",
         });
     }
-    Ok(authority.to_string())
+    Ok(ParsedEndpoint {
+        authority: authority.to_string(),
+        tls,
+    })
 }
 
 /// Make sure a server-supplied `relay_path` is an absolute path before
@@ -535,24 +595,55 @@ mod tests {
 
     #[test]
     fn endpoint_parsing_normalizes_supported_forms() {
-        assert_eq!(parse_endpoint("127.0.0.1:9585").unwrap(), "127.0.0.1:9585");
+        let parsed = parse_endpoint("127.0.0.1:9585").unwrap();
+        assert_eq!(parsed.authority, "127.0.0.1:9585");
+        assert!(!parsed.tls);
+        assert_eq!(parsed.normalized(), "127.0.0.1:9585");
         assert_eq!(
-            parse_endpoint("http://127.0.0.1:9585/").unwrap(),
+            parse_endpoint("http://127.0.0.1:9585/").unwrap().authority,
             "127.0.0.1:9585"
         );
         assert_eq!(
-            parse_endpoint(" ws://relay.example.com:9585 ").unwrap(),
+            parse_endpoint(" ws://relay.example.com:9585 ")
+                .unwrap()
+                .authority,
             "relay.example.com:9585"
         );
-        assert_eq!(parse_endpoint("[::1]:9585").unwrap(), "[::1]:9585");
+        assert_eq!(
+            parse_endpoint("[::1]:9585").unwrap().authority,
+            "[::1]:9585"
+        );
+
+        // TLS schemes: https:// and wss:// both set tls, normalized to wss://.
+        for tls_input in [
+            "wss://127.0.0.1:9585",
+            "https://127.0.0.1:9585",
+            "WSS://127.0.0.1:9585/",
+            " https://127.0.0.1:9585 ",
+        ] {
+            let parsed = parse_endpoint(tls_input).unwrap_or_else(|e| panic!("{tls_input:?}: {e}"));
+            assert_eq!(parsed.authority, "127.0.0.1:9585", "{tls_input:?}");
+            assert!(parsed.tls, "{tls_input:?}");
+            assert_eq!(parsed.normalized(), "wss://127.0.0.1:9585", "{tls_input:?}");
+        }
+        // Plaintext schemes never select TLS.
+        for plain_input in [
+            "127.0.0.1:9585",
+            "http://127.0.0.1:9585",
+            "ws://127.0.0.1:9585",
+        ] {
+            let parsed = parse_endpoint(plain_input).unwrap();
+            assert!(!parsed.tls, "{plain_input:?}");
+            assert_eq!(parsed.normalized(), "127.0.0.1:9585", "{plain_input:?}");
+        }
         for bad in [
             "",
             "127.0.0.1",
             "127.0.0.1:notaport",
             "127.0.0.1:9585/relay",
             "http://127.0.0.1:9585/path",
-            "https://127.0.0.1:9585",
-            "wss://127.0.0.1:9585",
+            "https://127.0.0.1:9585/path",
+            "wss://127.0.0.1:9585/relay",
             "ftp://127.0.0.1:9585",
             "relay host:9585",
         ] {

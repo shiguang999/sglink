@@ -68,8 +68,13 @@ SgLink 桌面界面（Rust + Slint）：远程 / 互联 / 镜像 / 设置。
   `run_host_session`（Xcap + HostSession）、`tap_event`/`key_events` + 单测。
 - `src/frame.rs`：RGBA → Slint 图像、`FpsCounter`、**BT.601 limited-range I420 → RGBA**
   （`yuv420_to_rgba` / `i420_to_rgba`，纯色/尺寸/三原色单测）。
-- `src/main.rs`：`on_connect_remote`、`spawn_flow_connect`（`ControllerSession` 收帧 +
-  镜像窗口渲染 + 输入通道）、`update_remote_ui`、`refresh`、被控状态展示。
+- `src/main.rs`：`on_connect_remote` / `connect_from_input`（与设备「连接」共用）、
+  `spawn_flow_connect`（`ControllerSession` 收帧 + 镜像窗口渲染 + 输入通道 +
+  成功写最近连接）、`refresh_devices` / 设备页回调、`update_remote_ui`、`refresh`、
+  被控状态展示。
+- `src/devices.rs`（WP5b）：`DeviceArchive`（加载 / 过滤分页 / `record_connection`
+  写最近连接）、`DeviceView` 映射、`format_last_seen` 相对时间、`infer_kind`、
+  名称/ID/备注搜索 + 单测（临时目录隔离）。
 - `src/link_service.rs`：旧互联 / 直连 / 中继实现（API 未改，旧测试仍用）。
 - `examples/flow_pair_smoke.rs`：无 GUI 冒烟（真实 server + `spawn_presence` +
   `connect_flow` + `ControllerSession` 收帧/发输入；需要本机屏幕录制权限）。
@@ -97,6 +102,61 @@ SgLink 桌面界面（Rust + Slint）：远程 / 互联 / 镜像 / 设置。
 - 仅明文 `ws://`（`sglink-flow` 当前限制），公网需 nginx 终止 TLS。
 - 连接码握手暂未接入 flow（仍只做 6 位格式校验）。
 
+## 「我的设备」本机设备档案 — `sglink-devices` 接线（WP5b）
+
+- **启动加载**：`DeviceArchive::load_default()`（`src/devices.rs`）经
+  `identity_store::config_dir()` 定位 `<config_dir>/devices.json`，优先级
+  `$SGLINK_CONFIG_DIR` → `$XDG_CONFIG_HOME/sglink` → `$HOME/.config/sglink` →
+  `%APPDATA%\SgLink` → `./.sglink`（与 `sglink-devices::default_config_dir` 一致）。
+  **只读加载，不创建/不改写** `~/.config`：文件不存在 = 空档案（空态，**不注入 demo
+  列表**）；`SGLINK_CONFIG_DIR` 可指向临时目录做隔离测试/演示。
+- **加载失败不覆盖**：损坏 JSON / 未来版本 / 读失败 → 空档案 + 空态显示原因
+  （`device-load-error`）；原文件保持原样，`record_connection` 拒绝写入，不会把坏
+  档案静默覆盖成空列表。
+- **映射**（`devices::device_view` → Slint `DeviceRecord`）：`name` 直接用档案名称
+  （空白已由 store 回退为设备 ID）；`device-id` 用 `DeviceRecord::display_id()`
+  （9 位字母数字 → `621 359 144`，其它原样）；`group` 空串 → `未分组`；`trusted`
+  原样；`last-seen` = `last_connected` 相对当前时间（`刚刚` / `N 分钟前` /
+  `N 小时前` / `昨天` / `N 天前` / `上周` / `N 周前` / `N 个月前` / `N 年前`；
+  从未连接 → `从未连接`）；`kind`（头像）由名称猜（手机 0 / 桌面 1 / 笔记本 2 /
+  平板 3；档案没有类型字段，仅展示）。
+- **过滤与搜索（Rust 侧真实生效）**：`device-filter` chips（0 全部 / 1 已信任 /
+  2 办公 / 3 家里 / 4 未分组）+ `device-search-query` 在 `refresh_devices` 里调用
+  `DeviceArchive::page(filter, query, now)`：搜索匹配 **名称 / 设备 ID / 备注**
+  （忽略大小写与全部空白，`621 359 144` 与 `621359144` 等价），分组与指纹不参与
+  搜索；过滤 + 搜索可叠加；排序沿用 `DeviceStore::list()`（最近连接降序，从未连接
+  最后）。Slint 新增回调 `device-filter-changed(int)` / `device-search-changed(string)`
+  → Rust 重算并 `ui.set_device_records(VecModel)`。`device-records` 只含**当前命中**
+  的设备；`device-total-count`（全部档案数）与 `trusted-device-count`（已信任数）由
+  整份档案计算，不受过滤/搜索影响（chips 与页头计数用它们；有过滤时页头追加
+  「当前显示 X」）。
+- **连接**：`device-connect(i)` 从当前 `device-records` 模型第 i 行取 `device_id`
+  （不缓存索引，过滤后不会错位）→ 写入 `remote-id-input`、切到「ID 连接」tab →
+  调用与「连接」按钮**同一份** `connect_from_input`（`ConnectContext` 共享；校验
+  9 位 canonical ID / 非本机 / 6 位连接码 → `spawn_flow_connect`；IP 模式保留旧
+  直连/P2P/中继回落）。缺少 6 位连接码时与按钮一致：提示「请输入对方显示的 6 位
+  连接码」，停在 ID 连接页，填码后点「连接」即可继续。
+- **最近连接**：ID 模式 `connect_flow` 成功且 `RemoteFlowState::mark_connected`
+  生效后，`DeviceArchive::record_connection(remote_device_id, now)` →
+  `DeviceStore::record_connection`（已有设备保留名称/分组/信任/备注并更新
+  `last_connected`/`updated_at`；档案里没有则自动补一条 name = canonical 设备 ID 的
+  最小记录）+ `save()` 原子写；随后 `invoke_from_event_loop` → `refresh_devices`
+  重排列表（刚连的排最前）。写盘失败只记日志（`[设备] …`），不影响已建立的连接。
+  **仅本地发起的 ID 连接**会记录；被控端入站会话、IP 直连不写档案。
+- **`device-more(i)` / `add-device`**：暂未做管理菜单/添加表单——写入
+  `device-notice`（页内提示）并 `service.log("[设备] …")`；重命名/分组/信任/新增
+  仍由本机 `devices.json` 维护（store 的 CRUD API 已具备，UI 表单后续接）。
+- **列表滚动与空态**：真实档案可能超过 4 台，设备列表用 `Flickable` 滚动；空档案
+  显示「还没有设备档案」+ 路径，命中为空显示「没有匹配的设备」；档案路径动态显示
+  `device-store-path`（`$HOME` 下缩成 `~/…`）。相对时间每 30s 重算一次（「我的设备」
+  页可见时），筛选/搜索/连接成功也会立即重算。
+- **自动化**：`SGLINK_OPEN_DEVICES=1` 启动即打开「远程 → 我的设备」（截图/冒烟用）。
+
+**遗留 / 边界**：档案只在启动时加载一次（外部手改 `devices.json` 需重启生效）；
+自定义分组不属于「办公 / 家里 / 未分组」时只在「全部」chip 里显示；本页暂不提供
+重命名 / 分组 / 信任切换 / 新增表单（`device-more`、`add-device` 目前只写页内提示 +
+日志）；仅本地发起的 ID 连接写最近连接（被控端入站会话、IP 模式不写）。
+
 ## 验证
 
 ```bash
@@ -107,10 +167,22 @@ cargo clippy -p sglink-ui --all-targets -- -D warnings
 cargo fmt -p sglink-ui -- --check
 ```
 
-最近一次结果（2026-12-25，WP7p）：`cargo test -p sglink-ui` → **26 unit + 7 integration
-passed, 0 failed**（unit 新增：`frame` YUV→RGBA 4 个、`remote_session` 5 个、`remote_flow`
-host 状态 1 个）；`cargo build -p sglink-ui --bins` 通过；clippy `-D warnings` 无 Rust lint
-（仅既有 slint `padding` build-script 警告）；fmt 干净。
+最近一次结果（2026-12-25，WP5b）：`cargo test -p sglink-ui` → **36 unit + 7 integration
+passed, 0 failed**（unit：新增 `devices` 10 个；其余 `remote_flow` 12、`remote_session` 5、
+`frame` 4、`identity_store` 4、`video` 1）；`cargo build -p sglink-ui --bins` 通过；
+`cargo clippy -p sglink-ui --all-targets -- -D warnings` 干净（仅既有 slint `padding`
+build-script 警告）；`cargo fmt -p sglink-ui -- --check` 干净。
+
+「我的设备」页面用 TestingBackend（软件渲染、mock time；`/tmp` 下临时 harness）验证：
+真实 `devices.json`（7 台 / 4 已信任）→ 页头「7 台 · 4 已信任」、chip「全部 7 /
+已信任 4」、列表按最近连接排序（`2 分钟前` / `N 分钟前` / `昨天` / `3 天前`）；
+`device-filter=2` →「当前显示 2」+ 办公两台；搜索 `办公室` → 名称 + 备注命中两台
+（书房主机 / 办公室电脑）；空档案 →「还没有设备档案」空态 + 路径；4 行以上出现
+「共 N 台 · 滚动查看全部」提示。TestingBackend 模拟滚轮（`PointerScrolled`）后
+列表从第 1 行滚到第 3 行（出现 `客厅平板` / `上周`、`iPad Air` / `BD9 360 3B6` /
+`从未连接` 等后续行，列表区域像素变化）→ `Flickable` 滚动真实生效。截图未入库（本轮交付说明里的
+`/tmp/ui-devices-shot/{real,empty,filter-office,search-note}.png`；真实 GUI 进程在
+本机当前 Space 未显示出窗口，改用 TestingBackend 渲染）。
 
 无 GUI 冒烟（`cargo run -p sglink-ui --example flow_pair_smoke`，真实 server + xcap）：
 `spawn_presence` 注册 → `connect_flow` 强制 offerer 建连（L2 超时后 `TCP 中继（尝试 3 级）`）

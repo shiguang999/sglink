@@ -1,0 +1,679 @@
+// SPDX-License-Identifier: AGPL-3.0-or-later
+//! 「我的设备」页的本地设备档案接线（WP5b）。
+//!
+//! 把 `sglink-devices` 的 [`DeviceStore`] 接到 Slint 页面：
+//! - 启动时从配置目录加载 `devices.json`（`$SGLINK_CONFIG_DIR` → …，与
+//!   [`crate::identity_store::config_dir`] 一致）；文件不存在 = 空档案；
+//!   损坏/不支持的档案**不覆盖**，保留原文件并在空态里显示错误。
+//! - 把 [`sglink_devices::DeviceRecord`] 映射为 UI 展示字段（显示 ID、分组标签、
+//!   相对最近连接时间、由名称猜测的头像类型）。
+//! - 分组 chips（全部 / 已信任 / 办公 / 家里 / 未分组）+ 搜索（名称 / ID /
+//!   备注）过滤，保持档案的最近连接排序。
+//! - 连接成功后写回最近连接时间（`DeviceStore::record_connection` + 原子保存）；
+//!   档案里没有该设备时由 store 自动补一条最小记录（name = 设备 ID）。
+//!
+//! 本模块不依赖 Slint：`main.rs` 只做模型/属性的搬运，逻辑都在这里可单测。
+
+use std::path::{Path, PathBuf};
+use std::sync::{Arc, Mutex, PoisonError};
+
+use sglink_devices::{DeviceRecord as StoreRecord, DeviceStore, devices_path, now_unix};
+
+/// 筛选 chip 的取值（与 `main.slint` 的 `device-filter` 一致）。
+pub const FILTER_ALL: i32 = 0;
+/// 只看已信任设备。
+pub const FILTER_TRUSTED: i32 = 1;
+/// 只看「办公」分组。
+pub const FILTER_OFFICE: i32 = 2;
+/// 只看「家里」分组。
+pub const FILTER_HOME: i32 = 3;
+/// 只看未分组（`group == ""`）。
+pub const FILTER_UNGROUPED: i32 = 4;
+
+const GROUP_OFFICE: &str = "办公";
+const GROUP_HOME: &str = "家里";
+/// 未分组在 UI 上的展示标签。
+pub const UNGROUPED_LABEL: &str = "未分组";
+
+/// 一条设备在「我的设备」列表中的展示字段（由 [`StoreRecord`] 派生）。
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct DeviceView {
+    /// canonical 设备 ID（去空白、小写），用于连接。
+    pub id: String,
+    /// 展示名称；store 已保证空白名称回退为设备 ID。
+    pub name: String,
+    /// 展示用设备 ID（9 位字母数字按 `621 359 144` 分段，其它原样）。
+    pub display_id: String,
+    /// 原始分组（空 = 未分组）。
+    pub group: String,
+    /// 分组展示标签（空分组 → [`UNGROUPED_LABEL`]）。
+    pub group_label: String,
+    /// 最近连接时间的相对文案（`2 分钟前` / `昨天` / `从未连接`）。
+    pub last_seen: String,
+    /// 是否信任。
+    pub trusted: bool,
+    /// 头像类型：0 手机 / 1 桌面 / 2 笔记本 / 3 平板（由名称猜测，仅供参考）。
+    pub kind: i32,
+}
+
+/// 一次「过滤 + 搜索」后的页面快照。
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct DevicePage {
+    /// 当前过滤/搜索命中的设备（保持 store 的最近连接排序）。
+    pub items: Vec<DeviceView>,
+    /// 档案里的设备总数（不受过滤/搜索影响）。
+    pub total: usize,
+    /// 档案里的已信任设备数（不受过滤/搜索影响）。
+    pub trusted: usize,
+}
+
+/// 可跨线程共享的设备档案：`Arc<Mutex<DeviceStore>>`，每次操作短暂加锁。
+///
+/// 加载失败（损坏 / 未来版本 / 读失败）时保留一个**未绑定路径**的空 store：
+/// UI 显示空态+错误，`record_connection` 拒绝写入，因此不会覆盖原文件。
+#[derive(Clone)]
+pub struct DeviceArchive {
+    inner: Arc<Mutex<DeviceStore>>,
+    path: PathBuf,
+    load_error: Option<String>,
+}
+
+impl std::fmt::Debug for DeviceArchive {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("DeviceArchive")
+            .field("path", &self.path)
+            .field("load_error", &self.load_error)
+            .finish_non_exhaustive()
+    }
+}
+
+impl DeviceArchive {
+    /// 从默认配置目录加载（`$SGLINK_CONFIG_DIR` → `$XDG_CONFIG_HOME/sglink`
+    /// → `$HOME/.config/sglink` → `%APPDATA%\\SgLink` → `./.sglink`），
+    /// 与 [`crate::identity_store::config_dir`] 同一套优先级。
+    ///
+    /// 只读；文件不存在时为空档案（绑定路径，之后连接成功才会创建文件）。
+    pub fn load_default() -> Self {
+        Self::load_from_dir(crate::identity_store::config_dir())
+    }
+
+    /// 加载 `<config_dir>/devices.json`。
+    pub fn load_from_dir(config_dir: impl AsRef<Path>) -> Self {
+        Self::load(devices_path(config_dir))
+    }
+
+    /// 加载指定档案文件。读取/解析失败时不 panic：空档案 + [`Self::load_error`]。
+    pub fn load(path: impl AsRef<Path>) -> Self {
+        let path = path.as_ref().to_path_buf();
+        let (store, load_error) = match DeviceStore::load(&path) {
+            Ok(store) => (store, None),
+            Err(error) => (DeviceStore::new(), Some(error.to_string())),
+        };
+        Self {
+            inner: Arc::new(Mutex::new(store)),
+            path,
+            load_error,
+        }
+    }
+
+    /// 档案文件路径（即使加载失败也是尝试读取的路径）。
+    pub fn path(&self) -> &Path {
+        &self.path
+    }
+
+    /// 给 UI 展示的路径（在 `$HOME` 下时缩成 `~/...`）。
+    pub fn display_path(&self) -> String {
+        if let Some(home) = std::env::var_os("HOME").map(PathBuf::from)
+            && let Ok(relative) = self.path.strip_prefix(&home)
+        {
+            return format!("~/{}", relative.display());
+        }
+        self.path.display().to_string()
+    }
+
+    /// 加载失败原因（`None` = 正常加载，包括文件不存在）。
+    pub fn load_error(&self) -> Option<&str> {
+        self.load_error.as_deref()
+    }
+
+    /// 档案里的设备总数。
+    pub fn len(&self) -> usize {
+        self.lock().len()
+    }
+
+    /// 档案是否为空。
+    pub fn is_empty(&self) -> bool {
+        self.lock().is_empty()
+    }
+
+    /// 档案里的已信任设备数。
+    pub fn trusted_count(&self) -> usize {
+        self.lock().trusted_count()
+    }
+
+    /// 计算当前筛选/搜索下的页面快照。
+    ///
+    /// `filter` 取 [`FILTER_ALL`]..=[`FILTER_UNGROUPED`]（未知值按全部处理），
+    /// `query` 匹配名称 / 设备 ID / 备注（忽略大小写与空白）。
+    pub fn page(&self, filter: i32, query: &str, now: u64) -> DevicePage {
+        let store = self.lock();
+        let total = store.len();
+        let trusted = store.trusted_count();
+        let items = store
+            .list()
+            .into_iter()
+            .filter(|record| matches_filter(record, filter))
+            .filter(|record| matches_query(record, query))
+            .map(|record| device_view(record, now))
+            .collect();
+        DevicePage {
+            items,
+            total,
+            trusted,
+        }
+    }
+
+    /// 记录一次成功的连接：更新最近连接时间并原子保存。
+    ///
+    /// 设备不在档案中时由 [`DeviceStore::record_connection`] 自动补一条
+    /// 最小记录（name = canonical 设备 ID）；已有名称/分组/信任/备注保留。
+    ///
+    /// 加载失败（[`Self::load_error`] 为 `Some`）时直接拒绝，避免把损坏的
+    /// 用户档案覆盖成空列表。写入失败返回可展示的错误文案。
+    pub fn record_connection(&self, id: &str, at: u64) -> Result<(), String> {
+        let mut store = self.lock();
+        if store.path().is_none() {
+            return Err(format!(
+                "设备档案未加载（{}），未写入最近连接",
+                self.load_error.as_deref().unwrap_or("路径未知")
+            ));
+        }
+        store
+            .record_connection(id, at)
+            .map_err(|error| format!("记录最近连接失败：{error}"))?;
+        store
+            .save()
+            .map_err(|error| format!("保存设备档案失败：{error}"))
+    }
+
+    fn lock(&self) -> std::sync::MutexGuard<'_, DeviceStore> {
+        self.inner.lock().unwrap_or_else(PoisonError::into_inner)
+    }
+}
+
+/// 当前筛选 chip 是否命中某条记录。
+///
+/// `filter` 为未知值时按「全部」处理（兼容旧调用/异常值）。
+pub fn matches_filter(record: &StoreRecord, filter: i32) -> bool {
+    match filter {
+        FILTER_TRUSTED => record.trusted,
+        FILTER_OFFICE => record.group == GROUP_OFFICE,
+        FILTER_HOME => record.group == GROUP_HOME,
+        FILTER_UNGROUPED => record.group.is_empty(),
+        _ => true,
+    }
+}
+
+/// 搜索是否命中：名称 / 设备 ID / 备注；忽略大小写与全部空白。
+///
+/// 空查询（或全空白）命中所有记录。分组与指纹不参与搜索（与页面提示
+/// 「搜索名称 / ID / 备注」一致）。
+pub fn matches_query(record: &StoreRecord, query: &str) -> bool {
+    let needle = normalize_search(query);
+    if needle.is_empty() {
+        return true;
+    }
+    normalize_search(&record.name).contains(&needle)
+        || normalize_search(&record.id).contains(&needle)
+        || normalize_search(&record.note).contains(&needle)
+}
+
+fn normalize_search(raw: &str) -> String {
+    raw.chars()
+        .filter(|character| !character.is_whitespace())
+        .collect::<String>()
+        .to_lowercase()
+}
+
+/// 最近连接时间的相对文案。
+///
+/// `None` → `从未连接`；未来时间（时钟偏差）按 `刚刚` 处理。阈值：
+/// <60s 刚刚 · <1h N 分钟前 · <1d N 小时前 · <2d 昨天 · <7d N 天前 ·
+/// <14d 上周 · <30d N 周前 · <365d N 个月前 · 否则 N 年前。
+pub fn format_last_seen(last_connected: Option<u64>, now: u64) -> String {
+    let Some(at) = last_connected else {
+        return "从未连接".to_string();
+    };
+    let diff = now.saturating_sub(at);
+    const MINUTE: u64 = 60;
+    const HOUR: u64 = 60 * MINUTE;
+    const DAY: u64 = 24 * HOUR;
+    if diff < MINUTE {
+        "刚刚".to_string()
+    } else if diff < HOUR {
+        format!("{} 分钟前", diff / MINUTE)
+    } else if diff < DAY {
+        format!("{} 小时前", diff / HOUR)
+    } else if diff < 2 * DAY {
+        "昨天".to_string()
+    } else if diff < 7 * DAY {
+        format!("{} 天前", diff / DAY)
+    } else if diff < 14 * DAY {
+        "上周".to_string()
+    } else if diff < 30 * DAY {
+        format!("{} 周前", diff / (7 * DAY))
+    } else if diff < 365 * DAY {
+        format!("{} 个月前", diff / (30 * DAY))
+    } else {
+        format!("{} 年前", diff / (365 * DAY))
+    }
+}
+
+/// 由设备名称猜测头像类型：0 手机 / 1 桌面 / 2 笔记本 / 3 平板。
+///
+/// 档案里没有类型字段，头像仅作展示；猜不出来按手机（0）处理。
+pub fn infer_kind(name: &str) -> i32 {
+    let lower = name.to_lowercase();
+    if lower.contains("平板")
+        || lower.contains("ipad")
+        || lower.contains("tablet")
+        || lower.contains("pad")
+    {
+        3
+    } else if lower.contains("macbook")
+        || lower.contains("笔记本")
+        || lower.contains("laptop")
+        || lower.contains("notebook")
+    {
+        2
+    } else if lower.contains("电脑")
+        || lower.contains("desktop")
+        || lower.contains("imac")
+        || lower.contains("windows")
+        || lower.contains("主机")
+        || lower.contains("pc")
+    {
+        1
+    } else {
+        0
+    }
+}
+
+/// 分组展示标签：空分组 → `未分组`，其它用分组名（store 已 trim）。
+pub fn group_label(group: &str) -> String {
+    let trimmed = group.trim();
+    if trimmed.is_empty() {
+        UNGROUPED_LABEL.to_string()
+    } else {
+        trimmed.to_string()
+    }
+}
+
+/// 把一条 store 记录映射为 UI 展示字段。
+pub fn device_view(record: &StoreRecord, now: u64) -> DeviceView {
+    DeviceView {
+        id: record.id.clone(),
+        name: record.name.clone(),
+        display_id: record.display_id(),
+        group: record.group.clone(),
+        group_label: group_label(&record.group),
+        last_seen: format_last_seen(record.last_connected, now),
+        trusted: record.trusted,
+        kind: infer_kind(&record.name),
+    }
+}
+
+/// 当前 Unix 秒（UI 线程算相对时间用）。
+pub fn current_unix() -> u64 {
+    now_unix()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn temp_dir(tag: &str) -> PathBuf {
+        let nanos = std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .map(|elapsed| elapsed.as_nanos())
+            .unwrap_or(0);
+        let dir = std::env::temp_dir().join(format!(
+            "sglink-ui-devices-{}-{tag}-{nanos}",
+            std::process::id()
+        ));
+        std::fs::create_dir_all(&dir).expect("temp dir");
+        dir
+    }
+
+    fn seeded_store(dir: &Path) -> DeviceStore {
+        let mut store = DeviceStore::load_from_dir(dir).expect("load empty");
+        let records = [
+            StoreRecord::new("621 359 144", "我的手机 · Pixel 8")
+                .with_group("办公")
+                .with_trusted(true)
+                .with_last_connected(1_800_000_000)
+                .with_note("主力机"),
+            StoreRecord::new("870123456", "办公室电脑")
+                .with_group("办公")
+                .with_trusted(true)
+                .with_last_connected(1_799_999_000),
+            StoreRecord::new("246 813 579", "MacBook Pro")
+                .with_group("家里")
+                .with_last_connected(1_799_900_000)
+                .with_note("开发机"),
+            StoreRecord::new("512908337", "客厅平板")
+                .with_group("家里")
+                .with_last_connected(1_799_000_000),
+            StoreRecord::new("335700218", "备用手机").with_group("备用"),
+            StoreRecord::new("111222333", "书房主机")
+                .with_trusted(true)
+                .with_note("办公室备用机"),
+        ];
+        for record in records {
+            store.add(record).expect("add record");
+        }
+        store.save().expect("save seeded store");
+        store
+    }
+
+    #[test]
+    fn maps_store_record_to_view_fields() {
+        let record = StoreRecord::new("621 359 144", "我的手机 · Pixel 8")
+            .with_group("")
+            .with_trusted(true)
+            .with_last_connected(1_799_999_880)
+            .with_note("主力机");
+        let view = device_view(&record, 1_800_000_000);
+        assert_eq!(view.id, "621359144");
+        assert_eq!(view.name, "我的手机 · Pixel 8");
+        assert_eq!(view.display_id, "621 359 144");
+        assert_eq!(view.group, "");
+        assert_eq!(view.group_label, "未分组");
+        assert_eq!(view.last_seen, "2 分钟前");
+        assert!(view.trusted);
+        assert_eq!(view.kind, 0);
+
+        let desktop = device_view(&StoreRecord::new("870123456", "办公室电脑"), 1_800_000_000);
+        assert_eq!(desktop.kind, 1);
+        assert_eq!(desktop.group_label, "未分组");
+        assert_eq!(desktop.last_seen, "从未连接");
+
+        let laptop = device_view(&StoreRecord::new("246813579", "MacBook Pro"), 1_800_000_000);
+        assert_eq!(laptop.kind, 2);
+        let tablet = device_view(&StoreRecord::new("512908337", "客厅平板"), 1_800_000_000);
+        assert_eq!(tablet.kind, 3);
+    }
+
+    #[test]
+    fn relative_time_covers_every_bucket_and_rejects_future_skew() {
+        let now = 1_800_000_000;
+        let ago = |seconds: u64| format_last_seen(Some(now - seconds), now);
+        assert_eq!(format_last_seen(None, now), "从未连接");
+        assert_eq!(format_last_seen(Some(now + 10_000), now), "刚刚");
+        assert_eq!(ago(0), "刚刚");
+        assert_eq!(ago(59), "刚刚");
+        assert_eq!(ago(60), "1 分钟前");
+        assert_eq!(ago(120), "2 分钟前");
+        assert_eq!(ago(3599), "59 分钟前");
+        assert_eq!(ago(3600), "1 小时前");
+        assert_eq!(ago(86_399), "23 小时前");
+        assert_eq!(ago(86_400), "昨天");
+        assert_eq!(ago(2 * 86_400 - 1), "昨天");
+        assert_eq!(ago(2 * 86_400), "2 天前");
+        assert_eq!(ago(7 * 86_400 - 1), "6 天前");
+        assert_eq!(ago(7 * 86_400), "上周");
+        assert_eq!(ago(14 * 86_400 - 1), "上周");
+        assert_eq!(ago(14 * 86_400), "2 周前");
+        assert_eq!(ago(30 * 86_400 - 1), "4 周前");
+        assert_eq!(ago(30 * 86_400), "1 个月前");
+        assert_eq!(ago(365 * 86_400 - 1), "12 个月前");
+        assert_eq!(ago(365 * 86_400), "1 年前");
+        assert_eq!(ago(2 * 365 * 86_400), "2 年前");
+    }
+
+    #[test]
+    fn empty_or_missing_archive_is_empty_and_does_not_create_a_file() {
+        let dir = temp_dir("empty");
+        let archive = DeviceArchive::load_from_dir(&dir);
+        assert!(archive.load_error().is_none(), "缺失文件不算错误");
+        assert_eq!(archive.path(), dir.join("devices.json"));
+        assert_eq!(archive.len(), 0);
+        assert!(archive.is_empty());
+        assert_eq!(archive.trusted_count(), 0);
+        let page = archive.page(FILTER_ALL, "", 1_800_000_000);
+        assert_eq!(page.total, 0);
+        assert_eq!(page.trusted, 0);
+        assert!(page.items.is_empty());
+        assert!(
+            !dir.join("devices.json").exists(),
+            "只读加载不应创建/改动档案文件"
+        );
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn corrupt_archive_reports_error_without_overwriting_it() {
+        let dir = temp_dir("corrupt");
+        let path = dir.join("devices.json");
+        let broken = "{ this is not valid devices json";
+        std::fs::write(&path, broken).expect("write corrupt archive");
+
+        let archive = DeviceArchive::load_from_dir(&dir);
+        assert!(archive.load_error().is_some(), "损坏 JSON 应报告错误");
+        assert!(archive.is_empty(), "损坏档案按空列表展示");
+        assert_eq!(archive.page(FILTER_ALL, "", 1_800_000_000).total, 0);
+
+        // 拒绝写入：原损坏文件必须保持原样（不能静默清空用户档案）。
+        assert!(
+            archive
+                .record_connection("621359144", 1_800_000_000)
+                .is_err()
+        );
+        assert_eq!(std::fs::read_to_string(&path).unwrap(), broken);
+
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn filters_and_searches_real_store_records() {
+        let dir = temp_dir("filter");
+        let _store = seeded_store(&dir);
+        let archive = DeviceArchive::load_from_dir(&dir);
+        let now = 1_800_000_100;
+
+        let all = archive.page(FILTER_ALL, "", now);
+        assert_eq!(all.total, 6);
+        assert_eq!(all.trusted, 3);
+        assert_eq!(
+            all.items
+                .iter()
+                .map(|item| item.id.as_str())
+                .collect::<Vec<_>>(),
+            [
+                "621359144",
+                "870123456",
+                "246813579",
+                "512908337",
+                "111222333",
+                "335700218"
+            ],
+            "保持 store 的最近连接降序；从未连接按名称升序（书房主机 < 备用手机）排最后"
+        );
+        assert_eq!(all.items[0].last_seen, "1 分钟前");
+
+        let trusted = archive.page(FILTER_TRUSTED, "", now);
+        assert_eq!(trusted.items.len(), 3);
+        assert!(trusted.items.iter().all(|item| item.trusted));
+
+        let office = archive.page(FILTER_OFFICE, "", now);
+        assert_eq!(
+            office
+                .items
+                .iter()
+                .map(|item| item.name.as_str())
+                .collect::<Vec<_>>(),
+            ["我的手机 · Pixel 8", "办公室电脑"]
+        );
+        let home = archive.page(FILTER_HOME, "", now);
+        assert_eq!(
+            home.items
+                .iter()
+                .map(|item| item.name.as_str())
+                .collect::<Vec<_>>(),
+            ["MacBook Pro", "客厅平板"]
+        );
+        let ungrouped = archive.page(FILTER_UNGROUPED, "", now);
+        assert_eq!(
+            ungrouped
+                .items
+                .iter()
+                .map(|item| item.name.as_str())
+                .collect::<Vec<_>>(),
+            ["书房主机"]
+        );
+        // 未知 filter 值按「全部」容错。
+        assert_eq!(archive.page(99, "", now).items.len(), 6);
+
+        // 名称（忽略大小写/空白）
+        assert_eq!(archive.page(FILTER_ALL, "PIXEL   8", now).items.len(), 1);
+        // ID（带空格的显示形 / 不带空格都能命中）
+        assert_eq!(archive.page(FILTER_ALL, "621 359", now).items.len(), 1);
+        assert_eq!(archive.page(FILTER_ALL, "621359144", now).items.len(), 1);
+        // 备注（WP5b 要求 note 也参与搜索）
+        assert_eq!(
+            archive.page(FILTER_ALL, "主力机", now).items[0].name,
+            "我的手机 · Pixel 8"
+        );
+        let office_note = archive.page(FILTER_ALL, "办公室", now);
+        assert_eq!(
+            office_note
+                .items
+                .iter()
+                .map(|item| item.name.as_str())
+                .collect::<Vec<_>>(),
+            ["办公室电脑", "书房主机"],
+            "名称 + 备注都命中；分组不参与搜索"
+        );
+        // 分组不参与搜索。
+        assert!(archive.page(FILTER_ALL, "家里", now).items.is_empty());
+        // 组合：办公分组 + 查询「电脑」。
+        assert_eq!(
+            archive.page(FILTER_OFFICE, "电脑", now).items[0].name,
+            "办公室电脑"
+        );
+        // 无命中。
+        assert!(
+            archive
+                .page(FILTER_ALL, "不存在的设备", now)
+                .items
+                .is_empty()
+        );
+        assert_eq!(archive.page(FILTER_ALL, "不存在", now).total, 6);
+        // 空/全空白查询返回全部。
+        assert_eq!(archive.page(FILTER_ALL, "   ", now).items.len(), 6);
+
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn record_connection_updates_existing_device_and_persists() {
+        let dir = temp_dir("record");
+        let _store = seeded_store(&dir);
+        let archive = DeviceArchive::load_from_dir(&dir);
+        let at = 1_800_123_456;
+        archive
+            .record_connection("621 359 144", at)
+            .expect("record");
+
+        // 内存：最近连接更新、原名称/分组/信任/备注保留；排序提前。
+        let page = archive.page(FILTER_ALL, "", at);
+        assert_eq!(page.items[0].id, "621359144");
+        assert_eq!(page.items[0].last_seen, "刚刚");
+        assert_eq!(page.items[0].name, "我的手机 · Pixel 8");
+        assert!(page.items[0].trusted);
+        assert_eq!(page.items[0].group, "办公");
+
+        // 磁盘：重新加载后仍然保留。
+        let reloaded = DeviceStore::load_from_dir(&dir).expect("reload");
+        let record = reloaded.get("621359144").expect("device present");
+        assert_eq!(record.last_connected, Some(at));
+        assert_eq!(record.name, "我的手机 · Pixel 8");
+        assert_eq!(record.note, "主力机");
+        assert!(record.trusted);
+
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn record_connection_auto_adds_unknown_device_with_id_as_name() {
+        let dir = temp_dir("autoadd");
+        let archive = DeviceArchive::load_from_dir(&dir);
+        let at = 1_800_000_000;
+        archive
+            .record_connection("621 359 144", at)
+            .expect("record");
+
+        let page = archive.page(FILTER_ALL, "", at);
+        assert_eq!(page.total, 1);
+        assert_eq!(page.items[0].id, "621359144");
+        assert_eq!(page.items[0].name, "621359144", "最小记录 name = 设备 ID");
+        assert_eq!(page.items[0].display_id, "621 359 144");
+        assert_eq!(page.items[0].last_seen, "刚刚");
+        assert!(!page.items[0].trusted);
+        assert_eq!(page.items[0].group_label, "未分组");
+        assert!(dir.join("devices.json").exists(), "保存后应创建档案文件");
+
+        let reloaded = DeviceStore::load_from_dir(&dir).expect("reload");
+        assert_eq!(
+            reloaded.get("621359144").and_then(|r| r.last_connected),
+            Some(at)
+        );
+
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn load_error_surfaces_for_ui_and_blocks_persistence() {
+        let dir = temp_dir("error");
+        let path = dir.join("devices.json");
+        std::fs::write(&path, "[]").expect("write non-object json");
+        let archive = DeviceArchive::load_from_dir(&dir);
+        let error = archive.load_error().expect("error surfaced");
+        assert!(
+            error.contains("top-level") || error.contains("corrupt"),
+            "{error}"
+        );
+        assert!(archive.record_connection("870123456", 1).is_err());
+        assert_eq!(std::fs::read_to_string(&path).unwrap(), "[]");
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn display_path_shortens_home_and_keeps_other_paths() {
+        let dir = temp_dir("path");
+        let path = dir.join("devices.json");
+        let archive = DeviceArchive::load(&path);
+        if let Some(home) = std::env::var_os("HOME").map(PathBuf::from)
+            && path.starts_with(&home)
+        {
+            assert!(archive.display_path().starts_with("~/"));
+        } else {
+            assert_eq!(archive.display_path(), path.display().to_string());
+        }
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn kind_inference_handles_common_device_names() {
+        assert_eq!(infer_kind("我的手机 · Pixel 8"), 0);
+        assert_eq!(infer_kind("备用手机"), 0);
+        assert_eq!(infer_kind("办公室电脑"), 1);
+        assert_eq!(infer_kind("Windows 主机"), 1);
+        assert_eq!(infer_kind("MacBook Pro"), 2);
+        assert_eq!(infer_kind("工作笔记本"), 2);
+        assert_eq!(infer_kind("客厅平板"), 3);
+        assert_eq!(infer_kind("iPad Air"), 3);
+        assert_eq!(group_label("  "), UNGROUPED_LABEL);
+        assert_eq!(group_label("办公"), "办公");
+    }
+}

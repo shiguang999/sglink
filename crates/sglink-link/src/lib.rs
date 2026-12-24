@@ -34,8 +34,11 @@
 //!    connection-code `Hello` / `AuthChallenge` / `AuthResponse` handshake
 //!    inside the relay connection.
 //!
-//! The crate only speaks plain `ws://`; TLS termination (`wss://`) is a known
-//! limitation described in `README.md`.
+//! Endpoints may also use TLS: `wss://host:port` / `https://host:port` (both
+//! select TLS for WebSocket and HTTP; see [`tls`]). `ws://` / `http://` and
+//! plain `host:port` remain plaintext. Root certificates come from the system
+//! store, plus an optional PEM file named by `SGLINK_TLS_EXTRA_CA` (or an
+//! explicit `with_tls_extra_ca` path) for private / self-signed CAs.
 //!
 //! # Example
 //!
@@ -99,6 +102,7 @@ mod handshake;
 mod probe;
 mod relay;
 mod signal;
+pub mod tls;
 
 pub use error::LinkError;
 pub use probe::TcpRelayProbe;
