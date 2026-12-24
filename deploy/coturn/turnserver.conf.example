@@ -1,0 +1,45 @@
+# SgLink coturn 配置（v7 定稿端口）
+# 对应文档：docs/连接与端口方案-v7-四级回落.md、docs/端口规划-v6-9585-简化方案.md §9–§11
+#
+# 端口：
+#   9585/UDP  STUN + TURN 控制（--listening-port=9585）
+#   9586/UDP  TURN 中继（multiplex-peer；IPv4+IPv6 同号需要 coturn 补丁，见 README）
+#   9585/TCP  ❌ 不能用（是 sglink-server 的信令 WSS / 自研 TCP 中继）→ 必须 --no-tcp
+#   50000–60000/UDP 仅在关掉 multiplex-peer、改用标准 TURN 模式时按需开
+#
+# 把 <PUBLIC_IPV4>、<TURN_SECRET> 换成实际值（TURN_SECRET 必须 = sglink-server 的 SGLINK_TURN_SECRET）。
+
+listening-ip=0.0.0.0
+listening-port=9585
+no-tcp
+no-tls
+no-dtls
+no-cli
+no-multicast-peers
+fingerprint
+
+# 仅 IPv4 中继（v7 默认 A 方案）：只写 IPv4 relay-ip → multiplex-peer 只 bind 9586/UDP
+relay-ip=<PUBLIC_IPV4>
+external-ip=<PUBLIC_IPV4>
+
+# 需要 IPv4 + IPv6 同号（C 方案）时：加 IPv6 relay-ip + 打补丁（见 README / v6 §11）
+# relay-ip=<PUBLIC_IPV6>
+
+# TURN REST API 鉴权（与 sglink-server POST /api/turn-credentials 的 HMAC-SHA1 对应）
+use-auth-secret
+static-auth-secret=<TURN_SECRET>
+realm=sglink
+
+# multiplex-peer：所有 TURN 会话共用 9586/UDP（线程数=1 时只用 1 个端口）
+multiplex-peer
+multiplex-peer-port=9586
+relay-threads=1
+multiplex-peer-max-peers=256
+
+# 标准 TURN 模式（关掉 multiplex-peer 时）才生效：
+# min-port=50000
+# max-port=60000
+
+# 日志（按需）
+# log-file=/var/log/turnserver.log
+# simple-log

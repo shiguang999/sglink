@@ -8,7 +8,7 @@
 
 | 文档 | 内容 |
 |---|---|
-| [调研-WebRTC-spike.md](调研-WebRTC-spike.md) | **WebRTC 选型 spike**：webrtc-rs 0.21.5（推荐，含 TURN）vs str0m 0.26（已验证回环）vs datachannel；构建耗时/能力/建议 |
+| [调研-WebRTC-spike.md](调研-WebRTC-spike.md) | **WebRTC 选型 spike + S2 实施**：webrtc 0.21.5（已落地 `sglink-rtc`，含 mock TURN/媒体 smoke）vs str0m（已移除）vs datachannel；构建耗时/能力/建议 |
 | [计划-v8-实施计划.md](计划-v8-实施计划.md) | **2026-12-24 开发计划（实施）**：WP1–WP10 工作流 + S0 本轮 Sprint（connect/auth/devices/server/ui）+ 质量门 |
 | [技术方案-v4-远程控制.md](技术方案-v4-远程控制.md) | **基于 `desk-gitea-demo` 7 个参考项目重新生成的技术方案**：范围 / 平台角色 / 参考项目盘点 / 技术选型 / 架构 / 流程 / 平台差异 / 安全 / 许可 / 风险 |
 | [计划-v4-远程控制.md](计划-v4-远程控制.md) | **开发计划**：现状基线 → M0 地基 → M1 Win 控 Android → M2 桌面被控 + Android 控制端 → M3 屏幕墙 + 我的设备 → M4 全组合；含验收与排期 |
@@ -44,6 +44,7 @@
 | [参考-实测问题-CrossDesk模糊与mxpyrd内网IP.md](参考-实测问题-CrossDesk模糊与mxpyrd内网IP.md) | 实测问题排查：CrossDesk 内网画面糊（中继/已知 bug/默认码率）、mxpyrd 内网 IP 连不上（防火墙 9527/IP 填错） |
 | [调研-CrossDesk-vs-mxpyrd-画质与框架对比.md](调研-CrossDesk-vs-mxpyrd-画质与框架对比.md) | 画质差异原因（默认码率策略）+ 两者技术框架/优缺点对比 + 对 SgLink 的借鉴 |
 | [连接与端口方案-v7-四级回落.md](连接与端口方案-v7-四级回落.md) | **最新：四级回落 + 端口定稿（2026-12-24）**：局域网直连 → P2P 直连 → **自研 TCP 中继（9585/TCP）** → TURN 中继（9586/UDP 默认；按需 50000–60000）；Web 端跳过 L3；含状态机与实现要点 |
+| [deploy/coturn/README.md](../deploy/coturn/README.md) | coturn v7 配置模板（9585 STUN/TURN 控制 + 9586 multiplex-peer 中继 + `--no-tcp`；IPv4+IPv6 同号补丁） |
 | [端口规划-v6-9585-简化方案.md](端口规划-v6-9585-简化方案.md) | **（已被 v7 取代，细节仍有效）** 端口定稿（2026-12-24 C 方案）：服务端 **9585 TCP+UDP**（信令/STUN/TURN控制）· **9586/UDP**（TURN 中继，IPv4+IPv6 同号，coturn multiplex-peer 补丁）· **9588 管理台** · **9589 Web 客户端**；客户端 9587 TCP+UDP（局域网直连）。含 §9 multiplex-peer、§10 IPv4/IPv6 同号、§11 补丁实现 |
 | [调研-端口对比-三家与SgLink.md](调研-端口对比-三家与SgLink.md) | **端口对比（供你确定）**：CrossDesk / RustDesk / mxpyrd / SgLink 要放开的端口；SgLink 三个套餐 P1 WebRTC（推荐）/ P2 保守 / P3 混合 |
 | [调研-三项目技术框架与优先级.md](调研-三项目技术框架与优先级.md) | **CrossDesk / RustDesk / mxpyrd / SgLink 推荐方案 四方技术框架总表** + 「哪个好 / 优先用哪个」+ SgLink 逐项来源与现状差距：优先 RustDesk（Rust 核心+WebRTC+音视频），CrossDesk 做功能/Web，mxpyrd 做画质/QoS/运维 |

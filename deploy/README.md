@@ -1,4 +1,7 @@
-# SgLink 服务器部署（信令 + 跨网中继，一个 docker compose 搞定）
+# SgLink 服务器部署（旧版 443/9090/19090 方案）
+
+> ⚠️ **2026-12-25：端口已改为 v7 定稿**：服务端 **9585 TCP+UDP**（信令 WSS + 自研 TCP 中继 + STUN/TURN 控制）、**9586/UDP**（TURN 中继 multiplex-peer）、**9588/TCP**（管理台）、**9589/TCP**（Web 客户端）；客户端 9587（局域网直连）。
+> 新方案：[连接与端口方案-v7-四级回落.md](../docs/连接与端口方案-v7-四级回落.md) · coturn 模板：[deploy/coturn/README.md](coturn/README.md)。本页（443/9090/19090）为旧部署，仅历史参考。
 
 **你不需要单独部署中继**：`services/server/compose.yaml` 里已经加了 `sglink-relay` 服务，
 和信令服务一起 `docker compose up -d` 就会同时起来。

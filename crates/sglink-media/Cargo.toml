@@ -1,0 +1,20 @@
+[package]
+name = "sglink-media"
+description = "SgLink media quality: presets, bitrate ladder, QoS adaptation, codec wrappers"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+authors.workspace = true
+repository.workspace = true
+license.workspace = true
+
+[dependencies]
+serde.workspace = true
+thiserror.workspace = true
+openh264 = { version = "0.9", features = ["source"] } # 软件 H.264 编解码（BSD-2，源码编译）
+
+[dev-dependencies]
+serde_json.workspace = true
+
+[lints]
+workspace = true

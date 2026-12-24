@@ -1,170 +1,149 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
-//! 两 peer 本机回环：真实 UDP socket（127.0.0.1 临时端口）+ 两线程。
+//! 两 peer 本机回环（webrtc-rs 0.21.5，无 STUN/TURN）：
+//! A offer → B answer → ICE/DTLS/SCTP 建连 → DataChannel 双向文本 + 二进制消息。
 //!
-//! 流程：offer/answer SDP 交换（含 host 候选）→ ICE 连通性检查 → DTLS 握手 →
-//! SCTP 关联 → DataChannel 打开 → A 发 "hello"、B 回 "world"（文本）→
-//! A 发二进制、B 回二进制。全部断言。
+//! 两个 `RtcPeer` 都在同一个 tokio runtime 内，各自用真实 UDP socket
+//! （`127.0.0.1:0`）和 webrtc-rs 后台 driver；测试只交换 SDP 字符串。
 
-use std::sync::mpsc;
-use std::thread;
-use std::time::{Duration, Instant};
+use sglink_rtc::{PeerError, PeerEvent, RtcConfig, RtcPeer};
 
-use sglink_rtc::{PeerConfig, PeerEvent, RtcPeer};
+mod common;
+use common::{data_count, recv_until};
 
-/// 整个用例的等待上限（本机回环通常 < 1s；留足慢机/CI 余量）。
-const DEADLINE: Duration = Duration::from_secs(15);
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn two_peers_loopback_data_channel() {
+    let a = RtcPeer::new(RtcConfig::loopback())
+        .await
+        .expect("A: create peer");
+    let b = RtcPeer::new(RtcConfig::loopback())
+        .await
+        .expect("B: create peer");
 
-/// 带事件缓存的测试驱动：`wait_for` 不会丢掉同批次到达的其它事件。
-struct Harness {
-    peer: RtcPeer,
-    events: Vec<PeerEvent>,
-    deadline: Instant,
-}
-
-impl Harness {
-    fn new(peer: RtcPeer) -> Self {
-        Self {
-            peer,
-            events: Vec::new(),
-            deadline: Instant::now() + DEADLINE,
-        }
-    }
-
-    /// 等待（并返回）第一条满足 `pred` 的事件；之前的事件保留在 `events` 里。
-    fn wait_for(&mut self, what: &str, pred: impl Fn(&PeerEvent) -> bool) -> PeerEvent {
-        loop {
-            if let Some(event) = self.events.iter().find(|e| pred(e)) {
-                return event.clone();
-            }
-            let now = Instant::now();
-            assert!(
-                now < self.deadline,
-                "timed out waiting for {what}; events so far: {:?}",
-                self.events
-            );
-            let wait = (self.deadline - now).min(Duration::from_millis(50));
-            let new_events = self.peer.poll(wait).expect("poll failed");
-            self.events.extend(new_events);
-        }
-    }
-
-    fn wait_for_text(&mut self, expected: &str) -> PeerEvent {
-        self.wait_for(&format!("text {expected:?}"), |e| {
-            matches!(e, PeerEvent::Data { binary: false, data, .. } if data == expected.as_bytes())
-        })
-    }
-
-    fn wait_for_binary(&mut self, expected: &[u8]) -> PeerEvent {
-        self.wait_for(
-            &format!("binary {expected:?}"),
-            |e| matches!(e, PeerEvent::Data { binary: true, data, .. } if data == expected),
-        )
-    }
-}
-
-#[test]
-fn two_peers_loopback_data_channel() {
-    let (offer_tx, offer_rx) = mpsc::channel::<String>();
-    let (answer_tx, answer_rx) = mpsc::channel::<String>();
-
-    // B：answerer，在独立线程里驱动自己的 peer / UDP socket。
-    let b_thread = thread::spawn(move || -> Result<Vec<PeerEvent>, String> {
-        let mut b = Harness::new(RtcPeer::new(PeerConfig::loopback()).map_err(|e| e.to_string())?);
-
-        let offer = offer_rx
-            .recv_timeout(DEADLINE)
-            .map_err(|e| format!("B: receive offer: {e}"))?;
-        let answer = b.peer.accept_offer(&offer).map_err(|e| e.to_string())?;
-        answer_tx
-            .send(answer)
-            .map_err(|e| format!("B: send answer: {e}"))?;
-
-        // A 打开 DataChannel 后先发文本 "hello"。
-        b.wait_for_text("hello");
-        b.peer.send_text("world").map_err(|e| e.to_string())?;
-
-        // 再等 A 的二进制消息，然后回一条二进制。
-        b.wait_for_binary(&[0, 1, 2, 255]);
-        b.peer.send_binary(&[9, 8, 7]).map_err(|e| e.to_string())?;
-
-        // 多 poll 一小会儿，把 SACK/ACK 发回 A（UDP 上丢包重传的收尾；非必需但更真实）。
-        let _ = b.peer.poll(Duration::from_millis(300));
-
-        assert!(
-            b.events
-                .iter()
-                .any(|e| matches!(e, PeerEvent::ChannelOpen { label, .. } if label == "sglink")),
-            "B: ChannelOpen event missing: {:?}",
-            b.events
-        );
-        Ok(b.events)
-    });
-
-    // A：offerer，在主线程驱动。
-    let mut a = Harness::new(RtcPeer::new(PeerConfig::loopback()).expect("A: create peer"));
-
-    let offer = a.peer.create_offer().expect("A: create offer");
+    // 1) A: offer（等 ICE gathering 完成，SDP 含 host 候选与 application m-line）。
+    let offer = a.create_offer().await.expect("A: create offer");
     assert!(
         offer.contains("m=application"),
         "offer should have an application (DataChannel) m-line:\n{offer}"
     );
     assert!(
         offer.contains("a=candidate:"),
-        "offer should carry the host candidate:\n{offer}"
+        "offer should carry a host candidate:\n{offer}"
     );
-    offer_tx.send(offer).expect("A: send offer to B");
 
-    let answer = answer_rx
-        .recv_timeout(DEADLINE)
-        .expect("A: receive answer from B");
+    // 2) B: answer（同样含候选）。
+    let answer = b.accept_offer(&offer).await.expect("B: accept offer");
     assert!(
         answer.contains("a=candidate:"),
-        "answer should carry the host candidate:\n{answer}"
+        "answer should carry a host candidate:\n{answer}"
     );
-    a.peer.accept_answer(&answer).expect("A: accept answer");
 
-    // 等 DataChannel 打开（隐含 ICE + DTLS + SCTP 都已就绪）。
-    let open = a.wait_for("ChannelOpen", |e| {
-        matches!(e, PeerEvent::ChannelOpen { .. })
-    });
+    // 3) A: 应用 answer，双方 driver 开始 ICE/DTLS/SCTP 建连。
+    a.accept_answer(&answer).await.expect("A: accept answer");
+
+    let mut a_events = Vec::new();
+    let mut b_events = Vec::new();
+
+    let a_open = recv_until(&a, "A ChannelOpen", &mut a_events, |event| {
+        matches!(event, PeerEvent::ChannelOpen { .. })
+    })
+    .await;
     assert!(
-        matches!(&open, PeerEvent::ChannelOpen { label, .. } if label == "sglink"),
-        "unexpected ChannelOpen event: {open:?}"
+        matches!(&a_open, PeerEvent::ChannelOpen { label } if label == "sglink"),
+        "unexpected A ChannelOpen event: {a_open:?}"
     );
-    assert!(a.peer.is_connected(), "A should report connected");
 
-    a.peer.send_text("hello").expect("A: send hello");
-    a.wait_for_text("world");
-
-    a.peer.send_binary(&[0, 1, 2, 255]).expect("A: send binary");
-    a.wait_for_binary(&[9, 8, 7]);
-
-    let b_events = b_thread
-        .join()
-        .expect("B thread panicked")
-        .expect("B thread failed");
-
-    // 两边都应观察到 Connected 事件（在 ChannelOpen 之前）。
+    let b_open = recv_until(&b, "B ChannelOpen", &mut b_events, |event| {
+        matches!(event, PeerEvent::ChannelOpen { .. })
+    })
+    .await;
     assert!(
-        a.events.iter().any(|e| matches!(e, PeerEvent::Connected)),
-        "A: Connected event missing: {:?}",
-        a.events
+        matches!(&b_open, PeerEvent::ChannelOpen { label } if label == "sglink"),
+        "unexpected B ChannelOpen event: {b_open:?}"
+    );
+
+    assert!(a.is_connected(), "A should report connected");
+    assert!(b.is_connected(), "B should report connected");
+    assert!(a.is_channel_open(), "A channel should be open");
+    assert!(b.is_channel_open(), "B channel should be open");
+
+    // 4) 文本：A "hello" → B；B "world" → A。
+    a.send_text("hello").await.expect("A: send hello");
+    recv_until(
+        &b,
+        "B Data hello",
+        &mut b_events,
+        |event| matches!(event, PeerEvent::Data { binary: false, data } if data == b"hello"),
+    )
+    .await;
+
+    b.send_text("world").await.expect("B: send world");
+    recv_until(
+        &a,
+        "A Data world",
+        &mut a_events,
+        |event| matches!(event, PeerEvent::Data { binary: false, data } if data == b"world"),
+    )
+    .await;
+
+    // 5) 二进制：A [0,1,2,255] → B；B [9,8,7] → A。
+    a.send_bytes(&[0, 1, 2, 255]).await.expect("A: send binary");
+    recv_until(
+        &b,
+        "B Data binary",
+        &mut b_events,
+        |event| matches!(event, PeerEvent::Data { binary: true, data } if data == &[0, 1, 2, 255]),
+    )
+    .await;
+
+    b.send_binary(&[9, 8, 7])
+        .await
+        .expect("B: send binary reply");
+    recv_until(
+        &a,
+        "A Data binary",
+        &mut a_events,
+        |event| matches!(event, PeerEvent::Data { binary: true, data } if data == &[9, 8, 7]),
+    )
+    .await;
+
+    // 6) 两边都观察到 Connected（在 ChannelOpen 之前）。
+    assert!(
+        a_events
+            .iter()
+            .any(|event| matches!(event, PeerEvent::Connected)),
+        "A: Connected event missing: {a_events:?}"
     );
     assert!(
-        b_events.iter().any(|e| matches!(e, PeerEvent::Connected)),
+        b_events
+            .iter()
+            .any(|event| matches!(event, PeerEvent::Connected)),
         "B: Connected event missing: {b_events:?}"
     );
 
-    // 至少双向各收到一条文本 + 一条二进制。
-    let a_data = a
-        .events
-        .iter()
-        .filter(|e| matches!(e, PeerEvent::Data { .. }))
-        .count();
-    let b_data = b_events
-        .iter()
-        .filter(|e| matches!(e, PeerEvent::Data { .. }))
-        .count();
-    assert_eq!(a_data, 2, "A should receive world + binary reply");
-    assert_eq!(b_data, 2, "B should receive hello + binary");
+    // 双向各收到一条文本 + 一条二进制。
+    assert_eq!(data_count(&a_events), 2, "A events: {a_events:?}");
+    assert_eq!(data_count(&b_events), 2, "B events: {b_events:?}");
+
+    // 7) 主动关闭：幂等、状态翻转、事件流以 Closed 收尾并结束。
+    a.close().await.expect("A: close");
+    b.close().await.expect("B: close");
+    assert!(a.is_closed());
+    assert!(b.is_closed());
+    assert!(!a.is_connected());
+    assert!(!a.is_channel_open());
+    assert!(matches!(
+        a.send_text("after close").await,
+        Err(PeerError::ChannelNotOpen)
+    ));
+
+    let mut a_tail = Vec::new();
+    while let Some(event) = a.recv().await {
+        a_tail.push(event);
+    }
+    assert!(
+        a_tail
+            .iter()
+            .any(|event| matches!(event, PeerEvent::Closed)),
+        "A: Closed event missing: {a_tail:?}"
+    );
 }

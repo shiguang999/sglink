@@ -1,6 +1,6 @@
 [package]
 name = "sglink-rtc"
-description = "SgLink WebRTC transport (spike): ICE/DTLS/SRTP/DataChannel"
+description = "SgLink WebRTC transport: ICE/STUN/TURN, DTLS, SCTP DataChannel and RTP media tracks (webrtc-rs)"
 version.workspace = true
 edition.workspace = true
 rust-version.workspace = true
@@ -9,9 +9,16 @@ repository.workspace = true
 license.workspace = true
 
 [dependencies]
-# WP7a 选型：str0m（纯 Rust、sans-IO）。仅启用 aws-lc-rs 加密后端，
-# 关闭默认的 examples feature（会拉 rouille 等 HTTP 示例依赖）。
-str0m = { version = "0.26.0", default-features = false, features = ["aws-lc-rs"] }
+# S2 主选（见 docs/调研-WebRTC-spike.md）：webrtc 0.21.5（webrtc-rs），纯 Rust，
+# 内置 ICE/STUN/TURN 客户端、DataChannel、RTP 媒体轨与 interceptor。
+# 使用默认 features：runtime-tokio + crypto-ring。
+webrtc = "=0.21.5"
+# webrtc-rs 的低层 crate（版本与 webrtc 0.21.5 锁步）：媒体轨/编解码参数类型，
+# 以及 mock TURN 测试里用到的 STUN/TURN 协议类型。
+rtc = "=0.21.5"
+tokio = { workspace = true, features = ["net", "rt-multi-thread", "macros", "sync", "time"] }
+bytes = "1"
+async-trait = "0.1"
 thiserror = { workspace = true }
 
 [lints]

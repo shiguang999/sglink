@@ -1,12 +1,14 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
-//! Error type shared by the relay client, its connections and the auth helper.
+//! Error type shared by the relay client, its connections, the signaling
+//! client and the auth helper.
 
 use std::time::Duration;
 
 use thiserror::Error;
 
 /// Anything that can go wrong while requesting a relay token, opening the
-/// `/relay` WebSocket or exchanging frames on it.
+/// `/relay` WebSocket or exchanging frames on it, or while using the `/ws`
+/// signaling client.
 #[derive(Debug, Error)]
 pub enum LinkError {
     /// The relay endpoint string is not a usable `host:port` / `http://` /
@@ -71,6 +73,25 @@ pub enum LinkError {
     /// send frames.
     #[error("relay connection is closed")]
     Closed,
+    /// sglink-server answered a `/ws` signaling request with an error frame
+    /// (`type: "error"`), for example `device_not_found` (lookup),
+    /// `device_offline` (signal), `not_registered` or `invalid_request`.
+    #[error("signaling error `{code}`: {message}")]
+    Signal {
+        /// Machine-readable error code from the server.
+        code: String,
+        /// Human-readable explanation from the server.
+        message: String,
+    },
+    /// The signaling WebSocket was closed locally (or the server closed it,
+    /// or the dispatcher task ended) and can no longer carry requests.
+    #[error("signaling connection is closed")]
+    SignalClosed,
+    /// The server sent a `/ws` frame that the client could not parse, or a
+    /// reply that does not match the pending request (for example an `ack`
+    /// for a different `op`).
+    #[error("signaling protocol error: {0}")]
+    SignalProtocol(String),
 }
 
 impl LinkError {
@@ -80,6 +101,17 @@ impl LinkError {
     pub fn relay_code(&self) -> Option<&str> {
         match self {
             Self::Relay { code, .. } => Some(code),
+            _ => None,
+        }
+    }
+
+    /// The sglink-server `/ws` signaling error code, when the failure is a
+    /// `Signal` error frame (`device_not_found`, `device_offline`,
+    /// `not_registered`, `invalid_request`, `invalid_json`, `unknown_type`,
+    /// `unsupported_binary`).
+    pub fn signal_code(&self) -> Option<&str> {
+        match self {
+            Self::Signal { code, .. } => Some(code),
             _ => None,
         }
     }

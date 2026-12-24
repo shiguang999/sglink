@@ -410,7 +410,10 @@ enum Incoming {
 
 /// Parse a `host:port` authority, optionally prefixed with `http://` or
 /// `ws://`. TLS schemes are rejected explicitly (this build has no TLS).
-fn parse_endpoint(input: &str) -> Result<String, LinkError> {
+///
+/// Shared with the `/ws` signaling client in [`crate::signal`] so both
+/// endpoints are parsed the same way.
+pub(crate) fn parse_endpoint(input: &str) -> Result<String, LinkError> {
     let trimmed = input.trim();
     let endpoint = match trimmed.split_once("://") {
         Some((scheme, rest)) => match scheme.to_ascii_lowercase().as_str() {
