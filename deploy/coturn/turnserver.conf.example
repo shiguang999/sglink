@@ -13,8 +13,8 @@ listening-ip=0.0.0.0
 listening-port=9585
 no-tcp
 no-tls
-no-dtls
-no-cli
+# 4.19.2 没有 no-dtls 选项（写了会报 Bad configuration format）；DTLS 默认就是关闭的，只有 --dtls 才开
+cli=no
 no-multicast-peers
 fingerprint
 
@@ -22,7 +22,9 @@ fingerprint
 relay-ip=<PUBLIC_IPV4>
 external-ip=<PUBLIC_IPV4>
 
-# 需要 IPv4 + IPv6 同号（C 方案）时：加 IPv6 relay-ip + 打补丁（见 README / v6 §11）
+# 需要 IPv4 + IPv6 同号（C 方案）时：取消注释 IPv6 relay-ip，并打补丁
+#   deploy/coturn/coturn-multiplex-peer-same-port.patch（见 README「实测」/ v6 §11）
+# 补丁后 relay-threads=1 → IPv4 与 IPv6 共用 9586/UDP；stock 4.19.2 会占 9586+9587
 # relay-ip=<PUBLIC_IPV6>
 
 # TURN REST API 鉴权（与 sglink-server POST /api/turn-credentials 的 HMAC-SHA1 对应）

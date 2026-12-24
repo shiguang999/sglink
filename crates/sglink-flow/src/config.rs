@@ -1,0 +1,523 @@
+// SPDX-License-Identifier: AGPL-3.0-or-later
+//! 连接编排配置（[`FlowConfig`]）与本地端点（[`Endpoint`]）。
+//!
+//! `Endpoint` 描述「我是谁、信令服务器在哪、用什么回落配置」；调用
+//! [`Endpoint::connect`] 完成 `SignalClient` 连接 + `register`，得到 [`FlowClient`]。
+//!
+//! [`FlowClient`]: crate::FlowClient
+
+use std::net::SocketAddr;
+use std::time::Duration;
+
+use sglink_connect::{ConnectConfig, Level};
+use sglink_link::{RelayClient, SignalClient};
+use sglink_rtc::RtcConfig;
+
+use crate::error::FlowError;
+use crate::flow::FlowClient;
+use crate::http::TurnCredentials;
+
+/// v7 默认 STUN 端口（L2，`stun:<host>:9585`）。
+pub const DEFAULT_STUN_PORT: u16 = 9585;
+/// v7 默认 TURN 端口（L4，`turn:<host>:9586?transport=udp`）。
+pub const DEFAULT_TURN_PORT: u16 = 9586;
+/// 默认 TURN 凭据 HTTP 请求超时。
+pub const DEFAULT_TURN_HTTP_TIMEOUT: Duration = Duration::from_secs(5);
+
+/// 一次 `connect_peer` 的配置：四级回落计划/超时 + L2/L4 的 RTC 参数。
+///
+/// 默认值：
+/// - `connect`: [`ConnectConfig::default`]（L1 2s → L2 5s → L3 5s → L4 8s）；
+/// - `stun_host` / `turn_host`: `None` → 由 [`Endpoint`] 的信令服务器主机名推导；
+/// - `turn_url`: `None` → 优先用 `/api/turn-credentials` 返回的带主机 URL，否则
+///   `turn:<turn_host>:9586?transport=udp`（与 `RtcConfig::l4` 一致）；
+/// - `turn_credentials_url`: `None` → `http://<信令 endpoint>/api/turn-credentials`；
+/// - `udp_addrs`: `None` → 沿用 `RtcConfig` 的默认（`0.0.0.0:0`）；
+/// - `l2_rtc`: `None` → [`RtcConfig::l2`]（`stun:<stun_host>:9585`，策略 `All`）；
+/// - `preflight_lookup`: `true`。
+///
+/// 测试/特殊部署可用 [`FlowConfig::with_l2_rtc`] 覆盖 L2 的完整 `RtcConfig`
+/// （例如本机无 STUN 服务时用 [`RtcConfig::loopback`]），用
+/// [`FlowConfig::with_udp_addrs`] 把 RTC 绑定到回环地址，用
+/// [`FlowConfig::with_turn_url`] 指向 mock/自定义端口的 TURN。
+#[derive(Debug, Clone)]
+pub struct FlowConfig {
+    /// 传给 `sglink_connect::connect_with` 的回落计划、强制/禁用与每级超时。
+    pub connect: ConnectConfig,
+    /// L2 STUN 主机；`None` 时由信令 endpoint 的主机名推导。
+    pub stun_host: Option<String>,
+    /// L4 TURN 主机；`None` 时由信令 endpoint 的主机名推导。
+    pub turn_host: Option<String>,
+    /// 覆盖 L4 的 TURN URL（含端口/transport；优先于服务端返回的 `urls`）。
+    pub turn_url: Option<String>,
+    /// 覆盖 TURN 凭据地址（默认 `http://<信令 endpoint>/api/turn-credentials`）。
+    pub turn_credentials_url: Option<String>,
+    /// 覆盖 RTC 本地 UDP 绑定地址（测试用 `127.0.0.1:0`；默认 `0.0.0.0:0`）。
+    pub udp_addrs: Option<Vec<String>>,
+    /// 覆盖 L2 的完整 `RtcConfig`（设置后忽略 `stun_host` 与 `udp_addrs` 对 L2 的影响）。
+    pub l2_rtc: Option<RtcConfig>,
+    /// TURN 凭据 HTTP 请求超时（默认 5s）。
+    pub turn_http_timeout: Duration,
+    /// `connect_peer` 前先 `lookup` 对端是否在线（默认 `true`）：
+    /// 离线时快速返回 [`FlowError::PeerOffline`]，避免 acceptor 空等各级超时。
+    pub preflight_lookup: bool,
+}
+
+impl Default for FlowConfig {
+    fn default() -> Self {
+        Self {
+            connect: ConnectConfig::default(),
+            stun_host: None,
+            turn_host: None,
+            turn_url: None,
+            turn_credentials_url: None,
+            udp_addrs: None,
+            l2_rtc: None,
+            turn_http_timeout: DEFAULT_TURN_HTTP_TIMEOUT,
+            preflight_lookup: true,
+        }
+    }
+}
+
+impl FlowConfig {
+    /// 默认配置（等价于 `FlowConfig::default()`）。
+    pub fn new() -> Self {
+        Self::default()
+    }
+
+    /// 替换回落计划/超时（[`ConnectConfig`]）。
+    pub fn with_connect_config(mut self, connect: ConnectConfig) -> Self {
+        self.connect = connect;
+        self
+    }
+
+    /// 强制只尝试某一级（不回落；等价于 `connect.force(level)`）。
+    pub fn force_level(mut self, level: Level) -> Self {
+        self.connect = self.connect.force(level);
+        self
+    }
+
+    /// 在顺序回落中禁用某一级（等价于 `connect.disable(level)`）。
+    pub fn disable_level(mut self, level: Level) -> Self {
+        self.connect = self.connect.disable(level);
+        self
+    }
+
+    /// 覆盖 L2 STUN 主机。
+    pub fn with_stun_host(mut self, host: impl Into<String>) -> Self {
+        self.stun_host = Some(host.into());
+        self
+    }
+
+    /// 覆盖 L4 TURN 主机。
+    pub fn with_turn_host(mut self, host: impl Into<String>) -> Self {
+        self.turn_host = Some(host.into());
+        self
+    }
+
+    /// 覆盖 L4 TURN URL（例如 `turn:127.0.0.1:12345?transport=udp`）。
+    pub fn with_turn_url(mut self, url: impl Into<String>) -> Self {
+        self.turn_url = Some(url.into());
+        self
+    }
+
+    /// 覆盖 TURN 凭据 HTTP 地址（例如反向代理后的 `http://host:9585/api/turn-credentials`）。
+    pub fn with_turn_credentials_url(mut self, url: impl Into<String>) -> Self {
+        self.turn_credentials_url = Some(url.into());
+        self
+    }
+
+    /// 覆盖 RTC 本地 UDP 绑定地址列表（例如 `["127.0.0.1:0"]`）。
+    pub fn with_udp_addrs<I, S>(mut self, addrs: I) -> Self
+    where
+        I: IntoIterator<Item = S>,
+        S: Into<String>,
+    {
+        self.udp_addrs = Some(addrs.into_iter().map(Into::into).collect());
+        self
+    }
+
+    /// 用完整的 `RtcConfig` 覆盖 L2（例如 `RtcConfig::loopback()`）。
+    pub fn with_l2_rtc(mut self, rtc: RtcConfig) -> Self {
+        self.l2_rtc = Some(rtc);
+        self
+    }
+
+    /// 设置 TURN 凭据 HTTP 超时。
+    pub fn with_turn_http_timeout(mut self, timeout: Duration) -> Self {
+        self.turn_http_timeout = timeout;
+        self
+    }
+
+    /// 是否在 `connect_peer` 前做 `lookup` 预检（默认开启）。
+    pub fn with_preflight_lookup(mut self, enabled: bool) -> Self {
+        self.preflight_lookup = enabled;
+        self
+    }
+}
+
+/// 解析后的配置：把 `None` 的主机/URL 从信令 endpoint 推导出来。
+#[derive(Debug, Clone)]
+pub(crate) struct ResolvedFlowConfig {
+    pub(crate) flow: FlowConfig,
+    pub(crate) signal_endpoint: String,
+    pub(crate) stun_host: String,
+    pub(crate) turn_host: String,
+    pub(crate) turn_credentials_url: String,
+}
+
+impl ResolvedFlowConfig {
+    /// `signal_endpoint` 必须是 `SignalClient::endpoint()` 的规范化 `host:port`。
+    pub(crate) fn resolve(signal_endpoint: &str, flow: FlowConfig) -> Self {
+        let host = host_from_authority(signal_endpoint).to_string();
+        let stun_host = flow.stun_host.clone().unwrap_or_else(|| host.clone());
+        let turn_host = flow.turn_host.clone().unwrap_or_else(|| host.clone());
+        let turn_credentials_url = flow
+            .turn_credentials_url
+            .clone()
+            .unwrap_or_else(|| format!("http://{signal_endpoint}/api/turn-credentials"));
+        Self {
+            flow,
+            signal_endpoint: signal_endpoint.to_string(),
+            stun_host,
+            turn_host,
+            turn_credentials_url,
+        }
+    }
+
+    /// L2 的 `RtcConfig`：默认 [`RtcConfig::l2`]（只 STUN、策略 `All`）。
+    pub(crate) fn l2_rtc_config(&self) -> RtcConfig {
+        if let Some(rtc) = &self.flow.l2_rtc {
+            return rtc.clone();
+        }
+        let mut rtc = RtcConfig::l2(&self.stun_host);
+        if let Some(addrs) = &self.flow.udp_addrs {
+            rtc = rtc.with_udp_addrs(addrs.clone());
+        }
+        rtc
+    }
+
+    /// L4 的 `RtcConfig`：TURN 凭据 + `Relay` 策略（等价于 `RtcConfig::l4`，
+    /// 但 URL 可由服务端 `urls` 或 `turn_url` 覆盖）。
+    pub(crate) fn l4_rtc_config(&self, credentials: &TurnCredentials) -> RtcConfig {
+        let mut rtc = RtcConfig::l4_url(
+            self.turn_url(credentials),
+            &credentials.username,
+            &credentials.password,
+        );
+        if let Some(addrs) = &self.flow.udp_addrs {
+            rtc = rtc.with_udp_addrs(addrs.clone());
+        }
+        rtc
+    }
+
+    /// 选择 L4 实际使用的 TURN URL。
+    ///
+    /// 优先级：`FlowConfig::turn_url` > 服务端返回的带主机 URL（如
+    /// `turn:relay.example.com:9586?transport=udp`）> `turn:<turn_host>:9586?transport=udp`。
+    pub(crate) fn turn_url(&self, credentials: &TurnCredentials) -> String {
+        if let Some(url) = &self.flow.turn_url {
+            return url.clone();
+        }
+        if let Some(url) = credentials.urls.iter().find(|url| turn_url_has_host(url)) {
+            return url.clone();
+        }
+        format!("turn:{}:{DEFAULT_TURN_PORT}?transport=udp", self.turn_host)
+    }
+
+    /// `POST /api/turn-credentials` 的请求体：设备 id 合法时作为 `name`，否则空对象。
+    pub(crate) fn turn_request_body(&self, device_id: &str) -> serde_json::Value {
+        if is_valid_turn_name(device_id) {
+            serde_json::json!({ "name": device_id })
+        } else {
+            serde_json::json!({})
+        }
+    }
+}
+
+/// 从 `host:port` / `[::1]:port` 取主机部分（IPv6 保留方括号）。
+pub(crate) fn host_from_authority(authority: &str) -> &str {
+    match authority.rsplit_once(':') {
+        Some((host, _port)) if !host.is_empty() => host,
+        _ => authority,
+    }
+}
+
+/// TURN URL 是否自带主机（而不是 `turn:9586?transport=udp` 这种仅端口的形式）。
+pub(crate) fn turn_url_has_host(url: &str) -> bool {
+    let rest = url
+        .strip_prefix("turn:")
+        .or_else(|| url.strip_prefix("turns:"))
+        .unwrap_or(url);
+    let authority = rest.split('?').next().unwrap_or(rest);
+    if authority.starts_with('[') {
+        return authority.contains("]:");
+    }
+    match authority.split_once(':') {
+        Some((host, port)) => {
+            !host.is_empty()
+                && !host.chars().all(|character| character.is_ascii_digit())
+                && !port.is_empty()
+        }
+        None => false,
+    }
+}
+
+/// sglink-server `/api/turn-credentials` 对 `name` 的要求：1–64 字节，ASCII 字母数字与 `. _ -`。
+fn is_valid_turn_name(name: &str) -> bool {
+    (1..=64).contains(&name.len())
+        && name
+            .bytes()
+            .all(|byte| byte.is_ascii_alphanumeric() || matches!(byte, b'.' | b'_' | b'-'))
+}
+
+/// 本地端点：信令服务器地址 + 本机 `device_id` + 回落配置。
+///
+/// ```no_run
+/// use sglink_flow::{Endpoint, FlowConfig};
+/// use sglink_connect::Level;
+///
+/// # async fn run(addr: std::net::SocketAddr) -> Result<(), sglink_flow::FlowError> {
+/// let config = FlowConfig::default().disable_level(Level::P2p);
+/// let mut alice = Endpoint::new(addr.to_string(), "alice")
+///     .with_config(config)
+///     .connect()
+///     .await?;
+/// let conn = alice.connect_peer("bob").await?;
+/// # let _ = conn;
+/// # Ok(())
+/// # }
+/// ```
+#[derive(Debug, Clone)]
+pub struct Endpoint {
+    server: String,
+    device_id: String,
+    config: FlowConfig,
+}
+
+impl Endpoint {
+    /// `server` 与 [`sglink_link::SignalClient::new`] 接受的形式一致：
+    /// `host:port` / `http://host:port` / `ws://host:port`（端口必填，无路径）。
+    pub fn new(server: impl Into<String>, device_id: impl Into<String>) -> Self {
+        Self {
+            server: server.into(),
+            device_id: device_id.into(),
+            config: FlowConfig::default(),
+        }
+    }
+
+    /// 用已解析的 `SocketAddr` 构造端点。
+    pub fn from_addr(addr: SocketAddr, device_id: impl Into<String>) -> Self {
+        Self::new(addr.to_string(), device_id)
+    }
+
+    /// 替换回落配置。
+    pub fn with_config(mut self, config: FlowConfig) -> Self {
+        self.config = config;
+        self
+    }
+
+    /// 信令服务器地址（调用方传入的原始形式）。
+    pub fn server(&self) -> &str {
+        &self.server
+    }
+
+    /// 本机 `device_id`。
+    pub fn device_id(&self) -> &str {
+        &self.device_id
+    }
+
+    /// 当前回落配置。
+    pub fn config(&self) -> &FlowConfig {
+        &self.config
+    }
+
+    /// 连接信令服务器（`ws://<server>/ws`）并 `register(device_id)`。
+    ///
+    /// 成功后返回已注册的 [`FlowClient`]，可立即 `connect_peer`。信令连接在
+    /// `FlowClient` 生命周期内保持（用于 SDP / relay token 交换）；用
+    /// [`FlowClient::close`] 主动关闭。
+    pub async fn connect(self) -> Result<FlowClient, FlowError> {
+        let signal = SignalClient::new(&self.server)?;
+        let signal_endpoint = signal.endpoint().to_string();
+        let resolved = ResolvedFlowConfig::resolve(&signal_endpoint, self.config);
+        let mut signal = signal.open().await?;
+        signal.register(&self.device_id).await?;
+        let relay = RelayClient::new(&signal_endpoint)?.with_device_id(&self.device_id);
+        Ok(FlowClient::from_parts(
+            signal,
+            relay,
+            resolved,
+            self.device_id,
+        ))
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use sglink_rtc::RTCIceTransportPolicy;
+
+    fn credentials(urls: &[&str]) -> TurnCredentials {
+        TurnCredentials {
+            username: "1766574600:alice".to_string(),
+            password: "PCD++NhbVgx17+CEIAyy5f8jVb4=".to_string(),
+            urls: urls.iter().map(|url| (*url).to_string()).collect(),
+            ttl: Some(300),
+            expires_at: Some(1766574600),
+        }
+    }
+
+    #[test]
+    fn host_is_extracted_from_authority_forms() {
+        assert_eq!(host_from_authority("127.0.0.1:9585"), "127.0.0.1");
+        assert_eq!(
+            host_from_authority("relay.example.com:9585"),
+            "relay.example.com"
+        );
+        assert_eq!(host_from_authority("[::1]:9585"), "[::1]");
+        assert_eq!(host_from_authority("localhost"), "localhost");
+    }
+
+    #[test]
+    fn turn_url_host_detection() {
+        assert!(!turn_url_has_host("turn:9586?transport=udp"));
+        assert!(!turn_url_has_host("turns:9586"));
+        assert!(turn_url_has_host(
+            "turn:relay.example.com:9586?transport=udp"
+        ));
+        assert!(turn_url_has_host("turn:127.0.0.1:12345?transport=udp"));
+        assert!(turn_url_has_host("turn:[::1]:9586?transport=udp"));
+    }
+
+    #[test]
+    fn defaults_resolve_hosts_and_credentials_url_from_endpoint() {
+        let resolved = ResolvedFlowConfig::resolve("127.0.0.1:9585", FlowConfig::default());
+        assert_eq!(resolved.stun_host, "127.0.0.1");
+        assert_eq!(resolved.turn_host, "127.0.0.1");
+        assert_eq!(
+            resolved.turn_credentials_url,
+            "http://127.0.0.1:9585/api/turn-credentials"
+        );
+        assert_eq!(
+            resolved.turn_url(&credentials(&[])),
+            "turn:127.0.0.1:9586?transport=udp"
+        );
+    }
+
+    #[test]
+    fn explicit_hosts_and_urls_override_defaults() {
+        let flow = FlowConfig::default()
+            .with_stun_host("stun.example.com")
+            .with_turn_host("turn.example.com")
+            .with_turn_credentials_url("http://api.example.com:9585/api/turn-credentials")
+            .with_turn_url("turn:127.0.0.1:3478?transport=udp");
+        let resolved = ResolvedFlowConfig::resolve("127.0.0.1:9585", flow);
+        assert_eq!(resolved.stun_host, "stun.example.com");
+        assert_eq!(resolved.turn_host, "turn.example.com");
+        assert_eq!(
+            resolved.turn_credentials_url,
+            "http://api.example.com:9585/api/turn-credentials"
+        );
+        assert_eq!(
+            resolved.turn_url(&credentials(&["turn:9586?transport=udp"])),
+            "turn:127.0.0.1:3478?transport=udp"
+        );
+    }
+
+    #[test]
+    fn server_turn_url_with_host_wins_over_default() {
+        let resolved = ResolvedFlowConfig::resolve("127.0.0.1:9585", FlowConfig::default());
+        assert_eq!(
+            resolved.turn_url(&credentials(&[
+                "turn:9586?transport=udp",
+                "turn:relay.example.com:9586?transport=udp"
+            ])),
+            "turn:relay.example.com:9586?transport=udp"
+        );
+        // Host-less server URL falls back to turn_host:9586.
+        assert_eq!(
+            resolved.turn_url(&credentials(&["turn:9586?transport=udp"])),
+            "turn:127.0.0.1:9586?transport=udp"
+        );
+    }
+
+    #[test]
+    fn l2_rtc_config_uses_stun_by_default_and_honours_override() {
+        let resolved = ResolvedFlowConfig::resolve("192.0.2.10:9585", FlowConfig::default());
+        let rtc = resolved.l2_rtc_config();
+        assert_eq!(rtc.ice_transport_policy, RTCIceTransportPolicy::All);
+        assert_eq!(rtc.ice_servers.len(), 1);
+        assert_eq!(rtc.ice_servers[0].urls, vec!["stun:192.0.2.10:9585"]);
+        assert!(rtc.ice_servers[0].username.is_empty());
+        assert_eq!(rtc.udp_addrs, vec!["0.0.0.0:0"]);
+
+        let loopback = RtcConfig::loopback();
+        let resolved = ResolvedFlowConfig::resolve(
+            "192.0.2.10:9585",
+            FlowConfig::default().with_l2_rtc(loopback.clone()),
+        );
+        let rtc = resolved.l2_rtc_config();
+        assert_eq!(rtc.udp_addrs, loopback.udp_addrs);
+        assert!(rtc.ice_servers.is_empty());
+
+        let resolved = ResolvedFlowConfig::resolve(
+            "192.0.2.10:9585",
+            FlowConfig::default().with_udp_addrs(["127.0.0.1:0"]),
+        );
+        assert_eq!(resolved.l2_rtc_config().udp_addrs, vec!["127.0.0.1:0"]);
+    }
+
+    #[test]
+    fn l4_rtc_config_uses_relay_policy_and_credentials() {
+        let resolved = ResolvedFlowConfig::resolve(
+            "192.0.2.10:9585",
+            FlowConfig::default().with_udp_addrs(["127.0.0.1:0"]),
+        );
+        let rtc = resolved.l4_rtc_config(&credentials(&["turn:9586?transport=udp"]));
+        assert_eq!(rtc.ice_transport_policy, RTCIceTransportPolicy::Relay);
+        assert_eq!(rtc.ice_servers.len(), 1);
+        assert_eq!(
+            rtc.ice_servers[0].urls,
+            vec!["turn:192.0.2.10:9586?transport=udp"]
+        );
+        assert_eq!(rtc.ice_servers[0].username, "1766574600:alice");
+        assert_eq!(
+            rtc.ice_servers[0].credential,
+            "PCD++NhbVgx17+CEIAyy5f8jVb4="
+        );
+        assert_eq!(rtc.udp_addrs, vec!["127.0.0.1:0"]);
+    }
+
+    #[test]
+    fn turn_request_body_uses_valid_device_id_as_name() {
+        let resolved = ResolvedFlowConfig::resolve("127.0.0.1:9585", FlowConfig::default());
+        assert_eq!(
+            resolved.turn_request_body("alice"),
+            serde_json::json!({"name": "alice"})
+        );
+        assert_eq!(
+            resolved.turn_request_body("100000001"),
+            serde_json::json!({"name": "100000001"})
+        );
+        assert_eq!(resolved.turn_request_body(""), serde_json::json!({}));
+        assert_eq!(
+            resolved.turn_request_body("has space"),
+            serde_json::json!({})
+        );
+        assert_eq!(
+            resolved.turn_request_body(&"a".repeat(65)),
+            serde_json::json!({})
+        );
+    }
+
+    #[test]
+    fn endpoint_builders_preserve_fields() {
+        let addr: SocketAddr = "127.0.0.1:9585".parse().unwrap();
+        let endpoint = Endpoint::from_addr(addr, "alice")
+            .with_config(FlowConfig::default().disable_level(Level::P2p));
+        assert_eq!(endpoint.server(), "127.0.0.1:9585");
+        assert_eq!(endpoint.device_id(), "alice");
+        assert!(endpoint.config().connect.is_disabled(Level::P2p));
+    }
+}

@@ -5315,6 +5315,21 @@ dependencies = [
 ]
 
 [[package]]
+name = "sglink-flow"
+version = "0.1.0"
+dependencies = [
+ "rtc",
+ "serde",
+ "serde_json",
+ "sglink-connect",
+ "sglink-link",
+ "sglink-rtc",
+ "sglink-server",
+ "thiserror 2.0.21",
+ "tokio",
+]
+
+[[package]]
 name = "sglink-identity"
 version = "0.1.0"
 dependencies = [
@@ -5361,9 +5376,12 @@ name = "sglink-media"
 version = "0.1.0"
 dependencies = [
  "openh264",
+ "rtc",
  "serde",
  "serde_json",
+ "sglink-rtc",
  "thiserror 2.0.21",
+ "tokio",
 ]
 
 [[package]]

@@ -1,0 +1,29 @@
+[package]
+name = "sglink-flow"
+description = "SgLink end-to-end connect orchestration: signal + WebRTC (L2/L4) + self TCP relay (L3) + fallback engine"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+authors.workspace = true
+repository.workspace = true
+license.workspace = true
+
+[dependencies]
+sglink-connect = { path = "../sglink-connect" }
+sglink-link = { path = "../sglink-link" }
+sglink-rtc = { path = "../sglink-rtc" }
+serde.workspace = true
+serde_json.workspace = true
+thiserror.workspace = true
+tokio = { workspace = true, features = ["net", "rt", "macros", "time", "sync", "io-util"] }
+
+[dev-dependencies]
+# End-to-end tests run against the real in-process sglink-server (random ports, :memory: DB).
+sglink-server = { path = "../sglink-server" }
+tokio = { workspace = true, features = ["rt-multi-thread"] }
+# Mock TURN fixture for the L4 end-to-end test (STUN/TURN protocol types, same
+# version as sglink-rtc; see tests/support/mock_turn.rs).
+rtc = "=0.21.5"
+
+[lints]
+workspace = true

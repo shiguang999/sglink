@@ -2,8 +2,10 @@
 
 # sglink-media
 
-> SgLink 媒体质量与软件编解码（WP7e）：**画质档位 / 码率阶梯 / QoS 自适应 / OpenH264 封装**。
+> SgLink 媒体质量与软件编解码（WP7e / WP7g）：**画质档位 / 码率阶梯 / QoS 自适应 /
+> OpenH264 封装 / 媒体 ↔ WebRTC 联动**。
 > 对应 [实施计划 v8 · §9 S2 WP7e](../../docs/计划-v8-实施计划.md)、
+> [实施计划 v8 · §11 S3 WP7g](../../docs/计划-v8-实施计划.md)、
 > [技术框架选型 v5 · §5 清晰/流畅/跟手](../../docs/技术框架选型-v5-全平台与音视频.md)、
 > [调研 · CrossDesk vs mxpyrd 画质与框架对比](../../docs/调研-CrossDesk-vs-mxpyrd-画质与框架对比.md)。
 > 许可：AGPL-3.0-or-later。OpenH264 为 BSD-2（通过 `openh264 0.9.10` 的 `source` 特性源码编译）。
@@ -11,6 +13,11 @@
 本 crate 只做**媒体策略与编解码**：不采集屏幕、不打包 RTP、不做传输（后续由
 `sglink-rtc` / 采集层 / 平台硬编接入）。纯逻辑部分（画质模型、QoS）无 I/O、无时钟、
 可完全单测；编解码部分封装 `openh264`，测试在本机离线跑。
+
+WP7g 起，crate 额外带有与 `sglink-rtc` 的联动集成测试（`sglink-rtc` 仅为
+**dev-dependency**，库本身仍不依赖 WebRTC）：`VideoEncoder` → H.264 `SampleTrack`
+→ 两个 `RtcPeer` 本机回环 → `VideoDecoder`，以及 QoS 降档/升档 → 编码器重建 →
+下一帧关键帧。详见 §5。
 
 ## 1. 文件与能力
 
@@ -21,6 +28,8 @@
 | `src/codec.rs` | `YuvFrame`、`VideoEncoderConfig`、`H264Profile`、`VideoEncoder`、`VideoDecoder`、`EncodedFrame` / `EncodedFrameKind` |
 | `src/error.rs` | `MediaError`（`Encode` / `Decode` / `InvalidFrame` / `InvalidConfig`） |
 | `src/lib.rs` | 模块导出与 crate 文档示例 |
+| `tests/rtc_loopback.rs` | 媒体 ↔ WebRTC 回环集成测试（编码 → H.264 SampleTrack → RTP → 解码，WP7g） |
+| `tests/qos_apply.rs` | QoS observe → `apply_qos_target` → 编码器重建/关键帧/解码（WP7g） |
 
 常用导出都在 crate 根（`use sglink_media::...`），也可以按模块取。
 
@@ -310,7 +319,70 @@ if encoder.apply_qos_target(decision.target)? {
 
 > 重建后下一帧为 IDR；发送层需保证该帧完整送达（或按既有 NACK/关键帧请求逻辑处理）。
 
-## 5. 验证
+## 5. 媒体 ↔ WebRTC 联动（WP7g）
+
+`tests/rtc_loopback.rs` 把编码器、QoS 与 `sglink-rtc` 串成一条真实（本机回环）链路；
+`sglink-rtc` / `rtc` 只是 **dev-dependency**，库本身仍不依赖 WebRTC。
+
+```text
+VideoEncoder ──EncodedFrame(Annex-B)──▶ SampleTrack::write_sample
+    (I420 test_pattern)                       │ H.264 RTP（STAP-A / FU-A）
+                                              ▼
+VideoDecoder ◀──Annex-B 访问单元── H264Packet.depacketize ◀── recv_track() / RTP 包
+    (校验帧数/尺寸/亮度范围/MAE)              RtcPeer B（loopback + with_media）
+```
+
+### 5.1 回环集成测试（`tests/rtc_loopback.rs`）
+
+- 两个 `RtcPeer` 用 `RtcConfig::loopback().with_media(true)`（本机 host 候选、不依赖
+  STUN/TURN；`l2("host")` 需要真实 STUN 9585，故测试用 loopback 配置，与
+  `sglink-rtc/tests/media.rs` 一致）；A `add_h264_track("video")`，offer/answer 后等
+  双方 `PeerEvent::Connected`。
+- 发端 `VideoEncoder::new(VideoEncoderConfig::new(320, 240, 30, 1_000_000)
+  .with_skip_frames(false))` 编 8 帧 `YuvFrame::test_pattern`：首帧必须
+  `EncodedFrameKind::Keyframe`（含 SPS/PPS/IDR），后续应出现 `Delta`；逐帧
+  `SampleTrack::write_sample(&encoded.data, 33ms)`。
+- **绑定时机**：协商后 track 才 bind，之前 `write_sample` 返回 `PeerError::Webrtc`
+  （见 `sglink-rtc` README §2.4）；测试在截止时间内每 10ms 重试，不无限等待。
+- 收端 `recv_track()` 拿到视频 `TrackRemote` 后，用
+  `rtc::rtp::codec::h264::H264Packet`（dev-dep `rtc = "=0.21.5"`，与 sglink-rtc 的
+  webrtc 版本锁步）反打包 RTP 负载，按 `RTP marker` 位聚成访问单元；覆盖
+  STAP-A（SPS+PPS）、FU-A（大 IDR 分片）与单 NAL（P 帧）。
+- `VideoDecoder` 逐帧解码，断言：帧数 = 发端帧数（8）、尺寸 320×240、I420 平面长度、
+  亮度范围 > 32、相对原图亮度 MAE < 20、帧序号 0..=7 连续、解码出的增量帧数与发送一致。
+- 整个用例有 20s 截止时间（本机通常 < 1s），失败时打印已收事件/帧数，便于 CI 复跑。
+
+### 5.2 QoS → 编码器联动（`tests/qos_apply.rs`）
+
+不经 RTP 的同步集成测试（`#[test]`）：
+
+1. `VideoSettings::default().resolve()` → 1080p30 / 8.5 Mbps；`VideoEncoderConfig::from_resolved`
+   建编码器，编首帧（关键帧）并解码校验；
+2. `QosController::from_resolved(&resolved, QosConfig::default())` 喂 3 个
+   `QosSample::congested()`（t=0/500/1000ms）→ 第 3 个 `QosAction::Downgrade`：
+   1080p · 15 FPS · 4.2 Mbps；
+3. `encoder.apply_qos_target(decision.target)` 返回 `Ok(true)`（重建）；`config()` 变为
+   15 FPS / 4.2 Mbps；**下一帧必为关键帧**（带 SPS/PPS）、`frame_index` 继续递增、解码器
+   可解（尺寸 1920×1080、亮度范围/MAE 校验）；同目标再次 apply 返回 `Ok(false)`；
+4. 恢复：t=1500..3500ms 好样本保持，t=4500ms `QosAction::Upgrade` → 30 FPS / 6.3 Mbps →
+   `apply_qos_target` 再次重建 → 下一帧关键帧、可解码。
+
+> 为什么重建：`openh264 0.9.10` 没有公开的安全运行时 `SetOption`，`set_*` /
+> `apply_qos_target` 通过重建编码器实现；重建丢弃旧参考帧，所以下一帧必须是 IDR
+> （见 §4.2 限制 1）。发送层需保证该关键帧完整送达或触发关键帧请求。
+
+### 5.3 限制
+
+- 仅本机进程内回环（host 候选、真实 UDP/DTLS/SRTP），未验证真实 STUN/TURN、跨机、
+  浏览器互通；
+- 未做丢包/NACK/PLI/FEC、抖动缓冲、音画同步；RTP 分片由 webrtc-rs 完成，本 crate
+  仍只输出 Annex-B（`rtc` / `sglink-rtc` 只是测试依赖）；
+- QoS 联动用的是合成 `QosSample`，`sglink-rtc` 尚未暴露 RTT/丢包/接收估计/帧耗时
+  统计，真实反馈回灌未接线；
+- 测试中 `VideoDecoder` 直接消费重组后的完整访问单元（本机回环下无乱序/丢包）；
+- 硬件编码、采集、渲染仍不在本 crate 范围。
+
+## 6. 验证
 
 ```bash
 export PATH="$HOME/.cargo/bin:$PATH" CARGO_HOME=/tmp/cargo-home
@@ -319,7 +391,15 @@ cargo clippy -p sglink-media --all-targets -- -D warnings
 cargo fmt -p sglink-media --check
 ```
 
-当前结果：**45 个单元测试 + 1 个文档测试全部通过**；clippy `-D warnings` 干净。
+单独跑联动测试：
+
+```bash
+cargo test -p sglink-media --test rtc_loopback -- --nocapture
+cargo test -p sglink-media --test qos_apply -- --nocapture
+```
+
+当前结果：**45 个单元测试 + 2 个集成测试（`rtc_loopback` / `qos_apply`）+ 1 个文档测试
+全部通过**；clippy `-D warnings` 干净。
 
 测试覆盖摘要：
 
@@ -339,18 +419,29 @@ cargo fmt -p sglink-media --check
   `force_keyframe` 下一帧 IDR；`set_bitrate` 重建且下一帧关键帧、帧序号单调；
   `set_resolution` 重建 + 解码器跟随新尺寸；`apply_qos_target` 只在变化时重建；
   `from_resolved` 取初始工作点；非法配置/帧被拒绝；Baseline/Main/High 三种 profile roundtrip。
+- **媒体 ↔ RTC 联动**（`tests/rtc_loopback.rs`）：两个 `RtcPeer`（`loopback + with_media`）
+  建连；`VideoEncoder` 编 8 帧 320×240 → `SampleTrack::write_sample` → H.264 RTP
+  （STAP-A / FU-A）→ `recv_track` + `H264Packet` 反打包 → `VideoDecoder` 解 8 帧；
+  首帧 IDR（SPS/PPS/IDR）、出现 Delta、尺寸/亮度范围/MAE/帧序号/增量帧数一致。
+- **QoS → 编码器联动**（`tests/qos_apply.rs`）：默认 1080p30 配置；3 连坏样本 →
+  Downgrade（1080p15/4.2M）→ `apply_qos_target` 重建 → 下一帧关键帧可解、序号单调、
+  同目标不重复重建；3 秒好窗口 → Upgrade（1080p30/6.3M）→ 重建 → 下一帧关键帧可解。
 
-## 6. 遗留 / 后续
+## 7. 遗留 / 后续
 
 - **接入真实采集/硬编**：`sglink-media` 目前只给策略 + OpenH264 软编；后续由
   `sglink-rtc` / 平台层接 DXGI/ScreenCaptureKit/MediaProjection 与硬编（v5 §5.1）。
 - **运行时参数切换不重建**：等 openh264 提供安全 `SetOption` 接口（或改用硬编后天然支持）。
 - **RTP 打包/关键帧请求/NACK/FEC**：在 `sglink-rtc` / 传输层；本 crate 只输出 Annex-B。
 - **自定义分辨率**：目前 `Resolution` 为 CrossDesk 表内 8 档；`nearest_at_most` 可先映射。
-- **QoS 与真实反馈的联调**：需要 `sglink-rtc` 提供 RTT/丢包/接收估计/帧耗时采样，
-  以及端到端弱网验证（当前仅单测逻辑）。
+- **QoS 与真实反馈的联调**：`sglink-rtc` 尚未暴露 RTT/丢包/接收估计/帧耗时采样，
+  当前 QoS→编码器联动用合成 `QosSample`；真实弱网端到端未验证。
+- **媒体联动仅本机回环**：`tests/rtc_loopback.rs` 走 `loopback()` host 候选与真实
+  UDP/DTLS/SRTP，但未验证 STUN/TURN 真实链路、跨机、浏览器互通、丢包/NACK/PLI 恢复、
+  抖动缓冲与音画同步；接收端反打包在测试里完成，尚未封装成库 API。
 - **原生 4:2:0 色彩范围**：默认 VUI bt709；屏幕内容若走 RGB→YUV 全范围转换，需要
   在采集/转换层统一并考虑 `VuiConfig` 的 full_range 设置。
 - 未改 `sglink-ui/src/video.rs`（保留其现有 openh264 封装），也未改根 `Cargo.toml`
   或其它 crate；本 crate 只新增 `openh264` 依赖（与 `sglink-ui` 同版本，已在
-  `Cargo.lock`）和 dev-dependency `serde_json`。
+  `Cargo.lock`）和 dev-dependencies：`serde_json`、`sglink-rtc`（path）、
+  `rtc = "=0.21.5"`（测试端 H.264 RTP 反打包）、`tokio`（测试 runtime）。

@@ -15,6 +15,13 @@ openh264 = { version = "0.9", features = ["source"] } # 软件 H.264 编解码�
 
 [dev-dependencies]
 serde_json.workspace = true
+# 媒体 ↔ WebRTC 联动集成测试（tests/rtc_loopback.rs）：
+# `VideoEncoder` → H.264 `SampleTrack` → `RtcPeer` 回环 → `VideoDecoder`。
+# 仅 dev-dependency，库本身不依赖 WebRTC；`rtc` 用于把收端 RTP 包反打包回 Annex-B
+# （`H264Packet`，版本与 sglink-rtc 的 webrtc 0.21.5 锁步）。
+sglink-rtc = { path = "../sglink-rtc" }
+rtc = "=0.21.5"
+tokio = { workspace = true, features = ["rt-multi-thread", "macros", "time"] }
 
 [lints]
 workspace = true

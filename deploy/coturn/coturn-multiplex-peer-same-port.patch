@@ -1,0 +1,262 @@
+diff --git a/docs/multiplex-peer.md b/docs/multiplex-peer.md
+index a22b6ba..12f00be 100644
+--- a/docs/multiplex-peer.md
++++ b/docs/multiplex-peer.md
+@@ -49,29 +49,32 @@ the **peer's source IP:port** rather than by the relay destination port.
+ | Cache thrashing | High — false sharing on the hash head pointer | None |
+ | libevent integration | Awkward — socket registered in one event_base, but written from others | Natural — socket lives in the thread's own event_base |
+ | Failure isolation | One bad socket affects all sessions | Failure of one thread's socket is contained |
+-| Port count consumed | 1 IPv4 + 1 IPv6 = 2 ports total | 2 × N ports (N = relay threads) |
++| Port count consumed | 1 IPv4 + 1 IPv6 = 2 ports total | N ports (N = relay threads; IPv4+IPv6 share each port number) |
+ 
+-With the default of 4 relay threads you consume 8 ports instead of 16 000.
+-With 64 threads you consume 128 ports — still orders of magnitude fewer.
++With the default of 4 relay threads you consume 4 ports instead of 16 000.
++With 64 threads you consume 64 ports — still orders of magnitude fewer.
+ 
+ ### Port assignment formula
+ 
+ ```
+-IPv4 port = base_port + thread_id × 2
+-IPv6 port = base_port + thread_id × 2 + 1
++IPv4 port = base_port + thread_id
++IPv6 port = base_port + thread_id    (same port number; IPv6 socket is v6-only)
+ ```
+ 
+ Example with `--multiplex-peer-port=3480` and 4 relay threads:
+ 
+ | Thread | IPv4 port | IPv6 port |
+ |--------|-----------|-----------|
+-| 0 | 3480 | 3481 |
+-| 1 | 3482 | 3483 |
+-| 2 | 3484 | 3485 |
+-| 3 | 3486 | 3487 |
++| 0 | 3480 | 3480 |
++| 1 | 3481 | 3481 |
++| 2 | 3482 | 3482 |
++| 3 | 3483 | 3483 |
+ 
+-No two threads ever share a port.  No `SO_REUSEPORT` trickery required
+-(though we set it anyway for future-proofing).
++No two threads ever share a port.  Within a thread the IPv4 and IPv6 sockets
++share one port number: the IPv6 relay socket is opened with `IPV6_V6ONLY=1`
++(`mp_bind_socket()` binds it directly, bypassing `addr_bind()`, which would
++otherwise force `IPV6_V6ONLY=0`) so `0.0.0.0:3480` and `[::]:3480` can be bound
++at the same time.  `SO_REUSEPORT` is still set for future-proofing.
+ 
+ ### Thread pinning
+ 
+@@ -92,9 +95,9 @@ Normal mode:
+ Multiplex-peer mode (4 threads):
+   Client A (→ thread 0) ──► relay-ip:3480 (shared fd, thread 0) ──► peer A
+   Client B (→ thread 0) ──► relay-ip:3480 (shared fd, thread 0) ──► peer B
+-  Client C (→ thread 1) ──► relay-ip:3482 (shared fd, thread 1) ──► peer C
++  Client C (→ thread 1) ──► relay-ip:3481 (shared fd, thread 1) ──► peer C
+   ...
+-  (2 × N fds total; demux by exact peer IP:port within each thread)
++  (2 × N fds total, N port numbers; demux by exact peer IP:port within each thread)
+ ```
+ 
+ ---
+@@ -268,7 +271,7 @@ the ingress side.
+ 
+ ```bash
+ # Enable with default base port 3480 and default relay threads (4)
+-# Opens ports 3480-3487 (4 threads × 2 address families)
++# Opens ports 3480-3483 (4 threads, one port number per thread; IPv4+IPv6 share it)
+ turnserver --multiplex-peer
+ 
+ # Custom base port
+@@ -290,10 +293,10 @@ turnserver \
+ 
+ Startup log:
+ ```
+-multiplex-peer: 4 thread(s), port range 3480-3487 (IPv4+IPv6 per thread)
++multiplex-peer: 4 thread(s), port range 3480-3483 (IPv4+IPv6 share each port)
+ multiplex-peer: thread 0 IPv4 socket bound to 203.0.113.1:3480
+-multiplex-peer: thread 0 IPv6 socket bound to ::1:3481
+-multiplex-peer: thread 1 IPv4 socket bound to 203.0.113.1:3482
++multiplex-peer: thread 0 IPv6 socket bound to ::1:3480
++multiplex-peer: thread 1 IPv4 socket bound to 203.0.113.1:3481
+ ...
+ ```
+ 
+@@ -308,9 +311,9 @@ Multiplex-peer mode requires only:
+ |---------|----------|---------|
+ | 3478 | UDP + TCP | TURN signalling (unchanged) |
+ | 5349 | UDP + TCP | TURN/TLS (unchanged, optional) |
+-| **3480 – 3480 + threads×2 − 1** | **UDP** | **Relay media (multiplex-peer)** |
++| **3480 – 3480 + threads − 1** | **UDP** | **Relay media (multiplex-peer)** |
+ 
+-With 4 threads: open 3480–3487.  With 8 threads: open 3480–3495.
++With 4 threads: open 3480–3483.  With 8 threads: open 3480–3487.
+ 
+ ---
+ 
+@@ -321,7 +324,7 @@ With 4 threads: open 3480–3487.  With 8 threads: open 3480–3495.
+ | EVEN-PORT rejected with 508 (Insufficient Capacity) | Modern WebRTC uses `rtcp-mux` — EVEN-PORT is not needed |
+ | Clients on different threads see different relay ports | Correct and expected; the thread assignment is stable per connection |
+ | Source-IP must be preserved | If a load balancer SNATs clients, the src-IP uniqueness guarantee breaks — use DSR or PROXY protocol |
+-| Ports exposed = 2 × relay_threads | Still tiny compared to the default range; adjust `--relay-threads` if needed |
++| Ports exposed = relay_threads (IPv4+IPv6 share each port number) | Still tiny compared to the default range; adjust `--relay-threads` if needed |
+ | TCP relay unaffected | RFC 6062 TCP relay allocates one TCP socket per peer — not subject to the same port pressure |
+ 
+ ---
+@@ -338,15 +341,15 @@ turnserver \
+   --multiplex-peer \
+   --multiplex-peer-port=3480
+ 
+-# Confirm ports 3480-3483 are open and listening
+-ss -ulnp | grep -E '348[0-3]'
++# Confirm ports 3480-3481 are open and listening (one per thread; v4+v6 share it)
++ss -ulnp | grep -E '348[01]'
+ 
+ # Create 20 000 simultaneous allocations (far above the normal 16k limit)
+ turnutils_uclient -n 20000 -u test -w test 127.0.0.1
+ 
+-# Observe relay ports in XOR-RELAYED-ADDRESS – should only be 3480 or 3482
++# Observe relay ports in XOR-RELAYED-ADDRESS – should only be 3480 or 3481
+ # (depending on which thread each client lands on)
+ 
+ # Packet-level verification
+-tcpdump -i lo udp portrange 3480-3483 -n
++tcpdump -i lo udp portrange 3480-3481 -n
+ ```
+diff --git a/src/apps/relay/mainrelay.c b/src/apps/relay/mainrelay.c
+index 90a960a..f3bac09 100644
+--- a/src/apps/relay/mainrelay.c
++++ b/src/apps/relay/mainrelay.c
+@@ -1464,14 +1464,17 @@ static char Usage[] =
+     "        Each relay thread opens one UDP socket pair (IPv4+IPv6) shared\n"
+     "        across all TURN sessions on that thread. Sessions are demultiplexed\n"
+     "        by exact peer IP:port lookup. Port layout (B=--multiplex-peer-port):\n"
+-    "          thread 0: IPv4=B+0, IPv6=B+1\n"
+-    "          thread 1: IPv4=B+2, IPv6=B+3  ...\n"
++    "          thread 0: IPv4=B+0, IPv6=B+0\n"
++    "          thread 1: IPv4=B+1, IPv6=B+1  ...\n"
++    "        IPv4 and IPv6 use the same port number; the IPv6 socket is v6-only\n"
++    "        so both address families can bind that port. Each relay thread\n"
++    "        consumes one port number (two sockets).\n"
+     "        Eliminates port-range exhaustion. Incompatible with EVEN-PORT.\n"
+     "        Implies sendmmsg batching on Linux. --udp-recvmmsg (on by default)\n"
+     "        provides the recvmmsg window the batching piggybacks on.\n"
+     " --multiplex-peer-port <port>\n"
+     "        Base UDP port for multiplex-peer relay sockets. Default: 3480.\n"
+-    "        Total ports consumed = relay_threads * 2.\n"
++    "        Total port numbers consumed = relay_threads.\n"
+     " --multiplex-peer-max-peers <number>\n"
+     "        Maximum distinct peer IP:port endpoints one allocation may keep in\n"
+     "        the shared demux table. Further endpoints are refused with 508.\n"
+diff --git a/src/apps/relay/netengine.c b/src/apps/relay/netengine.c
+index aa40007..1206aa6 100644
+--- a/src/apps/relay/netengine.c
++++ b/src/apps/relay/netengine.c
+@@ -1591,9 +1591,10 @@ void setup_server(void) {
+   if (turn_params.multiplex_peer) {
+     const uint16_t base = turn_params.multiplex_peer_base_port ? turn_params.multiplex_peer_base_port : 3480;
+     const uint32_t n = (uint32_t)get_real_general_relay_servers_number();
+-    const uint32_t top = (uint32_t)base + n * 2u - 1u;
+-    TURN_LOG_FUNC(TURN_LOG_LEVEL_INFO, "multiplex-peer: %u thread(s), port range %u-%u (IPv4+IPv6 per thread)\n",
+-                  (unsigned)n, (unsigned)base, (unsigned)top);
++    const uint32_t top = (uint32_t)base + n - 1u;
++    TURN_LOG_FUNC(TURN_LOG_LEVEL_INFO,
++                  "multiplex-peer: %u thread(s), port range %u-%u (IPv4+IPv6 share each port)\n", (unsigned)n,
++                  (unsigned)base, (unsigned)top);
+     if (top > 65535) {
+       TURN_LOG_FUNC(TURN_LOG_LEVEL_ERROR,
+                     "multiplex-peer: port range %u-%u exceeds 65535. "
+diff --git a/src/apps/relay/ns_ioalib_engine_impl.c b/src/apps/relay/ns_ioalib_engine_impl.c
+index 5faa956..3efedf6 100644
+--- a/src/apps/relay/ns_ioalib_engine_impl.c
++++ b/src/apps/relay/ns_ioalib_engine_impl.c
+@@ -1370,11 +1370,37 @@ static void mp_relay_input_handler(ioa_socket_handle s, int event_type, ioa_net_
+   turn_peer_input_handler(s, event_type, data, ss, can_resume);
+ }
+ 
++/*
++ * Bind a multiplex-peer relay socket. This mirrors bind_ioa_socket() for a
++ * fixed, non-zero port but skips addr_bind(), which forces IPV6_V6ONLY=0 on
++ * every AF_INET6 socket. The same-port layout needs the IPv6 socket to stay
++ * v6-only so that 0.0.0.0:PORT and [::]:PORT can be bound at the same time.
++ */
++static int mp_bind_socket(ioa_socket_handle s, const ioa_addr *local_addr) {
++  if (!s || s->fd < 0 || !local_addr) {
++    return -1;
++  }
++
++  int res;
++  do {
++    res = bind(s->fd, (const struct sockaddr *)&local_addr->ss, (socklen_t)get_ioa_addr_len(local_addr));
++  } while (res < 0 && socket_eintr());
++
++  if (res < 0) {
++    return -1;
++  }
++
++  s->bound = 1;
++  addr_cpy(&(s->local_addr), local_addr);
++  s->local_addr_known = 1;
++  return 0;
++}
++
+ /*
+  * Open a single UDP socket bound to relay_addr:port, optionally set
+  * SO_REUSEPORT, register mp_relay_input_handler, and store the handle in
+- * *sock_out. The REUSEPORT call is defensive (per-thread base+2i ports are
+- * already unique, so no two threads ever try to share); skipping it on
++ * *sock_out. The REUSEPORT call is defensive (per-thread base+thread_id ports
++ * are already unique, so no two threads ever try to share); skipping it on
+  * platforms that don't define SO_REUSEPORT (Windows) is harmless.
+  */
+ static int mp_open_socket(ioa_engine_handle e, const char *relay_addr, int af, uint16_t port,
+@@ -1396,7 +1422,28 @@ static int mp_open_socket(ioa_engine_handle e, const char *relay_addr, int af, u
+   setsockopt(s->fd, SOL_SOCKET, SO_REUSEPORT, &opt, sizeof(opt));
+ #endif
+ 
+-  if (bind_ioa_socket(s, &addr, /*is_tcp=*/0) < 0) {
++  /* IPv4 and IPv6 relay sockets share the same port number, so the IPv6
++   * socket must not claim the IPv4 port as well: force IPV6_V6ONLY=1.
++   * addr_bind() would otherwise set IPV6_V6ONLY=0 for every AF_INET6 socket,
++   * making [::]:PORT collide with 0.0.0.0:PORT. */
++  if (af == AF_INET6) {
++#if defined(IPV6_V6ONLY)
++    const int on = 1;
++    if (setsockopt(s->fd, IPPROTO_IPV6, IPV6_V6ONLY, (const void *)&on, sizeof(on)) < 0) {
++      TURN_LOG_FUNC(TURN_LOG_LEVEL_ERROR, "multiplex-peer: cannot set IPV6_V6ONLY for %s:%u\n", relay_addr,
++                    (unsigned)port);
++      IOA_CLOSE_SOCKET(s);
++      return -1;
++    }
++#else
++    TURN_LOG_FUNC(TURN_LOG_LEVEL_ERROR, "multiplex-peer: IPV6_V6ONLY is not available for %s:%u\n", relay_addr,
++                  (unsigned)port);
++    IOA_CLOSE_SOCKET(s);
++    return -1;
++#endif
++  }
++
++  if (mp_bind_socket(s, &addr) < 0) {
+     TURN_LOG_FUNC(TURN_LOG_LEVEL_ERROR, "multiplex-peer: bind() failed for %s:%u\n", relay_addr, (unsigned)port);
+     IOA_CLOSE_SOCKET(s);
+     return -1;
+@@ -1431,12 +1478,15 @@ int init_multiplex_peer(ioa_engine_handle e, int thread_id, uint16_t base_port,
+   e->relay_thread_id = thread_id;
+ 
+   /*
+-   * Port formula (no two threads clash):
+-   *   IPv4 = base_port + thread_id * 2
+-   *   IPv6 = base_port + thread_id * 2 + 1
++   * Port formula (no two threads clash; IPv4 and IPv6 share one port number):
++   *   IPv4 = base_port + thread_id
++   *   IPv6 = base_port + thread_id
++   *
++   * The IPv6 relay socket is opened with IPV6_V6ONLY=1 (see mp_open_socket),
++   * so 0.0.0.0:port and [::]:port coexist on the same port number.
+    */
+-  const uint32_t port_v4_calc = (uint32_t)base_port + (uint32_t)thread_id * 2u;
+-  const uint32_t port_v6_calc = port_v4_calc + 1u;
++  const uint32_t port_v4_calc = (uint32_t)base_port + (uint32_t)thread_id;
++  const uint32_t port_v6_calc = port_v4_calc;
+   if (port_v6_calc > UINT16_MAX) {
+     TURN_LOG_FUNC(TURN_LOG_LEVEL_ERROR, "multiplex-peer: calculated port range exceeds 65535\n");
+     return -1;

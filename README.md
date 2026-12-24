@@ -1,119 +1,114 @@
 # SgLink
 
-> **2026-12-22 当前阶段**：**只做远程控制**（Windows / macOS / Linux / Android），**互联下一期**。
-> 新方案：[技术方案 v4](docs/技术方案-v4-远程控制.md) · [计划 v4](docs/计划-v4-远程控制.md) · [技术选型确认 v4](docs/技术选型确认-v4.md) · [远程页 v4 原型](docs/design/proto/remote-v4.html) · [文档索引](docs/README.md)
+**跨平台设备互联 + 远程控制**（Rust 为主）。
 
-> 任意两台设备，任意网络，任意方向——既能长期互联协同，也能临时远程接管。
+> **当前阶段（2026-12-25，goal round 3）**：**只做远程控制**（Windows / macOS / Linux / Android + Web 客户端），**互联下一期**。开发中（**S0–S3 已完成**，S4 待继续）。
+> 权威设计：[连接与端口方案 v7](docs/连接与端口方案-v7-四级回落.md) · [技术框架选型 v5](docs/技术框架选型-v5-全平台与音视频.md) · [开发计划 v8](docs/计划-v8-实施计划.md) · [远程页 v4 原型](docs/design/proto/remote-v4.html) · [文档索引](docs/README.md)
 
-SgLink 是一个跨平台设备互联与远程控制产品：Windows / macOS / Linux / Android / 鸿蒙（HarmonyOS）客户端 + 浏览器 Web 主控端 + 可自建服务端（信令 / 中继 / 管理台）。
+许可证：**AGPL-3.0-or-later**（见 [LICENSE](LICENSE)）。第三方许可见 [ATTRIBUTION](third_party/ATTRIBUTION.md)；参考项目许可审计见 [参考-许可审计](docs/参考-许可审计-desk-gitea-demo.md)。
 
-- **互联模式**：长期在线的文件、剪贴板、通知、消息/通话、屏幕共享通道，低打扰、双向对等。
-- **远程模式**：按需发起、强授权的看屏 + 控键鼠 + 传文件会话，会话结束即断开。
-- 两种模式共用同一套发现、配对、加密、打洞与中继设施。
+---
 
-许可证：**AGPL-3.0-or-later**（见 [LICENSE](LICENSE)）；第三方组件许可见 [ATTRIBUTION](third_party/ATTRIBUTION.md)。
+## 连接模型（v7 四级回落）
 
-## 当前架构：融合架构 v2.0（以 SgLink 为主干）
+自动、前一级失败才下一级；成功后界面显示当前层级。
 
-**不 fork 任何单一开源项目**：以本仓库为主干，按"能力最优"从 demo 开源项目复制代码融合，统一品牌与工程规范。
+| 级 | 方式 | 数据过服务器 | 端口 |
+|---|---|---|---|
+| **L1** | 局域网直连（mDNS / 手工 IP） | ❌ | 被控端 **9587 TCP+UDP**（本机放行） |
+| **L2** | P2P 直连（WebRTC ICE + STUN） | ❌ | STUN **9585/UDP**；客户端临时 UDP |
+| **L3** | 自研 TCP 中继（mxpyrd 式） | ✅ | **9585/TCP**（与信令同端口，`/relay`） |
+| **L4** | TURN 中继（webrtc-rs；coturn multiplex-peer） | ✅ | **9586/UDP**；按需 50000–60000 |
 
-| 层 | 采用来源 | 落地位置 |
-|---|---|---|
-| 媒体栈（WebRTC：ICE/SRTP/TURN，H.264/HEVC/AV1 硬编） | **CrossDesk / MiniRTC** | `client/deps/submodules/minirtc/` |
-| 桌面（Slint）/ Android（Java）/ 鸿蒙（ArkTS）/ iOS 壳 | **CrossDesk** | `client/apps/` |
-| 浏览器主控端（WebRTC + JS） | **CrossDesk Web** | `apps/web/` |
-| 信令 / 设备认证 / 在线状态 / TURN 凭证 / 管理后台 | **CrossDesk Server** | `services/server/` |
-| 协议 / 配对（QR+短码+SAS）/ 互联能力（通知/短信/通话/剪贴板/文件/相册/摄像头） | **NectarLink core**（Rust, MPL） | `third_party/nectarlink/core/` |
-| Android 被控（MediaProjection+无障碍+音频）、Windows 无人值守/虚拟显示 | **RustDesk**（参考实现，按需移植） | `third_party/rustdesk/` |
-| SgLink 自有 Rust 业务核心（协议/身份/授权/会话/互联/FFI） | 新建（`sglink-proto` 以 NectarLink 为起点） | `crates/`（M1，骨架已完成） |
-| QUIC+ICE 隧道 / 浏览器 WebRTC 接收 / 多端签名打包 | **PiuLink**（GPL-3.0 引擎；NC 部分仅参考） | `third_party/piulink/` |
-| Windows 服务/锁屏、relay 负载均衡、Web 网关、Android 最小权限样本 | **mxpyrd**（GPL-3.0） | `third_party/mxpyrd/` |
+**服务端端口**：`9585 TCP+UDP`（信令 WSS + 自研 TCP 中继 + STUN/TURN 控制）· `9586/UDP`（TURN 中继，IPv4+IPv6 同号）· `9588/TCP`（管理台）· `9589/TCP`（Web 客户端）。
+**Web 客户端**没有 L3（浏览器不会说自研协议）：L1/L2 → L4。详见 [连接与端口方案 v7](docs/连接与端口方案-v7-四级回落.md)。
 
-完整论证与集成边界见 [融合架构 v2.0](docs/archive/融合架构-v2.md)（已归档），决策记录见 [ADR-0003](docs/adr/0003-融合架构与按能力复制.md)。
->
-> ⚠️ 上面是旧架构说明（v2）。**当前方向见 [技术方案 v4](docs/技术方案-v4-远程控制.md)**。
+---
 
-## Rust 业务核心（M1）
+## 技术栈（截至 S2）
 
-```
-crates/sglink-proto        协议：分帧/CBOR 信封/消息/配对/视频包（MPL-2.0，NectarLink 派生）
-crates/sglink-identity     Ed25519 设备身份、配对记录、信任库
-crates/sglink-authz        宿端签名限时票据、Scope、审计
-crates/sglink-session      会话状态机、流多路复用、Transport 抽象
-crates/sglink-interconnect 互联模式：剪贴板/文件/通知/消息/通话
-crates/sglink-ffi          C ABI（设备身份/版本），供 Flutter/Java/ArkTS
-```
+| 层 | 选型 |
+|---|---|
+| 核心 | **Rust** workspace（20 crates，edition 2024） |
+| 桌面 UI | **Slint**（`crates/sglink-ui`，远程页 4 Tab：ID 连接 / IP 连接 / 屏幕墙 / 我的设备） |
+| Android | Kotlin + Jetpack Compose + Rust core（规划；现有 Java shell 过渡） |
+| Web | 浏览器原生 WebRTC + DataChannel（规划） |
+| WebRTC | **webrtc 0.21.5（webrtc-rs）**：DataChannel、H.264/Opus track、STUN/TURN（`crates/sglink-rtc`） |
+| 媒体质量 | `crates/sglink-media`：码率表（对齐 CrossDesk）、质量偏好、QoS 自适应、OpenH264 封装 |
+| 信令/中继 | `crates/sglink-link`：WS `/ws` 信令客户端、`/relay` 配对、relay token、连接码握手 |
+| 服务端 | Rust：axum + tokio + SQLite + Argon2 + admin API/页面 + TURN 临时凭据（`crates/sglink-server`） |
+| 回落引擎 | `crates/sglink-connect`：L1→L2→L3→L4 超时/降级/重连/强制/禁用/Web 预设 |
+| 身份/鉴权 | Ed25519 设备身份 + 6 位连接码 challenge-response（BLAKE3/常量时间/防重放，`sglink-identity`） |
+| 设备档案 | `crates/sglink-devices`：别名/分组/信任/最近连接，原子 JSON |
+| 采集/硬编/注入 | 规划：RustDesk `scrap` / `enigo` / `hwcodec`（S4+） |
+| 许可 | AGPL-3.0-or-later（第三方 GPL/MPL/Apache 兼容） |
+
+---
+
+## 进度（S0–S2 已完成 · S3 进行中）
+
+| 模块 | 状态 |
+|---|---|
+| `sglink-identity` 连接码握手（challenge-response） | ✅ 36 tests |
+| `sglink-devices` 我的设备档案 | ✅ 35 tests |
+| `sglink-connect` 四级回落引擎 | ✅ 25 tests |
+| `sglink-rtc` WebRTC（webrtc-rs）：DataChannel / mock TURN / media smoke | ✅ 9 tests |
+| `sglink-link` 中继客户端 + 信令客户端（register/lookup/signal/pair） | ✅ 28+ tests |
+| `sglink-media` 码率表 / QoS / OpenH264 | ✅ 45 tests |
+| `sglink-server` v2：SQLite 账号/设备/管理台/TURN 凭据 + 信令/中继 | ✅ 32 tests |
+| `sglink-ui` 远程页 4 Tab（Slint，v4 原型落地） | ✅ 截图 `docs/design/live/46–49` |
+| `sglink-flow` 连接编排（signal + webrtc L2/L4 + relay L3） | ✅ 38 tests（含 mock TURN、L2/L3 e2e） |
+| 媒体↔RTC 联动（VideoEncoder→H264→Rtp→Decoder） | ✅ 8 帧回环 |
+| coturn `multiplex-peer` 同号 9586 | ✅ 补丁 + 实测（Linux 容器：v4+v6 同 19586，TURN 中转 5/5） |
+| 采集/硬编/注入、Web 客户端、Android 控制端、音视频/麦克风 | ⏳ S4+ |
+
+**验证**：`cargo test --workspace` → **456 passed, 0 failed**（S3 末）；新/改 crate clippy 干净；fmt。
+
+---
+
+## 快速开始
 
 ```bash
-CARGO_HOME=/tmp/cargo-home cargo test --workspace   # 12 个测试套件全绿
+export PATH="$HOME/.cargo/bin:$PATH"
+export CARGO_HOME=/tmp/cargo-home           # 本机缓存（可用默认 CARGO_HOME）
+
+cargo test --workspace                       # 全量测试
+cargo run -p sglink-server                   # 服务端（9585 信令+中继 / 9588 管理台 / 9589 Web）
+cargo run -p sglink-server -- --help         # 角色/端口/DB/TURN 配置
+cargo run -p sglink-ui                       # 桌面 UI（Slint，需要图形环境）
 ```
 
-详见 [docs/M1-Rust核心.md](docs/M1-Rust核心.md)。
+部署：`deploy/coturn/`（v7 coturn 模板）；旧部署文档已过期（`deploy/README.md` 有标注）。
 
-## 下载 / 发行版
+---
 
-- 最新预览：**[SgLink M1 预览 v0.1.0-m1](https://gitee.com/weixy0719/sglink/releases/tag/v0.1.0-m1)**
-  （Linux x86_64 包：客户端/CLI/服务端/控制面/票据工具/FFI 库，含 sha256）
-- 打包：`./scripts/package-release.sh v0.1.0-m1`；发布流程见 [docs/发布流程.md](docs/发布流程.md)
-
-## 仓库结构
+## 目录
 
 ```
-client/            客户端工程（复制自 CrossDesk，保持其内部相对路径可直接构建）
-  apps/desktop     Slint 桌面（Windows/macOS/Linux）+ 平台采集/编码/注入
-  apps/android     Android 控制端（Java + JNI + MiniRTC）
-  apps/ios         iOS 控制端（P2）
-  apps/harmony     鸿蒙（ArkTS + native，含 2in1 被控）
-  apps/cli         CLI 主控
-  libs/            wire / controller / terminal（共享协议与状态机）
-  deps/submodules/minirtc/   MiniRTC 媒体栈（源码内置）
-services/server/    信令 + TURN + SQLite + 管理台（LGPL）
-apps/web/           浏览器主控端
-third_party/        上游参考代码 + ATTRIBUTION
-crates/             SgLink Rust 核心（M1 起）
-docs/               需求 / 架构 / 规范 / 参考 / ADR / 上游归档
-demo/               本地参考项目克隆（不入库）
+crates/
+  sglink-identity / sglink-authz / sglink-proto / sglink-session / sglink-interconnect / sglink-transport
+  sglink-connect      四级回落引擎（L1→L2→L3→L4）
+  sglink-devices      我的设备档案
+  sglink-link         信令客户端 + 自研 TCP 中继客户端 + 连接码握手
+  sglink-rtc          WebRTC（webrtc-rs）：ICE/DataChannel/媒体轨
+  sglink-media        画质档位/码率表/QoS/OpenH264
+  sglink-flow         端到端连接编排（S3）
+  sglink-server       Rust 服务端：信令 + 中继 + 账号/管理台 + TURN
+  sglink-p2p / sglink-relay / sglink-ble / sglink-control / sglink-ffi / sglink-cli / sglink-napi
+  sglink-ui           Slint 桌面 UI（远程页 4 Tab）
+deploy/               部署（coturn v7 模板、旧部署）
+docs/                 设计/计划/调研/原型（docs/README.md 为索引；archive/ 为归档）
+apps/                 旧 Android shell / 旧 Web（legacy，未接入 v7）
+client/  third_party/ 参考/遗留工程（许可审计见 docs）
 ```
 
-## 已确认的产品决策
+---
 
-| 决策 | 结论 |
-|---|---|
-| 产品/包名 | **SgLink**，包名 `com.sglink.*`（Android `com.sglink.client`、鸿蒙 bundle `com.sglink.client`） |
-| 目标用户 | **个人多设备优先**（手机↔电脑、电脑↔电脑） |
-| 许可证 | **AGPL-3.0 全开源** |
-| Android 被控 | **进首版**，接受杀软误报（最小权限 + 双 flavor + 申诉，见技术框架 8.5） |
-| 签名 | **先自签名**，企业证书/公证/鸿蒙 ACL 后续升级 |
-| 托管/发布 | **Gitee**（代码托管 + Releases 发布渠道），分支 `dsh-1.0` 直接提交 |
-| 软著/APP 备案 | 不做 |
-| 平台边界 | 鸿蒙手机仅主控；无人值守仅 Windows 完整；iOS 为 P2 |
+## 文档入口
 
-## 文档
-
-| 文档 | 内容 |
-|---|---|
-| [技术方案 v4 · 远程控制](docs/技术方案-v4-远程控制.md) | **当前技术方案**（基于 `desk-gitea-demo` 参考项目；Win/macOS/Linux/Android） |
-| [计划 v4 · 远程控制](docs/计划-v4-远程控制.md) | **当前计划**：M0–M4 里程碑、验收、排期 |
-| [技术选型确认 v4](docs/技术选型确认-v4.md) | **T01–T14 待确认**（UI / 采集 / 编码 / 注入 / 传输 / 屏幕墙…） |
-| [远程页 v4 原型](docs/design/proto/remote-v4.html) | 4 个切换栏原型：ID 连接 / IP 连接 / 屏幕墙 / 我的设备 |
-| [产品设计 v3](docs/产品设计-v3.md) | 2026-12-21 需求重定与决策记录（D01–D26、F01–F05） |
-| [文档索引](docs/README.md) | 全部文档入口（含归档） |
-| [参考项目](docs/参考项目.md) | 参考项目清单与借鉴点 |
-| [参考-DD-Remote 功能分析](docs/参考-DD-Remote-功能分析.md) | DD-Remote 参考分析 + 门槛复核 |
-| [开发规范](docs/开发规范.md) | 开源优先、最新稳定版、先定义后编码、编码/CI/评审规范 |
-| [ATTRIBUTION](third_party/ATTRIBUTION.md) | 第三方代码来源/版本/许可证/修改登记 |
-| `docs/archive/` | 已归档的历史文档（旧技术框架 / 旧 UI 设计 / 互联 / 旧构建指南…） |
-
-## 里程碑
-
-| 阶段 | 内容 | 预估 |
-|---|---|---|
-| **M0 基线** | 导入代码编译通过；品牌化（`com.sglink.*`、SgLink 名称/图标）；三端互通（PC↔PC、手机控 PC、浏览器控 PC）；CI；Gitee v0.1 预览 | 4 周 |
-| **M1 核心** | Rust 核心（协议/身份/授权/审计/文件）接入；服务端扩展 | 10 周 |
-| **M2 互联** | NectarLink 互联能力（通知/短信/通话/剪贴板历史/相册/摄像头）；鸿蒙发布；多屏/弱网 | 10 周 |
-| **M3 可信** | Android 被控、Windows 无人值守/虚拟显示、策略与管理台 | 10 周 |
-| **M4 增强** | iOS、录制、外设共享、团队能力 | — |
-
-## 参与
-
-见 [CONTRIBUTING.md](CONTRIBUTING.md)、[开发规范](docs/开发规范.md)；安全问题见 [SECURITY.md](SECURITY.md)。
+- [连接与端口方案 v7](docs/连接与端口方案-v7-四级回落.md) — 四级回落 + 端口定稿
+- [技术框架选型 v5](docs/技术框架选型-v5-全平台与音视频.md) — 服务端/Web/四端/音视频/画质
+- [开发计划 v8](docs/计划-v8-实施计划.md) — 工作流 WP1–WP10 + S0–S2 进展 + S3 计划
+- [调研-WebRTC-spike](docs/调研-WebRTC-spike.md) — 选库与 S2 实施
+- [技术方案 v4](docs/技术方案-v4-远程控制.md) / [产品设计 v3](docs/产品设计-v3.md) — 需求与决策记录
+- [文档索引](docs/README.md)（完整列表）
