@@ -4,11 +4,19 @@
 
 > WP9a：9589 不再是占位页，而是**纯静态、无构建步骤**的 SgLink Web 客户端。
 > 页面提供本机设备 ID（WS 注册）、登录/注册、我的设备列表、WebRTC 连接与会话收发；
-> 与 `sglink-flow` 使用同一套协议：`device_id` 字典序定 offerer、非 trickle SDP、
-> `rtc_offer` / `rtc_answer` 经 `/ws` 的 `signal.data` 转发、DataChannel 标签 `sglink`。
+> 与 `sglink-flow` 使用同一套协议：`rtc_offer` / `rtc_answer` 经 `/ws` 的 `signal.data` 转发、
+> 非 trickle SDP、DataChannel 标签 `sglink`。（WP9a 时按 `device_id` 字典序定 offerer；
+> **2026-12-25 起改为「点连接 = 发起方 = offerer」**，见 §5.2。）
 > 许可：AGPL-3.0-or-later。
+>
+> **WP9b（2026-12-25）**：新增 **WebCodecs 视频解码**（`LinkMessage::Media` H.264 Annex-B → `VideoDecoder` →
+> `<canvas>`）与 **`InputEvent` 回传**（Tap/Swipe/Key/Text）；Chrome ↔ Rust `HostSession`
+> （`web_host_stream` 示例）端到端 **30/30** 通过，旧 `web_peer` 文本/二进制互通回归 **20/20** 通过。
+> 详见 §6 与 §8.4。
 
 ![已连接：Chrome（9589 页面）↔ Rust web_peer 的 L2 P2P DataChannel 文本/二进制往返](screenshots/interop-connected.png)
+
+![WebCodecs 解码：Chrome 页面显示 Rust HostSession 的 H.264 测试图案（320×240，已解码 30 帧 · 14.0 fps · avc1.640c14）](screenshots/video-host-stream.png)
 
 ## 1. 文件
 
@@ -18,9 +26,11 @@
 | [`styles.css`](styles.css) | 全部样式（SgLink v4 的浅色卡片 + 深海军蓝侧栏 + 蓝色强调）；由服务端以 `/app.css`（别名 `/styles.css`）提供 |
 | [`app.js`](app.js) | 全部逻辑（原生 JS，无依赖、无打包）：WS 信令、WebRTC、DataChannel、账号/设备 API、DOM 渲染 |
 | [`favicon.svg`](favicon.svg) | 小图标（蓝色 `sg`） |
-| [`screenshots/`](screenshots) | 验证截图：`account-devices.png`（登录 + 设备列表）、`interop-connected.png`（与 Rust 端互通的会话） |
+| [`screenshots/`](screenshots) | 验证截图：`account-devices.png`（登录 + 设备列表）、`interop-connected.png`（WP9a 与 Rust `web_peer` 互通）、`video-host-stream.png` / `video-input.png` / `video-fullpage.png`（WP9b WebCodecs 画面 + 输入） |
+| [`tests/video-input-cdp.mjs`](tests/video-input-cdp.mjs) | WP9b 端到端脚本（Node 24 + 原生 CDP/WebSocket，无第三方依赖）：起 headless Chrome + `web_host_stream`，验证 canvas 像素、Tap/Swipe/Key/Text、`INPUT`/`SUMMARY` 与截图 |
 | [`../../crates/sglink-server/src/pages.rs`](../../crates/sglink-server/src/pages.rs) | 9589 静态托管：`include_str!` 内嵌上述文件（**运行时不需要 `apps/web-v7/` 存在**） |
-| [`../../crates/sglink-flow/examples/web_peer.rs`](../../crates/sglink-flow/examples/web_peer.rs) | 可选示例：Rust `FlowClient` 对端（仅 L2），用于与浏览器做 DataChannel 往返 |
+| [`../../crates/sglink-flow/examples/web_peer.rs`](../../crates/sglink-flow/examples/web_peer.rs) | 可选示例：Rust `FlowClient` 对端（仅 L2），用于与浏览器做 DataChannel 文本/二进制往返（WP9a） |
+| [`../../crates/sglink-flow/examples/web_host_stream.rs`](../../crates/sglink-flow/examples/web_host_stream.rs) | WP9b 示例：Rust `HostSession`（`TestPatternSource` + OpenH264 `StreamSender` + `MockInjector`）被动接入浏览器 offer，发 H.264 帧、收 `InputEvent`，打印 `SUMMARY` / `INPUT <json>` |
 
 页面不加载任何外部资源（无 CDN / 字体 / 图片 / 外链 JS）；CSP 只允许同源脚本、样式与图片，
 `connect-src` 允许 `http/https/ws/wss`（因为默认要连同 host 的 9585 端口，也允许 `?server=` 覆盖）。
@@ -69,7 +79,30 @@ cargo run -p sglink-flow --example web_peer -- \
 `web_peer` 只尝试 L2：连上后先发一条文本 `hello from rust web_peer` 与 6 字节二进制
 `00 01 02 03 fe ff`，随后把收到的文本回显为 `echo: <text>`、二进制原样回显；`--help` 有全部选项
 （`--delay-ms` 可让示例注册后等 N 毫秒再连接；`--duration-secs` 控制保持时长）。
-两端都可以做 offerer：页面 ID 字典序较小 → 页面发 offer；`web_peer` ID 较小 → 它发 offer。
+**角色**：页面点「连接」永远是发起方 → offerer（不再看 ID 字典序）。旧 `web_peer` 仍用
+`connect_peer`（按 `device_id` 字典序选举）：若页面 ID 小于 `web_peer` 的 ID（如 `CUSTOM9AA` < `RUSTWEB01`），
+页面发 offer、`web_peer` 应答，直接可用；若页面 ID 更大（如 `ZZTEST001` > `RUSTWEB02`），请让 `web_peer`
+先启动并发 offer（页面闲置时会暂存，随后点「连接」以 answerer 应答），或把页面 ID 改成更小值。
+
+### 2.2 与 Rust `web_host_stream` 的视频 + 输入端到端（WP9b，可选）
+
+```bash
+# 1) 起 server（同 §2；本机 19585/19589）
+# 2) 构建并启动 HostSession 示例（打印 REGISTERED / READY 后被动等待浏览器 offer）
+cargo build -p sglink-flow --example web_host_stream
+./target/debug/examples/web_host_stream --server 127.0.0.1:19585 --device-id RUSTHOST1 --rtc lan
+# 3) 页面：对方填 RUSTHOST1 →「连接」（点连接即发起方 → offerer，本机 ID 任意）。
+#    画面出现在会话区，点击/拖动/按键/文本输入会发回 InputEvent。
+# 4) 或一条命令跑完整 CDP 验证（自己起 headless Chrome + example；需 server 已起）：
+node apps/web-v7/tests/video-input-cdp.mjs
+```
+
+`web_host_stream` 默认 320×240@15fps、30 帧（约 2 秒）、帧源耗尽后再等 5 秒（`--input-grace-ms`）
+收迟到输入；`--help` 有全部选项（`--fps/--frames/--width/--height/--profile/--input-grace-ms/--linger-ms`）。
+**页面点「连接」即作为 offerer 发 `rtc_offer`**（L2/L4 同一套 offer/answer），与 `web_host_stream`
+的 `accept_incoming`（被控端强制 answerer，等入站 offer）配对，**不再依赖 `device_id` 字典序**
+（本机 ID 任意，测试仍用 `CTRLWEB01` / `RUSTHOST1`）。示例只在 `MockInjector` 记录/打印映射后的
+`DesktopInput`，不注入真实桌面；`INPUT` 行在 `run()` 返回（帧源耗尽 + `input_grace`）后统一打印。
 
 ## 3. 页面功能
 
@@ -77,8 +110,8 @@ cargo run -p sglink-flow --example web_peer -- \
 |---|---|
 | **01 本机身份** | 自动生成 9 位大写字母/数字（`A-Z` 去掉 `I/O`、`2-9`，32 字符表，无偏 `& 31`），存 localStorage（仅设备 ID，不存 token）；自动 `register`；可改自定义 ID（区分大小写，trim 后 1–128 字节、无空白/控制字符）→「应用并上线」；「换一个 ID」自动生成并注册。同一 `device_id` 的多个 WS 连接会同时收到信令（服务端 fan-out）。 |
 | **02 账号与设备** | 登录（`POST /api/auth/login`，字段 `email_or_username` + `password`）或注册（`POST /api/auth/register`，`email` + `username` + `password`）；成功后 Bearer token 只放 JS 内存，刷新即丢；`GET /api/devices` 展示我的设备（ID / 名称 / 平台 / 版本 / 在线徽标 / 最近活跃）；「登记本机为我的设备」`POST /api/devices`（`device_id` 为当前本机 ID，`name`=SgLink Web 客户端，`platform`=web，`app_version`=web-v7）；点设备行的「连接」即填目标并发起连接；「刷新设备」重新拉列表；「退出登录」`POST /api/auth/logout` 并清本地登录态。401 会清登录态并提示重新登录。 |
-| **03 连接目标** | 填对方设备 ID（或从设备列表点连接）；提示将担任 offerer 还是 answerer；「连接」先做 `lookup` 预检（对方离线会立即提示）；「断开」在连接中/已连接时可用。状态栏显示连接/失败原因、角色、层级（L2 P2P / L4 TURN）、ICE 状态、DataChannel 状态。 |
-| **04 会话** | 深色日志面板：系统事件（加载/注册/连接/断开/忽略的信令等）、发出/收到的文本、发出/收到的二进制（十六进制预览，最多显示前 64 字节并注明总长）、错误。输入框 Enter 发送、Shift+Enter 换行（IME composing 时不误发）；「发送二进制示例」发 `00..07` 8 字节；「清空记录」清空日志。消息与日志一律 `textContent` 渲染，不拼 HTML。 |
+| **03 连接目标** | 填对方设备 ID（或从设备列表点连接）；**点「连接」= 本机发起 = offerer**（L2/L4 同一套 `rtc_offer`/`rtc_answer`，不再按 `device_id` 字典序）；若闲置时收到过该 peer 的 `rtc_offer`（已暂存 60 秒），点连接会改为 answerer 应答。角色提示随状态显示。`lookup` 预检（对方离线立即提示）；「断开」在连接中/已连接时可用。状态栏显示连接/失败原因、角色、层级（L2 P2P / L4 TURN）、ICE 状态、DataChannel 状态。 |
+| **04 会话** | **远程画面**：`<canvas id="remote-video">`（WebCodecs 解码 `LinkMessage::Media`；等待时显示占位「等待远端画面…」，收到首帧显示；`#video-stats` 显示已解码帧数 / fps / 宽高 / codec；不可用时降级为帧信息）。**远程输入**：画布点击=Tap、拖动=Swipe、聚焦后特殊键=Key/可打印字符=Text；「发送 InputEvent::Text」输入框；均显示为「发出 · 输入」日志。**日志面板**：系统事件（加载/注册/连接/断开/忽略的信令等）、发出/收到的文本、发出/收到的二进制（十六进制预览，最多前 64 字节并注明总长）、错误。原文本消息输入框 Enter 发送、Shift+Enter 换行（IME composing 时不误发）；「发送二进制示例」发 `00..07` 8 字节；「清空记录」清空日志。消息与日志一律 `textContent` 渲染，不拼 HTML。 |
 
 连接失败/超时都会给出原因并可再次点「连接」重试（不做自动重连）；信令断开时若正在协商会
 中止本次尝试并提示；**已建立的 DataChannel 不依赖信令 WS**，信令断开不影响会话。
@@ -129,11 +162,13 @@ stunUrl = `stun:${location.hostname}:9585`
 | L4 offer | `{"type":"rtc_offer","sdp":"<完整 SDP>","level":"turn"}` |
 | L4 answer | `{"type":"rtc_answer","sdp":"<完整 SDP>","level":"turn"}` |
 
-- **角色**：`ownId < peerId`（普通字符串字典序，等价于 UTF-8 字节序；建议 ID 用 ASCII 大写字母/数字）
-  → 本机 offerer：`createDataChannel("sglink")` → `createOffer` → `setLocalDescription` → 等
-  `iceGatheringState === "complete"`（最多等 3 秒；未完成则用已收集候选的 `localDescription.sdp` 继续）
-  → 发 `rtc_offer` → 等并 `setRemoteDescription(answer)`；否则 answerer：等 `rtc_offer` →
-  `setRemoteDescription(offer)` → `createAnswer` → `setLocalDescription` → 收集 → 发 `rtc_answer`。
+- **角色（2026-12-25 起）**：**点「连接」的发起方永远是 offerer**（L2/L4 同一套 `rtc_offer`/`rtc_answer`，
+  **与 `device_id` 字典序无关**）——这样与 `sglink-ui` 被控端（`accept_incoming`，强制 answerer）以及
+  `web_host_stream` 示例配对。offerer：`createDataChannel("sglink")` → `createOffer` → `setLocalDescription` →
+  等 `iceGatheringState === "complete"`（最多 3 秒；未完成则用已收集候选的 `localDescription.sdp` 继续）→
+  发 `rtc_offer` → 等并 `setRemoteDescription(answer)`。**answerer 分支保留**，只用于「闲置时暂存了对方
+  的 `rtc_offer`，随后点连接」的情况（对方才是发起方）：等 `rtc_offer` → `setRemoteDescription(offer)` →
+  `createAnswer` → `setLocalDescription` → 收集 → 发 `rtc_answer`。
 - **非 trickle**：`pc.onicecandidate` 不逐条发送；候选随完整 SDP 交换。
 - **DataChannel**：标签必须是 `sglink`；offerer `createDataChannel('sglink', {ordered:true})`；
   answerer 在 `ondatachannel` 里只接受 `label === 'sglink'` 的通道；`binaryType = 'arraybuffer'`；
@@ -149,14 +184,16 @@ stunUrl = `stun:${location.hostname}:9585`
 ### 5.3 闲置时暂存 offer（不自动接通）
 
 若当前**没有连接尝试**，页面收到任意 `from` 的 `rtc_offer`（L2 或 L4）会暂存 60 秒（最多 8 条），
-并提示「收到来自 X 的 rtc_offer；填入 X 点连接即可应答」。用户点「连接 X」时：
+并提示「收到来自 X 的 rtc_offer（已暂存 60 秒）；把 X 填入对方设备 ID 并点击『连接』即以 answerer 应答」。
+用户点「连接 X」时：
 
-- 若 `ownId > X`（本机应为 answerer）：把暂存的 `rtc_offer` 当作 X 发来的 offer 直接应答（L4 的
-  `level:"turn"` offer 也暂存，等 L2 失败后再用）；
-- 若 `ownId < X`（本机应为 offerer）：丢弃暂存 offer，按字典序应由本机发 offer。
+- **有该 X 的新鲜暂存 offer**（`pendingOffers.get(X)` 未过期）：把它当 X 发来的 offer，**本机作为 answerer**
+  直接应答（L4 的 `level:"turn"` offer 也暂存，等 L2 失败后再用）；日志与角色提示会写明；
+- **没有暂存 offer / 已过期**：本机作为发起方 → **offerer**，发自己的 `rtc_offer`（不再比较 `ownId` 与 X 的
+  字典序，也不再丢弃「对方 ID 较大」的暂存 offer）。
 
-**不会自动建立连接**；连接期间来自非目标 peer 的信令一律忽略。这个行为让「对方先点连接、
-本机后点连接」也能接上（测试 B 轮即走此路径：Rust 先发 offer、Chrome 后点连接）。
+**不会自动建立连接**；连接期间来自非目标 peer 的信令一律忽略。这个行为让「对方先发 offer、
+本机后点连接」也能接上（回归 B 轮即走此路径：`web_peer` 先发 offer、Chrome 暂存后点连接 → answerer）。
 
 ### 5.4 L2 → L4 TURN 兜底（计划内；成功路径未用真实 coturn 验证）
 
@@ -170,11 +207,138 @@ stunUrl = `stun:${location.hostname}:9585`
 
 浏览器没有 L3 自研 TCP 中继，也不使用 9587；L1 在网页里就是同一次 ICE 的 host 候选，因此实际只有
 「一次 ICE（host/srflx = L1/L2）→ 失败后 L4 TURN」。**真实 STUN 9585/UDP 与 coturn 9586/UDP 的成功
-路径未在本轮验证**（见 §7.4）。
+路径未在本轮验证**（见 §8.5）。
 
-## 6. 限制 / 安全说明
+## 6. 视频与输入（WP9b，2026-12-25）
 
-- **无媒体**：仅 DataChannel 文本/二进制（无视频、音频、剪贴板、文件）；不是远程桌面画面。
+会话区新增 `<canvas id="remote-video">`：收 `LinkMessage::Media`（H.264 Annex-B）→ **WebCodecs
+`VideoDecoder`** 解码 → canvas；画布上的鼠标/键盘事件编码成 `LinkMessage::Input` 发回 HostSession。
+全部是原生 JS（无构建、无外部库）；最小 CBOR 编解码器内联在 `app.js`（CSP `script-src 'self'`）。
+**不新增 JS/CSS 文件**：`crates/sglink-server/src/pages.rs` 仍只 `include_str!` `app.js` / `styles.css` /
+`index.html`，重新编译 server 即内嵌新内容。
+
+### 6.1 线上格式（与 `sglink-interconnect` / `sglink-stream` 完全一致）
+
+DataChannel 每条**二进制**消息 = `uleb128(len) || CBOR(LinkMessage)`；`LinkMessage` 是
+`#[serde(tag="t", content="b")]` → CBOR map `{"t": "...", "b": {...}}`：
+
+| 消息 | CBOR（`b` 内） |
+|---|---|
+| `Media` | `{"t":"Media","b":{"codec":1,"flags":1,"width":320,"height":240,"pts_ms":0,"payload":<bytes>}}`；`codec` 1 = H.264 Annex-B；`flags` bit0 = 关键帧（IDR，含 SPS/PPS）；`payload` = CBOR bytes（Annex-B：SPS/PPS/IDR/切片） |
+| `Input` | `{"t":"Input","b":<InputEvent>}`；`InputEvent` 为内部标记 `k`：`{"k":"Tap","x":0..1,"y":0..1}` / `{"k":"Swipe","from_x":..,"from_y":..,"to_x":..,"to_y":..,"duration_ms":<u32>}` / `{"k":"Key","code":<Android keycode>,"down":true}` / `{"k":"Text","text":"..."}` |
+
+- 解码（`parseLinkMessageFrame`）：严格校验 uleb128（≤5 字节、≤256 KiB）、`cursor + len === frame.length`、
+  CBOR 尾部无多余字节、`t` 为字符串；失败 → 回退为旧的「收到 · 二进制」十六进制预览
+  （8 字节示例帧 / `web_peer` 的旧二进制帧仍按原样显示）。
+- 编码（`encodeLinkFrame`）：整数用 uint（`code` / `duration_ms`）、`x/y/from_*/to_*` 用 float64（Rust `f32`
+  可接受）、`Text` 用 UTF-8 tstr、`down` 用 true/false。Tap(0.5,0.5) 整帧 41 字节：
+  `28 a2 61 74 65 496e707574 61 62 a3 61 6b 63 546170 61 78 fb 3fe0000000000000 ...`。
+- `crates/sglink-flow/examples/web_host_stream.rs` 的单测
+  `js_encoded_input_frames_deserialize_like_controller_session` 把 app.js 编码出的 5 种帧 hex 喂给
+  `LinkMessage::from_frame`，断言与 `ControllerSession::send_input` 的 `InputEvent` 相同
+  （Tap/Swipe/Key down/Key up/Text「hello 世界」）；即浏览器帧与 Rust 控制端帧格式等价。
+- 旧文本聊天 `dc.send(string)` 与「发送二进制示例」保留原行为；收到的文本仍进日志。
+
+### 6.2 解码：`Media` → WebCodecs `VideoDecoder` → `<canvas>`
+
+1. `ArrayBuffer` → `parseLinkMessageFrame`；`t === "Media"` → `handleMediaPacket`。
+2. **codec 串**：从关键帧的 SPS NAL（type 7）读 `profile_idc` / constraint flags / `level_idc` →
+   `avc1.PPCCLL`（实测 `avc1.640c14` = High / level 20）；没有 SPS 时按
+   `avc1.64001f` → `avc1.4d401f` → `avc1.42001f` 顺序探测。用
+   `VideoDecoder.isConfigSupported({codec, codedWidth, codedHeight, optimizeForLatency: true})` 逐个探测。
+   **不带 `description`** → 浏览器按 Annex-B 解析（实测无需 AVCC 配置）。
+3. **配置/重配**：关键帧（`flags & 1`）到来且 decoder 未配置 / codec 或宽高变化 → 关闭旧 decoder，
+   `new VideoDecoder({output, error})` → `configure(chosen)`；非关键帧在未配置时排队等关键帧；
+   队列上限 90 块，溢出丢弃直到下一个关键帧。已配置且 config 未变时关键帧直接解码。
+4. `decoder.decode(new EncodedVideoChunk({type: key ? "key" : "delta", timestamp: pts_ms * 1000, data: payload}))`；
+   `output(frame)`：按 `displayWidth/displayHeight` 设置 canvas 的 `width/height` 属性 → `drawImage` →
+   `frame.close()`；首帧后 canvas 显示、placeholder 隐藏；`#video-stats` 显示
+   `已解码 N 帧 · fps · 宽×高 · codec`（fps 为最近 1 秒窗口内的帧数）。
+5. **错误**：`error` 回调 / `decode()` 抛错 → 日志 `解码错误：…`、置 `failed`、关闭 decoder、清队列；
+   **下一个关键帧**到来时自动重新 `configure`。
+6. **降级**：没有 `VideoDecoder`（非安全上下文 / 浏览器不支持）或所有 codec 都
+   `isConfigSupported = false` → placeholder 显示「WebCodecs 不可用（降级：仅显示帧信息）」并列收到的
+   H.264 帧数 / 宽高 / 关键帧数 / 最近 pts（不伪造画面）。
+7. 每次新连接 / 失败 / 断开在 `closePeer` 里 `resetVideo()`：关闭 decoder、清队列/统计、canvas 清空并隐藏、
+   恢复占位；不会把上一会话的画面留给下一会话。`resetVideo` 用 generation 计数防止旧的异步探测回写。
+
+> WebCodecs 只在**安全上下文**可用：`http://127.0.0.1` / `http://localhost` 与 https 可以；
+> 用局域网 IP 的明文 `http://192.168.x.x:9589` 打开时 `VideoDecoder` 未定义 → 页面走降级路径并提示。
+> 本机验证使用 `http://127.0.0.1:19589/app`（`isSecureContext === true`）。
+
+截图：`screenshots/video-host-stream.png`（解码中）、`screenshots/video-input.png`（最终帧 + 输入日志）、
+`screenshots/video-fullpage.png`（整页）。
+
+### 6.3 输入：canvas 鼠标 / 键盘 → `InputEvent`
+
+画布 `#remote-video` 有 `tabindex="0"`（点击或 Tab 聚焦）；CSS 按比例放大显示（上限 720 CSS px；
+内部 canvas 仍是 320×240，事件按 `getBoundingClientRect()` 归一化到 0–1、clamp、保留 4 位小数）：
+
+| 交互 | 发出的 `InputEvent` |
+|---|---|
+| 在画布上按下并在原位（位移 < 2% 画布）松开 | `Tap {x, y}` |
+| 按下后拖动（位移 ≥ 2%）再松开（含在画布外松开，监听在 `window`） | `Swipe {from_x, from_y, to_x, to_y, duration_ms}`（duration = 按下到松开毫秒数） |
+| 聚焦画布后按特殊键 | `Key {code: Android keycode, down}`：Enter=66、Backspace=67、Tab=61、Space=62、Esc(BACK)=4、Delete=112、方向 19/20/21/22、Home=3、End=123、PageUp=92、PageDown=93、Shift=59、Ctrl=113、Alt=57、Meta=117（与 `crates/sglink-input/src/mapping.rs` 的表一致）；keyup 发 `down:false` |
+| 聚焦画布后按可打印字符（无 Ctrl/Meta/Alt） | `Text {text: key}`（keydown 发一次；Ctrl/Meta/Alt 组合不拦截，留给浏览器快捷键） |
+| 「发送 InputEvent::Text」输入框（Enter 或按钮） | `Text {text: 输入内容}`（与旧文本聊天 `dc.send(string)` 是两条路） |
+
+- 发送：`encodeLinkFrame({t:"Input", b:event})` → `dc.send(frame.buffer)`；连接未就绪时画布事件直接忽略
+  （文本输入框禁用），空文本不发送。
+- 每个发出的输入记一条日志「发出 · 输入」：`Tap x=0.499 y=0.499` / `Swipe (…) → (…) · 160ms` /
+  `Key code=66 down（Enter）` / `Text "hello 世界"`；收侧若收到 `Input` 记「收到 · 输入」。
+- 不支持的输入（右键/中键/滚轮/多指/组合快捷键/剪贴板）未实现（见 §7）。
+
+### 6.4 Chrome ↔ Rust `HostSession` 端到端验证（2026-12-25）
+
+- Rust 示例：`crates/sglink-flow/examples/web_host_stream.rs` — `accept_incoming` 被动收 L2 offer；
+  `HostSession` + `TestPatternSource`（320×240@15fps，30 帧，`skip_frames=false`）+ OpenH264 High；
+  `MockInjector`；`--input-grace-ms 8000`；打印 `SUMMARY` 与每条 `INPUT <DesktopInput json>`。
+- CDP 脚本：`apps/web-v7/tests/video-input-cdp.mjs`（Node 24；CDP 9362；profile `/tmp/sglink-web-video-chrome`；
+  Chrome 150 `--headless=new --disable-features=WebRtcHideLocalIpsWithMdns --allow-loopback-in-peer-connection`）。
+  脚本自己起 Chrome + example；**需先起 server**（§2）。
+- **结果 30/30**（`/tmp/sglink-web-video-result.json`，本机）：
+  - 浏览器点「连接」→ 发起方 offerer（不依赖 ID 字典序）；L2 P2P 连接，DC `sglink` 打开；
+    Rust `ACCEPTED peer_id=CTRLWEB01 level=P2p`（`web_host_stream` 是 `accept_incoming` 被动 answerer）；
+  - WebCodecs：`avc1.640c14` 被支持并配置；30 帧全部解出（`已解码 30 帧 · 14.0 fps · 320×240`；
+    `frames_sent=30 frames_skipped=0 keyframes_sent=1`）；canvas `getImageData` 非背景像素 **66,233 / 76,800**、
+    平均 RGB **127.9**、`toDataURL` **43,394** 字节 → 真实测试图案（非空白/非伪造）；
+  - Tap（CDP 点击画布中心）→ 页面 `Tap x=0.499 y=0.499` → Rust
+    `INPUT {"type":"mouse_move","x":159,"y":119}` + `mouse_button left down/up`（`round(0.499*319)=159`）；
+  - Swipe（CDP 按下 0.3→0.7 横向拖动）→ 页面 `Swipe (0.299, 0.499) → (0.699, 0.499) · 160ms` → Rust 11 条
+    `DesktopInput`（move + down + 8 moves + up，x 从 95 到 223、y=119）；
+  - Key（CDP keyDown/keyUp Enter）→ `Key code=66 down/up` → `{"type":"key","key":"enter","down":true/false}`；
+  - Text：画布按 `a` → `{"type":"text","text":"a"}`；远程文本输入框 `hello 世界` → `{"type":"text","text":"hello 世界"}`；
+  - `HostSummary`：`stop_reason=MaxFrames frames_taken=30 frames_sent=30 frames_skipped=0 keyframes_sent=1
+    input_events=6 desktop_events=18`（Tap 3 + Swipe 11 + Key 2 + Text 1 + Text 1）→ **数量完全一致、无丢失**；
+  - 结束：`DC` 关闭 → 页面回闲置且画布重置为占位（`#video-stage[data-state=idle]`、canvas 隐藏）；example exit 0；页面 **0 未捕获异常 / 0 console.error / 0 Log error / 0 网络失败**。
+- **回归**（旧功能）：`/tmp/sglink-web-cdp-interop.mjs`（`web_peer`：Chrome↔Rust L2 文本 echo + 8 字节二进制、
+  A/B 两轮 offerer/answerer）重跑 **20/20** 通过，exit 0、0 console error。
+- 说明：`MockInjector` 记录的是映射后的 `DesktopInput`（Tap→MouseMove+Left down/up 等是 `sglink-input`
+  的映射结果），不注入真实桌面；`HostSummary.input_events` 才是原始 `InputEvent` 条数。
+  `INPUT` 行在 `run()` 返回后（帧源耗尽 + `input_grace` 之后）统一打印，不是实时逐条。
+
+## 7. 限制 / 安全说明
+
+- **媒体范围**：只有视频（`Media` H.264 Annex-B → WebCodecs → canvas）；**无音频 / 麦克风 / 剪贴板 / 文件**，
+  也没有 SDP 媒体轨协商（视频仍走 DataChannel）；不是完整远程桌面（无真桌面采集，示例用测试图案）。
+- **WebCodecs 只在 Chrome 150（headless=new，macOS）验证**；Firefox/Safari/移动端未验。
+  `VideoDecoder` 需要安全上下文（https 或 localhost/127.0.0.1）；非安全上下文/native 不支持时走 §6.2 降级（帧信息）。
+- **H.264 约束**：仅 `codec=1` Annex-B + 无 `description`；不处理 B 帧重排（PTS 直接透传）；不做 ACK /
+  关键帧请求 / 丢帧恢复（丢关键帧后只能等下一个 IDR）；待解码队列上限 90 块；单帧 ≤256 KiB
+  （`sglink-interconnect` 上限；大分辨率/高码率的关键帧可能超限，示例 320×240 关键帧 1404 字节）。
+- **输入范围**：仅 `Tap`/`Swipe`/`Key`（Android keycode 子集）/`Text`；无右键/中键/滚轮/多指/剪贴板/组合键
+  快捷键（Ctrl/Meta/Alt 不拦截）；`MockInjector` 只记录、不注入真实桌面。画布坐标按显示矩形归一化，
+  非 4:3 画面按 canvas 自身宽高比显示（`height:auto`）。
+- **`HostSession` 不接受纯文本**：`web_host_stream` 用 `HostSession`，其 `StreamReceiver` 把文本消息当协议错误
+  （`expected a binary LinkMessage frame, got a text message`）。旧文本聊天请对 `web_peer`；页面自身的文本
+  发送/8 字节二进制示例未改，对 `web_peer` 仍 20/20 通过。
+- **角色**：页面点「连接」= 发起方 → **永远 offerer**（L2/L4 同一套）；`web_host_stream` 用
+  `accept_incoming`（被控端强制 answerer）→ 直接配对，与 `device_id` 大小无关。**answerer 分支**仅用于
+  应答闲置时暂存的对方 `rtc_offer`。旧 `web_peer` 仍按字典序 `connect_peer`：页面 ID 更小时无冲突；
+  页面 ID 更大时请先让 `web_peer` 发 offer（暂存后页面 answerer），否则双方可能都发 offer 而超时。
+  `web_host_stream` 只等入站 offer，没等到会 `ACCEPT_TIMEOUT`。
+- **没有真 STUN/TURN 的 L4 视频验证**：本轮仍只用 `--rtc lan` 的 host 候选（Chrome 禁用 mDNS + 回环放行）。
+- **登录/设备/信令/安全说明**（无鉴权 register、CORS `*`、TLS、mDNS 等）沿用 WP9a，见 §7 其余条目与 §8.3。
 - **L3 不支持**：浏览器不会说自研 TCP relay 协议；`/relay` 不参与本页。
 - **L4 成功未实测**：只在无 TURN 配置的服务端上验证了「L2 失败 → 请求 TURN 凭据 503 → 清楚报错」；
   真实 coturn（9586/UDP、multiplex-peer 补丁）联调待做。
@@ -201,9 +365,9 @@ stunUrl = `stun:${location.hostname}:9585`
 - 打开方式：建议 `http://host:9589/app`（或经 nginx）；`file://` 打开不保证（fetch/WS 的 Origin 为 null，
   CSP/CORS 行为未验）。
 
-## 7. 验证记录（2026-12-24，本轮）
+## 8. 验证记录（2026-12-24 WP9a；2026-12-25 WP9b 见 §8.4）
 
-### 7.1 服务端测试 / 静态检查（全部通过）
+### 8.1 服务端测试 / 静态检查（全部通过）
 
 ```bash
 export PATH="$HOME/.cargo/bin:$PATH"
@@ -225,7 +389,7 @@ cargo clippy -p sglink-flow --all-targets -- -D warnings   # 含新增 web_peer 
 - `clippy` 两条命令 exit 0；`fmt --check` exit 0（`cargo fmt --all -- --check` 也通过）。
 - 另：`cargo build -p sglink-flow --example web_peer` 成功；`cargo test -p sglink-flow --examples`：`web_peer` 内置的 2 个参数解析单测通过。
 
-### 7.2 curl（真实进程）
+### 8.2 curl（真实进程）
 
 `./target/debug/sglink-server --role all --bind-signal 127.0.0.1:19585 --bind-admin 127.0.0.1:19588 --bind-web 127.0.0.1:19589 --db :memory:`
 
@@ -234,7 +398,7 @@ cargo clippy -p sglink-flow --all-targets -- -D warnings   # 含新增 web_peer 
 - `OPTIONS :19585/api/auth/register`（带 Origin/Request-Method/Request-Headers）→ 204 + `access-control-allow-origin: *` + `access-control-allow-methods: GET, POST, OPTIONS` + `access-control-allow-headers: Authorization, Content-Type` + `access-control-max-age: 600`。
 - `GET :19585/api/devices`（带 Origin，无 token）→ 401 + `www-authenticate: Bearer realm="sglink"` + `access-control-allow-origin: *`。
 
-### 7.3 Headless Chrome 150（CDP，真实页面）
+### 8.3 Headless Chrome 150（CDP，真实页面；WP9a）
 
 Chrome：`/Applications/Google Chrome.app/Contents/MacOS/Google Chrome` **150.0.7871.125**，
 `--headless=new --remote-debugging-port=9351 --user-data-dir=/tmp/sglink-web-v7-chrome-profile
@@ -255,9 +419,15 @@ Chrome：`/Applications/Google Chrome.app/Contents/MacOS/Google Chrome` **150.0.
 
 **B. Chrome ↔ Rust `sglink-flow`（`web_peer`）L2 互通（19/19 项检查通过）**
 
+> **角色语义注**：下列结果是 WP9a 当时（按 `device_id` 字典序定 offerer）的记录。WP9b 改为「点连接 =
+> 发起方 offerer」后，同一 `/tmp/sglink-web-cdp-interop.mjs` 重跑仍 **20/20** 通过：A 轮页面发起 →
+> offerer；B 轮 `web_peer`（`RUSTWEB02` < `ZZTEST001` 的旧 `connect_peer`）先发 offer，页面闲置暂存后点
+> 连接 → **仍走 answerer 分支**。页面角色标签现为 `offerer（本机发起）` / `answerer（应答对端 offer）`，
+> 角色提示不再含字典序比较。
+
 启动 `target/debug/examples/web_peer --server 127.0.0.1:19585 --rtc lan --l2-timeout-secs 30 --duration-secs 40`（`--delay-ms 0`），页面点「连接」：
 
-| 轮次 | 角色（由 ID 字典序） | 结果 |
+| 轮次 | 角色（WP9a：由 ID 字典序；WP9b 后见上注） | 结果 |
 |---|---|---|
 | A | **Chrome offerer**（`CUSTOM9AA` < `RUSTWEB01`） | Chrome「已连接 RUSTWEB01 · L2 P2P 直连 · offerer」；Rust `REPORT`：L1 failed 0ms → **L2 p2p succeeded 3571 ms**，`final_level:"p2p"`；Chrome 收到 Rust 的 `hello from rust web_peer` 文本 + `00 01 02 03 fe ff`（6 字节）；Chrome 发 `hello from chrome` → Rust `RX text` / `TX text: echo: hello from chrome` → Chrome 收到 `echo: hello from chrome`；Chrome 点「发送二进制示例」`00..07` → Rust `RX bytes (8)` / 原样回显 `TX bytes (8)` → Chrome 日志出现 `[8 字节] 00 01 02 03 04 05 06 07`；点断开 → 空闲（日志「已断开：用户断开连接」），Rust 输出 `PEER_CLOSED` … `DONE`，**exit 0**。 |
 | B | **Rust offerer**（`RUSTWEB02` < `ZZTEST001`） | Rust 先注册并发 `rtc_offer`；Chrome 闲置时收到并暂存（日志「收到来自 RUSTWEB02 的 rtc_offer（已暂存 60 秒）…」），随后把 `ZZTEST001` 应用并上线、填 `RUSTWEB02` 点连接 → 「使用暂存的…offer；本机作为 answerer 应答」→ Chrome「已连接 RUSTWEB02 · L2 P2P 直连 · answerer」；Rust `REPORT`：**L2 p2p succeeded 4835 ms**；文本往返 `round two from chrome` → `echo: round two from chrome`；断开后 Rust `PEER_CLOSED` → `DONE`，**exit 0**。 |
@@ -266,7 +436,20 @@ Chrome：`/Applications/Google Chrome.app/Contents/MacOS/Google Chrome` **150.0.
 - 说明：本轮以 host 候选互通（Rust `--rtc lan`；Chrome 带禁用 mDNS 的启动参数，浏览器 STUN 3 秒超时后带 host 候选继续）。**不是**真实 STUN（9585/UDP）或真实 TURN 的验证。
 - L2 失败后的 L4 兜底请求路径曾被观察到：一次调试运行里（当时尚未修好 `rtc_answer` 的 `level` 匹配）Chrome 等 answer 超时后调用 `POST /api/turn-credentials`，因服务端未配置 `SGLINK_TURN_SECRET` 返回 503，页面最终提示「L2 P2P 未连通（…）；L4 TURN 不可用（服务端未启用 TURN（需要 SGLINK_TURN_SECRET））」。修复后 19/19 通过；**成功经 TURN 建连未验证**。
 
-### 7.4 未验证 / 待后续
+### 8.4 WP9b：WebCodecs 视频 + 输入（Chrome ↔ Rust `HostSession`，2026-12-25）
+
+- `cargo test -p sglink-flow --examples`：**6/6**（`web_host_stream` 参数解析 4 + JS 编码帧的 Rust
+  `LinkMessage::from_frame` 兼容性 1 + `host_of` 1）；`web_peer` 2/2 仍通过。
+- `cargo clippy -p sglink-flow --examples -- -D warnings`：干净；`cargo fmt -p sglink-flow -- --check`：通过。
+- `cargo test -p sglink-flow`：全部通过（含 16 e2e + 4 L4 + 3 doc；本次仅新增 dev-deps/示例，未改 flow 源码）。
+- `node apps/web-v7/tests/video-input-cdp.mjs`：**30/30**（详见 §6.4；截图 `screenshots/video-host-stream.png`、
+  `video-input.png`、`video-fullpage.png`；原始结果 `/tmp/sglink-web-video-result.json`，不入库）。
+- 旧 `/tmp/sglink-web-cdp-interop.mjs` 回归：**20/20**（`web_peer` 文本 + 二进制双轮；A 轮页面发起 →
+  offerer；B 轮 Rust 先发 offer → 页面暂存后 answerer）。角色改为「点连接 = offerer」后重跑仍 20/20。
+- 未验证：真实 STUN/TURN 下的视频；非 Chrome/非安全上下文；大分辨率关键帧（> 256 KiB）；
+  长时间流/大量丢帧；真桌面 `XcapFrameSource` + `EnigoInjector`（本轮示例用 `TestPatternSource` + `MockInjector`）。
+
+### 8.5 未验证 / 待后续
 
 - 真实 **STUN 9585/UDP** 与 **coturn 9586/UDP（multiplex-peer 补丁）** 联调；L4 TURN 成功建连（需真实失败 L2 + 可用 TURN 凭据 + coturn）。
 - 默认 Chrome（**未**禁用 mDNS 混淆）↔ webrtc-rs 的 L2；真实 NAT/对称 NAT/公网。
@@ -275,7 +458,7 @@ Chrome：`/Applications/Google Chrome.app/Contents/MacOS/Google Chrome` **150.0.
 - Firefox/Safari/移动端；`file://` 打开；大消息/分片/背压；长时间稳定性。
 - 登录限速、WS register 与账号绑定等（服务端既有遗留，见 server README §13）。
 
-## 8. 与 WP9a 验收对应
+## 9. 与 WP9a 验收对应
 
 | 要求 | 落点 |
 |---|---|
@@ -283,9 +466,24 @@ Chrome：`/Applications/Google Chrome.app/Contents/MacOS/Google Chrome` **150.0.
 | 登录/注册（9585 `/api/auth/register`、`/api/auth/login`，Bearer） | §3 02；`app.js` `submitLogin/submitRegister`；测试 UI 38/38 |
 | 设备列表（`GET /api/devices`）、点设备连接 | §3 02；`loadDevices/renderDevices`；`screenshots/account-devices.png` |
 | 连接目标 + 会话区（状态、收消息、输入框发送） | §3 03/04；`screenshots/interop-connected.png` |
-| `/ws` register；`rtc_offer`/`rtc_answer`；字典序 offerer；STUN 9585；非 trickle；`sglink` 标签；`from` 校验 | §5.1–5.4；`tests/web.rs` + Chrome UI/互通验证 |
+| `/ws` register；`rtc_offer`/`rtc_answer`；offerer 角色（WP9a 为字典序；2026-12-25 起为「点连接 = 发起方 offerer」，见 §5.2）；STUN 9585；非 trickle；`sglink` 标签；`from` 校验 | §5.1–5.4；`tests/web.rs` + Chrome UI/互通验证 |
 | 失败/超时提示；断开按钮 | §5.2；UI 测试覆盖离线、连接自己、断开；L4 503 提示 |
 | 9589 `/`、`/app`、`/app.js`、`/app.css`；保留 `/health`；其它 404 | `pages.rs` + `tests/web.rs` + curl |
 | 9585 `/api/*` CORS + OPTIONS 预检 | `signal.rs` `api_cors` + `tests/web.rs` + curl |
 | `apps/web-v7/README.md` | 本文件 |
-| 可选：`crates/sglink-flow/examples/web_peer.rs` + Chrome↔Rust DataChannel 往返 | §2.1、§7.3 B（19/19；两方向 offerer/answerer 各一轮，文本 + 二进制） |
+| 可选：`crates/sglink-flow/examples/web_peer.rs` + Chrome↔Rust DataChannel 往返 | §2.1、§8.3 B（19/19；两方向 offerer/answerer 各一轮，文本 + 二进制） |
+
+## 10. 与 WP9b 验收对应
+
+| 要求 | 落点 |
+|---|---|
+| DataChannel 二进制 → `uleb128 ‖ CBOR(LinkMessage{t,b})`（Media / Input） | §6.1；`app.js` `parseLinkMessageFrame` / `cborDecode` / `encodeLinkFrame` / `cborEncode` |
+| `Media` H.264 Annex-B → WebCodecs `VideoDecoder` → canvas；codec 探测（`avc1.64001f` 等）；关键帧/重配/错误处理 | §6.2；`handleMediaPacket` / `configureVideoDecoder` / `pumpVideo` / `onVideoFrame` / `failVideoDecoder`；SPS→`avc1.640c14` |
+| 画布：会话区 `<canvas id="remote-video">`，隐藏时占位「等待远端画面…」，首帧显示，fps 统计 | §3、§6.2；`#video-stage[data-state]`、`#video-stats`、`#video-placeholder` |
+| 鼠标 → Tap / Swipe（0–1 归一化）；键盘 → `Key`（Android keycode）/ `Text`；通过 DC 发 `LinkMessage::Input` | §6.3；`onCanvasMouse*` / `onCanvasKey*` / `sendInputEvent` / `sendRemoteTextInput`；`ANDROID_KEYCODES` |
+| 与 Rust `ControllerSession::send_input` 帧格式一致 | §6.1；`web_host_stream` 单测 `js_encoded_input_frames_deserialize_like_controller_session`；端到端 `input_events=6 desktop_events=18` |
+| 保留旧文本消息发送（`dc.send(string)`）、8 字节二进制示例与旧日志窗口 | §6.1、§7；`web_peer` 回归 **20/20**；旧二进制回退 hex 预览 |
+| `crates/sglink-flow/examples/web_host_stream.rs`（HostSession + TestPatternSource + MockInjector） | §2.2、§6.4；`SUMMARY` / `INPUT` 输出 |
+| Chrome ↔ Rust 端到端 + 截图（`apps/web-v7/screenshots/video-*.png`） | §6.4、§8.4；`tests/video-input-cdp.mjs` **30/30**；`video-host-stream.png`、`video-input.png`、`video-fullpage.png` |
+| 接口同步：点「连接」= 发起方 = offerer（与 `accept_incoming` 被控端 `web_host_stream`/`sglink-ui` 配对）；answerer 分支保留用于暂存 offer | §5.2、§5.3、§7；`performRtcAttempt(..., roleOverride)` / `connectPeer` 的 `attemptRole` / `pendingOffers`；e2e 与 `web_peer` 回归（A 轮 offerer、B 轮暂存 offer→answerer） |
+| 只改 `apps/web-v7/**`、`crates/sglink-flow/examples/web_host_stream.rs`（+ flow dev-deps） | `git status`：`apps/web-v7/{index.html,styles.css,app.js,README.md,tests/,screenshots/}`、`crates/sglink-flow/{Cargo.toml,examples/web_host_stream.rs}`、`Cargo.lock`（dev-deps 记录） |

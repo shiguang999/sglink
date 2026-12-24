@@ -17,6 +17,8 @@
 | **错误 TURN URL 对照**：把 `turn:127.0.0.1:19586?transport=udp`（中继端口）当控制端口 | ❌ 0 relay 候选 | SDP 无任何候选；coturn 无 ALLOCATE；证明 **TURN URL 必须指向 9585 控制端口** |
 | **F2 后续实验（task-24）**：单实例 `relay-threads=2`（19586/19587，每端口 v4+v6 同号），两端 relay-only | ✅ 通过 | 两 peer 拿到**不同** relay 候选 `127.0.0.1:19586` / `127.0.0.1:19587`；DataChannel 双向 OK；pcap 19586=36、19587=36；见 §9.1 |
 | **F2 后续实验（task-24）**：单实例 `relay-threads=1`，仅 offerer 有 TURN 凭据（answerer host+srflx） | ✅ 通过 | offer 仅 relay（19586）、answer host=8 srflx=6 relay=0；双向 OK；pcap 19586=114；见 §9.2 |
+| **标准 TURN 端口池**（task-27）：单实例、无 multiplex-peer、`min-port=19586 max-port=19599`，两端 relay-only | ✅ 通过 | offer relay `127.0.0.1:19596`、answer relay `127.0.0.1:19590`（**不同端口**）；双向 OK；pcap 19590=36、19596=36；见 §10.1 |
+| **`relay-threads=2` + 3 个 relay-only 客户端**（task-27 可选） | ❌ 第 3 个同线程冲突 | 3 客户端 `A=19587 B=19586 C=19587`（或三者全 19587）；同端口 pair 被 coturn `400 Peer address already used...` 拒绝、ICE 超时；见 §10.2 |
 
 ### 0.1 两个关键发现（必须处理）
 
@@ -470,7 +472,7 @@ coturn 日志（`turnserver-a-wrong-port.log`）**没有任何 ALLOCATE**：`mul
 | # | 发现 | 影响 | 建议 |
 |---|---|---|---|
 | F1 | TURN URL 应为 9585（控制），代码/默认值写的是 9586 | 真实部署 L4 拿不到 relay 候选 → L4 失败 | 改 `IceServer::turn` / `RtcConfig::l4` 文档与 URL、`FlowConfig` `DEFAULT_TURN_PORT`/回退、`sglink-server` `DEFAULT_TURN_URL`、Web 端与部署文档/示例；或至少把 `SGLINK_TURN_URLS` 明确设为 `turn:<host>:9585?transport=udp` 并修默认值。**需 lead 决定端口语义并同步全部位置。** |
-| F2 | multiplex-peer 单实例（`relay-threads=1`）下，两个 relay-only peer 的 relay 候选相同，coturn 400 拒绝 | v7 默认单实例单端口拓扑下 L4「两端都走 TURN」不可用 | 建议 L4 用标准 TURN 端口池（关 multiplex-peer、开 50000–60000/UDP）；**task-24 后续实验（§9）**：`relay-threads=2` 与单边 TURN 均实测可行，但均非通用解（容量/前提受限）；多实例见 §4.3。需 lead 决策。**本轮不修改部署默认值。** |
+| F2 | multiplex-peer 单实例（`relay-threads=1`）下，两个 relay-only peer 的 relay 候选相同，coturn 400 拒绝 | v7 默认单实例单端口拓扑下 L4「两端都走 TURN」不可用 | **task-27（§10）已实测：标准 TURN 端口池（无 multiplex-peer，`min-port=19586 max-port=19599`）2 relay-only peer 成功，各拿不同 relay 端口（19596/19590）→ 推荐**；`relay-threads=2` 概率性（3 客户端第 3 个同线程 400）；单边 TURN（§9.2）与双实例（§4.3）可行但有限制。需 lead 决策并同步端口表/防火墙/文档。**本轮不修改部署默认值。** |
 | F3 | Docker 测试环境：`external-ip=127.0.0.1` 单 IP 形式 → 403 Forbidden IP | 仅本机 Docker 联调配置 | 用 `external-ip=127.0.0.1/<容器IP>` public/private 形式（脚本已处理）；生产公网不受影响（未验证） |
 | F4 | `RtcConfig::l2(host)` 硬编码 `:9585`；`l4(host)` 硬编码 `:9586`；非默认端口要用 `l2_url`/`l4_url` | 测试/自定义端口易踩坑 | 文档已注明；长期可考虑让 `l2`/`l4` 接受 host:port 或提供 `*_url` 为主 |
 | F5 | Docker NAT 改写源端口 → STUN `srflx` 为 `172.17.0.1:<NAT端口>`，非宿主可达 | 仅本机联调；ICE 实际用 host 候选 | 文档说明；真实公网部署应得公网 srflx（未验证） |
@@ -482,7 +484,7 @@ coturn 日志（`turnserver-a-wrong-port.log`）**没有任何 ALLOCATE**：`mul
 ## 6. 未验证 / 未决
 
 - **公网部署**：真实公网 IPv4（`relay-ip=<公网IP>`、无 `external-ip`）、云安全组放行 9585/9586（或 50000–60000）UDP、`tcpdump` 公网抓包；本轮全是本机回环 + Docker NAT。
-- **F2 的解法**：标准 TURN 端口池（`--no-multiplex-peer` + `min-port/max-port`）下两端 relay-only 是否如预期通过（推断可，未实测）；`relay-threads=2` 已实测 2 客户端成功（§9.1），但 3+ 客户端/同线程冲突/并发容量未测；单边 TURN 已实测成功（§9.2），仅适用能打洞的一端；补丁方案未做。
+- **F2 的解法**：标准 TURN 端口池已实测（§10.1：`min-port=19586 max-port=19599`，2 relay-only peer 成功、relay 端口不同）；`relay-threads=2` 概率性（§9.1；§10.2：3 客户端第 3 个同线程 → 400）；单边 TURN 已实测（§9.2）；补丁方案未做。**公网/云安全组、50000–60000 端口段未验证。**
 - **浏览器 WebRTC**（Chrome `iceTransportPolicy=relay`）与 `apps/web-v7` 的 L4 实测；本轮只测 webrtc-rs。
 - **IPv6**：本轮只 `relay-ip` IPv4（`127.0.0.1`/容器 IP）；同号补丁的 IPv6 中继上一轮 uclient 已验证，本轮未用 webrtc-rs 测 IPv6。
 - **`srflx` 作为唯一候选的建连**：本轮 ICE 用 host 建连（srflx 是 Docker NAT 地址，不可达）；未验证「仅 srflx 无 host」的真实 P2P 打洞（需要跨 NAT 环境）。
@@ -500,15 +502,17 @@ coturn 日志（`turnserver-a-wrong-port.log`）**没有任何 ALLOCATE**：`mul
 ```bash
 # 前置：Docker 可用；补丁版 Linux 二进制在 /tmp/coturn-src/build-linux/bin；
 #       首次运行需网络（apt 装 coturn 运行时依赖并缓存为镜像）
-scripts/interop-stun-turn/run.sh all          # 全部：STUN + 单实例对照 + 双实例 TURN + Flow L2/L4 + rt2 + onesided
-scripts/interop-stun-turn/run.sh rt2          # F2 后续(1)：单实例 relay-threads=2，两 relay-only peer（19586/19587）
+scripts/interop-stun-turn/run.sh all          # 全部：STUN + 单实例对照 + 双实例 TURN + Flow L2/L4 + rt2 + onesided + pool + turn3
+scripts/interop-stun-turn/run.sh rt2          # F2 后续(1)：单实例 relay-threads=2，两 relay-only peer（19586/19587；自动重试同线程冲突）
 scripts/interop-stun-turn/run.sh onesided     # F2 后续(2)：单实例 relay-threads=1，仅 offerer TURN、answerer host+srflx
+scripts/interop-stun-turn/run.sh pool         # task-27：标准 TURN 端口池（min-port=19586 max-port=19599，无 multiplex-peer）
+scripts/interop-stun-turn/run.sh turn3        # task-27 可选：relay-threads=2 + 3 个 relay-only 客户端（第 3 个同线程 400）
 scripts/interop-stun-turn/run.sh stun         # 只跑 STUN
 KEEP=1 scripts/interop-stun-turn/run.sh turn  # 保留容器调试
 scripts/interop-stun-turn/stop.sh             # 清理 + 校验端口
 ```
 
-脚本流程：预检端口 → 复用/构建运行时镜像 → 起容器（发布 5 个 UDP 端口：19585/19586/19587/19595/19596）→ 生成随机 secret → 写 A/B 配置 → 起两个 turnserver → `ss`/日志快照 → 按场景 `tcpdump` 抓包 + `cargo run` 示例 → 汇总 pcap 计数 → 删容器并校验端口。`all` 在双实例/Flow 用例之后会重启为单实例跑 `rt2`（relay-threads=2）与 `onesided`（单边 TURN），并把各阶段 coturn 日志归档为 `turnserver-a-two-instance.log` / `turnserver-a-rt2.log` / `turnserver-a-one-sided.log`。详见 [`scripts/interop-stun-turn/README.md`](../scripts/interop-stun-turn/README.md)。
+脚本流程：预检端口（19585–19599）→ 复用/构建运行时镜像 → 起容器（发布 UDP `19585` + 池段 `19586-19599`，覆盖 19586/19587/19595/19596 与池内任意端口）→ 生成随机 secret → 写 A/B 配置 → 起两个 turnserver → `ss`/日志快照 → 按场景 `tcpdump` 抓包 + `cargo run` 示例 → 汇总 pcap 计数 → 删容器并校验端口。`all` 在双实例/Flow 用例之后会重启为单实例跑 `rt2`、`onesided`、`pool`、`turn3`，并把各阶段 coturn 日志归档为 `turnserver-a-two-instance.log` / `turnserver-a-rt2.log` / `turnserver-a-one-sided.log` / `turnserver-a-turn3.log`（pool 用独立 `turnserver-pool.log`）。`rt2` 与 `turn3` 因线程分配是 hash（非轮询）会**重启实例重试**（rt2 最多 5 次，turn3 最多 4 次）直到拿到预期结果。详见 [`scripts/interop-stun-turn/README.md`](../scripts/interop-stun-turn/README.md)。
 
 ### 7.2 手工命令（核心）
 
@@ -575,10 +579,14 @@ scripts/interop-stun-turn/stop.sh
 | `/tmp/coturn-interop/turn-one-sided-host.log` | 单边 TURN 的 B 仅 host 手工对照（`--b-mode host`） |
 | `/tmp/coturn-interop/turnserver-a-two-instance.log`、`turnserver-b-two-instance.log` | 双实例阶段（STUN/TURN/Flow）归档日志 |
 | `/tmp/coturn-interop/turnserver-a-rt2.log`、`turnserver-a-one-sided.log` | F2 后续(1)/(2) 的 coturn 日志（含 2 线程绑定、session 线程前缀） |
+| `/tmp/coturn-interop/turn-pool.log`、`sdp-pool/`、`turn-pool.pcap`、`turnserver-pool.log`、`turnserver-a-pool.log` | task-27 标准 TURN 端口池：输出/SDP/抓包/coturn 日志（`Local relay addr` 两条不同端口） |
+| `/tmp/coturn-interop/turn3.log`、`turn3b.log`、`sdp-turn3/`、`sdp-turn3b/`、`turn3.pcap`、`turnserver-a-turn3.log` | task-27 可选：3 relay-only 客户端（C 答 A / 答 B）；同端口 pair 400 证据 |
+| `/tmp/coturn-interop/rt2-attempt1-same-thread.log` | rt2 第 1 次尝试：两 peer 同落 19586 → 400 超时（证明线程分配是 hash/概率性） |
 | `/tmp/coturn-interop/*.pcap` + `pcap-summary.txt` | 抓包与按端口计数（含 `turn-rt2.pcap`、`turn-one-sided.pcap`） |
 | `/tmp/coturn-interop/ss.txt`、`turnserver-startup.txt`、`ports-after.txt` | 绑定/启动/清理证据（`ss.txt` 为最近一次 `onesided` 快照；`rt2` 的 ss 见 `/tmp/interop-run-all-2.log`） |
 | `/tmp/interop-run-all.log` | 首次 `run.sh all`（不含 rt2/onesided）的完整控制台输出 |
-| `/tmp/interop-run-all-2.log` | 最近一次 `run.sh all`（含 rt2/onesided）的完整控制台输出 |
+| `/tmp/interop-run-all-2.log` | 第 2 次 `run.sh all`（含 rt2/onesided）的完整控制台输出 |
+| `/tmp/interop-run-all-4.log` | 最近一次 `run.sh all`（含 rt2/onesided/pool/turn3，rt2 重试）的完整控制台输出 |
 | `/tmp/coturn-interop-all/` | 首次全量运行目录的快照（防后续覆盖） |
 
 ---
@@ -586,7 +594,7 @@ scripts/interop-stun-turn/stop.sh
 ## 8. 清理与未触碰声明
 
 - 测试容器 `sglink-coturn-interop` 已 `docker rm -f`；`scripts/interop-stun-turn/stop.sh` 校验：
-  `ports 19585 19586 19587 19595 19596 are free`（`/tmp/coturn-interop/ports-after.txt`）。
+  `ports 19585 19586 19587 19588 19589 19590 19591 19592 19593 19594 19595 19596 19597 19598 19599 are free`（`/tmp/coturn-interop/ports-after.txt`；task-27 起容器发布 19585 + 池段 19586–19599）。
 - 本机既有 `turnserver`（PID 43364，3480）未被停止或改配置；9585/9586 未被占用/修改；`/tmp/turnserver-sglink.conf` 未改。
 - 未修改任何 crate 的 `src/`；新增只有 `crates/sglink-flow/examples/interop_stun_turn.rs`、`crates/sglink-flow/examples/interop_flow.rs`、`scripts/interop-stun-turn/**`、本文件与 `deploy/coturn/README.md` 的追加段落。
 - 未 commit / 未 push（由 lead 统一提交）。
@@ -640,7 +648,7 @@ INFO multiplex-peer: thread 1 IPv6 socket bound to ::1:19587
 [interop] candidates: offer host=0 srflx=0 relay=2; answer host=0 srflx=0 relay=2
 ```
 
-> **A/B 谁落 19586、谁落 19587 不固定**：本次运行 A=19587、B=19586；另一次手工运行是 A=19586、B=19587（取决于哪个客户端的 TURN 连接先被 listener 分配）。关键是**两个不同的 relay 端口**。
+> **A/B 谁落 19586、谁落 19587 不固定，而且不是轮询**：coturn 在 `netengine.c send_socket_to_general_relay` 里按 `hash_int32(客户端 UDP 源端口) % relay_threads` 选 relay 线程 → 两个客户端有约 **1/2 概率**落同一线程（同一 relay 端口）。实测：17:17 A=19586/B=19587，17:22 A=19587/B=19586，**17:42 一次 A、B 都是 19587 → 400 超时**（`/tmp/coturn-interop/rt2-attempt1-same-thread.log`）。脚本 `rt2` 因此会重启实例重试（最多 5 次）直到拿到不同端口；本次 `all` 第 1 次同端口失败、第 2 次成功。→ `relay-threads=2` 是**概率性**缓解，不是可靠修复。
 
 **结果**：
 
@@ -682,7 +690,7 @@ INFO incoming packet CHANNEL_BIND processed, success (session 001000000000000001
 
 **结论**：`relay-threads=2` **可以**让同一实例上的两个 relay-only peer 建连（各拿到不同 relay 端口 19586/19587，中继互通）——F2 的一个可用缓解手段。**但**：
 
-- 只有两端恰好被分配到**不同 relay 线程**时才成立；同一线程上的两个 relay-only 客户端仍会撞 `400 Peer address already used by another multiplex-peer allocation`（`relay-threads=1` 必然撞，见 §4.2）。容量上限 ≈ 每个 relay-only 客户端各占一个线程；客户端数 > N 或轮询分配重叠时再次冲突。**不是可扩展的通用解**。
+- 只有两端恰好被分配到**不同 relay 线程**时才成立；同一线程上的两个 relay-only 客户端仍会撞 `400 Peer address already used by another multiplex-peer allocation`（`relay-threads=1` 必然撞，见 §4.2）。线程分配是 `hash_int32(客户端 UDP 源端口) % relay_threads`（非轮询）→ 2 线程时两个客户端同线程概率约 1/2；3 客户端时第 3 个必然与某个先到者同线程（§10.2）。**不是可扩展的通用解**。
 - 端口数从 1 变 N（`relay-threads=N` → 9586..9586+N−1，每个端口 v4+v6 同号）；与 v7「9586 单端口」的初衷/防火墙放行清单不一致（要放行 9586..9586+N−1）。
 - 生产若采用：需把 `relay-threads` 设为预期并发上限、放行对应端口段，并接受线程数容量限制；或改用标准 TURN 端口池（§9.3 首选）。**未在公网/多客户端并发下验证。**
 
@@ -734,8 +742,128 @@ cargo run -p sglink-flow --example interop_stun_turn -- turn \
 ### 9.3 对 F2 的建议更新
 
 1. **首选（仍未实测）**：L4 改用标准 TURN 端口池（关 `--multiplex-peer`、`min-port/max-port=50000–60000`）——每个 allocation 唯一 relay 端口，彻底避免共享地址冲突。
-2. **已实测的临时缓解**：`relay-threads=2`（或 N）→ 两个 relay-only 客户端**恰好不同线程**时可通（§9.1：2 线程、2 客户端成功，端口 19586/19587，v4+v6 同号）；需放行端口段，容量/分配受限，**非通用解**。
+2. **已实测的临时缓解（概率性）**：`relay-threads=2`（或 N）→ 两个 relay-only 客户端**恰好不同线程**时可通（§9.1：2 线程、2 客户端成功，端口 19586/19587，v4+v6 同号）；线程 = `hash(src port) % N`，2 线程时约 1/2 概率撞同线程；3 客户端时第 3 个同线程 → 400（§10.2）。需放行端口段，容量/分配受限，**非通用解**。
 3. **已实测的单边方案**：一端 relay-only、另一端 host/srflx 时，单实例 `relay-threads=1` 可通（§9.2）；仅适用于能打洞的一端。
 4. 多实例（§4.3 已实测）仍可作为测试/特定拓扑方案（中继节点分片）。
 
 **仍未验证**：`relay-threads=2` 下 3+ 个 relay-only 客户端/并发、同线程冲突复现（推断与 §4.2 的 `relay-threads=1` 等价）、标准 TURN 端口池、公网/云安全组、浏览器。
+
+---
+
+## 10. 标准 TURN 端口池与 3 客户端并发（task-27，2026-12-25）
+
+> 承接 §9 / F2。环境同上（同一镜像/脚本）；实测 UTC `2026-12-24T17:52:02–17:52:14` 左右（`/tmp/interop-run-all-4.log`）。脚本新增场景 `pool`、`turn3`（`all` 也会跑）；`stop.sh`/端口检查覆盖 19585–19599。
+
+### 10.1 标准 TURN 端口池（`min-port=19586 max-port=19599`，无 multiplex-peer）→ ✅ 成功
+
+**配置**（`/tmp/coturn-interop/turnserver-pool.conf`，脚本 `write_pool_config`）：
+
+```ini
+listening-ip=0.0.0.0
+listening-port=19585
+no-tcp
+no-tls
+fingerprint
+relay-ip=172.17.0.8
+external-ip=127.0.0.1/172.17.0.8
+min-port=19586
+max-port=19599
+relay-threads=1
+use-auth-secret
+static-auth-secret=<同 secret>
+allow-loopback-peers
+realm=sglink
+cli=no
+simple-log
+log-file=/interop/turnserver-pool.log
+verbose
+```
+
+> **`--no-multiplex-peer` 说明**：coturn 4.19.2 **没有这个选项**（`mainrelay.c` 只有 `--multiplex-peer` / `--multiplex-peer-port` / `--multiplex-peer-max-peers`，默认关闭）。「关掉 multiplex-peer」= 配置里**不写** `multiplex-peer` 行；脚本就是这么做的。
+> Docker 端口映射改为 `-p 127.0.0.1:19585:19585/udp -p 127.0.0.1:19586-19599:19586-19599/udp`（池内任意端口都要能从宿主到达；19595/19596 也落在该段内）。
+
+**启动**：`Total relay threads: 1`；池模式下 relay socket 是**按 allocation 创建**的——启动时只有 `19585` 监听，不再有固定的 19586/19587 multiplex-peer socket（`ss` 启动快照见 `/tmp/coturn-interop/ss-pool-startup.txt`）。
+
+**运行**：`interop_stun_turn turn --turn-a 'turn:127.0.0.1:19585?transport=udp' --turn-b <同> --user … --pass … --timeout 25`（两端 relay-only、同一个 URL、同一个实例）。
+
+**SDP 候选**（`/tmp/coturn-interop/sdp-pool/`）：
+
+```text
+[interop] offer(A): 2 ICE candidate(s):
+  a=candidate:2763025403 1 udp 16777215 127.0.0.1 19596 typ relay raddr 0.0.0.0 rport 9
+  a=candidate:2763025403 2 udp 16777215 127.0.0.1 19596 typ relay raddr 0.0.0.0 rport 9
+[interop] answer(B): 2 ICE candidate(s):
+  a=candidate:2763025403 1 udp 16777215 127.0.0.1 19590 typ relay raddr 0.0.0.0 rport 9
+  a=candidate:2763025403 2 udp 16777215 127.0.0.1 19590 typ relay raddr 0.0.0.0 rport 9
+[interop] candidates: offer host=0 srflx=0 relay=2; answer host=0 srflx=0 relay=2
+```
+
+→ 两个 peer **各自拿到不同 relay 端口**（本次 `19596` / `19590`，均在 19586–19599 池内；具体端口由池分配，不固定）。
+
+**coturn 日志**（`turnserver-pool.log`）：
+
+```text
+INFO IPv4. Local relay addr: 172.17.0.8:19596
+INFO incoming packet ALLOCATE processed, success (session 000000000000000001)
+INFO IPv4. Local relay addr: 172.17.0.8:19590
+INFO incoming packet ALLOCATE processed, success (session 000000000000000002)
+INFO incoming packet CREATE_PERMISSION processed, success (session 000000000000000002)
+INFO incoming packet CREATE_PERMISSION processed, success (session 000000000000000001)
+INFO incoming packet CHANNEL_BIND processed, success (session 000000000000000002)
+INFO incoming packet CHANNEL_BIND processed, success (session 000000000000000001)
+```
+
+**结果**：`ChannelOpen` + 双向文本/二进制 OK；`RESULT mode=L4-TURN b_mode=turn ok=true … offer_relay=2 answer_relay=2 text_roundtrip=true binary_roundtrip=true`。
+
+**抓包**（`turn-pool.pcap`）：
+
+```text
+udp port 19585: 92     # 控制
+udp port 19590: 36     # B 的 relay socket
+udp port 19596: 36     # A 的 relay socket
+（19586–19589、19591–19595、19597–19599 均为 0）
+```
+
+中继流量为 `172.17.0.8:19590 ↔ 172.17.0.8:19596`（`tcpdump -nn -r /interop/turn-pool.pcap 'udp port 19590 or udp port 19596'`）。
+
+**结论**：**标准 TURN 端口池（无 multiplex-peer，`min-port=19586 max-port=19599`）下，同一实例上的两个 relay-only peer 成功建连**——各拿不同 relay 端口、无共享 peer 冲突。这是 F2 的**可靠解法**（每个 allocation 独立 relay 端口）；代价是放开端口段（v7 已预留 50000–60000/UDP；本轮用 19586–19599 作临时测试端口）。**未在公网/云安全组验证**。
+
+### 10.2 可选：`relay-threads=2` + 3 个 relay-only 客户端 → 第 3 个同线程冲突（400）
+
+在 §9.1 的 multiplex-peer `relay-threads=2`（19586/19587）单实例上，用 `interop_stun_turn turn3` 创建 3 个 relay-only peer：A、B 先 `create_offer` 各分配一个 relay；C（第 3 个客户端）再 `accept_offer` 分配第 3 个。
+
+**本次运行（`turn3.log`，C 答 A 的 offer）**：
+
+```text
+[interop] turn3 relay ports: A=Some(19587) B=Some(19586) C=Some(19587)
+[interop] turn3 pair=A<->C same_relay_port=true (C is the 3rd client)
+[interop] turn3 EXPECTED FAILURE for same-relay-port pair A<->C: A: timed out after 10s waiting for ChannelOpen
+[interop] RESULT mode=TURN3 same_relay_port=true ok=true (A<->C failed as expected) port_a=Some(19587) port_b=Some(19586) port_c=Some(19587)
+```
+
+**第二次（`turn3b.log`，C 答 B 的 offer；重启实例后的新分配）三者全落同一线程**：
+
+```text
+[interop] turn3 relay ports: A=Some(19587) B=Some(19587) C=Some(19587)
+[interop] turn3 pair=B<->C same_relay_port=true (C is the 3rd client)
+[interop] turn3 EXPECTED FAILURE for same-relay-port pair B<->C: B: timed out after 10s waiting for ChannelOpen
+```
+
+coturn 日志（`turnserver-a-turn3.log`）对同端口 pair 的 `CREATE_PERMISSION` 反复报（共 32 次）：
+
+```text
+incoming packet CREATE_PERMISSION processed, error 400: Peer address already used by another multiplex-peer allocation
+```
+
+**结论**：`relay-threads=2` 下 3 个 relay-only 客户端时，**第 3 个客户端与先前的某个客户端同 relay 线程/同 relay 端口**（线程 = `hash_int32(客户端 UDP 源端口) % relay_threads`，非轮询；实测出现「C 与 A 同端口」和「三者全同端口」两种）；同端口的一对互相建连被 coturn `400 Peer address already used by another multiplex-peer allocation` 拒绝、ICE 超时。**`relay-threads=2` 最多可靠支持 2 个 relay-only 客户端（每线程 1 个），且能否成对成功还是概率性的**：本次 `all` 的 `rt2` 第 1 次尝试两客户端同为 19586 → 400 超时（`rt2-attempt1-same-thread.log`），第 2 次才分落 19586/19587 成功。因此它不是可扩展的 F2 解法。
+
+### 10.3 F2 方案对比（更新）
+
+| 方案 | 实测结果 | 可靠性 |
+|---|---|---|
+| **标准 TURN 端口池**（无 multiplex-peer，`min-port..max-port`） | ✅ 2 relay-only peer 成功，各拿不同 relay 端口（19596/19590） | **可靠**（每 allocation 独立端口）；需放开端口段 |
+| `relay-threads=2` multiplex-peer | ⚠️ 2 客户端可成功（不同线程时）；3 客户端第 3 个同线程 → 400；本次 `all` 首次尝试同线程失败 | **概率性**（线程 = hash(src port) % N）；容量≈线程数；非通用解 |
+| 单边 TURN（`relay-threads=1`，仅一端 relay） | ✅ 成功（§9.2） | 仅适用能打洞的一端 |
+| 双实例（§4.3） | ✅ 成功 | 特定拓扑/测试 |
+
+→ **建议 L4 采用标准 TURN 端口池**（`min-port/max-port` 如 50000–60000/UDP，或按需收窄），与 v7「50000–60000 按需」一致；`multiplex-peer` 保留给单边/非 L4 场景或作为兼容选项。需 lead 决策并同步端口表/防火墙/文档（`turnserver.conf.example` 等，lead 管）。

@@ -58,7 +58,12 @@ RELAY_A=19586
 RELAY_A2=19587   # relay-threads=2 second port (F2 follow-up)
 CTRL_B=19595
 RELAY_B=19596
-ALL_PORTS="$CTRL_A $RELAY_A $RELAY_A2 $CTRL_B $RELAY_B"
+# Standard TURN port pool scenario uses 19586-19599 (task-27); publish the
+# whole range once so pool allocations (any port in the range) are reachable
+# from the host, and the 19586/19587/19595/19596 scenarios share it.
+POOL_MIN=19586
+POOL_MAX=19599
+ALL_PORTS="$(seq 19585 19599 | tr '\n' ' ')"
 
 export PATH="$HOME/.cargo/bin:$PATH"
 export CARGO_HOME="${CARGO_HOME:-/tmp/cargo-home}"
@@ -141,10 +146,9 @@ ensure_runtime_image() {
 
 # --------------------------------------------------------------- container --
 start_container() {
-  log "start container $CONTAINER (published UDP $CTRL_A,$RELAY_A,$RELAY_A2,$CTRL_B,$RELAY_B on 127.0.0.1)"
+  log "start container $CONTAINER (published UDP $CTRL_A and pool range $POOL_MIN-$POOL_MAX on 127.0.0.1)"
   docker run -d --name "$CONTAINER" \
-    -p "127.0.0.1:$CTRL_A:$CTRL_A/udp" -p "127.0.0.1:$RELAY_A:$RELAY_A/udp" -p "127.0.0.1:$RELAY_A2:$RELAY_A2/udp" \
-    -p "127.0.0.1:$CTRL_B:$CTRL_B/udp" -p "127.0.0.1:$RELAY_B:$RELAY_B/udp" \
+    -p "127.0.0.1:$CTRL_A:$CTRL_A/udp" -p "127.0.0.1:$POOL_MIN-$POOL_MAX:$POOL_MIN-$POOL_MAX/udp" \
     -v "$BIN_DIR:/coturn-bin:ro" -v "$WORK_DIR:/interop" \
     "$RUNTIME_IMAGE" sleep infinity >/dev/null
   CIP="$(docker inspect -f '{{range .NetworkSettings.Networks}}{{.IPAddress}}{{end}}' "$CONTAINER")"
@@ -397,28 +401,40 @@ scenario_flow() {
 # relay ports 19586 and 19587. Two relay-only peers should land on different
 # relay threads (round-robin) and get distinct relay candidates.
 scenario_rt2() {
-  local user pass
+  local user pass attempt rc
   user="$(sed -n 1p "$WORK_DIR/creds.txt")"
   pass="$(sed -n 2p "$WORK_DIR/creds.txt")"
-  stop_turnservers
-  start_single_instance 2 1
-  start_capture turn-rt2 "udp port $CTRL_A or udp port $RELAY_A or udp port $RELAY_A2"
-  sleep 1
-  run_example turn-rt2 turn \
-    --turn-a "turn:127.0.0.1:$CTRL_A?transport=udp" \
-    --turn-b "turn:127.0.0.1:$CTRL_A?transport=udp" \
-    --user "$user" --pass "$pass" --timeout 25 --sdp-out "$WORK_DIR/sdp-rt2" \
-    || die "L4 TURN relay-threads=2 interop failed (see $WORK_DIR/turn-rt2.log)"
-  sleep 1
-  stop_capture turn-rt2
-  summarize_pcap turn-rt2
-  cp "$WORK_DIR/turnserver-a.log" "$WORK_DIR/turnserver-a-rt2.log"
-  if grep -q "127.0.0.1 19586 typ relay" "$WORK_DIR/turn-rt2.log" \
-    && grep -q "127.0.0.1 19587 typ relay" "$WORK_DIR/turn-rt2.log"; then
-    echo "[interop] relay-threads=2: distinct relay candidates 127.0.0.1:19586 and 127.0.0.1:19587 observed"
-  else
-    die "relay-threads=2 did not yield distinct relay candidates (expected 19586 and 19587)"
-  fi
+  # coturn picks the relay thread as hash_int32(client UDP source port) % relay_threads
+  # (netengine.c send_socket_to_general_relay), NOT round-robin. With 2 threads two
+  # clients collide on the same relay port ~half the time -> 400. Retry with a fresh
+  # server until the two relay candidates differ (up to 5 attempts).
+  for attempt in 1 2 3 4 5; do
+    stop_turnservers
+    start_single_instance 2 1
+    start_capture turn-rt2 "udp port $CTRL_A or udp port $RELAY_A or udp port $RELAY_A2"
+    sleep 1
+    log "rt2 attempt $attempt/5: two relay-only peers on one relay-threads=2 instance"
+    if run_example turn-rt2 turn \
+      --turn-a "turn:127.0.0.1:$CTRL_A?transport=udp" \
+      --turn-b "turn:127.0.0.1:$CTRL_A?transport=udp" \
+      --user "$user" --pass "$pass" --timeout 10 --sdp-out "$WORK_DIR/sdp-rt2"; then
+      rc=0
+    else
+      rc=$?
+    fi
+    sleep 1
+    stop_capture turn-rt2
+    summarize_pcap turn-rt2
+    if grep -q "127.0.0.1 19586 typ relay" "$WORK_DIR/turn-rt2.log" \
+      && grep -q "127.0.0.1 19587 typ relay" "$WORK_DIR/turn-rt2.log"; then
+      [ "$rc" = "0" ] || die "rt2: distinct relay ports observed but connection failed (rc=$rc, see $WORK_DIR/turn-rt2.log)"
+      cp "$WORK_DIR/turnserver-a.log" "$WORK_DIR/turnserver-a-rt2.log"
+      echo "[interop] relay-threads=2: distinct relay candidates 127.0.0.1:19586 and 127.0.0.1:19587 observed on attempt $attempt; both relay-only peers connected"
+      return 0
+    fi
+    echo "[interop] rt2 attempt $attempt: both peers landed on the same relay thread/port (hash(client source port) % 2); retrying with a fresh server"
+  done
+  die "relay-threads=2: no attempt yielded distinct relay ports in 5 tries (hash-based thread assignment collided every time)"
 }
 
 # F2 follow-up (2, optional): relay-threads=1 single instance, only the
@@ -445,11 +461,130 @@ scenario_onesided() {
   cp "$WORK_DIR/turnserver-a.log" "$WORK_DIR/turnserver-a-one-sided.log"
 }
 
+# WP7q (task-27): standard TURN port pool — multiplex-peer is OFF (4.19.2 has no
+# --no-multiplex-peer flag; it is simply not enabled). Each allocation gets its
+# own relay socket/port from min-port..max-port, so two relay-only peers get
+# distinct relayed addresses and no shared-peer demux conflict.
+write_pool_config() {
+  local secret="$1"
+  cat > "$WORK_DIR/turnserver-pool.conf" <<EOF
+# SgLink v7 interop: standard TURN port pool (generated by scripts/interop-stun-turn/run.sh)
+# NOTE: coturn 4.19.2 has no --no-multiplex-peer flag; multiplex-peer is off by default.
+#       (Do NOT add "multiplex-peer" here.)
+listening-ip=0.0.0.0
+listening-port=$CTRL_A
+no-tcp
+no-tls
+fingerprint
+relay-ip=$CIP
+external-ip=127.0.0.1/$CIP
+min-port=$POOL_MIN
+max-port=$POOL_MAX
+relay-threads=1
+use-auth-secret
+static-auth-secret=$secret
+allow-loopback-peers
+realm=sglink
+cli=no
+simple-log
+log-file=/interop/turnserver-pool.log
+verbose
+EOF
+}
+
+start_pool_server() {
+  local secret i ok=0
+  secret="$(cat "$WORK_DIR/turn-secret.txt")"
+  stop_turnservers
+  write_pool_config "$secret"
+  rm -f "$WORK_DIR/turnserver-pool.log"
+  log "start single coturn A in STANDARD TURN PORT-POOL mode (min-port=$POOL_MIN max-port=$POOL_MAX, no multiplex-peer)"
+  docker exec -d "$CONTAINER" /coturn-bin/turnserver -c /interop/turnserver-pool.conf
+  for i in $(seq 1 40); do
+    if docker exec "$CONTAINER" sh -c "ss -ulnp | grep -q ':$CTRL_A '"; then
+      ok=1
+      break
+    fi
+    sleep 0.5
+  done
+  [ "$ok" = "1" ] || { docker exec "$CONTAINER" sh -c 'tail -25 /interop/turnserver-pool.log 2>/dev/null' >&2 || true; die "pool turnserver did not listen in time"; }
+  docker exec "$CONTAINER" sh -c "ss -ulnp | grep -E ':(19585|19586|19587|19595|19596) '" | tee "$WORK_DIR/ss-pool-startup.txt" || true
+  grep -E "Total relay threads|UDP listener|multiplex" "$WORK_DIR/turnserver-pool.log" | tee "$WORK_DIR/turnserver-pool-startup.txt" || true
+}
+
+scenario_pool() {
+  local user pass ports count
+  user="$(sed -n 1p "$WORK_DIR/creds.txt")"
+  pass="$(sed -n 2p "$WORK_DIR/creds.txt")"
+  start_pool_server
+  start_capture turn-pool "udp portrange $POOL_MIN-$POOL_MAX or udp port $CTRL_A"
+  sleep 1
+  run_example turn-pool turn \
+    --turn-a "turn:127.0.0.1:$CTRL_A?transport=udp" \
+    --turn-b "turn:127.0.0.1:$CTRL_A?transport=udp" \
+    --user "$user" --pass "$pass" --timeout 25 --sdp-out "$WORK_DIR/sdp-pool" \
+    || die "standard TURN port-pool interop failed (see $WORK_DIR/turn-pool.log)"
+  sleep 1
+  stop_capture turn-pool
+  summarize_pcap turn-pool
+  # Distinct relay ports from coturn's "Local relay addr: <ip>:<port>" lines.
+  ports="$(grep -a "Local relay addr" "$WORK_DIR/turnserver-pool.log" | sed 's/.*://' | sort -u | tr '\n' ' ')"
+  count="$(printf '%s\n' "$ports" | wc -w | tr -d ' ')"
+  echo "[interop] standard TURN pool relay ports allocated: $ports (distinct=$count)"
+  if [ "$count" -lt 2 ]; then
+    die "standard TURN port pool did not allocate two distinct relay ports (got: $ports)"
+  fi
+  cp "$WORK_DIR/turnserver-pool.log" "$WORK_DIR/turnserver-a-pool.log"
+}
+
+# Optional (task-27): 3 relay-only clients against multiplex-peer relay-threads=2.
+# Round-robin/thread assignment puts the 3rd client on the same relay thread as
+# one of the first two -> same relay port -> pairing those two hits 400.
+scenario_turn3() {
+  local user pass attempt rc1 rc2
+  user="$(sed -n 1p "$WORK_DIR/creds.txt")"
+  pass="$(sed -n 2p "$WORK_DIR/creds.txt")"
+  # 3 relay-only clients on relay-threads=2: with hash-based thread selection the 3rd
+  # client shares a relay port with one of the first two in most runs (it may also be
+  # the lone client on its thread -> retry). Both answer targets are tried per attempt.
+  for attempt in 1 2 3 4; do
+    stop_turnservers
+    start_single_instance 2 1
+    start_capture turn3 "udp port $CTRL_A or udp port $RELAY_A or udp port $RELAY_A2"
+    sleep 1
+    log "turn3 attempt $attempt/4 run 1/2: 3 relay-only clients; C answers A (--turn3-answer a)"
+    if run_example turn3 turn3 --turn-a "turn:127.0.0.1:$CTRL_A?transport=udp" \
+      --user "$user" --pass "$pass" --timeout 10 --turn3-answer a --sdp-out "$WORK_DIR/sdp-turn3"; then
+      rc1=0
+    else
+      rc1=$?
+    fi
+    log "turn3 attempt $attempt/4 run 2/2: 3 relay-only clients; C answers B (--turn3-answer b)"
+    if run_example turn3b turn3 --turn-a "turn:127.0.0.1:$CTRL_A?transport=udp" \
+      --user "$user" --pass "$pass" --timeout 10 --turn3-answer b --sdp-out "$WORK_DIR/sdp-turn3b"; then
+      rc2=0
+    else
+      rc2=$?
+    fi
+    sleep 1
+    stop_capture turn3
+    summarize_pcap turn3
+    if grep -q "same_relay_port=true" "$WORK_DIR/turn3.log" "$WORK_DIR/turn3b.log" \
+      && grep -aq "error 400: Peer address already used by another multiplex-peer allocation" "$WORK_DIR/turnserver-a.log"; then
+      cp "$WORK_DIR/turnserver-a.log" "$WORK_DIR/turnserver-a-turn3.log"
+      echo "[interop] turn3: 3rd relay-only client shares a relay port with one of the first two; same-port pair got coturn 400 as expected (attempt $attempt; rc1=$rc1 rc2=$rc2)"
+      return 0
+    fi
+    echo "[interop] turn3 attempt $attempt: no same-relay-port pair observed (3rd client may have landed alone on the other thread); retrying with a fresh server"
+  done
+  die "turn3: no attempt produced a same-relay-port pair + coturn 400 in 4 tries"
+}
+
 # -------------------------------------------------------------------- main --
 main() {
   case "$SCENARIO" in
-    all|stun|turn|flow|rt2|onesided) ;;
-    *) die "unknown scenario '$SCENARIO' (expected all|stun|turn|flow|rt2|onesided)" ;;
+    all|stun|turn|flow|rt2|onesided|pool|turn3) ;;
+    *) die "unknown scenario '$SCENARIO' (expected all|stun|turn|flow|rt2|onesided|pool|turn3)" ;;
   esac
   preflight
   trap cleanup EXIT
@@ -477,6 +612,8 @@ main() {
       ;;
     rt2) scenario_rt2 ;;
     onesided) scenario_onesided ;;
+    pool) scenario_pool ;;
+    turn3) scenario_turn3 ;;
     all)
       start_turnservers
       scenario_stun
@@ -484,6 +621,8 @@ main() {
       scenario_flow
       scenario_rt2
       scenario_onesided
+      scenario_pool
+      scenario_turn3
       ;;
   esac
 

@@ -2,13 +2,13 @@
 # SPDX-License-Identifier: AGPL-3.0-or-later
 #
 # Stop the coturn interop container started by run.sh and verify that the
-# temporary UDP test ports (19585/19586/19587/19595/19596) are free again.
+# temporary UDP test ports (19585-19599) are free again.
 # Never touches any other process (e.g. an existing turnserver on 3480 or
 # services on 9585/9586).
 set -euo pipefail
 
 CONTAINER="${SGLINK_COTURN_CONTAINER:-sglink-coturn-interop}"
-PORTS="${SGLINK_INTEROP_PORTS:-19585 19586 19587 19595 19596}"
+PORTS="${SGLINK_INTEROP_PORTS:-$(seq 19585 19599 | tr '\n' ' ')}"
 
 if docker rm -f "$CONTAINER" >/dev/null 2>&1; then
   echo "removed container $CONTAINER"

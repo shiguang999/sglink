@@ -8,7 +8,11 @@
 // 2. Optionally logs in against the 9585 account/device API (Bearer token, kept
 //    only in memory) to list the user's devices.
 // 3. Connects to a peer by device id using the same protocol as sglink-flow:
-//      * offerer = the side whose device_id sorts first (plain string order);
+//      * the side that clicks 「连接」 is the initiator and always the offerer
+//        (L2 and L4). The answerer path is only used when an rtc_offer that
+//        arrived while idle was stashed (pendingOffers) — the peer that sent
+//        that offer is the initiator (matches forced-offerer peers such as
+//        sglink-ui's connect_peer_as_offerer / the web_host_stream example);
 //      * non-trickle SDP (candidates are embedded in the SDP; no trickle);
 //      * `rtc_offer` / `rtc_answer` are carried inside
 //        `signal.data` via `{"type":"signal","to":...,"data":{...}}`;
@@ -48,12 +52,44 @@
   const LOG_LIMIT = 300;
   const BINARY_SAMPLE = [0x00, 0x01, 0x02, 0x03, 0x04, 0x05, 0x06, 0x07];
 
+  // WebCodecs H.264 decoder probe order. The codec string is normally derived
+  // from the SPS in the first keyframe (`avc1.PPCCLL`); these are fallbacks.
+  const VIDEO_FALLBACK_CODECS = ['avc1.64001f', 'avc1.4d401f', 'avc1.42001f'];
+  const VIDEO_MAX_PENDING = 90;
+  const SWIPE_MIN_NORMALIZED = 0.02;
+
+  // Android `KeyEvent.KEYCODE_*` values understood by `sglink-input`'s mapping
+  // table (crates/sglink-input/src/mapping.rs). Printable keys are sent as
+  // `InputEvent::Text` on keydown instead of Key.
+  const ANDROID_KEYCODES = {
+    Enter: 66,
+    Backspace: 67,
+    Tab: 61,
+    ' ': 62,
+    Escape: 4,
+    Delete: 112,
+    ArrowUp: 19,
+    ArrowDown: 20,
+    ArrowLeft: 21,
+    ArrowRight: 22,
+    Home: 3,
+    End: 123,
+    PageUp: 92,
+    PageDown: 93,
+    Shift: 59,
+    Control: 113,
+    Alt: 57,
+    Meta: 117,
+  };
+
   const LOG_LABELS = {
     system: '系统',
     out: '发出',
     in: '收到',
     'out-binary': '发出 · 二进制',
     'in-binary': '收到 · 二进制',
+    'out-input': '发出 · 输入',
+    'in-input': '收到 · 输入',
     error: '错误',
     warn: '提示',
   };
@@ -126,6 +162,16 @@
     btnSend: $('btn-send'),
     btnSendBinary: $('btn-send-binary'),
     composerHint: $('composer-hint'),
+
+    videoPanel: $('video-panel'),
+    videoStage: $('video-stage'),
+    videoStats: $('video-stats'),
+    videoPlaceholder: $('video-placeholder'),
+    videoPlaceholderTitle: $('video-placeholder-title'),
+    videoPlaceholderText: $('video-placeholder-text'),
+    remoteVideo: $('remote-video'),
+    remoteTextInput: $('remote-text-input'),
+    btnSendRemoteText: $('btn-send-remote-text'),
   };
 
   // -------------------------------------------------------------------------
@@ -169,8 +215,10 @@
   };
 
   // Offers received while completely idle are held briefly so the user can
-  // answer them by clicking "连接 <from>". They are never auto-accepted.
-  // Map<from, {from, kind, level, sdp, receivedAt}>
+  // answer them by clicking "连接 <from>". They are never auto-accepted, and
+  // only a held (fresh) offer makes the page answerer — otherwise 「连接」
+  // always sends its own rtc_offer (initiator = offerer, independent of
+  // device_id order). Map<from, {from, kind, level, sdp, receivedAt}>
   const pendingOffers = new Map();
 
   // -------------------------------------------------------------------------
@@ -758,12 +806,13 @@
 
     if (!ctx && !state.connecting && kind === 'rtc_offer') {
       // Idle: remember a solicited offer so clicking "连接 <from>" can answer it.
-      // Never auto-accept; expires after 60 s; only used when ownId > from.
+      // Never auto-accept; expires after 60 s; a fresh held offer is the only
+      // case where clicking 「连接」 answers as answerer instead of offering.
       pendingOffers.set(from, { ...signal, receivedAt: Date.now() });
       prunePendingOffers();
       addLog(
         'system',
-        `收到来自 ${from} 的 rtc_offer（已暂存 ${Math.round(PENDING_OFFER_TTL_MS / 1000)} 秒）；把 ${from} 填入对方设备 ID 并点击「连接」即可应答。`,
+        `收到来自 ${from} 的 rtc_offer（已暂存 ${Math.round(PENDING_OFFER_TTL_MS / 1000)} 秒）；把 ${from} 填入对方设备 ID 并点击「连接」即以 answerer 应答。`,
       );
       renderRoleHint();
       return;
@@ -978,11 +1027,16 @@
         // ignore
       }
     }
+    // The session is gone (disconnect / endSession / failed attempt): stop the
+    // WebCodecs decoder and return the video panel to its placeholder state.
+    resetVideo();
   }
 
   /** One ICE attempt (L2 or L4) from SDP exchange through DataChannel open. */
-  async function performRtcAttempt(target, level, rtcConfiguration) {
-    const role = state.ownId < target ? 'offerer' : 'answerer';
+  async function performRtcAttempt(target, level, rtcConfiguration, roleOverride) {
+    // 「连接」的发起方总是 offerer（L2/L4 同一套 rtc_offer/rtc_answer）。
+    // answerer 只用于应答闲置时暂存的 rtc_offer（那说明对方才是发起方）。
+    const role = roleOverride === 'answerer' ? 'answerer' : 'offerer';
     const signalLevel = level === 'turn' ? 'turn' : undefined;
     const roleText = role === 'offerer' ? 'offerer（本机发 offer）' : 'answerer（本机回 answer）';
     const levelText = levelLabel(level);
@@ -1189,27 +1243,30 @@
     state.rtcInbox.length = 0;
     for (const waiter of state.rtcWaiters.splice(0)) clearTimeout(waiter.timer);
 
-    // A held offer from the target can be answered immediately when this side
-    // is the answerer (ownId > target). An offer from a smaller id would mean
-    // the peer violated the role election, so it is discarded.
+    // Role: clicking 「连接」 makes this page the initiator → offerer, regardless
+    // of device_id order (pairs with accept_incoming hosts such as sglink-ui
+    // and `web_host_stream`). Only a fresh rtc_offer that arrived while idle
+    // and was stashed makes this page the answerer — that peer initiated.
     const held = pendingOffers.get(target);
+    let attemptRole = 'offerer';
     if (held) {
       pendingOffers.delete(target);
       const fresh = Date.now() - held.receivedAt <= PENDING_OFFER_TTL_MS;
-      if (fresh && state.ownId > target) {
+      if (fresh) {
         state.rtcInbox.push({ from: held.from, kind: held.kind, level: held.level, sdp: held.sdp });
+        attemptRole = 'answerer';
         addLog(
           'system',
           `使用暂存的来自 ${target} 的 rtc_offer（${held.level === 'turn' ? 'L4 TURN' : 'L2 P2P'}）；本机作为 answerer 应答。`,
         );
-      } else if (fresh) {
-        addLog('system', `丢弃来自 ${target} 的暂存 offer：本机 device_id 字典序较小，应由本机发起 offer。`);
+      } else {
+        addLog('system', `丢弃来自 ${target} 的过期暂存 offer；本机作为 offerer 发起连接。`);
       }
     }
 
     addLog(
       'system',
-      `开始连接 ${target}（本机 ${state.ownId}；${state.ownId < target ? '本机字典序较小 → offerer' : '对方字典序较小 → 本机 answerer'}）`,
+      `开始连接 ${target}（本机 ${state.ownId}；${attemptRole === 'offerer' ? '本机发起 → offerer（发 rtc_offer）' : '应答暂存 offer → answerer（回 rtc_answer）'}）`,
     );
     renderConn();
 
@@ -1239,9 +1296,12 @@
       renderConn();
       let l2Error = null;
       try {
-        await performRtcAttempt(target, 'p2p', {
-          iceServers: [{ urls: [state.stunUrl] }],
-        });
+        await performRtcAttempt(
+          target,
+          'p2p',
+          { iceServers: [{ urls: [state.stunUrl] }] },
+          attemptRole,
+        );
         return;
       } catch (error) {
         if (isCancelled(error) || runId !== state.runToken) return;
@@ -1274,12 +1334,17 @@
       state.phase = 'L4 TURN：正在通过 TURN 中继建立 WebRTC 连接…';
       renderConn();
       try {
-        await performRtcAttempt(target, 'turn', {
-          iceServers: [
-            { urls: turnUrls, username: credentials.username, credential: credentials.password },
-          ],
-          iceTransportPolicy: 'relay',
-        });
+        await performRtcAttempt(
+          target,
+          'turn',
+          {
+            iceServers: [
+              { urls: turnUrls, username: credentials.username, credential: credentials.password },
+            ],
+            iceTransportPolicy: 'relay',
+          },
+          attemptRole,
+        );
         return;
       } catch (error) {
         if (isCancelled(error) || runId !== state.runToken) return;
@@ -1324,6 +1389,8 @@
     els.messageInput.disabled = !ready;
     els.btnSend.disabled = !ready || els.messageInput.value.length === 0;
     els.btnSendBinary.disabled = !ready;
+    els.remoteTextInput.disabled = !ready;
+    els.btnSendRemoteText.disabled = !ready || els.remoteTextInput.value.length === 0;
     els.pillDc.className = 'pill' + (ready ? ' on' : '');
     els.pillDcText.textContent = ready
       ? 'DataChannel 已打开'
@@ -1331,8 +1398,8 @@
         ? `DataChannel ${ctx.dc.readyState}`
         : 'DataChannel 未打开';
     els.composerHint.textContent = ready
-      ? 'Enter 发送 · Shift+Enter 换行 · 也可发送 8 字节二进制示例帧'
-      : '连接建立并打开 DataChannel 后才能收发消息。';
+      ? 'Enter 发送文本消息 · Shift+Enter 换行 · 画面：点击=Tap、拖动=Swipe、聚焦后按键=Key/Text'
+      : '连接建立并打开 DataChannel 后才能收发消息与发送输入。';
   }
 
   function updateDeviceButtons() {
@@ -1357,14 +1424,14 @@
       hint.dataset.kind = 'active';
       return;
     }
+    prunePendingOffers();
     if (!raw) {
-      prunePendingOffers();
       const offers = Array.from(pendingOffers.values());
       if (offers.length) {
-        hint.textContent = `待应答的 offer：${offers.map((offer) => offer.from).join('、')}（已暂存 60 秒）；填入对方设备 ID 后点击「连接」即可应答。`;
+        hint.textContent = `待应答的 offer：${offers.map((offer) => offer.from).join('、')}（已暂存 60 秒）；填入对方设备 ID 后点击「连接」即以 answerer 应答。`;
         hint.dataset.kind = 'info';
       } else {
-        hint.textContent = '填写对方设备 ID 后，这里会显示本机将担任 offerer 还是 answerer。';
+        hint.textContent = '填写对方设备 ID 后点击「连接」：本机是发起方，作为 offerer 发 rtc_offer（L2/L4 同一套 offer/answer）。';
         hint.dataset.kind = '';
       }
       return;
@@ -1380,8 +1447,13 @@
       hint.dataset.kind = 'error';
       return;
     }
-    const isOfferer = state.ownId < raw;
-    hint.textContent = `按字典序：${state.ownId} ${isOfferer ? '<' : '>'} ${raw} → 本机作为 ${isOfferer ? 'offerer（发 rtc_offer）' : 'answerer（回 rtc_answer）'}`;
+    const held = pendingOffers.get(raw);
+    if (held) {
+      hint.textContent = `已暂存来自 ${raw} 的 rtc_offer（${held.level === 'turn' ? 'L4 TURN' : 'L2 P2P'}）；点击「连接」→ 本机作为 answerer（回 rtc_answer）应答。`;
+      hint.dataset.kind = 'info';
+      return;
+    }
+    hint.textContent = `本机发起连接 → 本机作为 offerer（发 rtc_offer）；不再按 device_id 字典序决定角色（L2/L4 同一套 offer/answer）。`;
     hint.dataset.kind = 'info';
   }
 
@@ -1411,7 +1483,7 @@
     if (connected) {
       title = `已连接 ${ctx.peerId}`;
       sub = `${levelLabel(ctx.level)} · ${
-        ctx.role === 'offerer' ? 'offerer（本机字典序较小）' : 'answerer（本机字典序较大）'
+        ctx.role === 'offerer' ? 'offerer（本机发起）' : 'answerer（应答对端 offer）'
       }`;
       if (ctx.pc && ctx.pc.connectionState === 'disconnected') {
         sub += ' · 连接暂时中断，等待恢复…';
@@ -1452,6 +1524,7 @@
     updateComposer();
     updateDeviceButtons();
     renderRoleHint();
+    updateVideoUi();
   }
 
   // -------------------------------------------------------------------------
@@ -1465,23 +1538,959 @@
       return;
     }
     if (data instanceof ArrayBuffer) {
-      addLog('in-binary', bytesSummary(new Uint8Array(data)));
+      handleBinaryFrame(ctx, new Uint8Array(data));
       return;
     }
     if (ArrayBuffer.isView(data)) {
-      addLog('in-binary', bytesSummary(new Uint8Array(data.buffer, data.byteOffset, data.byteLength)));
+      handleBinaryFrame(ctx, new Uint8Array(data.buffer, data.byteOffset, data.byteLength));
       return;
     }
     if (typeof Blob !== 'undefined' && data instanceof Blob) {
       data
         .arrayBuffer()
         .then((buffer) => {
-          if (!ctx.closing) addLog('in-binary', bytesSummary(new Uint8Array(buffer)));
+          if (!ctx.closing) handleBinaryFrame(ctx, new Uint8Array(buffer));
         })
         .catch((error) => addLog('warn', '读取二进制消息失败：' + describeError(error)));
       return;
     }
     addLog('in', String(data));
+  }
+
+  // -------------------------------------------------------------------------
+  // Video (WebCodecs VideoDecoder → <canvas>) + InputEvent over DataChannel
+  // -------------------------------------------------------------------------
+  //
+  // Wire format (mirrors sglink-stream::protocol / sglink-interconnect::channel):
+  //   frame   = uleb128(len) || CBOR(LinkMessage)
+  //   Media   = {"t":"Media","b":{codec,flags,width,height,pts_ms,payload}}
+  //             codec 1 = H.264 Annex-B; flags bit0 = keyframe; payload = bytes
+  //   Input   = {"t":"Input","b":<InputEvent>}
+  //   InputEvent (internally tagged by "k"):
+  //             {"k":"Tap","x":0..1,"y":0..1}
+  //             {"k":"Swipe","from_x":..,"from_y":..,"to_x":..,"to_y":..,"duration_ms":..}
+  //             {"k":"Key","code":<Android keycode>,"down":true|false}
+  //             {"k":"Text","text":"..."}
+  //
+  // The page has no bundler and CSP allows only same-origin scripts, so the
+  // minimal CBOR decoder/encoder is inlined below.
+
+  const CBOR_MAX_DEPTH = 16;
+  const textEncoder = new TextEncoder();
+
+  function decodeFloat16(half) {
+    const sign = half & 0x8000 ? -1 : 1;
+    const exponent = (half >> 10) & 0x1f;
+    const fraction = half & 0x3ff;
+    if (exponent === 0) return sign * 2 ** -14 * (fraction / 1024);
+    if (exponent === 31) return fraction ? NaN : sign * Infinity;
+    return sign * 2 ** (exponent - 15) * (1 + fraction / 1024);
+  }
+
+  // Minimal CBOR decoder: uint / negint / bytes / text / array / map / tag /
+  // bool / null / float16/32/64 (enough for LinkMessage + MediaPacket + InputEvent).
+  function cborDecode(bytes, start) {
+    const view = bytes instanceof Uint8Array ? bytes : new Uint8Array(bytes);
+    let pos = start || 0;
+
+    function need(count) {
+      if (pos + count > view.length) throw new Error('CBOR 数据不完整');
+    }
+    function readUint(info) {
+      if (info < 24) return info;
+      if (info === 24) {
+        need(1);
+        return view[pos++];
+      }
+      if (info === 25) {
+        need(2);
+        const value = (view[pos] << 8) | view[pos + 1];
+        pos += 2;
+        return value;
+      }
+      if (info === 26) {
+        need(4);
+        const value =
+          ((view[pos] << 24) | (view[pos + 1] << 16) | (view[pos + 2] << 8) | view[pos + 3]) >>> 0;
+        pos += 4;
+        return value;
+      }
+      if (info === 27) {
+        need(8);
+        const hi =
+          ((view[pos] << 24) | (view[pos + 1] << 16) | (view[pos + 2] << 8) | view[pos + 3]) >>> 0;
+        const lo =
+          ((view[pos + 4] << 24) |
+            (view[pos + 5] << 16) |
+            (view[pos + 6] << 8) |
+            view[pos + 7]) >>>
+          0;
+        pos += 8;
+        return hi * 4294967296 + lo;
+      }
+      if (info === 31) return -1; // indefinite length
+      throw new Error('CBOR 长度字段非法');
+    }
+
+    function decode(depth) {
+      if (depth > CBOR_MAX_DEPTH) throw new Error('CBOR 嵌套过深');
+      need(1);
+      const head = view[pos++];
+      const major = head >> 5;
+      const info = head & 0x1f;
+      switch (major) {
+        case 0:
+          return readUint(info);
+        case 1: {
+          const length = readUint(info);
+          if (length < 0) throw new Error('CBOR 负整数长度非法');
+          return -1 - length;
+        }
+        case 2: {
+          const length = readUint(info);
+          if (length < 0) {
+            const parts = [];
+            for (;;) {
+              need(1);
+              if (view[pos] === 0xff) {
+                pos += 1;
+                break;
+              }
+              const chunk = decode(depth + 1);
+              if (!(chunk instanceof Uint8Array)) throw new Error('CBOR 字节串分块类型错误');
+              parts.push(chunk);
+            }
+            let total = 0;
+            for (const part of parts) total += part.length;
+            const out = new Uint8Array(total);
+            let offset = 0;
+            for (const part of parts) {
+              out.set(part, offset);
+              offset += part.length;
+            }
+            return out;
+          }
+          need(length);
+          const out = view.subarray(pos, pos + length);
+          pos += length;
+          return out;
+        }
+        case 3: {
+          const length = readUint(info);
+          if (length < 0) throw new Error('CBOR 文本串不支持不定长');
+          need(length);
+          const text = new TextDecoder('utf-8', { fatal: true }).decode(
+            view.subarray(pos, pos + length),
+          );
+          pos += length;
+          return text;
+        }
+        case 4: {
+          const length = readUint(info);
+          if (length < 0) {
+            const out = [];
+            for (;;) {
+              need(1);
+              if (view[pos] === 0xff) {
+                pos += 1;
+                break;
+              }
+              out.push(decode(depth + 1));
+            }
+            return out;
+          }
+          if (length > 1000000) throw new Error('CBOR 数组过长');
+          const out = [];
+          for (let index = 0; index < length; index += 1) out.push(decode(depth + 1));
+          return out;
+        }
+        case 5: {
+          const length = readUint(info);
+          if (length < 0) {
+            const out = {};
+            for (;;) {
+              need(1);
+              if (view[pos] === 0xff) {
+                pos += 1;
+                break;
+              }
+              const key = decode(depth + 1);
+              out[typeof key === 'string' ? key : String(key)] = decode(depth + 1);
+            }
+            return out;
+          }
+          if (length > 1000000) throw new Error('CBOR map 过长');
+          const out = {};
+          for (let index = 0; index < length; index += 1) {
+            const key = decode(depth + 1);
+            out[typeof key === 'string' ? key : String(key)] = decode(depth + 1);
+          }
+          return out;
+        }
+        case 6:
+          readUint(info);
+          return decode(depth + 1);
+        case 7:
+          if (info === 20) return false;
+          if (info === 21) return true;
+          if (info === 22 || info === 23) return null;
+          if (info === 24) {
+            need(1);
+            pos += 1;
+            return null;
+          }
+          if (info === 25) {
+            need(2);
+            const half = (view[pos] << 8) | view[pos + 1];
+            pos += 2;
+            return decodeFloat16(half);
+          }
+          if (info === 26) {
+            need(4);
+            const value = new DataView(view.buffer, view.byteOffset + pos, 4).getFloat32(0);
+            pos += 4;
+            return value;
+          }
+          if (info === 27) {
+            need(8);
+            const value = new DataView(view.buffer, view.byteOffset + pos, 8).getFloat64(0);
+            pos += 8;
+            return value;
+          }
+          if (info === 31) throw new Error('CBOR 意外的 break 标记');
+          return null;
+        default:
+          throw new Error(`CBOR major type ${major} 不支持`);
+      }
+    }
+
+    const value = decode(0);
+    return { value, offset: pos };
+  }
+
+  // Minimal CBOR encoder: uint / negint / float64 / text / bytes / array / map /
+  // bool / null. f32 fields (Tap x/y) are sent as float64; serde/ciborium accept
+  // that for Rust `f32` fields. Integers stay integers (u32 code / duration_ms).
+  function cborEncode(value) {
+    const chunks = [];
+
+    function pushHead(major, number) {
+      const base = major << 5;
+      if (number < 24) {
+        chunks.push(base | number);
+      } else if (number < 0x100) {
+        chunks.push(base | 24, number);
+      } else if (number < 0x10000) {
+        chunks.push(base | 25, (number >> 8) & 0xff, number & 0xff);
+      } else if (number < 0x100000000) {
+        chunks.push(
+          base | 26,
+          (number >>> 24) & 0xff,
+          (number >>> 16) & 0xff,
+          (number >>> 8) & 0xff,
+          number & 0xff,
+        );
+      } else {
+        const hi = Math.floor(number / 4294967296);
+        const lo = number >>> 0;
+        chunks.push(
+          base | 27,
+          (hi >>> 24) & 0xff,
+          (hi >>> 16) & 0xff,
+          (hi >>> 8) & 0xff,
+          hi & 0xff,
+          (lo >>> 24) & 0xff,
+          (lo >>> 16) & 0xff,
+          (lo >>> 8) & 0xff,
+          lo & 0xff,
+        );
+      }
+    }
+
+    function pushFloat64(number) {
+      const buffer = new ArrayBuffer(9);
+      const view = new DataView(buffer);
+      view.setUint8(0, 0xfb);
+      view.setFloat64(1, number);
+      chunks.push(new Uint8Array(buffer));
+    }
+
+    function encode(item) {
+      if (item === null || item === undefined) {
+        chunks.push(0xf6);
+        return;
+      }
+      if (typeof item === 'boolean') {
+        chunks.push(item ? 0xf5 : 0xf4);
+        return;
+      }
+      if (typeof item === 'number') {
+        if (Number.isInteger(item) && item >= 0 && item <= Number.MAX_SAFE_INTEGER) {
+          pushHead(0, item);
+          return;
+        }
+        if (Number.isInteger(item) && item < 0 && item >= -Number.MAX_SAFE_INTEGER) {
+          pushHead(1, -1 - item);
+          return;
+        }
+        pushFloat64(item);
+        return;
+      }
+      if (typeof item === 'string') {
+        const encoded = textEncoder.encode(item);
+        pushHead(3, encoded.length);
+        chunks.push(encoded);
+        return;
+      }
+      if (item instanceof Uint8Array) {
+        pushHead(2, item.length);
+        chunks.push(item);
+        return;
+      }
+      if (Array.isArray(item)) {
+        pushHead(4, item.length);
+        for (const element of item) encode(element);
+        return;
+      }
+      if (typeof item === 'object') {
+        const keys = Object.keys(item);
+        pushHead(5, keys.length);
+        for (const key of keys) {
+          encode(key);
+          encode(item[key]);
+        }
+        return;
+      }
+      throw new Error('无法 CBOR 编码：' + typeof item);
+    }
+
+    encode(value);
+    let total = 0;
+    for (const chunk of chunks) total += typeof chunk === 'number' ? 1 : chunk.length;
+    const out = new Uint8Array(total);
+    let offset = 0;
+    for (const chunk of chunks) {
+      if (typeof chunk === 'number') {
+        out[offset] = chunk;
+        offset += 1;
+      } else {
+        out.set(chunk, offset);
+        offset += chunk.length;
+      }
+    }
+    return out;
+  }
+
+  // uleb128(len) || CBOR(message) — the exact `LinkMessage::to_frame` layout.
+  function encodeLinkFrame(message) {
+    const body = cborEncode(message);
+    const prefix = [];
+    let length = body.length;
+    do {
+      let byte = length & 0x7f;
+      length = Math.floor(length / 128);
+      if (length > 0) byte |= 0x80;
+      prefix.push(byte);
+    } while (length > 0);
+    const out = new Uint8Array(prefix.length + body.length);
+    out.set(prefix, 0);
+    out.set(body, prefix.length);
+    return out;
+  }
+
+  // Inverse of `LinkMessage::to_frame` (strict: exact length, no trailing bytes).
+  function parseLinkMessageFrame(input) {
+    const bytes = input instanceof Uint8Array ? input : new Uint8Array(input);
+    let cursor = 0;
+    let length = 0;
+    let shift = 0;
+    for (;;) {
+      if (cursor >= bytes.length || shift > 28) throw new Error('帧长度前缀非法');
+      const byte = bytes[cursor];
+      cursor += 1;
+      length += (byte & 0x7f) * 2 ** shift;
+      if ((byte & 0x80) === 0) break;
+      shift += 7;
+    }
+    if (length > 256 * 1024) throw new Error('帧超过 256 KiB 上限');
+    if (cursor + length !== bytes.length) throw new Error('帧长度与实际字节数不符');
+    const decoded = cborDecode(bytes, cursor);
+    if (decoded.offset !== bytes.length) throw new Error('CBOR 尾部有多余字节');
+    const message = decoded.value;
+    if (!message || typeof message !== 'object' || Array.isArray(message)) {
+      throw new Error('LinkMessage 不是 CBOR map');
+    }
+    if (typeof message.t !== 'string') throw new Error('LinkMessage 缺少字符串字段 t');
+    return message;
+  }
+
+  // SPS NAL (type 7) → `avc1.PPCCLL` from profile_idc / constraint flags / level_idc.
+  function codecStringFromAnnexB(bytes) {
+    const hex2 = (value) => value.toString(16).padStart(2, '0');
+    for (let index = 0; index + 4 < bytes.length; index += 1) {
+      if (bytes[index] !== 0 || bytes[index + 1] !== 0) continue;
+      let header = -1;
+      if (bytes[index + 2] === 1) header = index + 3;
+      else if (bytes[index + 2] === 0 && bytes[index + 3] === 1) header = index + 4;
+      if (header < 0 || header + 3 >= bytes.length) continue;
+      if ((bytes[header] & 0x1f) !== 7) continue;
+      return 'avc1.' + hex2(bytes[header + 1]) + hex2(bytes[header + 2]) + hex2(bytes[header + 3]);
+    }
+    return '';
+  }
+
+  const video = {
+    decoder: null,
+    configured: false,
+    configKey: '',
+    codec: '',
+    generation: 0,
+    pumpSeq: 0,
+    pumping: 0,
+    pending: [],
+    packets: 0,
+    keyframes: 0,
+    chunksDecoded: 0,
+    framesDecoded: 0,
+    dropped: 0,
+    fps: 0,
+    frameTimes: [],
+    lastWidth: 0,
+    lastHeight: 0,
+    lastPtsMs: 0,
+    lastError: '',
+    unsupported: false,
+    failed: false,
+    unsupportedLogged: false,
+    firstFrameAt: 0,
+    canvasCtx: null,
+    drag: null,
+  };
+
+  function clamp01(value) {
+    if (!Number.isFinite(value)) return 0;
+    return Math.min(1, Math.max(0, value));
+  }
+
+  function roundCoord(value) {
+    return Math.round(clamp01(value) * 10000) / 10000;
+  }
+
+  function formatCoord(value) {
+    return typeof value === 'number' ? value.toFixed(3) : String(value);
+  }
+
+  function describeInputEvent(event) {
+    if (!event || typeof event !== 'object') return String(event);
+    switch (event.k) {
+      case 'Tap':
+        return `Tap x=${formatCoord(event.x)} y=${formatCoord(event.y)}`;
+      case 'Swipe':
+        return `Swipe (${formatCoord(event.from_x)}, ${formatCoord(event.from_y)}) → (${formatCoord(event.to_x)}, ${formatCoord(event.to_y)}) · ${event.duration_ms}ms`;
+      case 'Key':
+        return `Key code=${event.code} ${event.down ? 'down' : 'up'}`;
+      case 'Text':
+        return `Text ${JSON.stringify(event.text)}`;
+      default:
+        return JSON.stringify(event);
+    }
+  }
+
+  function channelReady() {
+    const ctx = state.activeAttempt;
+    return Boolean(ctx && ctx.state === 'connected' && ctx.dc && ctx.dc.readyState === 'open');
+  }
+
+  function closeVideoDecoder() {
+    const decoder = video.decoder;
+    video.decoder = null;
+    video.configured = false;
+    if (decoder) {
+      try {
+        if (decoder.state !== 'closed') decoder.close();
+      } catch (_) {
+        // already closed
+      }
+    }
+  }
+
+  function updateVideoUi() {
+    const stage = els.videoStage;
+    const stats = els.videoStats;
+    if (!stage || !stats) return;
+    const ctx = state.activeAttempt;
+    const live = video.framesDecoded > 0;
+    let stateName = 'idle';
+    let text = '等待远端画面…';
+    let placeholderTitle = '等待远端画面…';
+    let placeholderText =
+      '连接 Rust HostSession 后，H.264 帧会在这里解码显示。点击画面 = Tap，拖动 = Swipe，聚焦后按特殊键 = Key，可打印字符 = Text。';
+
+    if (video.unsupported) {
+      stateName = 'fallback';
+      text = `WebCodecs 不可用：仅统计收到的 H.264 帧（${video.packets} 帧，关键帧 ${video.keyframes}）`;
+      placeholderTitle = 'WebCodecs 不可用（降级：仅显示帧信息）';
+      placeholderText = `已收到 ${video.packets} 帧 H.264：${video.lastWidth || '?'}×${video.lastHeight || '?'}，关键帧 ${video.keyframes}，最近 pts ${video.lastPtsMs} ms${video.lastError ? '；' + video.lastError : ''}`;
+    } else if (video.failed) {
+      stateName = 'error';
+      text = `解码错误：${video.lastError || '未知错误'}（等待下一个关键帧重试）`;
+    } else if (live) {
+      stateName = 'live';
+      text = `已解码 ${video.framesDecoded} 帧 · ${video.fps.toFixed(1)} fps · ${video.lastWidth}×${video.lastHeight} · ${video.codec}`;
+    } else if (ctx && ctx.state === 'connected') {
+      stateName = 'waiting';
+      text = video.packets > 0 ? `已收到 ${video.packets} 帧，等待关键帧解码…` : '等待远端画面…（已连接，尚未收到 Media 帧）';
+    } else if (ctx && ctx.state === 'connecting') {
+      stateName = 'waiting';
+      text = '等待连接建立后接收远端画面…';
+    }
+
+    stage.dataset.state = stateName;
+    stats.textContent = text;
+    els.remoteVideo.hidden = !live;
+    els.videoPlaceholder.hidden = live;
+    if (els.videoPlaceholderTitle) els.videoPlaceholderTitle.textContent = placeholderTitle;
+    if (els.videoPlaceholderText) els.videoPlaceholderText.textContent = placeholderText;
+  }
+
+  function resetVideo() {
+    video.generation += 1;
+    video.pumping = 0;
+    closeVideoDecoder();
+    video.pending.length = 0;
+    video.configKey = '';
+    video.codec = '';
+    video.packets = 0;
+    video.keyframes = 0;
+    video.chunksDecoded = 0;
+    video.framesDecoded = 0;
+    video.dropped = 0;
+    video.fps = 0;
+    video.frameTimes = [];
+    video.lastWidth = 0;
+    video.lastHeight = 0;
+    video.lastPtsMs = 0;
+    video.lastError = '';
+    video.unsupported = false;
+    video.failed = false;
+    video.unsupportedLogged = false;
+    video.firstFrameAt = 0;
+    video.drag = null;
+    const canvas = els.remoteVideo;
+    if (canvas) {
+      try {
+        const context = video.canvasCtx || canvas.getContext('2d');
+        if (context) context.clearRect(0, 0, canvas.width, canvas.height);
+      } catch (_) {
+        // ignore
+      }
+      canvas.hidden = true;
+      canvas.classList.remove('is-dragging');
+    }
+    if (els.videoPlaceholder) els.videoPlaceholder.hidden = false;
+    updateVideoUi();
+  }
+
+  function failVideoDecoder(message) {
+    video.lastError = message;
+    video.failed = true;
+    video.configured = false;
+    video.configKey = '';
+    video.pending.length = 0;
+    const decoder = video.decoder;
+    video.decoder = null;
+    if (decoder) {
+      try {
+        if (decoder.state !== 'closed') decoder.close();
+      } catch (_) {
+        // already closed
+      }
+    }
+    addLog('error', `${message}（等待下一个关键帧重新配置）`);
+    updateVideoUi();
+  }
+
+  function onVideoFrame(frame) {
+    try {
+      const width = frame.displayWidth || frame.codedWidth || 0;
+      const height = frame.displayHeight || frame.codedHeight || 0;
+      const canvas = els.remoteVideo;
+      if (canvas && width > 0 && height > 0) {
+        if (canvas.width !== width) canvas.width = width;
+        if (canvas.height !== height) canvas.height = height;
+        if (!video.canvasCtx) {
+          video.canvasCtx = canvas.getContext('2d', { alpha: false }) || canvas.getContext('2d');
+        }
+        if (video.canvasCtx) {
+          video.canvasCtx.drawImage(frame, 0, 0, canvas.width, canvas.height);
+          video.framesDecoded += 1;
+          video.lastWidth = width;
+          video.lastHeight = height;
+          const now = performance.now();
+          if (!video.firstFrameAt) {
+            video.firstFrameAt = now;
+            addLog(
+              'system',
+              `视频首帧已解码并显示：${width}×${height}（${video.codec}）；画面上点击/拖动/按键可发送输入。`,
+            );
+          }
+          video.frameTimes.push(now);
+          while (video.frameTimes.length > 0 && now - video.frameTimes[0] > 1000) {
+            video.frameTimes.shift();
+          }
+          video.fps = video.frameTimes.length;
+        }
+      }
+    } catch (error) {
+      video.lastError = '绘制视频帧失败：' + describeError(error);
+      video.failed = true;
+      addLog('error', video.lastError);
+    } finally {
+      try {
+        frame.close();
+      } catch (_) {
+        // already closed
+      }
+    }
+    updateVideoUi();
+  }
+
+  async function configureVideoDecoder(item) {
+    const generation = video.generation;
+    const width = item.width || video.lastWidth || 320;
+    const height = item.height || video.lastHeight || 240;
+    const candidates = [];
+    if (item.codec) candidates.push(item.codec);
+    for (const codec of VIDEO_FALLBACK_CODECS) {
+      if (!candidates.includes(codec)) candidates.push(codec);
+    }
+
+    let chosen = null;
+    let lastError = '';
+    for (const codec of candidates) {
+      const config = {
+        codec,
+        codedWidth: width,
+        codedHeight: height,
+        optimizeForLatency: true,
+      };
+      try {
+        const support = await VideoDecoder.isConfigSupported(config);
+        if (support && support.supported) {
+          chosen = support.config || config;
+          break;
+        }
+        lastError = `isConfigSupported(${codec}) = false`;
+      } catch (error) {
+        lastError = `isConfigSupported(${codec}) 抛出：${describeError(error)}`;
+      }
+    }
+    if (video.generation !== generation) return false;
+    if (!chosen) {
+      video.unsupported = true;
+      video.lastError = lastError || '没有受支持的 H.264 codec 配置';
+      addLog('warn', `WebCodecs H.264 不可用（${lastError}）；降级为帧信息显示。`);
+      updateVideoUi();
+      return false;
+    }
+
+    closeVideoDecoder();
+    let decoder;
+    try {
+      decoder = new VideoDecoder({
+        output: (frame) => onVideoFrame(frame),
+        error: (error) => failVideoDecoder('VideoDecoder 错误：' + describeError(error)),
+      });
+      decoder.configure(chosen);
+    } catch (error) {
+      video.lastError = describeError(error);
+      video.failed = true;
+      addLog('error', '配置 WebCodecs VideoDecoder 失败：' + describeError(error));
+      updateVideoUi();
+      return false;
+    }
+    video.decoder = decoder;
+    video.configured = true;
+    video.codec = chosen.codec || item.codec || '';
+    video.failed = false;
+    video.lastError = '';
+    addLog(
+      'system',
+      `WebCodecs VideoDecoder 已配置：${video.codec} · ${width}×${height} · Annex-B（无 description）· optimizeForLatency`,
+    );
+    updateVideoUi();
+    return true;
+  }
+
+  async function pumpVideo() {
+    if (video.pumping) return;
+    const seq = (video.pumpSeq += 1);
+    video.pumping = seq;
+    try {
+      while (video.pumping === seq && video.pending.length > 0) {
+        const item = video.pending[0];
+        if (!video.configured) {
+          if (!item.key) {
+            video.pending.shift();
+            video.dropped += 1;
+            continue;
+          }
+          const ok = await configureVideoDecoder(item);
+          if (video.pumping !== seq) return;
+          if (!ok) {
+            video.pending.length = 0;
+            return;
+          }
+        }
+        video.pending.shift();
+        try {
+          video.decoder.decode(
+            new EncodedVideoChunk({
+              type: item.key ? 'key' : 'delta',
+              timestamp: item.timestamp,
+              data: item.data,
+            }),
+          );
+          video.chunksDecoded += 1;
+        } catch (error) {
+          failVideoDecoder('decode() 失败：' + describeError(error));
+          video.pending.length = 0;
+          return;
+        }
+      }
+    } finally {
+      if (video.pumping === seq) video.pumping = 0;
+    }
+  }
+
+  function handleMediaPacket(ctx, packet) {
+    video.packets += 1;
+    if (!packet || typeof packet !== 'object') {
+      addLog('warn', 'Media 消息缺少 b 字段');
+      return;
+    }
+    const codecId = packet.codec;
+    const flags = typeof packet.flags === 'number' ? packet.flags : 0;
+    const key = (flags & 1) === 1;
+    const width = typeof packet.width === 'number' ? packet.width : 0;
+    const height = typeof packet.height === 'number' ? packet.height : 0;
+    const ptsMs = typeof packet.pts_ms === 'number' ? packet.pts_ms : 0;
+    const payload =
+      packet.payload instanceof Uint8Array
+        ? packet.payload
+        : packet.payload
+          ? new Uint8Array(packet.payload)
+          : new Uint8Array(0);
+
+    if (codecId !== 1) {
+      addLog('warn', `不支持的 Media codec=${codecId}（仅支持 1 = H.264 Annex-B）`);
+      updateVideoUi();
+      return;
+    }
+    if (payload.length === 0) {
+      addLog('warn', '收到空 Media 负载');
+      updateVideoUi();
+      return;
+    }
+    if (key) video.keyframes += 1;
+    if (width > 0) video.lastWidth = width;
+    if (height > 0) video.lastHeight = height;
+    video.lastPtsMs = ptsMs;
+
+    if (video.packets === 1) {
+      addLog(
+        'system',
+        `收到首帧视频 Media：H.264 Annex-B ${width}×${height}，${key ? '关键帧' : '非关键帧'}，pts=${ptsMs}ms，${payload.length} 字节`,
+      );
+    }
+
+    if (typeof VideoDecoder === 'undefined') {
+      if (!video.unsupported) {
+        video.unsupported = true;
+        video.lastError = '此浏览器/上下文没有 WebCodecs VideoDecoder';
+        if (!video.unsupportedLogged) {
+          video.unsupportedLogged = true;
+          addLog('warn', '此浏览器没有 WebCodecs VideoDecoder；降级为帧信息显示。');
+        }
+      }
+      updateVideoUi();
+      return;
+    }
+
+    if (key) {
+      const codec = codecStringFromAnnexB(payload) || video.codec || VIDEO_FALLBACK_CODECS[0];
+      const configKey = `${codec}/${width}x${height}`;
+      if (!(video.decoder && video.configured && video.configKey === configKey)) {
+        // New stream / config change: drop anything queued for the old decoder
+        // and reconfigure from this keyframe on the next pump.
+        closeVideoDecoder();
+        video.pending.length = 0;
+        video.configKey = configKey;
+        video.codec = codec;
+        video.failed = false;
+        video.lastError = '';
+      }
+    }
+
+    if (!key && !video.decoder && video.pending.length === 0) {
+      // Delta before any keyframe (or right after an error): wait for an IDR.
+      video.dropped += 1;
+      updateVideoUi();
+      return;
+    }
+    if (video.pending.length >= VIDEO_MAX_PENDING) {
+      video.dropped += 1;
+      video.pending.length = 0;
+      if (!key) {
+        updateVideoUi();
+        return;
+      }
+    }
+    video.pending.push({
+      key,
+      timestamp: Math.round(ptsMs * 1000),
+      data: payload,
+      codec: video.codec,
+      width,
+      height,
+    });
+    updateVideoUi();
+    void pumpVideo();
+  }
+
+  function handleBinaryFrame(ctx, bytes) {
+    let message = null;
+    try {
+      message = parseLinkMessageFrame(bytes);
+    } catch (_error) {
+      // Not a LinkMessage frame (e.g. the 8-byte binary sample): keep the old
+      // hex preview in the log.
+      addLog('in-binary', bytesSummary(bytes));
+      return;
+    }
+    if (message.t === 'Media') {
+      handleMediaPacket(ctx, message.b);
+      return;
+    }
+    if (message.t === 'Input') {
+      addLog('in-input', describeInputEvent(message.b));
+      return;
+    }
+    addLog('in-binary', bytesSummary(bytes));
+  }
+
+  function sendInputEvent(event, description) {
+    const ctx = state.activeAttempt;
+    if (!ctx || ctx.state !== 'connected' || !ctx.dc || ctx.dc.readyState !== 'open') {
+      addLog('warn', 'DataChannel 尚未打开，输入事件未发送。');
+      return false;
+    }
+    try {
+      const frame = encodeLinkFrame({ t: 'Input', b: event });
+      ctx.dc.send(frame.buffer);
+      addLog('out-input', description || describeInputEvent(event));
+      return true;
+    } catch (error) {
+      addLog('error', '发送输入事件失败：' + describeError(error));
+      return false;
+    }
+  }
+
+  function canvasPoint(clientX, clientY) {
+    const rect = els.remoteVideo.getBoundingClientRect();
+    const x = rect.width > 0 ? (clientX - rect.left) / rect.width : 0;
+    const y = rect.height > 0 ? (clientY - rect.top) / rect.height : 0;
+    return { x: clamp01(x), y: clamp01(y) };
+  }
+
+  function onCanvasMouseDown(event) {
+    if (event.button !== 0 || !channelReady()) return;
+    event.preventDefault();
+    try {
+      els.remoteVideo.focus({ preventScroll: true });
+    } catch (_) {
+      try {
+        els.remoteVideo.focus();
+      } catch (_error) {
+        // ignore
+      }
+    }
+    const point = canvasPoint(event.clientX, event.clientY);
+    video.drag = {
+      startX: point.x,
+      startY: point.y,
+      startedAt: performance.now(),
+      lastX: point.x,
+      lastY: point.y,
+    };
+    els.remoteVideo.classList.add('is-dragging');
+  }
+
+  function onCanvasMouseMove(event) {
+    if (!video.drag) return;
+    const point = canvasPoint(event.clientX, event.clientY);
+    video.drag.lastX = point.x;
+    video.drag.lastY = point.y;
+  }
+
+  function onCanvasMouseUp(event) {
+    const drag = video.drag;
+    if (!drag) return;
+    video.drag = null;
+    els.remoteVideo.classList.remove('is-dragging');
+    if (!channelReady()) return;
+    const hasPoint = event && typeof event.clientX === 'number' && typeof event.clientY === 'number';
+    const point = hasPoint
+      ? canvasPoint(event.clientX, event.clientY)
+      : { x: drag.lastX, y: drag.lastY };
+    const moved = Math.hypot(point.x - drag.startX, point.y - drag.startY);
+    const duration = Math.max(1, Math.round(performance.now() - drag.startedAt));
+    if (moved >= SWIPE_MIN_NORMALIZED) {
+      sendInputEvent({
+        k: 'Swipe',
+        from_x: roundCoord(drag.startX),
+        from_y: roundCoord(drag.startY),
+        to_x: roundCoord(point.x),
+        to_y: roundCoord(point.y),
+        duration_ms: duration,
+      });
+    } else {
+      sendInputEvent({ k: 'Tap', x: roundCoord(point.x), y: roundCoord(point.y) });
+    }
+  }
+
+  function onCanvasKeyDown(event) {
+    if (!channelReady() || event.isComposing) return;
+    const modifier = event.key === 'Shift' || event.key === 'Control' || event.key === 'Alt' || event.key === 'Meta';
+    if (!modifier && (event.ctrlKey || event.metaKey || event.altKey)) return;
+    const code = ANDROID_KEYCODES[event.key];
+    if (code !== undefined) {
+      event.preventDefault();
+      sendInputEvent({ k: 'Key', code, down: true }, `Key code=${code} down（${event.key}）`);
+      return;
+    }
+    if (event.key.length === 1) {
+      event.preventDefault();
+      sendInputEvent({ k: 'Text', text: event.key });
+    }
+  }
+
+  function onCanvasKeyUp(event) {
+    if (!channelReady() || event.isComposing) return;
+    const code = ANDROID_KEYCODES[event.key];
+    if (code === undefined) return;
+    event.preventDefault();
+    sendInputEvent({ k: 'Key', code, down: false }, `Key code=${code} up（${event.key}）`);
+  }
+
+  function sendRemoteTextInput() {
+    const text = els.remoteTextInput.value;
+    if (text.length === 0) return;
+    if (sendInputEvent({ k: 'Text', text })) {
+      els.remoteTextInput.value = '';
+      updateComposer();
+      els.remoteTextInput.focus();
+    }
   }
 
   function sendText() {
@@ -1975,6 +2984,20 @@
     els.btnSend.addEventListener('click', sendText);
     els.btnSendBinary.addEventListener('click', sendBinarySample);
     els.messageInput.addEventListener('input', updateComposer);
+    els.remoteTextInput.addEventListener('input', updateComposer);
+    els.remoteTextInput.addEventListener('keydown', (event) => {
+      if (event.key === 'Enter' && !event.isComposing) {
+        event.preventDefault();
+        sendRemoteTextInput();
+      }
+    });
+    els.btnSendRemoteText.addEventListener('click', sendRemoteTextInput);
+    els.remoteVideo.addEventListener('mousedown', onCanvasMouseDown);
+    els.remoteVideo.addEventListener('mousemove', onCanvasMouseMove);
+    window.addEventListener('mouseup', onCanvasMouseUp);
+    els.remoteVideo.addEventListener('keydown', onCanvasKeyDown);
+    els.remoteVideo.addEventListener('keyup', onCanvasKeyUp);
+    els.remoteVideo.addEventListener('contextmenu', (event) => event.preventDefault());
     els.messageInput.addEventListener('keydown', (event) => {
       if (event.key === 'Enter' && !event.shiftKey && !event.isComposing) {
         event.preventDefault();
@@ -2004,6 +3027,7 @@
     renderAuth();
     renderDevices();
     renderIdentity();
+    resetVideo();
     renderConn();
     addLog('system', `SgLink Web 客户端已加载（API ${state.apiBase} · 信令 ${state.wsUrl}）。`);
     addLog('system', `本机设备 ID：${state.ownId}；正在自动注册信令（无需登录）…`);

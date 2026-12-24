@@ -24,6 +24,14 @@ tokio = { workspace = true, features = ["rt-multi-thread"] }
 # Mock TURN fixture for the L4 end-to-end test (STUN/TURN protocol types, same
 # version as sglink-rtc; see tests/support/mock_turn.rs).
 rtc = "=0.21.5"
+# WP9b: `examples/web_host_stream.rs` drives a `HostSession` (H.264 test pattern
+# + MockInjector) against the 9589 browser client. Dev-only; no runtime cycle:
+# sglink-stream depends on sglink-flow, and this is the allowed dev-dependency
+# back edge used by examples/tests.
+sglink-stream = { path = "../sglink-stream" }
+sglink-media = { path = "../sglink-media" }
+sglink-input = { path = "../sglink-input" }
+sglink-interconnect.workspace = true
 
 [lints]
 workspace = true

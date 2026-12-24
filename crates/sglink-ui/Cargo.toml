@@ -19,6 +19,9 @@ sglink-ble = { path = "../sglink-ble" }
 sglink-relay = { path = "../sglink-relay" }
 sglink-p2p = { path = "../sglink-p2p" }
 sglink-flow = { path = "../sglink-flow" }
+sglink-stream = { path = "../sglink-stream" }
+sglink-media = { path = "../sglink-media" }
+sglink-input = { path = "../sglink-input" }
 slint = { version = "1.17", default-features = false, features = [
     "compat-1-2",
     "backend-winit",

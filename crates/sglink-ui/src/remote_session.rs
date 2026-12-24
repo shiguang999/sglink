@@ -1,0 +1,374 @@
+// SPDX-License-Identifier: AGPL-3.0-or-later
+//! 远程会话的数据面接线（WP7p）：被控端 `HostSession` 启动 + 控制端输入通道。
+//!
+//! - [`FlowInputChannel`]：UI 线程 → 控制端会话任务的输入事件通道
+//!   （`Arc<Mutex<Option<UnboundedSender<InputEvent>>>>`）。
+//! - [`NoopInjector`]：无辅助功能权限时的降级注入器（接受并忽略事件，画面仍可传输）。
+//! - [`HostInjector`]：`EnigoInjector` / `NoopInjector` 二选一（`HostSession` 的泛型
+//!   参数需要单一具体类型）。
+//! - [`run_host_session`]：入站连接 → `XcapFrameSource`（1280×720）→ `StreamSender`
+//!   → `HostSession::run`（收 `InputEvent` → 映射 → 注入）。
+//! - [`tap_event`] / [`key_events`]：镜像窗口回调 → `InputEvent`。
+//!
+//! 采集目标选 **1280×720**：`sglink-media` README 实测 xcap 2560×1440 单帧约 0.5 s
+//! （转换约 0.8 s），降到 720p 可显著减轻采集/编码/带宽压力；输入映射仍用桌面
+//! **原始像素**尺寸（`EnigoInjector::screen_size()`，失败时回退显示器枚举）。
+
+use std::sync::{Arc, Mutex};
+
+use sglink_flow::Connection;
+use sglink_input::{DesktopInput, EnigoInjector, InputError, InputInjector};
+use sglink_interconnect::channel::InputEvent;
+use sglink_media::capture::list_monitors;
+use sglink_media::{Resolution, VideoEncoderConfig, VideoSettings};
+use sglink_stream::{HostSession, HostSessionConfig, StreamSender, XcapFrameSource};
+use tokio::sync::mpsc::UnboundedSender;
+
+/// 被控端采集/编码目标宽度（720p，见模块文档）。
+pub const HOST_CAPTURE_WIDTH: u32 = 1280;
+/// 被控端采集/编码目标高度（720p，见模块文档）。
+pub const HOST_CAPTURE_HEIGHT: u32 = 720;
+/// 被控端编码帧率（与采集目标一致）。
+pub const HOST_FPS: u32 = 30;
+/// 被控端采集的显示器下标（0 = 主显示器）。
+pub const HOST_MONITOR_INDEX: usize = 0;
+
+/// 控制端输入通道：UI 线程投递，控制端会话任务按帧/超时循环取出并 `send_input`。
+///
+/// `Connection` 由 `ControllerSession` 以 `&mut self` 串行使用，所以输入不直接由
+/// UI 线程写连接，而是先入无界队列，由会话任务在两次 `recv_frame_timeout` 之间发送。
+#[derive(Debug, Clone, Default)]
+pub struct FlowInputChannel {
+    sender: Arc<Mutex<Option<UnboundedSender<InputEvent>>>>,
+}
+
+impl FlowInputChannel {
+    /// 新建空通道（尚未连接 flow 控制会话）。
+    pub fn new() -> Self {
+        Self::default()
+    }
+
+    /// 控制端会话建立后登记发送端（覆盖旧会话）。
+    pub fn install(&self, sender: UnboundedSender<InputEvent>) {
+        *self.lock() = Some(sender);
+    }
+
+    /// UI 线程投递输入；没有 flow 控制会话（或会话已结束）时返回 `false`，
+    /// 调用方据此回退旧 `LinkService` 输入路径。
+    pub fn send(&self, event: InputEvent) -> bool {
+        match self.lock().as_ref() {
+            Some(sender) => sender.send(event).is_ok(),
+            None => false,
+        }
+    }
+
+    /// 当前是否登记了 flow 控制会话。
+    pub fn is_active(&self) -> bool {
+        self.lock().is_some()
+    }
+
+    /// 会话退出时清理：仅当登记的就是本会话的发送端，避免旧会话清掉新会话的通道。
+    pub fn clear_if_current(&self, sender: &UnboundedSender<InputEvent>) {
+        let mut guard = self.lock();
+        if guard
+            .as_ref()
+            .is_some_and(|current| current.same_channel(sender))
+        {
+            *guard = None;
+        }
+    }
+
+    fn lock(&self) -> std::sync::MutexGuard<'_, Option<UnboundedSender<InputEvent>>> {
+        self.sender
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+    }
+}
+
+/// 镜像窗口点击 → `InputEvent::Tap`（归一化坐标，钳制到 `0.0..=1.0`）。
+pub fn tap_event(x: f32, y: f32) -> InputEvent {
+    InputEvent::Tap {
+        x: clamp_unit(x),
+        y: clamp_unit(y),
+    }
+}
+
+/// 镜像窗口系统按键 → 按下 + 抬起两条 `InputEvent::Key`。
+///
+/// 只发 `down: true` 会让对端 `HostSession`（enigo）一直按住该键；这里成对发送。
+pub fn key_events(code: i32) -> [InputEvent; 2] {
+    let code = u32::try_from(code).unwrap_or(0);
+    [
+        InputEvent::Key { code, down: true },
+        InputEvent::Key { code, down: false },
+    ]
+}
+
+fn clamp_unit(value: f32) -> f32 {
+    if value.is_nan() {
+        0.0
+    } else {
+        value.clamp(0.0, 1.0)
+    }
+}
+
+/// 无输入注入权限（或后端不可用）时的降级注入器：接受并忽略所有事件。
+#[derive(Debug, Default, Clone, Copy)]
+pub struct NoopInjector;
+
+impl InputInjector for NoopInjector {
+    fn inject(&mut self, _event: &DesktopInput) -> Result<(), InputError> {
+        Ok(())
+    }
+}
+
+/// 被控端注入器：优先真实 enigo；无辅助功能权限时降级为 [`NoopInjector`]。
+#[derive(Debug)]
+pub enum HostInjector {
+    /// 真实 enigo 注入（macOS 需要辅助功能权限）。
+    Enigo(Box<EnigoInjector>),
+    /// 无权限/后端不可用：画面照常传输，输入事件被忽略。
+    Noop(NoopInjector),
+}
+
+impl InputInjector for HostInjector {
+    fn inject(&mut self, event: &DesktopInput) -> Result<(), InputError> {
+        match self {
+            Self::Enigo(injector) => injector.inject(event),
+            Self::Noop(injector) => injector.inject(event),
+        }
+    }
+}
+
+/// 跑一次被控会话：`connection` 归 `HostSession` 所有，结束后关闭并返回。
+///
+/// 顺序处理：会话运行期间不再 `accept_incoming`，结束后由 presence 循环继续等待。
+pub async fn run_host_session<F: Fn(String)>(connection: Connection, peer: &str, log: &F) {
+    let transport = connection.transport_label();
+    let source = match XcapFrameSource::with_target_size(
+        HOST_MONITOR_INDEX,
+        HOST_CAPTURE_WIDTH,
+        HOST_CAPTURE_HEIGHT,
+    ) {
+        Ok(source) => source,
+        Err(error) => {
+            log(format!(
+                "[被控] 屏幕采集初始化失败：{error}；关闭来自 {peer} 的连接"
+            ));
+            let mut connection = connection;
+            let _ = connection.close().await;
+            return;
+        }
+    };
+    // 720p30：预算 4 Mbps（目标）/ 5 Mbps（上限），与采集目标尺寸一致。
+    let resolved = VideoSettings::default()
+        .with_resolution(Resolution::R1280x720)
+        .with_fps(HOST_FPS)
+        .resolve();
+    let sender = match StreamSender::from_config(VideoEncoderConfig::from_resolved(&resolved)) {
+        Ok(sender) => sender,
+        Err(error) => {
+            log(format!(
+                "[被控] 编码器初始化失败：{error}；关闭来自 {peer} 的连接"
+            ));
+            let mut connection = connection;
+            let _ = connection.close().await;
+            return;
+        }
+    };
+    let (injector, screen_size) = build_injector(log);
+    let mut session = match HostSession::new(connection, sender, source, injector, screen_size) {
+        Ok(session) => session.with_config(host_session_config()),
+        Err(error) => {
+            log(format!("[被控] 会话初始化失败（{peer}）：{error}"));
+            return;
+        }
+    };
+    log(format!(
+        "[被控] 开始向 {peer} 发送画面（{transport}，{HOST_CAPTURE_WIDTH}×{HOST_CAPTURE_HEIGHT}@{HOST_FPS}，输入映射 {}×{}）",
+        screen_size.0, screen_size.1
+    ));
+    match session.run().await {
+        Ok(summary) => log(format!(
+            "[被控] 与 {peer} 的会话结束：发送 {} 帧（跳过 {}），接收 {} 条输入（注入 {} 条），原因 {:?}",
+            summary.frames_sent,
+            summary.frames_skipped,
+            summary.input_events,
+            summary.desktop_events,
+            summary.stop_reason
+        )),
+        Err(error) => log(format!("[被控] 与 {peer} 的会话异常结束：{error}")),
+    }
+    let _ = session.close().await;
+}
+
+/// 创建被控端注入器并返回输入映射用的桌面像素尺寸。
+///
+/// `EnigoInjector::new()` 成功就用（macOS 缺权限时可能弹系统授权提示）；失败只记日志
+/// 并降级 [`NoopInjector`]，不放弃画面传输。输入映射尺寸优先取 enigo 报告的主屏像素
+/// 尺寸（输入坐标系），失败时回退 xcap 显示器枚举，再回退采集目标尺寸。
+fn build_injector<F: Fn(String)>(log: &F) -> (HostInjector, (u32, u32)) {
+    match EnigoInjector::new() {
+        Ok(injector) => {
+            let screen_size = match injector.screen_size() {
+                Ok((width, height)) if width > 0 && height > 0 => (width, height),
+                Ok((width, height)) => {
+                    log(format!(
+                        "[被控] 输入注入器报告的屏幕尺寸非法（{width}×{height}），改用显示器枚举"
+                    ));
+                    fallback_desktop_size(log)
+                }
+                Err(error) => {
+                    log(format!(
+                        "[被控] 查询输入屏幕尺寸失败：{error}，改用显示器枚举"
+                    ));
+                    fallback_desktop_size(log)
+                }
+            };
+            (HostInjector::Enigo(Box::new(injector)), screen_size)
+        }
+        Err(error) => {
+            log(format!(
+                "[被控] 输入注入不可用：{error}；画面仍可传输（鼠标/键盘事件将被忽略）"
+            ));
+            (HostInjector::Noop(NoopInjector), fallback_desktop_size(log))
+        }
+    }
+}
+
+fn fallback_desktop_size<F: Fn(String)>(log: &F) -> (u32, u32) {
+    match list_monitors() {
+        Ok(monitors) => {
+            if let Some(monitor) = monitors.first()
+                && monitor.width > 0
+                && monitor.height > 0
+            {
+                return (monitor.width, monitor.height);
+            }
+            log("[被控] 未找到可用显示器，输入映射尺寸回退为 1280×720".to_string());
+        }
+        Err(error) => log(format!(
+            "[被控] 枚举显示器失败：{error}；输入映射尺寸回退为 1280×720"
+        )),
+    }
+    (HOST_CAPTURE_WIDTH, HOST_CAPTURE_HEIGHT)
+}
+
+/// 被控会话配置：默认 `HostSessionConfig`（`max_frames = None`、`input_grace = 500ms`）。
+pub fn host_session_config() -> HostSessionConfig {
+    HostSessionConfig::default()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use tokio::sync::mpsc::unbounded_channel;
+
+    #[test]
+    fn input_channel_is_inactive_until_installed_and_clears_only_its_own_sender() {
+        let channel = FlowInputChannel::new();
+        assert!(!channel.is_active());
+        assert!(!channel.send(tap_event(0.5, 0.5)));
+
+        let (first, mut first_rx) = unbounded_channel();
+        channel.install(first.clone());
+        assert!(channel.is_active());
+        assert!(channel.send(tap_event(0.25, 0.75)));
+        assert_eq!(
+            first_rx.try_recv().expect("first tap"),
+            InputEvent::Tap { x: 0.25, y: 0.75 }
+        );
+
+        // 新会话覆盖通道；旧会话退出时不能清掉新通道。
+        let (second, mut second_rx) = unbounded_channel();
+        channel.install(second.clone());
+        channel.clear_if_current(&first);
+        assert!(channel.is_active());
+        assert!(channel.send(tap_event(0.1, 0.2)));
+        assert!(first_rx.try_recv().is_err());
+        assert_eq!(
+            second_rx.try_recv().expect("second tap"),
+            InputEvent::Tap { x: 0.1, y: 0.2 }
+        );
+
+        channel.clear_if_current(&second);
+        assert!(!channel.is_active());
+        assert!(!channel.send(tap_event(0.5, 0.5)));
+    }
+
+    #[test]
+    fn tap_event_clamps_coordinates_into_unit_range() {
+        assert_eq!(tap_event(0.5, 0.25), InputEvent::Tap { x: 0.5, y: 0.25 });
+        assert_eq!(tap_event(-1.0, 2.0), InputEvent::Tap { x: 0.0, y: 1.0 });
+        assert_eq!(
+            tap_event(f32::NAN, f32::INFINITY),
+            InputEvent::Tap { x: 0.0, y: 1.0 }
+        );
+        assert_eq!(
+            tap_event(f32::NEG_INFINITY, f32::NAN),
+            InputEvent::Tap { x: 0.0, y: 0.0 }
+        );
+    }
+
+    #[test]
+    fn key_events_send_press_then_release_for_the_same_keycode() {
+        assert_eq!(
+            key_events(4),
+            [
+                InputEvent::Key {
+                    code: 4,
+                    down: true
+                },
+                InputEvent::Key {
+                    code: 4,
+                    down: false
+                },
+            ]
+        );
+        assert_eq!(
+            key_events(187),
+            [
+                InputEvent::Key {
+                    code: 187,
+                    down: true
+                },
+                InputEvent::Key {
+                    code: 187,
+                    down: false
+                },
+            ]
+        );
+        // 负值不会回绕成巨大 keycode。
+        assert_eq!(
+            key_events(-1),
+            [
+                InputEvent::Key {
+                    code: 0,
+                    down: true
+                },
+                InputEvent::Key {
+                    code: 0,
+                    down: false
+                },
+            ]
+        );
+    }
+
+    #[test]
+    fn noop_injector_accepts_events_without_side_effects() {
+        let mut noop = NoopInjector;
+        let events =
+            sglink_input::map_interconnect_event(&InputEvent::Tap { x: 0.5, y: 0.5 }, 1280, 720);
+        assert_eq!(events.len(), 3);
+        noop.inject_all(&events).expect("noop injector never fails");
+        let mut host = HostInjector::Noop(NoopInjector);
+        host.inject_all(&events).expect("host noop never fails");
+    }
+
+    #[test]
+    fn host_session_config_has_no_frame_limit() {
+        let config = host_session_config();
+        assert_eq!(config.max_frames, None);
+        assert_eq!(config.input_grace, std::time::Duration::from_millis(500));
+    }
+}

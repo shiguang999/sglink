@@ -13,12 +13,15 @@
 
 slint::include_modules!();
 
+use sglink_stream::{ControllerSession, StreamError};
 use sglink_ui::frame;
 use sglink_ui::link_service::LinkService;
 use sglink_ui::remote_flow::{self, FlowSessionToken, RemoteFlowState};
+use sglink_ui::remote_session::{FlowInputChannel, key_events, tap_event};
 use sglink_ui::video;
 
 use std::sync::Arc;
+use std::time::{Duration, Instant};
 
 /// SgLink 服务器地址（v7 定稿：9585 主入口 = 信令 WSS + 自研 TCP 中继 + STUN/TURN 控制）。
 /// 可用环境变量 `SGLINK_SERVER_ADDRESS` 覆盖（测试/自建服务器）。
@@ -29,6 +32,14 @@ fn server_address() -> String {
         .ok()
         .filter(|v| !v.trim().is_empty())
         .unwrap_or_else(|| SGLINK_SERVER_DEFAULT.to_string())
+}
+
+/// 控制端 UI 句柄集合（`spawn_flow_connect` 的参数打包，避免参数过多）。
+#[derive(Clone)]
+struct FlowUi {
+    window: slint::Weak<MainWindow>,
+    mirror: slint::Weak<MirrorWindow>,
+    input: FlowInputChannel,
 }
 
 fn main() -> Result<(), slint::PlatformError> {
@@ -217,6 +228,10 @@ fn main() -> Result<(), slint::PlatformError> {
     // ID 模式的 flow 连接状态：定时刷新用它覆盖 LinkService 的 connected/transport，
     // 否则旧的 LinkService 快照会把 flow 连接状态每 400ms 覆盖回「未连接」。
     let remote_state = RemoteFlowState::new();
+    // 镜像窗口提前创建：ID 连接成功后的控制端会话要直接向它写帧。
+    let mirror = MirrorWindow::new()?;
+    // 控制端输入通道：镜像窗口回调（UI 线程）→ 会话任务 → ControllerSession::send_input。
+    let flow_input = FlowInputChannel::new();
     // 自动化/无头验证用：SGLINK_AUTOSTART_LINK=1 启动即监听，SGLINK_OPEN_MIRROR=1 直接打开镜像窗口
     if std::env::var("SGLINK_AUTOSTART_LINK").as_deref() == Ok("1") {
         let port = std::env::var("SGLINK_LINK_PORT")
@@ -233,6 +248,8 @@ fn main() -> Result<(), slint::PlatformError> {
         let id_for_relay = id_hex.clone();
         let local_device_id_for_connect = local_device_id.clone();
         let remote_state_for_connect = remote_state.clone();
+        let mirror_for_connect = mirror.as_weak();
+        let flow_input_for_connect = flow_input.clone();
         window.on_connect_remote(move || {
             let Some(ui) = window_weak.upgrade() else {
                 return;
@@ -263,7 +280,11 @@ fn main() -> Result<(), slint::PlatformError> {
                 let token = remote_state_for_connect.begin();
                 ui.set_remote_connect_result(format!("正在连接 {remote_device_id} …").into());
                 spawn_flow_connect(
-                    window_weak.clone(),
+                    FlowUi {
+                        window: window_weak.clone(),
+                        mirror: mirror_for_connect.clone(),
+                        input: flow_input_for_connect.clone(),
+                    },
                     remote_state_for_connect.clone(),
                     direct.clone(),
                     token,
@@ -324,6 +345,7 @@ fn main() -> Result<(), slint::PlatformError> {
         remote_flow::spawn_presence(
             server_address.clone(),
             local_device_id.clone(),
+            remote_state.clone(),
             move |text| log_service.log(text),
         )
     };
@@ -420,6 +442,9 @@ fn main() -> Result<(), slint::PlatformError> {
         let window_weak = window.as_weak();
         let service = service.clone();
         let remote_state = remote_state.clone();
+        // 被控状态变化（None → Some / Some → None）时写一次 remote_connect_result；
+        // 本地发起的 flow 连接（active）优先，不覆盖其连接文案。
+        let last_host_peer = std::rc::Rc::new(std::cell::RefCell::new(None::<String>));
         let timer = slint::Timer::default();
         timer.start(
             slint::TimerMode::Repeated,
@@ -427,6 +452,23 @@ fn main() -> Result<(), slint::PlatformError> {
             move || {
                 if let Some(ui) = window_weak.upgrade() {
                     refresh(&ui, &service, &remote_state);
+                    let snapshot = remote_state.snapshot();
+                    if !snapshot.active {
+                        let peer = snapshot.host_peer;
+                        let mut last = last_host_peer.borrow_mut();
+                        if *last != peer {
+                            match peer.as_deref() {
+                                Some(peer) => ui.set_remote_connect_result(
+                                    format!("被控中：来自 {peer}").into(),
+                                ),
+                                None if last.is_some() => {
+                                    ui.set_remote_connect_result("被控会话已结束".into());
+                                }
+                                None => {}
+                            }
+                            *last = peer;
+                        }
+                    }
                 }
             },
         );
@@ -434,7 +476,6 @@ fn main() -> Result<(), slint::PlatformError> {
     }
 
     // 镜像窗口：P1 先展示骨架（P2 接 MediaProjection → H.264 → QUIC）
-    let mirror = MirrorWindow::new()?;
     let mirror_weak = mirror.as_weak();
     {
         let window_weak = window.as_weak();
@@ -448,12 +489,17 @@ fn main() -> Result<(), slint::PlatformError> {
             }
         });
     }
-    // 反向控制：镜像窗口点击 → 归一化坐标 → 链路输入事件
+    // 反向控制：镜像窗口点击 → 归一化坐标 → flow 控制会话（无 flow 会话时回退旧链路）
     {
         let service = service.clone();
+        let flow_input = flow_input.clone();
         let mirror_weak = mirror.as_weak();
         mirror.on_frame_tap(move |x, y| {
-            let sent = service.send_input_tap(x, y);
+            let sent = if flow_input.is_active() {
+                flow_input.send(tap_event(x, y))
+            } else {
+                service.send_input_tap(x, y)
+            };
             if let Some(m) = mirror_weak.upgrade() {
                 m.set_latency(if sent {
                     "已发送点击".into()
@@ -467,9 +513,19 @@ fn main() -> Result<(), slint::PlatformError> {
     // 反向控制：镜像窗口系统按键（返回/主页/最近）
     {
         let service = service.clone();
+        let flow_input = flow_input.clone();
         let mirror_weak = mirror.as_weak();
         mirror.on_frame_key(move |code| {
-            let sent = service.send_input_key(code as u32);
+            let sent = if flow_input.is_active() {
+                // HostSession 的 enigo 注入需要成对的按下/抬起，否则按键会一直按住。
+                let mut sent = true;
+                for event in key_events(code) {
+                    sent &= flow_input.send(event);
+                }
+                sent
+            } else {
+                service.send_input_key(code as u32)
+            };
             if let Some(m) = mirror_weak.upgrade() {
                 m.set_latency(if sent {
                     "已发送按键".into()
@@ -493,6 +549,7 @@ fn main() -> Result<(), slint::PlatformError> {
 
     // 网络收到的镜像帧优先于本地测试图案
     let service_for_mirror = service.clone();
+    let remote_state_for_mirror = remote_state.clone();
     // 镜像窗口：验证完整编解码链路（YUV420 → H.264 编码 → 解码 → RGBA → Slint 图像）。
     // 真实链路（Android MediaProjection 采集）接入后，把「生成帧」换成「接收帧」即可。
     {
@@ -518,6 +575,10 @@ fn main() -> Result<(), slint::PlatformError> {
                     return;
                 };
                 if !m.get_mirroring() {
+                    return;
+                }
+                if remote_state_for_mirror.snapshot().connected {
+                    // flow 控制端会话正在推帧：不要用本地测试图案覆盖远程画面。
                     return;
                 }
                 let current = tick.get().wrapping_add(1);
@@ -649,9 +710,10 @@ fn update_remote_ui(
 }
 
 /// 在后台线程里跑一次 ID 模式连接（`sglink-flow` 新信令 + 四级回落）：
-/// 建连 → 更新 UI → 用 `Connection::recv_timeout(500ms)` 保活直到断开/取消。
+/// 建连 → 更新 UI → `ControllerSession` 收帧（YUV→RGBA→`MirrorWindow`）+ 发送镜像窗口输入，
+/// 直到对端关闭/出错/取消。
 fn spawn_flow_connect(
-    window: slint::Weak<MainWindow>,
+    ui: FlowUi,
     state: RemoteFlowState,
     service: Arc<LinkService>,
     token: FlowSessionToken,
@@ -661,11 +723,16 @@ fn spawn_flow_connect(
 ) {
     let state_for_error = state.clone();
     let token_for_error = token.clone();
-    let window_for_error = window.clone();
+    let window_for_error = ui.window.clone();
     let service_for_error = service.clone();
     let spawned = std::thread::Builder::new()
         .name(format!("sglink-flow-{remote_device_id}"))
         .spawn(move || {
+            let FlowUi {
+                window,
+                mirror,
+                input,
+            } = ui;
             let runtime = match tokio::runtime::Builder::new_current_thread()
                 .enable_all()
                 .build()
@@ -701,7 +768,7 @@ fn spawn_flow_connect(
 
                 let remote_flow::FlowConnection {
                     mut client,
-                    mut connection,
+                    connection,
                     message,
                 } = flow;
                 let transport = connection.transport_label();
@@ -710,36 +777,112 @@ fn spawn_flow_connect(
                     update_remote_ui(&window, &state, &token, true, transport, &message);
                 } else {
                     // 建连成功但会话已被取消：立即关闭，避免泄漏。
+                    let mut connection = connection;
                     let _ = connection.close().await;
                     let _ = client.close().await;
                     return;
                 }
 
-                // 连接保活：读消息 / 等断线；每 500ms 检查一次取消。
+                // 数据面：ControllerSession 拥有 Connection，收帧与发输入以 &mut self 串行。
+                let mut session = match ControllerSession::new(connection) {
+                    Ok(session) => session,
+                    Err(error) => {
+                        let text = format!("连接失败：无法初始化解码器（{error}）");
+                        service.log(format!("[远程] {text}"));
+                        let _ = client.close().await;
+                        if state.mark_disconnected(&token) {
+                            update_remote_ui(&window, &state, &token, false, "未连接", &text);
+                        }
+                        return;
+                    }
+                };
+                // UI 线程 → 会话任务的输入通道（镜像窗口点击/按键）。
+                let (input_tx, mut input_rx) = tokio::sync::mpsc::unbounded_channel();
+                input.install(input_tx.clone());
+
+                // 连接成功：准备镜像窗口（第一帧到达时才 show，避免空窗口闪出）。
+                {
+                    let mirror = mirror.clone();
+                    let device_name = remote_flow::display_device_id(&remote_device_id);
+                    let _ = slint::invoke_from_event_loop(move || {
+                        if let Some(m) = mirror.upgrade() {
+                            m.set_device_name(device_name.into());
+                            m.set_mirroring(true);
+                            m.set_fps("0 fps · 远程".into());
+                        }
+                    });
+                }
+
                 let mut disconnect_reason = None;
+                let mut fps_counter = frame::FpsCounter::new();
+                let mut shown = false;
                 loop {
                     if token.is_cancelled() {
                         break;
                     }
-                    match connection
-                        .recv_timeout(std::time::Duration::from_millis(500))
-                        .await
-                    {
-                        Ok(Some(_message)) => {
-                            // 数据面消息：当前只接连接状态，聊天/镜像仍走旧链路。
+                    // 先发送积压的输入；Connection 由 ControllerSession 串行使用。
+                    let mut input_failed = false;
+                    while let Ok(event) = input_rx.try_recv() {
+                        if let Err(error) = session.send_input(&event).await {
+                            disconnect_reason = Some(format!("发送输入失败：{error}"));
+                            input_failed = true;
+                            break;
+                        }
+                    }
+                    if input_failed {
+                        break;
+                    }
+                    // 500ms 超时轮询：超时继续（以便检查取消 / 发送输入）。
+                    match session.recv_frame_timeout(Duration::from_millis(500)).await {
+                        Ok(Some(frame)) => {
+                            let render_start = Instant::now();
+                            let rgba = frame::yuv420_to_rgba(&frame.yuv);
+                            // `slint::Image` 不是 Send：YUV→RGBA 在后台线程做，RGBA 缓冲
+                            // 送回 UI 线程后再 `frame::to_image` + `set_frame`。
+                            let convert_ms = render_start.elapsed().as_secs_f64() * 1000.0;
+                            let width = frame.width;
+                            let height = frame.height;
+                            let fps_text = fps_counter
+                                .tick()
+                                .map(|fps| format!("{fps:.0} fps · 远程"));
+                            let stat = format!("{width}x{height} · 远程流");
+                            shown = true;
+                            let mirror = mirror.clone();
+                            let _ = slint::invoke_from_event_loop(move || {
+                                if let Some(m) = mirror.upgrade() {
+                                    if !m.get_mirroring() {
+                                        // 用户已点「停止镜像」：保持隐藏，不因新帧弹回。
+                                        return;
+                                    }
+                                    let image_start = Instant::now();
+                                    let image = frame::to_image(&rgba, width, height);
+                                    let render_ms = convert_ms
+                                        + image_start.elapsed().as_secs_f64() * 1000.0;
+                                    m.set_frame(image);
+                                    m.set_stat(stat.into());
+                                    m.set_latency(format!("{render_ms:.1} ms").into());
+                                    if let Some(fps) = fps_text {
+                                        m.set_fps(fps.into());
+                                    }
+                                    let _ = m.show();
+                                }
+                            });
                         }
                         Ok(None) => {
                             disconnect_reason = Some("对端已关闭连接".to_string());
                             break;
                         }
-                        Err(sglink_flow::FlowError::Timeout { .. }) => continue,
+                        Err(StreamError::Timeout { .. }) => continue,
                         Err(error) => {
                             disconnect_reason = Some(format!("连接异常：{error}"));
                             break;
                         }
                     }
                 }
-                let _ = connection.close().await;
+                // 取消/断开：清理输入通道（仅清本会话登记的发送端）。
+                input.clear_if_current(&input_tx);
+                drop(input_rx);
+                let _ = session.close().await;
                 let _ = client.close().await;
 
                 if state.mark_disconnected(&token) {
@@ -749,6 +892,17 @@ fn spawn_flow_connect(
                     };
                     service.log(format!("[远程] {text}"));
                     update_remote_ui(&window, &state, &token, false, "未连接", &text);
+                    // 本会话显示过远程画面：结束/取消时关闭镜像窗口，避免残留旧画面或
+                    // 回退成测试图案。新会话已接管（mark_disconnected=false）时不碰窗口。
+                    if shown {
+                        let mirror = mirror.clone();
+                        let _ = slint::invoke_from_event_loop(move || {
+                            if let Some(m) = mirror.upgrade() {
+                                m.set_mirroring(false);
+                                let _ = m.hide();
+                            }
+                        });
+                    }
                 }
             });
         });
@@ -777,6 +931,10 @@ fn refresh(ui: &MainWindow, service: &LinkService, remote: &RemoteFlowState) {
         // flow 连接（连接中 / 已连接）优先于旧的 LinkService 状态。
         ui.set_transport(remote_snapshot.transport.as_str().into());
         ui.set_connected(remote_snapshot.connected);
+    } else if let Some(peer) = remote_snapshot.host_peer.as_deref() {
+        // 被控端入站会话（本机被远程控制）优先于旧 LinkService 快照。
+        ui.set_transport(format!("被控端 · 来自 {peer}").into());
+        ui.set_connected(true);
     } else {
         if !snapshot.transport.is_empty() {
             ui.set_transport(snapshot.transport.as_str().into());

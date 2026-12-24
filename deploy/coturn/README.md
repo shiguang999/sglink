@@ -4,7 +4,8 @@
 > 本目录给 **v7** 的 coturn 模板：**9585/UDP = STUN + TURN 控制**，**9586/UDP（+9587） = TURN 中继**（multiplex-peer）。
 > ⚠️ 2026-12-25 真实联调修订（见 [调研-真实STUN-TURN-联调.md](../../docs/调研-真实STUN-TURN-联调.md)）：
 > ① TURN 客户端 URL 要写 **9585**（控制端口），不是 9586；
-> ② **`relay-threads=1` 单端口下两端 relay-only 会冲突**（relay 候选相同 → coturn 400）→ 模板已改 **`relay-threads=2`**（9586+9587，v4+v6 同号，实测通过）；大并发请改用标准 TURN 端口池。
+> ② **multiplex-peer 单端口下两端 relay-only 会冲突**（relay 候选相同 → coturn 400）；`relay-threads=2` 只是概率性（线程按 hash 分配，非轮询）。
+> → **模板默认改为标准 TURN 端口池（`min-port=50000 max-port=60000`，不开 multiplex-peer）**，已实测两 relay-only 通过；multiplex-peer 仅作节省端口的备选（见 docs §10）。
 > 同号补丁：[`coturn-multiplex-peer-same-port.patch`](coturn-multiplex-peer-same-port.patch)（**已实测**，见下「实测（2026-12-25）」）；
 > 完整过程/证据：[`docs/调研-coturn-multiplex-peer-实测.md`](../../docs/调研-coturn-multiplex-peer-实测.md)。
 

@@ -590,6 +590,76 @@ input:disabled, textarea:disabled { background: #f1f5f9; color: #94a3b8; cursor:
 .log-warn { border-left-color: #fb923c; }
 .log-warn .log-tag { color: #fdba74; }
 .log-warn .log-body { color: #ffedd5; }
+.log-out-input { border-left-color: #c084fc; }
+.log-out-input .log-tag { color: #d8b4fe; }
+.log-out-input .log-body { color: #f3e8ff; }
+.log-in-input { border-left-color: #c084fc; }
+.log-in-input .log-tag { color: #d8b4fe; }
+.log-in-input .log-body { color: #f3e8ff; }
+
+/* ---------- remote video (WebCodecs → canvas) + input ---------- */
+
+.video-panel { margin: 0 0 12px; }
+.video-head {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 10px;
+  flex-wrap: wrap;
+  margin-bottom: 6px;
+}
+.video-title { color: #334155; font-size: 12.5px; font-weight: 700; }
+.video-title small { margin-left: 6px; color: var(--faint); font-size: 10.5px; font-weight: 500; letter-spacing: 0.02em; }
+.video-stats { color: var(--muted); font-family: var(--mono); font-size: 11px; line-height: 1.5; word-break: break-word; }
+.video-stage {
+  position: relative;
+  overflow: hidden;
+  border-radius: 14px;
+  border: 1px solid #1e293b;
+  background: #0b1220;
+  min-height: 150px;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+}
+/* Keep the mirrored picture readable without pushing the log off-screen:
+   the canvas keeps its intrinsic aspect ratio (width/height attrs are set from
+   displayWidth/displayHeight on the first decoded frame) and scales with the
+   stage up to 720 CSS px — `height:auto` preserves the ratio. */
+.remote-video {
+  display: block;
+  width: 100%;
+  height: auto;
+  max-width: min(100%, 720px);
+  background: #0b1220;
+  cursor: crosshair;
+  touch-action: none;
+  outline: none;
+}
+.remote-video[hidden] { display: none; }
+.remote-video:focus-visible { box-shadow: inset 0 0 0 2px #60a5fa; }
+.remote-video.is-dragging { cursor: grabbing; }
+.video-placeholder {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 6px;
+  padding: 26px 20px;
+  text-align: center;
+  color: #94a3b8;
+  font-size: 12px;
+  line-height: 1.65;
+}
+.video-placeholder[hidden] { display: none; }
+.video-placeholder strong { color: #cbd5e1; font-size: 13px; font-weight: 600; }
+.video-placeholder code { background: rgba(148, 163, 184, 0.16); color: #cbd5e1; border-radius: 5px; padding: 0 4px; }
+.video-stage[data-state="live"] { border-color: #2563eb; }
+.video-stage[data-state="error"] { border-color: #b91c1c; }
+.video-stage[data-state="fallback"] { border-color: #b45309; }
+.remote-input-row { display: flex; gap: 8px; align-items: center; margin-top: 8px; flex-wrap: wrap; }
+.remote-input-row input[type="text"] { flex: 1 1 240px; min-width: 0; padding: 7px 11px; font-size: 12.5px; }
+.remote-input-row .btn { flex: none; }
 
 .composer { display: flex; gap: 8px; align-items: stretch; margin-top: 10px; flex-wrap: wrap; }
 .composer textarea {

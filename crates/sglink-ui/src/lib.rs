@@ -6,4 +6,5 @@ pub mod frame;
 pub mod identity_store;
 pub mod link_service;
 pub mod remote_flow;
+pub mod remote_session;
 pub mod video;

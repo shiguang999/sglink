@@ -6,31 +6,40 @@
 //!   显示仍用 `BD9 360 3B6` 的三段格式。
 //! - 连接结果文案：成功显示最终层级 + 尝试次数；失败展开 `ConnectFailed` 报告。
 //! - [`connect_flow`]：`Endpoint::new(server, local_id).connect()` →
-//!   `connect_peer(remote_id)`（新 `/ws` 信令 + 四级回落）。
+//!   `connect_peer_as_offerer(remote_id)`（新 `/ws` 信令 + 四级回落；控制端主动
+//!   作为 offerer，与被控端 `accept_incoming` 配对，与两端设备 ID 大小无关）。
 //! - [`RemoteFlowState`]：ID 连接会话状态（连接中 / 已连接 / 断开 / 取消），供 UI
-//!   定时刷新读取（避免旧 `LinkService` 快照把 flow 连接状态覆盖回「未连接」）。
+//!   定时刷新读取（避免旧 `LinkService` 快照把 flow 连接状态覆盖回「未连接」）；
+//!   同时记录被控端入站会话（`host_peer`），与本地发起的连接状态互相独立。
 //! - [`spawn_presence`]：启动时用 `/ws` 信令 `register(device_id)` 保持在线，断线重试；
-//!   取代旧的 HTTP 目录注册（`sglink-relay`，与新 Rust 服务器不兼容）。
+//!   并循环 `accept_incoming` 接受入站连接 → `remote_session::run_host_session`
+//!   （`XcapFrameSource` + `HostSession`）；取代旧的 HTTP 目录注册
+//!   （`sglink-relay`，与新 Rust 服务器不兼容）。
 //!
 //! UI 属性（Slint）只能在 UI 线程写，所以本模块不依赖 Slint；`main.rs` 通过
 //! `slint::invoke_from_event_loop` 把状态写回界面。
 //!
-//! 说明：本模块只做「发起方」建连与连接保活；对端（应答方）由同一套
-//! `sglink-flow` 协议并发 `connect_peer`（例如手机端 / Web 端）。数据面消息
-//! 目前在保活循环里读取后丢弃，聊天/镜像尚未改走 flow 连接。
+//! 说明：本模块负责 ID 模式的建连/在线/被控接入；控制端收帧渲染与输入发送在
+//! `main.rs::spawn_flow_connect`（`ControllerSession`），被控端会话循环在
+//! `remote_session.rs`。数据面走 `sglink-stream`（H.264 媒体 + `InputEvent`）。
 
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 use sglink_flow::{Connection, Endpoint, FlowClient, FlowError};
+
+use crate::remote_session;
 
 /// 设备 ID 长度（9 位大写字母或数字）。
 pub const DEVICE_ID_LEN: usize = 9;
 /// 保活连接断线后的重试间隔。
 pub const PRESENCE_RETRY: Duration = Duration::from_secs(5);
-/// 保活连接等待下一条信令的轮询间隔（用于发现断线 / 排空信令队列）。
+/// 空闲时发送 ping 的间隔（保持 NAT/代理映射；被控端 `accept_incoming` 按
+/// [`INCOMING_POLL`] 轮询，空闲累计到该间隔才 ping 一次）。
 pub const PRESENCE_POLL: Duration = Duration::from_secs(15);
+/// 被控端 `accept_incoming` 的轮询间隔（超时返回 `Ok(None)` 后继续等待）。
+pub const INCOMING_POLL: Duration = Duration::from_millis(500);
 
 /// 把用户输入/显示用的设备 ID 规范化为 canonical device ID。
 ///
@@ -131,17 +140,18 @@ pub struct FlowConnection {
 }
 
 /// 建一次 ID 模式连接：`Endpoint::new(server, local_id).connect()` →
-/// `FlowClient::connect_peer(remote_id)`（新信令 + 四级回落）。
+/// `FlowClient::connect_peer_as_offerer(remote_id)`（新信令 + 四级回落）。
 ///
-/// 调用方必须保证两个 ID 已是 [`canonical_device_id`] 的结果，并且两端并发
-/// `connect_peer`（offerer 由 `device_id` 字典序决定，由 `sglink-flow` 内部完成）。
+/// 控制端主动作为 **offerer**：与被控端的 `FlowClient::accept_incoming` 配对，
+/// 与两端 `device_id` 字典序无关（`connect_peer` 的自动选举只适合对等双端）。
+/// 调用方必须保证两个 ID 已是 [`canonical_device_id`] 的结果。
 pub async fn connect_flow(
     server: &str,
     local_device_id: &str,
     remote_device_id: &str,
 ) -> Result<FlowConnection, FlowError> {
     let mut client = Endpoint::new(server, local_device_id).connect().await?;
-    let connection = client.connect_peer(remote_device_id).await?;
+    let connection = client.connect_peer_as_offerer(remote_device_id).await?;
     let attempts = client
         .last_report()
         .map_or(0, |report| report.attempts.len());
@@ -198,6 +208,9 @@ pub struct RemoteFlowSnapshot {
     pub active: bool,
     pub connected: bool,
     pub transport: String,
+    /// 被控端：当前入站会话的发起方设备 ID（`None` = 当前没有被控会话）。
+    /// 与 `active` / `connected`（本地发起的连接）互相独立。
+    pub host_peer: Option<String>,
 }
 
 #[derive(Debug, Default)]
@@ -207,6 +220,7 @@ struct RemoteFlowInner {
     active: bool,
     connected: bool,
     transport: String,
+    host_peer: Option<String>,
 }
 
 /// 远程 flow 连接状态（线程安全；`main.rs` 的连接线程写、UI 定时刷新读）。
@@ -297,18 +311,33 @@ impl RemoteFlowState {
             active: inner.active,
             connected: inner.connected,
             transport: inner.transport.clone(),
+            host_peer: inner.host_peer.clone(),
         }
+    }
+
+    /// 被控端开始服务一条入站会话（记录发起方 `peer`；不影响本地连接的
+    /// `active` / `connected` / `transport`）。
+    pub fn mark_host_connected(&self, peer: &str) {
+        self.lock().host_peer = Some(peer.to_string());
+    }
+
+    /// 被控端入站会话结束。
+    pub fn mark_host_disconnected(&self) {
+        self.lock().host_peer = None;
     }
 }
 
-/// 启动后台「设备在线」保活：用 `/ws` 信令 `register(device_id)` 注册，随后持有
-/// `FlowClient` 直到连接断开，再按 [`PRESENCE_RETRY`] 重试。
+/// 启动后台「设备在线」保活 + 被控接入：用 `/ws` 信令 `register(device_id)` 注册，
+/// 循环 `accept_incoming` 等待入站连接；收到后顺序跑一次 `HostSession`
+/// （见 `remote_session::run_host_session`），结束后继续等待。连接断开后按
+/// [`PRESENCE_RETRY`] 重试。
 ///
 /// 这是旧 `LinkService::register_to_server` / `spawn_registration_keepalive` 的替代：
 /// 旧实现走 `sglink-relay` 的 HTTP 目录，与新 Rust 服务器不兼容。
 pub fn spawn_presence(
     server: String,
     device_id: String,
+    state: RemoteFlowState,
     log: impl Fn(String) + Send + 'static,
 ) -> std::thread::JoinHandle<()> {
     std::thread::Builder::new()
@@ -325,7 +354,7 @@ pub fn spawn_presence(
                 }
             };
             loop {
-                match runtime.block_on(run_presence(&server, &device_id, &log)) {
+                match runtime.block_on(run_presence(&server, &device_id, &state, &log)) {
                     Ok(()) => log(format!(
                         "[信令] 与服务器 {server} 的连接已断开，{} 秒后重试",
                         PRESENCE_RETRY.as_secs()
@@ -348,22 +377,38 @@ pub fn spawn_presence(
 async fn run_presence<F: Fn(String)>(
     server: &str,
     device_id: &str,
+    state: &RemoteFlowState,
     log: &F,
 ) -> Result<(), FlowError> {
-    let client = Endpoint::new(server, device_id).connect().await?;
+    let mut client = Endpoint::new(server, device_id).connect().await?;
     log(format!("[信令] 已注册在线：{device_id} @ {server}"));
+    let mut last_ping = Instant::now();
     loop {
-        match client.recv_signal_timeout(PRESENCE_POLL).await {
-            Ok(Some(_signal)) => {
-                // 在线保活连接只负责 register；需要应答的信令由每次连接的
-                // FlowClient 读取（服务端会把同一 signal 广播给该设备的所有连接）。
+        match client.accept_incoming(INCOMING_POLL).await {
+            Ok(Some(incoming)) => {
+                // 被控端：顺序处理一条入站会话（会话期间不再 accept）。
+                let peer = incoming.peer_id;
+                let transport = incoming.connection.transport_label();
+                log(format!("[被控] 接受来自 {peer} 的入站连接（{transport}）"));
+                state.mark_host_connected(&peer);
+                remote_session::run_host_session(incoming.connection, &peer, log).await;
+                state.mark_host_disconnected();
+                last_ping = Instant::now();
             }
-            Ok(None) => return Ok(()),
-            Err(FlowError::Timeout { .. }) => {
-                // 空闲时发一次 ping，保持 NAT/代理映射；失败则走重连。
-                client.signal_client().lock().await.ping().await?;
+            Ok(None) => {
+                // 空闲时定期 ping，保持 NAT/代理映射；失败则走重连。
+                if last_ping.elapsed() >= PRESENCE_POLL {
+                    client.signal_client().lock().await.ping().await?;
+                    last_ping = Instant::now();
+                }
             }
-            Err(error) => return Err(error),
+            // 信令/链接层断开：结束本轮，外层重连并重新 register。
+            Err(error @ FlowError::Link(_)) => return Err(error),
+            // 单次入站应答失败（例如 RTC 建连失败）：保持在线，继续等下一个请求。
+            Err(error) => {
+                log(format!("[被控] 接受入站连接失败：{error}；继续等待"));
+                tokio::time::sleep(Duration::from_millis(500)).await;
+            }
         }
     }
 }
@@ -562,5 +607,34 @@ mod tests {
         assert!(!snapshot.connected);
         assert_eq!(snapshot.transport, "未连接");
         assert!(!state.mark_connected(&token, "P2P 直连"));
+    }
+
+    #[test]
+    fn host_session_state_is_independent_from_a_local_flow_session() {
+        let state = RemoteFlowState::new();
+        assert_eq!(state.snapshot().host_peer, None);
+
+        // 被控会话记录发起方，但不会把「本地发起」的 active/connected 置位。
+        state.mark_host_connected("BD93603B6");
+        let snapshot = state.snapshot();
+        assert_eq!(snapshot.host_peer.as_deref(), Some("BD93603B6"));
+        assert!(!snapshot.active);
+        assert!(!snapshot.connected);
+        assert_eq!(snapshot.transport, "");
+
+        // 本地发起连接时，被控记录保留（refresh 优先显示本地连接）。
+        let token = state.begin();
+        assert!(state.mark_connected(&token, "P2P 直连"));
+        let snapshot = state.snapshot();
+        assert!(snapshot.active);
+        assert!(snapshot.connected);
+        assert_eq!(snapshot.host_peer.as_deref(), Some("BD93603B6"));
+
+        // 本地断开不影响被控记录；被控结束单独清理。
+        assert!(state.mark_disconnected(&token));
+        assert_eq!(state.snapshot().host_peer.as_deref(), Some("BD93603B6"));
+        state.mark_host_disconnected();
+        assert_eq!(state.snapshot().host_peer, None);
+        assert!(!state.snapshot().active);
     }
 }

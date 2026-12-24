@@ -42,6 +42,7 @@ interop_stun_turn — real coturn interop for sglink-rtc (two RtcPeers)
 USAGE:
     interop_stun_turn stun --stun <HOST:PORT> [OPTIONS]
     interop_stun_turn turn --turn-a <URL> [--turn-b <URL>] --user <USER> --pass <PASS> [OPTIONS]
+    interop_stun_turn turn3 --turn-a <URL> --user <USER> --pass <PASS> [OPTIONS]
 
 COMMON OPTIONS:
     --udp-bind <ADDR:PORT>   Local RTC UDP bind address (default: 127.0.0.1:0)
@@ -66,15 +67,24 @@ turn:
                              (A relay-only, B host/srflx; B gets no TURN credentials).
     --b-udp-bind <ADDR:PORT> Peer B local UDP bind (default: --udp-bind; use 0.0.0.0:0
                              so B's host/srflx candidates are reachable from coturn)
+    --turn3-answer <a|b>     turn3 only: which offer C answers (default: a)
 
 Both subcommands: exchange non-trickle SDP, assert the expected candidate types,
 wait for ChannelOpen, then round-trip text and binary on the DataChannel.
+
+turn3 (optional, F2 follow-up): create three relay-only peers A, B, C against one
+multiplex-peer coturn (relay-threads=2). A and B allocate (offers), then C
+accepts A's offer; prints all three relay ports and tries to connect A<->C.
+With round-robin thread assignment the 3rd client lands on the same relay thread
+as the 1st -> same relay port -> A<->C is expected to fail with coturn 400
+Peer address already used by another multiplex-peer allocation.
 ";
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum Mode {
     Stun,
     Turn,
+    Turn3,
 }
 
 #[derive(Debug, Clone)]
@@ -90,6 +100,7 @@ struct Args {
     udp_bind: String,
     b_mode: String,
     b_udp_bind: Option<String>,
+    turn3_answer: String,
     timeout: Duration,
     sdp_out: Option<String>,
 }
@@ -103,7 +114,12 @@ fn parse_args() -> Result<Args, String> {
     let mode = match argv[0].as_str() {
         "stun" => Mode::Stun,
         "turn" => Mode::Turn,
-        other => return Err(format!("unknown subcommand {other:?} (expected stun|turn)")),
+        "turn3" => Mode::Turn3,
+        other => {
+            return Err(format!(
+                "unknown subcommand {other:?} (expected stun|turn|turn3)"
+            ));
+        }
     };
     let mut args = Args {
         mode,
@@ -117,6 +133,7 @@ fn parse_args() -> Result<Args, String> {
         udp_bind: "127.0.0.1:0".to_owned(),
         b_mode: "turn".to_owned(),
         b_udp_bind: None,
+        turn3_answer: "a".to_owned(),
         timeout: Duration::from_secs(30),
         sdp_out: None,
     };
@@ -138,6 +155,7 @@ fn parse_args() -> Result<Args, String> {
             "--udp-bind" => args.udp_bind = value,
             "--b-mode" => args.b_mode = value,
             "--b-udp-bind" => args.b_udp_bind = Some(value),
+            "--turn3-answer" => args.turn3_answer = value,
             "--timeout" => {
                 args.timeout = Duration::from_secs(
                     value
@@ -162,7 +180,7 @@ fn parse_args() -> Result<Args, String> {
                 return Err("stun: --stun <HOST:PORT> is required".to_owned());
             }
         }
-        Mode::Turn => {
+        Mode::Turn | Mode::Turn3 => {
             if args.turn_a.is_empty() {
                 return Err("turn: --turn-a <URL> is required".to_owned());
             }
@@ -268,11 +286,13 @@ fn write_sdp(dir: &Option<String>, name: &str, sdp: &str) -> Result<(), String> 
 fn build_config(args: &Args, who: &str) -> RtcConfig {
     let config = match args.mode {
         Mode::Stun => RtcConfig::l2_url(format!("stun:{}", args.stun)),
-        Mode::Turn if who == "B" && args.b_mode != "turn" => match args.b_mode.as_str() {
-            "stun" => RtcConfig::l2_url(format!("stun:{}", args.stun)),
-            _ => RtcConfig::lan(),
-        },
-        Mode::Turn => {
+        Mode::Turn | Mode::Turn3 if who == "B" && args.b_mode != "turn" => {
+            match args.b_mode.as_str() {
+                "stun" => RtcConfig::l2_url(format!("stun:{}", args.stun)),
+                _ => RtcConfig::lan(),
+            }
+        }
+        Mode::Turn | Mode::Turn3 => {
             let (url, user, pass) = if who == "A" {
                 (&args.turn_a, &args.user_a, &args.pass_a)
             } else {
@@ -293,10 +313,147 @@ fn build_config(args: &Args, who: &str) -> RtcConfig {
         .with_gather_timeout(args.timeout)
 }
 
+/// First relay port from SDP candidate lines (e.g. `... 127.0.0.1 19587 typ relay ...`).
+fn first_relay_port(cands: &[&str]) -> Option<u16> {
+    cands
+        .iter()
+        .filter(|line| line.contains(" typ relay "))
+        .find_map(|line| line.split_whitespace().nth(5)?.parse::<u16>().ok())
+}
+
+/// F2 follow-up (optional): three relay-only peers against a single
+/// multiplex-peer coturn with `relay-threads=2`. A and B allocate first, then
+/// C (the 3rd client) accepts A's offer. Round-robin thread assignment should
+/// put C on the same relay thread/port as A, so A<->C is expected to fail with
+/// coturn `400 Peer address already used by another multiplex-peer allocation`.
+async fn run_turn3(args: &Args) -> Result<(), String> {
+    println!(
+        "[interop] mode=TURN3 udp_bind={} timeout={:?} turn={} (relay-only x3)",
+        args.udp_bind, args.timeout, args.turn_a
+    );
+    let config = RtcConfig::l4_url(
+        args.turn_a.clone(),
+        args.user_a.clone(),
+        args.pass_a.clone(),
+    )
+    .with_udp_addrs([args.udp_bind.clone()])
+    .with_gather_timeout(args.timeout);
+
+    let a = RtcPeer::new(config.clone())
+        .await
+        .map_err(|e| format!("create peer A: {e}"))?;
+    let b = RtcPeer::new(config.clone())
+        .await
+        .map_err(|e| format!("create peer B: {e}"))?;
+    let c = RtcPeer::new(config)
+        .await
+        .map_err(|e| format!("create peer C: {e}"))?;
+
+    // A and B allocate (offers); B's offer is only used to allocate its relay
+    // port and observe the round-robin thread assignment.
+    let offer_a = a
+        .create_offer()
+        .await
+        .map_err(|e| format!("A create_offer: {e}"))?;
+    write_sdp(&args.sdp_out, "turn3-offer-a.sdp", &offer_a)?;
+    let cand_a = print_candidates("turn3 offer(A)", &offer_a);
+    let offer_b = b
+        .create_offer()
+        .await
+        .map_err(|e| format!("B create_offer: {e}"))?;
+    write_sdp(&args.sdp_out, "turn3-offer-b.sdp", &offer_b)?;
+    let cand_b = print_candidates("turn3 offer(B)", &offer_b);
+    // C is the 3rd TURN client: it answers A's or B's offer (allocates its
+    // relay port). --turn3-answer lets the caller pick the target offer so the
+    // same-thread pair can be exercised when thread assignment is not fixed.
+    let (target, target_name, target_offer): (&RtcPeer, &str, &str) = if args.turn3_answer == "b" {
+        (&b, "B", &offer_b)
+    } else {
+        (&a, "A", &offer_a)
+    };
+    let answer_c = c
+        .accept_offer(target_offer)
+        .await
+        .map_err(|e| format!("C accept_offer: {e}"))?;
+    write_sdp(&args.sdp_out, "turn3-answer-c.sdp", &answer_c)?;
+    let cand_c = print_candidates("turn3 answer(C)", &answer_c);
+
+    let port_a = first_relay_port(&cand_a);
+    let port_b = first_relay_port(&cand_b);
+    let port_c = first_relay_port(&cand_c);
+    let target_port = if args.turn3_answer == "b" {
+        port_b
+    } else {
+        port_a
+    };
+    println!("[interop] turn3 relay ports: A={port_a:?} B={port_b:?} C={port_c:?}");
+    let same_port = target_port.is_some() && target_port == port_c;
+    println!(
+        "[interop] turn3 pair={target_name}<->C same_relay_port={same_port} (C is the 3rd client)"
+    );
+
+    target
+        .accept_answer(&answer_c)
+        .await
+        .map_err(|e| format!("{target_name} accept_answer: {e}"))?;
+    let open = wait_event(target, target_name, args.timeout, "ChannelOpen", |e| {
+        matches!(e, PeerEvent::ChannelOpen { .. })
+    })
+    .await;
+    match (same_port, open) {
+        (true, Err(err)) => {
+            println!(
+                "[interop] turn3 EXPECTED FAILURE for same-relay-port pair {target_name}<->C: {err}"
+            );
+            println!(
+                "[interop] RESULT mode=TURN3 same_relay_port=true ok=true ({target_name}<->C failed as expected) port_a={port_a:?} port_b={port_b:?} port_c={port_c:?}"
+            );
+        }
+        (true, Ok(_)) => {
+            return Err(format!(
+                "{target_name}<->C unexpectedly connected even though they share the same relay port"
+            ));
+        }
+        (false, Ok(_)) => {
+            target
+                .send_text("turn3-ok")
+                .await
+                .map_err(|e| format!("{target_name} send_text: {e}"))?;
+            wait_event(
+                &c,
+                "C",
+                args.timeout,
+                "Data(turn3-ok)",
+                |e| matches!(e, PeerEvent::Data { binary: false, data } if data == b"turn3-ok"),
+            )
+            .await?;
+            println!(
+                "[interop] turn3 {target_name}<->C connected (different relay ports); text ok"
+            );
+            println!(
+                "[interop] RESULT mode=TURN3 same_relay_port=false ok=true port_a={port_a:?} port_b={port_b:?} port_c={port_c:?}"
+            );
+        }
+        (false, Err(err)) => {
+            return Err(format!(
+                "{target_name}<->C failed even though relay ports differ ({target_name}={target_port:?}, C={port_c:?}): {err}"
+            ));
+        }
+    }
+    let _ = a.close().await;
+    let _ = b.close().await;
+    let _ = c.close().await;
+    Ok(())
+}
+
 async fn run(args: &Args) -> Result<(), String> {
+    if args.mode == Mode::Turn3 {
+        return run_turn3(args).await;
+    }
     let mode_label = match args.mode {
         Mode::Stun => "L2-STUN",
         Mode::Turn => "L4-TURN",
+        Mode::Turn3 => unreachable!(),
     };
     println!(
         "[interop] mode={mode_label} udp_bind={} timeout={:?}",
@@ -307,7 +464,7 @@ async fn run(args: &Args) -> Result<(), String> {
             "[interop] A/B ice_servers=[stun:{}] policy=All (no TURN credentials)",
             args.stun
         ),
-        Mode::Turn => {
+        Mode::Turn | Mode::Turn3 => {
             println!(
                 "[interop] A ice_servers=[{}] policy=Relay user={}",
                 args.turn_a, args.user_a
@@ -379,7 +536,7 @@ async fn run(args: &Args) -> Result<(), String> {
                 ));
             }
         }
-        Mode::Turn => {
+        Mode::Turn | Mode::Turn3 => {
             if offer_relay == 0 || offer_host != 0 || offer_srflx != 0 {
                 return Err(format!(
                     "offer(A) must be relay-only: relay={offer_relay} host={offer_host} srflx={offer_srflx}"

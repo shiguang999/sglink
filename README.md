@@ -2,7 +2,7 @@
 
 **跨平台设备互联 + 远程控制**（Rust 为主）。
 
-> **当前阶段（2026-12-25，goal round 3）**：**只做远程控制**（Windows / macOS / Linux / Android + Web 客户端），**互联下一期**。开发中（**S0–S6 已完成**，S7 待继续）。
+> **当前阶段（2026-12-25，goal round 3）**：**只做远程控制**（Windows / macOS / Linux / Android + Web 客户端），**互联下一期**。开发中（**S0–S7 已完成**，S8 待继续）。
 > 权威设计：[连接与端口方案 v7](docs/连接与端口方案-v7-四级回落.md) · [技术框架选型 v5](docs/技术框架选型-v5-全平台与音视频.md) · [开发计划 v8](docs/计划-v8-实施计划.md) · [远程页 v4 原型](docs/design/proto/remote-v4.html) · [文档索引](docs/README.md)
 
 许可证：**AGPL-3.0-or-later**（见 [LICENSE](LICENSE)）。第三方许可见 [ATTRIBUTION](third_party/ATTRIBUTION.md)；参考项目许可审计见 [参考-许可审计](docs/参考-许可审计-desk-gitea-demo.md)。
@@ -68,10 +68,12 @@
 | **屏幕采集**（`sglink-media::capture`，xcap） | ✅ 真实抓帧 2560×1440（macOS）；58 unit + smoke |
 | **flow 被动接入**（`accept_incoming` / `connect_peer_as_offerer`） | ✅ 52 tests |
 | **stream 会话**（`HostSession` / `ControllerSession`，帧+输入注入） | ✅ 35 tests（8 帧 + 18 DesktopInput） |
-| **真实 STUN/TURN 联调**（coturn 4.19.2 + 补丁 + webrtc-rs） | ✅ L2 STUN / L4 TURN 成功；F1 TURN URL→9585 已修；F2 → `relay-threads=2`（9586+9587） |
-| Android 控制端、wss、AEC/麦克风、采集→UI 接线、标准 TURN 池 | ⏳ S7+ |
+| **真实 STUN/TURN 联调**（coturn 4.19.2 + 补丁 + webrtc-rs） | ✅ L2 STUN / L4 TURN 成功；F1 TURN URL→9585 已修；F2 → **标准 TURN 端口池**（推荐，已实测）；`relay-threads=2` 仅概率性 |
+| **UI 远程控制接线**（控制端收帧→镜像窗口→输入；被控端 accept→采集→编码→注入） | ✅ 26 unit + 7 integration；L3 冒烟 3 帧 1280×720 + Tap/Key |
+| **Web 客户端视频/输入**（WebCodecs H.264 + canvas + 输入） | ✅ Chrome↔Rust HostSession 30/30（30 帧 / 6 输入→18 DesktopInput）；截图 `design/live/52–54` |
+| Android 控制端、wss/https、AEC/麦克风、真实帧率/硬编、公网实测 | ⏳ S8+ |
 
-**验证**：`cargo test --workspace` → **582 passed, 0 failed**（S6 末）；新/改 crate clippy 干净；fmt。
+**验证**：`cargo test --workspace` → **592 passed, 0 failed**（S7 末）；新/改 crate clippy 干净；fmt。
 
 ---
 
