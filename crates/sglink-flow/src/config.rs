@@ -19,8 +19,8 @@ use crate::http::TurnCredentials;
 
 /// v7 默认 STUN 端口（L2，`stun:<host>:9585`）。
 pub const DEFAULT_STUN_PORT: u16 = 9585;
-/// v7 默认 TURN 端口（L4，`turn:<host>:9586?transport=udp`）。
-pub const DEFAULT_TURN_PORT: u16 = 9586;
+/// v7 默认 TURN 端口（L4，`turn:<host>:9585?transport=udp`）。
+pub const DEFAULT_TURN_PORT: u16 = 9585;
 /// 默认 TURN 凭据 HTTP 请求超时。
 pub const DEFAULT_TURN_HTTP_TIMEOUT: Duration = Duration::from_secs(5);
 
@@ -30,7 +30,7 @@ pub const DEFAULT_TURN_HTTP_TIMEOUT: Duration = Duration::from_secs(5);
 /// - `connect`: [`ConnectConfig::default`]（L1 2s → L2 5s → L3 5s → L4 8s）；
 /// - `stun_host` / `turn_host`: `None` → 由 [`Endpoint`] 的信令服务器主机名推导；
 /// - `turn_url`: `None` → 优先用 `/api/turn-credentials` 返回的带主机 URL，否则
-///   `turn:<turn_host>:9586?transport=udp`（与 `RtcConfig::l4` 一致）；
+///   `turn:<turn_host>:9585?transport=udp`（与 `RtcConfig::l4` 一致）；
 /// - `turn_credentials_url`: `None` → `http://<信令 endpoint>/api/turn-credentials`；
 /// - `udp_addrs`: `None` → 沿用 `RtcConfig` 的默认（`0.0.0.0:0`）；
 /// - `l2_rtc`: `None` → [`RtcConfig::l2`]（`stun:<stun_host>:9585`，策略 `All`）；
@@ -214,7 +214,7 @@ impl ResolvedFlowConfig {
     /// 选择 L4 实际使用的 TURN URL。
     ///
     /// 优先级：`FlowConfig::turn_url` > 服务端返回的带主机 URL（如
-    /// `turn:relay.example.com:9586?transport=udp`）> `turn:<turn_host>:9586?transport=udp`。
+    /// `turn:relay.example.com:9585?transport=udp`）> `turn:<turn_host>:9585?transport=udp`。
     pub(crate) fn turn_url(&self, credentials: &TurnCredentials) -> String {
         if let Some(url) = &self.flow.turn_url {
             return url.clone();
@@ -243,7 +243,7 @@ pub(crate) fn host_from_authority(authority: &str) -> &str {
     }
 }
 
-/// TURN URL 是否自带主机（而不是 `turn:9586?transport=udp` 这种仅端口的形式）。
+/// TURN URL 是否自带主机（而不是 `turn:9585?transport=udp` 这种仅端口的形式）。
 pub(crate) fn turn_url_has_host(url: &str) -> bool {
     let rest = url
         .strip_prefix("turn:")
@@ -381,13 +381,13 @@ mod tests {
 
     #[test]
     fn turn_url_host_detection() {
-        assert!(!turn_url_has_host("turn:9586?transport=udp"));
-        assert!(!turn_url_has_host("turns:9586"));
+        assert!(!turn_url_has_host("turn:9585?transport=udp"));
+        assert!(!turn_url_has_host("turns:9585"));
         assert!(turn_url_has_host(
-            "turn:relay.example.com:9586?transport=udp"
+            "turn:relay.example.com:9585?transport=udp"
         ));
         assert!(turn_url_has_host("turn:127.0.0.1:12345?transport=udp"));
-        assert!(turn_url_has_host("turn:[::1]:9586?transport=udp"));
+        assert!(turn_url_has_host("turn:[::1]:9585?transport=udp"));
     }
 
     #[test]
@@ -401,7 +401,7 @@ mod tests {
         );
         assert_eq!(
             resolved.turn_url(&credentials(&[])),
-            "turn:127.0.0.1:9586?transport=udp"
+            "turn:127.0.0.1:9585?transport=udp"
         );
     }
 
@@ -420,7 +420,7 @@ mod tests {
             "http://api.example.com:9585/api/turn-credentials"
         );
         assert_eq!(
-            resolved.turn_url(&credentials(&["turn:9586?transport=udp"])),
+            resolved.turn_url(&credentials(&["turn:9585?transport=udp"])),
             "turn:127.0.0.1:3478?transport=udp"
         );
     }
@@ -430,15 +430,15 @@ mod tests {
         let resolved = ResolvedFlowConfig::resolve("127.0.0.1:9585", FlowConfig::default());
         assert_eq!(
             resolved.turn_url(&credentials(&[
-                "turn:9586?transport=udp",
-                "turn:relay.example.com:9586?transport=udp"
+                "turn:9585?transport=udp",
+                "turn:relay.example.com:9585?transport=udp"
             ])),
-            "turn:relay.example.com:9586?transport=udp"
+            "turn:relay.example.com:9585?transport=udp"
         );
-        // Host-less server URL falls back to turn_host:9586.
+        // Host-less server URL falls back to turn_host:9585.
         assert_eq!(
-            resolved.turn_url(&credentials(&["turn:9586?transport=udp"])),
-            "turn:127.0.0.1:9586?transport=udp"
+            resolved.turn_url(&credentials(&["turn:9585?transport=udp"])),
+            "turn:127.0.0.1:9585?transport=udp"
         );
     }
 
@@ -474,12 +474,12 @@ mod tests {
             "192.0.2.10:9585",
             FlowConfig::default().with_udp_addrs(["127.0.0.1:0"]),
         );
-        let rtc = resolved.l4_rtc_config(&credentials(&["turn:9586?transport=udp"]));
+        let rtc = resolved.l4_rtc_config(&credentials(&["turn:9585?transport=udp"]));
         assert_eq!(rtc.ice_transport_policy, RTCIceTransportPolicy::Relay);
         assert_eq!(rtc.ice_servers.len(), 1);
         assert_eq!(
             rtc.ice_servers[0].urls,
-            vec!["turn:192.0.2.10:9586?transport=udp"]
+            vec!["turn:192.0.2.10:9585?transport=udp"]
         );
         assert_eq!(rtc.ice_servers[0].username, "1766574600:alice");
         assert_eq!(

@@ -9,6 +9,15 @@
 //! | `l2_failure_on_answerer_falls_back_to_l3` | answerer L2 超时（不可达 STUN，gathering 未完成）→ 自动回落 L3 |
 //! | `l2_failure_on_offerer_stashes_relay_token_for_l3` | offerer L2 失败先发 relay_token；answerer 暂存并在 L2 超时后复用 → L3 |
 //! | `connecting_to_an_offline_peer_fails_fast` | `lookup` 预检：离线对端快速 `PeerOffline`，不空等 |
+//! | `accept_incoming_accepts_l2_offer_and_exchanges_messages` | 被动接收：alice `connect_peer` 并发 bob `accept_incoming` → L2 双向收发 |
+//! | `accept_incoming_times_out_without_any_signal` | 无入站信号 → `Ok(None)`（约 `timeout` 返回） |
+//! | `accept_incoming_ignores_unrelated_signals_and_caches_them` | 其它 peer 聊天 / `rtc_answer` / 未知 level / 缺 sdp / 计划外 L4 offer 被忽略并缓存，随后仍接上真正的 L2 offer |
+//! | `accept_incoming_handles_sequential_connections` | 同一个 `FlowClient` 连续被动接收两次（alice→bob 两次） |
+//! | `accept_incoming_answers_l3_relay_token` | 被动接收 L3：`relay_token` → `/relay` 双向收发 |
+//! | `accept_incoming_falls_back_to_l3_after_l2_answer_times_out` | accept 侧 L2 应答超时后继续等待，承接发起方回落发来的 `relay_token` → L3 |
+//! | `accept_incoming_reports_last_answer_error_after_timeout` | 应答失败且无后续请求 → `timeout` 后返回最后一次错误（非 `Ok(None)`） |
+//! | `forced_offerer_connects_to_smaller_id_acceptor` | 发起方 id 更大（"zoe" > "alex"）：`connect_peer_as_offerer` 强制 offerer + 被控端 `accept_incoming` → L2 成功 |
+//! | `forced_offerer_connects_to_smaller_id_acceptor_l3` | 同上，禁用 L2 → L3 `offer_relay_token`（强制 offerer）→ 被控端 `accept_incoming` 配对成功 |
 //!
 //! 本机没有 STUN（9585/UDP）与 coturn（9586/UDP），因此 L2 用 `RtcConfig::loopback()`
 //! 覆盖（同一套 offer/answer 交换与 DataChannel 路径）；默认 `RtcConfig::l2(host)`
@@ -423,5 +432,406 @@ async fn invalid_peer_ids_are_rejected_locally() {
     assert!(alice.last_report().is_none());
 
     alice.close().await.expect("alice signal close");
+    server.shutdown().await;
+}
+
+/// 被动接收 L2：`alice.connect_peer("bob")` 与 `bob.accept_incoming` 并发 → 两边成功；
+/// `IncomingConnection.peer_id == "alice"`，层级为 L2 P2p，可双向收发文本/二进制。
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn accept_incoming_accepts_l2_offer_and_exchanges_messages() {
+    let (server, addr) = start_server().await;
+    let mut alice = register(addr, "alice", l2_config()).await;
+    let mut bob = register(addr, "bob", l2_config()).await;
+
+    let (a, incoming) = tokio::join!(
+        alice.connect_peer("bob"),
+        bob.accept_incoming(Duration::from_secs(10))
+    );
+    let mut a = a.expect("alice connect_peer");
+    let incoming = incoming
+        .expect("bob accept_incoming")
+        .expect("an incoming connection");
+    assert_eq!(incoming.peer_id, "alice");
+    let mut b = incoming.connection;
+
+    assert_eq!(a.level(), Level::P2p);
+    assert_eq!(b.level(), Level::P2p);
+    assert!(b.is_rtc() && !b.is_relay());
+    assert_eq!(b.transport_label(), "P2P 直连");
+    // 被动接收不走四级回落引擎：bob 的 last_report 为 None；alice 仍是正常的 connect 报告。
+    assert!(bob.last_report().is_none());
+    assert_eq!(
+        alice.last_report().and_then(|report| report.final_level),
+        Some(Level::P2p)
+    );
+
+    assert_bidirectional_messages(&mut a, &mut b).await;
+
+    a.close().await.expect("A close");
+    b.close().await.expect("B close");
+    alice.close().await.expect("alice signal close");
+    bob.close().await.expect("bob signal close");
+    server.shutdown().await;
+}
+
+/// 没有任何入站信号：`accept_incoming(300ms)` 等到超时后返回 `Ok(None)`，不产生错误。
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn accept_incoming_times_out_without_any_signal() {
+    let (server, addr) = start_server().await;
+    let mut bob = register(addr, "bob", l2_config()).await;
+
+    let started = std::time::Instant::now();
+    let incoming = bob
+        .accept_incoming(Duration::from_millis(300))
+        .await
+        .expect("accept_incoming should time out cleanly");
+    let elapsed = started.elapsed();
+    assert!(incoming.is_none(), "no signal means no connection");
+    assert!(
+        elapsed >= Duration::from_millis(250),
+        "returned too early: {elapsed:?}"
+    );
+    assert!(
+        elapsed < Duration::from_secs(3),
+        "should honour the 300ms timeout: {elapsed:?}"
+    );
+    assert!(bob.last_report().is_none());
+
+    bob.close().await.expect("bob signal close");
+    server.shutdown().await;
+}
+
+/// 无关信令（其它 peer 的聊天 / 迟到 `rtc_answer`、未知 `level` 的 offer、缺 `sdp`
+/// 的 offer、以及**不在本端尝试计划内**的 L4 offer）不能误接；它们被忽略并按到达顺序
+/// 缓存，之后 `recv_signal` 仍可取回。随后真正的 L2 offer 仍被接受。
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn accept_incoming_ignores_unrelated_signals_and_caches_them() {
+    let (server, addr) = start_server().await;
+    let mut alice = register(addr, "alice", l2_config()).await;
+    let mut carol = register(addr, "carol", l2_config()).await;
+    // Bob 的计划只有 L2（force_level(P2p)）：L4 offer 属于「level 不匹配」，必须忽略。
+    let mut bob = register(addr, "bob", l2_config().force_level(Level::P2p)).await;
+
+    let unrelated = [
+        (
+            "carol",
+            serde_json::json!({"kind": "chat", "text": "hi bob"}),
+        ),
+        (
+            "carol",
+            serde_json::json!({"type": "rtc_answer", "sdp": "v=0"}),
+        ),
+        (
+            "alice",
+            serde_json::json!({"type": "rtc_offer", "sdp": "v=0", "level": "bogus"}),
+        ),
+        ("alice", serde_json::json!({"type": "rtc_offer"})),
+        (
+            "alice",
+            serde_json::json!({"type": "rtc_offer", "sdp": "v=0", "level": "turn"}),
+        ),
+    ];
+    for (sender, payload) in &unrelated {
+        let client = if *sender == "carol" { &carol } else { &alice };
+        client
+            .send_signal("bob", payload.clone())
+            .await
+            .expect("send unrelated signal");
+    }
+
+    let (a, incoming) = tokio::join!(
+        alice.connect_peer("bob"),
+        bob.accept_incoming(Duration::from_secs(10))
+    );
+    let mut a = a.expect("alice connect_peer");
+    let incoming = incoming
+        .expect("bob accept_incoming")
+        .expect("an incoming connection");
+    assert_eq!(incoming.peer_id, "alice");
+    let mut b = incoming.connection;
+    assert_eq!(b.level(), Level::P2p);
+    assert_bidirectional_messages(&mut a, &mut b).await;
+
+    // 无关信令没有被丢弃：按到达顺序留在 flow backlog，recv_signal 可逐条取回。
+    for (index, (sender, payload)) in unrelated.iter().enumerate() {
+        let signal = bob
+            .recv_signal_timeout(Duration::from_secs(2))
+            .await
+            .unwrap_or_else(|error| panic!("cached signal #{index}: {error}"))
+            .unwrap_or_else(|| panic!("cached signal #{index} was dropped"));
+        assert_eq!(&signal.from, sender, "cached signal #{index}");
+        assert_eq!(&signal.data, payload, "cached signal #{index}");
+    }
+
+    a.close().await.expect("A close");
+    b.close().await.expect("B close");
+    alice.close().await.expect("alice signal close");
+    carol.close().await.expect("carol signal close");
+    bob.close().await.expect("bob signal close");
+    server.shutdown().await;
+}
+
+/// 同一个 `FlowClient` 连续被动接收两次：每轮 alice `connect_peer` + bob
+/// `accept_incoming` 都成功，关闭后下一轮仍然干净（backlog / 信令连接保持可用）。
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn accept_incoming_handles_sequential_connections() {
+    let (server, addr) = start_server().await;
+    let mut alice = register(addr, "alice", l2_config()).await;
+    let mut bob = register(addr, "bob", l2_config()).await;
+
+    for round in 1..=2 {
+        let (a, incoming) = tokio::join!(
+            alice.connect_peer("bob"),
+            bob.accept_incoming(Duration::from_secs(10))
+        );
+        let mut a = a.unwrap_or_else(|error| panic!("round {round} alice connect_peer: {error}"));
+        let incoming = incoming
+            .unwrap_or_else(|error| panic!("round {round} bob accept_incoming: {error}"))
+            .unwrap_or_else(|| panic!("round {round}: no incoming connection"));
+        assert_eq!(incoming.peer_id, "alice", "round {round}");
+        let mut b = incoming.connection;
+        assert_eq!(a.level(), Level::P2p, "round {round}");
+        assert_eq!(b.level(), Level::P2p, "round {round}");
+
+        let text = format!("accepted round {round}");
+        a.send_text(&text).await.expect("A send_text");
+        assert_eq!(
+            b.recv_timeout(Duration::from_secs(5))
+                .await
+                .expect("B recv_text"),
+            Some(Message::Text(text))
+        );
+
+        a.close().await.expect("A close");
+        b.close().await.expect("B close");
+    }
+
+    alice.close().await.expect("alice signal close");
+    bob.close().await.expect("bob signal close");
+    server.shutdown().await;
+}
+
+/// 被动接收 L3：alice 的 `connect_peer` 经 `pair_via_signal` 发 `relay_token`，bob 的
+/// `accept_incoming` 用该 token 连 `/relay` → 双向文本/二进制。
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn accept_incoming_answers_l3_relay_token() {
+    let (server, addr) = start_server().await;
+    let mut alice = register(addr, "alice", l3_config()).await;
+    let mut bob = register(addr, "bob", l3_config()).await;
+
+    let (a, incoming) = tokio::join!(
+        alice.connect_peer("bob"),
+        bob.accept_incoming(Duration::from_secs(10))
+    );
+    let mut a = a.expect("alice connect_peer");
+    let incoming = incoming
+        .expect("bob accept_incoming")
+        .expect("an incoming relay connection");
+    assert_eq!(incoming.peer_id, "alice");
+    let mut b = incoming.connection;
+
+    assert_eq!(a.level(), Level::TcpRelay);
+    assert_eq!(b.level(), Level::TcpRelay);
+    assert!(b.is_relay() && !b.is_rtc());
+    assert_eq!(b.transport_label(), "TCP 中继");
+
+    assert_bidirectional_messages(&mut a, &mut b).await;
+
+    a.close().await.expect("A close");
+    b.close().await.expect("B close");
+    alice.close().await.expect("alice signal close");
+    bob.close().await.expect("bob signal close");
+    server.shutdown().await;
+}
+
+/// accept 侧 L2 应答失败（answerer 的 STUN 不可达 → 该级超时）时，`accept_incoming`
+/// 在剩余 `timeout` 内继续等待，承接发起方回落后发来的 `relay_token` → 两端 L3 成功。
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn accept_incoming_falls_back_to_l3_after_l2_answer_times_out() {
+    let (server, addr) = start_server().await;
+
+    // Alice 的 L2 正常：create_offer → 500ms 等不到 answer → 回落 L3。
+    let alice_config = FlowConfig::default()
+        .with_l2_rtc(RtcConfig::loopback())
+        .with_connect_config(
+            ConnectConfig::new()
+                .with_timeout(Level::P2p, Duration::from_millis(500))
+                .with_timeout(Level::TcpRelay, Duration::from_secs(10)),
+        );
+    // Bob 的 L2 指向不可达 STUN（TEST-NET 192.0.2.1）：accept_offer 的 gathering 在
+    // 500ms 的 L2 预算内无法完成 → accept 侧该次应答超时 → 继续等下一个入站请求。
+    let bob_config = FlowConfig::default()
+        .with_l2_rtc(RtcConfig::l2("192.0.2.1"))
+        .with_connect_config(
+            ConnectConfig::new()
+                .with_timeout(Level::P2p, Duration::from_millis(500))
+                .with_timeout(Level::TcpRelay, Duration::from_secs(10)),
+        );
+
+    let mut alice = register(addr, "alice", alice_config).await;
+    let mut bob = register(addr, "bob", bob_config).await;
+
+    let (a, incoming) = tokio::join!(
+        alice.connect_peer("bob"),
+        bob.accept_incoming(Duration::from_secs(10))
+    );
+    let mut a = a.expect("alice connect_peer");
+    let incoming = incoming
+        .expect("bob accept_incoming")
+        .expect("an incoming connection");
+    assert_eq!(incoming.peer_id, "alice");
+    let mut b = incoming.connection;
+
+    assert_eq!(a.level(), Level::TcpRelay, "alice should fall back to L3");
+    assert_eq!(
+        b.level(),
+        Level::TcpRelay,
+        "bob should accept the L3 fallback after its L2 answer timed out"
+    );
+    assert!(a.is_relay() && b.is_relay());
+
+    assert_bidirectional_messages(&mut a, &mut b).await;
+
+    a.close().await.expect("A close");
+    b.close().await.expect("B close");
+    alice.close().await.expect("alice signal close");
+    bob.close().await.expect("bob signal close");
+    server.shutdown().await;
+}
+
+/// 收到入站请求但应答失败、且之后没有新的请求：`accept_incoming` 继续等到 `timeout`
+/// 后返回**最后一次失败原因**（不是 `Ok(None)`）；发起方按其单级计划失败返回
+/// `ConnectFailed`。
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn accept_incoming_reports_last_answer_error_after_timeout() {
+    let (server, addr) = start_server().await;
+
+    // Alice 只尝试 L2（300ms 超时）；Bob 只接受 L2，但 L2 绑定非法 UDP 地址 → 应答立即失败。
+    let alice_config = FlowConfig::default()
+        .with_l2_rtc(RtcConfig::loopback())
+        .with_connect_config(
+            ConnectConfig::new()
+                .force(Level::P2p)
+                .with_timeout(Level::P2p, Duration::from_millis(300)),
+        );
+    let bob_config = FlowConfig::default()
+        .with_l2_rtc(RtcConfig::loopback().with_udp_addrs(["not a socket address".to_owned()]))
+        .force_level(Level::P2p);
+
+    let mut alice = register(addr, "alice", alice_config).await;
+    let mut bob = register(addr, "bob", bob_config).await;
+
+    let started = std::time::Instant::now();
+    let (a, incoming) = tokio::join!(
+        alice.connect_peer("bob"),
+        bob.accept_incoming(Duration::from_millis(1000))
+    );
+    let elapsed = started.elapsed();
+
+    let error = a.expect_err("alice L2-only connect must fail when bob cannot answer");
+    assert!(
+        error.connect_report().is_some(),
+        "alice should get a ConnectFailed report: {error}"
+    );
+    let error = incoming.expect_err("bob got an offer but could not answer it");
+    assert!(
+        !matches!(
+            error,
+            FlowError::Timeout {
+                operation: "incoming RTC answer",
+                ..
+            }
+        ),
+        "bob's answer failed before its per-level timeout: {error}"
+    );
+    assert!(
+        elapsed >= Duration::from_millis(900),
+        "bob should keep waiting for another request until its accept timeout: {elapsed:?}"
+    );
+
+    alice.close().await.expect("alice signal close");
+    bob.close().await.expect("bob signal close");
+    server.shutdown().await;
+}
+
+/// 发起方 `device_id` 字典序**更大**（"zoe" > "alex"）时，普通 `connect_peer` 会把 zoe
+/// 选成 answerer 而互等；`connect_peer_as_offerer` 强制 zoe 作为 offerer，被控端 alex
+/// 的 `accept_incoming` 仍能被动接上（L2）。
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn forced_offerer_connects_to_smaller_id_acceptor() {
+    let (server, addr) = start_server().await;
+    let mut zoe = register(addr, "zoe", l2_config()).await;
+    let mut alex = register(addr, "alex", l2_config()).await;
+    assert!(
+        "zoe" > "alex",
+        "the forced offerer id must sort after the acceptor id"
+    );
+
+    let (a, incoming) = tokio::join!(
+        zoe.connect_peer_as_offerer("alex"),
+        alex.accept_incoming(Duration::from_secs(10))
+    );
+    let mut a = a.expect("zoe connect_peer_as_offerer");
+    let incoming = incoming
+        .expect("alex accept_incoming")
+        .expect("an incoming connection");
+    assert_eq!(incoming.peer_id, "zoe");
+    let mut b = incoming.connection;
+
+    assert_eq!(a.level(), Level::P2p);
+    assert_eq!(b.level(), Level::P2p);
+    // 报告与 connect_peer 一致：L1 失败 → L2 成功。
+    let report = zoe.last_report().expect("zoe report");
+    assert_eq!(report.final_level, Some(Level::P2p));
+    assert_eq!(
+        report
+            .attempt_for(Level::P2p)
+            .map(|attempt| attempt.outcome),
+        Some(AttemptOutcome::Succeeded)
+    );
+
+    assert_bidirectional_messages(&mut a, &mut b).await;
+
+    a.close().await.expect("A close");
+    b.close().await.expect("B close");
+    zoe.close().await.expect("zoe signal close");
+    alex.close().await.expect("alex signal close");
+    server.shutdown().await;
+}
+
+/// 同上但禁用 L2：`connect_peer_as_offerer` 在 L3 也强制 offerer —— 直接
+/// `offer_relay_token`（取 token → 发 `relay_token` → 连 `/relay`），alex 的
+/// `accept_incoming` 用 token 配对成功（"zoe" > "alex"）。
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn forced_offerer_connects_to_smaller_id_acceptor_l3() {
+    let (server, addr) = start_server().await;
+    let mut zoe = register(addr, "zoe", l3_config()).await;
+    let mut alex = register(addr, "alex", l3_config()).await;
+
+    let (a, incoming) = tokio::join!(
+        zoe.connect_peer_as_offerer("alex"),
+        alex.accept_incoming(Duration::from_secs(10))
+    );
+    let mut a = a.expect("zoe connect_peer_as_offerer");
+    let incoming = incoming
+        .expect("alex accept_incoming")
+        .expect("an incoming relay connection");
+    assert_eq!(incoming.peer_id, "zoe");
+    let mut b = incoming.connection;
+
+    assert_eq!(a.level(), Level::TcpRelay);
+    assert_eq!(b.level(), Level::TcpRelay);
+    assert!(a.is_relay() && b.is_relay());
+    assert_eq!(
+        zoe.last_report().and_then(|report| report.final_level),
+        Some(Level::TcpRelay)
+    );
+
+    assert_bidirectional_messages(&mut a, &mut b).await;
+
+    a.close().await.expect("A close");
+    b.close().await.expect("B close");
+    zoe.close().await.expect("zoe signal close");
+    alex.close().await.expect("alex signal close");
     server.shutdown().await;
 }

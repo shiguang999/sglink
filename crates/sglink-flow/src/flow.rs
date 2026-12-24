@@ -10,10 +10,11 @@
 //! | L2 SDP answer | `{"type":"rtc_answer","sdp":"<SDP>"}` | answerer → offerer |
 //! | L4 SDP offer | `{"type":"rtc_offer","sdp":"<SDP>","level":"turn"}` | offerer → answerer |
 //! | L4 SDP answer | `{"type":"rtc_answer","sdp":"<SDP>","level":"turn"}` | answerer → offerer |
-//! | L3 relay token | `{"type":"relay_token", ...}`（`RelayTokenOffer`，由 `pair_via_signal` 生成） | 字典序较小者 → 较大者 |
+//! | L3 relay token | `{"type":"relay_token", ...}`（`RelayTokenOffer`，由 `pair_via_signal` / `offer_relay_token` 生成） | offerer → answerer |
 //!
 //! - **offerer 由 `device_id` 字典序决定**（较小者 offer，与 `pair_via_signal` 一致），
-//!   两端同时调用 `connect_peer` 不会撞车。
+//!   两端同时调用 `connect_peer` 不会撞车；`connect_peer_as_offerer` 例外（强制 offerer，
+//!   用于控制端主动连被动等待的 `accept_incoming`）。
 //! - L2 的消息**不带 `level` 字段**（与约定完全一致）；L4 复用同一对 `type`，但带
 //!   `"level":"turn"`，避免 L2 失败后 L4 的 offer/answer 被仍在等 L2 信令的一端误收。
 //! - L2/L4 等待 SDP 期间收到的其它信令（例如 L3 的 `relay_token`）不会被丢弃：
@@ -23,6 +24,29 @@
 //!   尝试失败并残留 `rtc_offer` / `rtc_answer`，下一次尝试可能先读到残留信令
 //!   （answerer 会接受残留 offer 并等待超时，随后回落 L3/L4；L4 有 `level` 隔离）。
 //!   需要严格隔离时请为每次尝试新建 `FlowClient`。
+//!
+//! # 被动接收入站连接（`accept_incoming`）
+//!
+//! [`FlowClient::accept_incoming`] 是 `connect_peer` 的接收侧：等待任意 peer 发来的
+//! **连接请求**（L2 `rtc_offer`、L4 `rtc_offer` + `level:"turn"`、L3 `relay_token`），
+//! 自动以 **answerer** 角色完成建连并返回 [`IncomingConnection`]（`peer_id` +
+//! [`Connection`]）；`timeout` 内没有任何合适请求 → `Ok(None)`。
+//!
+//! - 入站请求的层级必须在 [`FlowConfig::connect`] 的尝试计划（`plan()`）内，否则视为
+//!   「level 不匹配」被忽略并缓存；普通聊天、`rtc_answer`、未知 `level`、缺 `sdp` 的
+//!   offer 等无关信令同样被忽略并缓存（不误接，也不丢，之后可用 `recv_signal()` 取回）。
+//! - 收到 offer 后强制作为 answerer（**不**按 `device_id` 字典序重新选举）：L2/L4 复用
+//!   `connect_peer` 的 SDP 交换与 DataChannel 等待逻辑；L4 answerer 同样先
+//!   `POST /api/turn-credentials` 取 TURN 凭据。L3 直接用 `relay_token` 连 `/relay`。
+//! - 单次应答失败（例如 L2 超时）时，`accept_incoming` 会在剩余 `timeout` 内继续等待
+//!   下一个入站请求，以承接发起方的 L2→L3→L4 回落；直到成功、超时（返回最后一次
+//!   失败原因）或信令连接关闭（返回 [`LinkError::SignalClosed`]）。
+//! - 入站请求的应答超时使用 `ConnectConfig::timeout_for(level)`（与 `connect_peer`
+//!   的每级超时一致）；`timeout` 参数只限定「等待入站请求」的时间。
+//! - **角色**：`connect_peer` 按 `device_id` 字典序选举 offerer（较小者），用于对等
+//!   双端并发；控制端主动连被控端（被控端 `accept_incoming`）时，控制端改用
+//!   [`FlowClient::connect_peer_as_offerer`] 强制作为 offerer（L2/L3/L4 都支持），
+//!   这样与被控端 `device_id` 大小无关，不会出现双方都等对方发 offer 的死等。
 
 use std::collections::VecDeque;
 use std::sync::Arc;
@@ -35,6 +59,7 @@ use sglink_link::{
 };
 use sglink_rtc::{PeerEvent, RtcPeer};
 use tokio::sync::Mutex;
+use tokio::time::Instant;
 
 use crate::config::{Endpoint, FlowConfig, ResolvedFlowConfig};
 use crate::connection::{Connection, RtcConnection};
@@ -122,6 +147,81 @@ impl Shared {
         *backlog = kept;
         Ok(token)
     }
+
+    /// 从 backlog 里按到达顺序取出所有「入站连接请求」候选（层级在 `plan` 内）；
+    /// 其它信令保持原有顺序留在 backlog（之后仍可由 `recv_signal()` 取回）。
+    async fn take_incoming_candidates(&self, plan: &[Level]) -> VecDeque<Signal> {
+        let mut backlog = self.backlog.lock().await;
+        let mut kept = VecDeque::with_capacity(backlog.len());
+        let mut found = VecDeque::new();
+        while let Some(signal) = backlog.pop_front() {
+            if is_incoming_candidate(&signal, plan) {
+                found.push_back(signal);
+            } else {
+                kept.push_back(signal);
+            }
+        }
+        *backlog = kept;
+        found
+    }
+
+    /// 等待下一条层级在 `plan` 内的入站连接请求；无关信令按到达顺序缓存到 backlog。
+    ///
+    /// `deadline` 到期 → `Ok(None)`（即使已过期也会先轮询一次，取出已经排队的信令）；
+    /// 信令连接关闭 → `Err(LinkError::SignalClosed)`。
+    async fn wait_incoming_signal(
+        &self,
+        deadline: Instant,
+        plan: &[Level],
+    ) -> Result<Option<Signal>, LinkError> {
+        loop {
+            let received = tokio::time::timeout_at(deadline, async {
+                self.signal.lock().await.recv_signal().await
+            })
+            .await;
+            match received {
+                Err(_) => return Ok(None),
+                Ok(Ok(Some(signal))) => {
+                    if is_incoming_candidate(&signal, plan) {
+                        return Ok(Some(signal));
+                    }
+                    self.backlog.lock().await.push_back(signal);
+                }
+                Ok(Ok(None)) => return Err(LinkError::SignalClosed),
+                Ok(Err(error)) => return Err(error),
+            }
+        }
+    }
+}
+
+/// 一条被动接受的入站连接：发起方 `peer_id` 与已建立的 [`Connection`]。
+///
+/// 由 [`FlowClient::accept_incoming`] 返回；`connection.level()` 即对端请求的层级
+/// （L2 `P2p` / L3 `TcpRelay` / L4 `Turn`）。
+#[derive(Debug)]
+pub struct IncomingConnection {
+    /// 发起本次连接的远端 `device_id`（`rtc_offer` / `relay_token` 信令的 `from`）。
+    pub peer_id: String,
+    /// 已建立的连接（与 `connect_peer` 返回的 [`Connection`] 语义一致）。
+    pub connection: Connection,
+}
+
+/// 入站连接请求的种类（从 `signal.data` 解析）。
+#[derive(Debug, Clone, PartialEq, Eq)]
+enum IncomingKind {
+    /// L2（无 `level`）或 L4（`level:"turn"`）的 SDP offer。
+    Rtc(Level),
+    /// L3：对端发来的 `relay_token`（[`RelayTokenOffer`]）。
+    Relay(String),
+}
+
+/// `connect_peer*` 的 offerer / answerer 角色选择方式。
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum RoleMode {
+    /// 按 `device_id` 字典序自动选举（较小者 offerer，与 `pair_via_signal` 一致）。
+    Auto,
+    /// 强制作为 offerer（`connect_peer_as_offerer`；不按字典序选举）。
+    Offerer,
 }
 
 /// 已注册的 flow 客户端：一次 `Endpoint::connect()` 的结果。
@@ -236,6 +336,11 @@ impl FlowClient {
     /// 两端应**并发**调用（例如 `tokio::join!`）；角色（offerer / answerer）由
     /// `device_id` 字典序自动决定，与 `pair_via_signal` 一致。
     ///
+    /// 这是**对等双端**的连接方式（双方都调用 `connect_peer`）。若对端是被动等待的
+    /// 「被控端」（调用 [`FlowClient::accept_incoming`]），控制端应改用
+    /// [`FlowClient::connect_peer_as_offerer`] 强制作为 offerer——否则当控制端
+    /// `device_id` 字典序更大时，双方会各自等待对方发 offer。
+    ///
     /// 成功后返回 [`Connection`]，其 [`Connection::level`] 即最终层级；最近一次
     /// 报告见 [`FlowClient::last_report`]。全部失败返回
     /// [`FlowError::ConnectFailed`]（内含完整报告）。
@@ -243,6 +348,37 @@ impl FlowClient {
     /// 默认会先 `lookup(peer_id)`：对端不在线时快速返回 [`FlowError::PeerOffline`]，
     /// 不跑回落引擎（可用 [`FlowConfig::with_preflight_lookup`] 关闭）。
     pub async fn connect_peer(&mut self, peer_id: &str) -> Result<Connection, FlowError> {
+        self.connect_peer_with_role(peer_id, RoleMode::Auto).await
+    }
+
+    /// 与 [`FlowClient::connect_peer`] 相同（同一套回落计划、预检、报告与错误模型），
+    /// 但**强制以 offerer 角色**发起连接（不按 `device_id` 字典序选举）。
+    ///
+    /// 适用于「控制端主动连被控端」：被控端调用 [`FlowClient::accept_incoming`] 被动
+    /// 等待，控制端调用本方法强制发请求（L2 `rtc_offer` / L3 `relay_token` / L4
+    /// `rtc_offer` + `level:"turn"`），因此**不要求**控制端 `device_id` 字典序小于
+    /// 被控端。对等双端并发连接仍应使用 [`FlowClient::connect_peer`]（双方同时调用，
+    /// 按字典序自动分工，不会撞车）。
+    ///
+    /// - L2 / L4：总是 `create_offer` → 发 `rtc_offer` → 等 `rtc_answer` → 等通道；
+    /// - L3：总是 `offer_relay_token`（取 token → 发 `relay_token` → 连 `/relay`）。
+    ///
+    /// 其余语义（`peer_id` 校验、默认 `lookup` 预检、`last_report()`、失败报告）与
+    /// `connect_peer` 完全一致。接收端收到 offer 后强制作为 answerer 应答
+    /// （`accept_incoming`）。
+    pub async fn connect_peer_as_offerer(
+        &mut self,
+        peer_id: &str,
+    ) -> Result<Connection, FlowError> {
+        self.connect_peer_with_role(peer_id, RoleMode::Offerer)
+            .await
+    }
+
+    async fn connect_peer_with_role(
+        &mut self,
+        peer_id: &str,
+        role: RoleMode,
+    ) -> Result<Connection, FlowError> {
         if peer_id.is_empty() {
             return Err(FlowError::Protocol("peer_id must not be empty".to_string()));
         }
@@ -278,7 +414,7 @@ impl FlowClient {
             let relay = relay.clone();
             let config = config.clone();
             let peer = peer.clone();
-            async move { probe_level(level, shared, relay, config, peer).await }
+            async move { probe_level(level, shared, relay, config, peer, role).await }
         };
         let report = connect_with(&probe, &self.config.flow.connect).await;
         self.last_report = Some(report.clone());
@@ -298,6 +434,116 @@ impl FlowClient {
                 "level {level:?} succeeded but no connection handle was produced"
             ))),
             (None, _) => Err(FlowError::ConnectFailed(report)),
+        }
+    }
+
+    /// 被动等待并接受一条入站连接：等待任意 peer 发来的连接请求（L2 `rtc_offer`、
+    /// L4 `rtc_offer` + `level:"turn"`、L3 `relay_token`），自动以 **answerer** 角色
+    /// 完成建连并返回 [`IncomingConnection`]（发起方 `peer_id` + [`Connection`]）。
+    ///
+    /// - `timeout` 内没有合适的入站请求 → `Ok(None)`（不产生错误）。
+    /// - 只接受 `FlowConfig::connect` 的尝试计划（`ConnectConfig::plan()`）内的层级；
+    ///   普通聊天、`rtc_answer`、未知 `level`、缺字符串 `sdp` 的 offer、以及被禁用
+    ///   层级的请求都会被忽略并按到达顺序缓存（之后可用 [`FlowClient::recv_signal`]
+    ///   取回），不会误接。
+    /// - 收到请求后强制作为 answerer（不按 `device_id` 重新选举）：L2/L4 复用
+    ///   `connect_peer` 的 SDP 交换与 DataChannel 等待；L4 answerer 同样先
+    ///   `POST /api/turn-credentials` 取凭据。L3 直接用 `relay_token` 连 `/relay`。
+    /// - 单次应答使用 `ConnectConfig::timeout_for(level)` 作为超时；失败后若 `timeout`
+    ///   内还有新的入站请求（发起方 L2→L3→L4 回落），会继续尝试。超时前收到过请求但
+    ///   都失败 → `Err(最后一次失败原因)`；等待期间信令连接关闭 →
+    ///   `Err(FlowError::Link(LinkError::SignalClosed))`。
+    /// - 每次调用会刷新 `last_report()` 为 `None`（被动接收入站不走四级回落引擎）；
+    ///   连接层级见 `IncomingConnection::connection.level()`。
+    ///
+    /// **与 `connect_peer` 的分工**：`connect_peer` 按 `device_id` 字典序选举 offerer
+    /// （较小者），所以对等双端并发时双方都能自动分工；若一端只调用本方法被动等待，
+    /// 发起方应调用 [`FlowClient::connect_peer_as_offerer`]（强制 offerer），否则当
+    /// 发起方 `device_id` 更大时双方会各自等待对方发 offer，本方法只能等到 `timeout`
+    /// 返回 `Ok(None)`。控制端 `connect_peer_as_offerer` + 被控端 `accept_incoming`
+    /// 与被控端 `device_id` 大小无关。
+    ///
+    /// 与 [`FlowClient::connect_peer`] 一样需要 `&mut self`：同一个 `FlowClient` 同一
+    /// 时刻只能运行一个 connect / accept。
+    pub async fn accept_incoming(
+        &mut self,
+        timeout: Duration,
+    ) -> Result<Option<IncomingConnection>, FlowError> {
+        self.last_report = None;
+        *self.shared.slot.lock().await = None;
+        let plan = self.config.flow.connect.plan();
+        let deadline = Instant::now() + timeout;
+        // 先看之前缓存的入站请求（例如上一次 connect_peer 等待期间收到的其它 peer 的
+        // offer / relay_token），按到达顺序尝试；无关信令继续留在 backlog。
+        let mut pending = self.shared.take_incoming_candidates(&plan).await;
+        let mut last_error: Option<FlowError> = None;
+
+        loop {
+            let signal = match pending.pop_front() {
+                Some(signal) => signal,
+                None => match self.shared.wait_incoming_signal(deadline, &plan).await? {
+                    Some(signal) => signal,
+                    None => {
+                        return match last_error {
+                            Some(error) => Err(error),
+                            None => Ok(None),
+                        };
+                    }
+                },
+            };
+            let Some(kind) = classify_incoming(&signal) else {
+                // `wait_incoming_signal` / `take_incoming_candidates` 只返回候选。
+                continue;
+            };
+            let peer_id = signal.from.clone();
+            let attempt = match kind {
+                IncomingKind::Rtc(level) => {
+                    let attempt_timeout = self.config.flow.connect.timeout_for(level);
+                    match tokio::time::timeout(
+                        attempt_timeout,
+                        establish_rtc(
+                            &self.shared,
+                            &self.config,
+                            &peer_id,
+                            level,
+                            RoleMode::Auto,
+                            Some(&signal),
+                        ),
+                    )
+                    .await
+                    {
+                        Ok(result) => result,
+                        Err(_) => Err(FlowError::Timeout {
+                            operation: "incoming RTC answer",
+                            elapsed: attempt_timeout,
+                        }),
+                    }
+                }
+                IncomingKind::Relay(token) => {
+                    let attempt_timeout = self.config.flow.connect.timeout_for(Level::TcpRelay);
+                    match tokio::time::timeout(attempt_timeout, async {
+                        let connection = self.relay.connect_with_token(&token).await?;
+                        Ok::<Connection, FlowError>(Connection::Relay(connection))
+                    })
+                    .await
+                    {
+                        Ok(result) => result,
+                        Err(_) => Err(FlowError::Timeout {
+                            operation: "incoming relay accept",
+                            elapsed: attempt_timeout,
+                        }),
+                    }
+                }
+            };
+            match attempt {
+                Ok(connection) => {
+                    return Ok(Some(IncomingConnection {
+                        peer_id,
+                        connection,
+                    }));
+                }
+                Err(error) => last_error = Some(error),
+            }
         }
     }
 
@@ -321,12 +567,13 @@ async fn probe_level(
     relay: RelayClient,
     config: ResolvedFlowConfig,
     peer_id: String,
+    role: RoleMode,
 ) -> Result<(), ProbeError> {
     let result = match level {
         Level::LanDirect => Err(FlowError::UnimplementedLevel(level)),
-        Level::P2p => establish_rtc(&shared, &config, &peer_id, Level::P2p).await,
-        Level::TcpRelay => establish_relay(&shared, &relay, &peer_id).await,
-        Level::Turn => establish_rtc(&shared, &config, &peer_id, Level::Turn).await,
+        Level::P2p => establish_rtc(&shared, &config, &peer_id, Level::P2p, role, None).await,
+        Level::TcpRelay => establish_relay(&shared, &relay, &peer_id, role).await,
+        Level::Turn => establish_rtc(&shared, &config, &peer_id, Level::Turn, role, None).await,
     };
     match result {
         Ok(connection) => {
@@ -338,11 +585,18 @@ async fn probe_level(
 }
 
 /// L2 / L4：建 `RtcPeer`、经信令交换 SDP、等 DataChannel 打开。
+///
+/// `incoming_offer` 为 `Some` 时表示这是 `accept_incoming` 收到的入站 offer：强制以
+/// answerer 角色直接应答该 offer（不再按 `device_id` 字典序选举）；为 `None` 时由
+/// `role` 决定角色：`Auto` 按字典序选举（`connect_peer`），`Offerer` 强制 offerer
+/// （`connect_peer_as_offerer`）。
 async fn establish_rtc(
     shared: &Shared,
     config: &ResolvedFlowConfig,
     peer_id: &str,
     level: Level,
+    role: RoleMode,
+    incoming_offer: Option<&Signal>,
 ) -> Result<Connection, FlowError> {
     let rtc_config = match level {
         Level::P2p => config.l2_rtc_config(),
@@ -353,7 +607,10 @@ async fn establish_rtc(
         other => return Err(FlowError::UnimplementedLevel(other)),
     };
     let guard = PeerGuard::new(RtcPeer::new(rtc_config).await?);
-    exchange_rtc(shared, guard.peer(), peer_id, level).await?;
+    match incoming_offer {
+        Some(offer) => answer_rtc_offer(shared, guard.peer(), offer, level).await?,
+        None => exchange_rtc(shared, guard.peer(), peer_id, level, role).await?,
+    }
     Ok(Connection::Rtc(RtcConnection::new(
         guard.into_peer(),
         level,
@@ -415,13 +672,21 @@ async fn obtain_turn_credentials(
 }
 
 /// SDP offer/answer 交换 + 等待 DataChannel 打开。
+///
+/// 角色：`RoleMode::Auto` 按 `device_id` 字典序（较小者 offerer，与 `pair_via_signal`
+/// 一致）；`RoleMode::Offerer` 强制 offerer（`connect_peer_as_offerer`）。
 async fn exchange_rtc(
     shared: &Shared,
     peer: &RtcPeer,
     peer_id: &str,
     level: Level,
+    role: RoleMode,
 ) -> Result<(), FlowError> {
-    if shared.device_id.as_str() < peer_id {
+    let is_offerer = match role {
+        RoleMode::Auto => shared.device_id.as_str() < peer_id,
+        RoleMode::Offerer => true,
+    };
+    if is_offerer {
         // offerer：create_offer → send → 等 answer → accept_answer
         let offer = peer.create_offer().await?;
         shared
@@ -436,21 +701,38 @@ async fn exchange_rtc(
             .ok_or(FlowError::Link(LinkError::SignalClosed))?;
         let answer = sdp_from_signal(&answer_signal)?;
         peer.accept_answer(answer).await?;
+        wait_for_channel(peer).await
     } else {
         // answerer：等 offer → accept_offer → send answer
         let offer_signal = shared
             .wait_for_signal(|signal| is_rtc_signal(signal, peer_id, RTC_OFFER_TYPE, level))
             .await?
             .ok_or(FlowError::Link(LinkError::SignalClosed))?;
-        let offer = sdp_from_signal(&offer_signal)?;
-        let answer = peer.accept_offer(offer).await?;
-        shared
-            .signal
-            .lock()
-            .await
-            .send_signal(peer_id, rtc_signal_payload(RTC_ANSWER_TYPE, &answer, level))
-            .await?;
+        answer_rtc_offer(shared, peer, &offer_signal, level).await
     }
+}
+
+/// answerer：用收到的 `rtc_offer` 生成 answer 并回发，然后等 DataChannel 打开。
+///
+/// `connect_peer`（按字典序选出的 answerer）与 `accept_incoming`（强制 answerer）
+/// 共用这段逻辑，保证两条路径的 SDP 交换与通道等待行为一致。
+async fn answer_rtc_offer(
+    shared: &Shared,
+    peer: &RtcPeer,
+    offer_signal: &Signal,
+    level: Level,
+) -> Result<(), FlowError> {
+    let offer = sdp_from_signal(offer_signal)?;
+    let answer = peer.accept_offer(offer).await?;
+    shared
+        .signal
+        .lock()
+        .await
+        .send_signal(
+            &offer_signal.from,
+            rtc_signal_payload(RTC_ANSWER_TYPE, &answer, level),
+        )
+        .await?;
     wait_for_channel(peer).await
 }
 
@@ -481,11 +763,20 @@ async fn wait_for_channel(peer: &RtcPeer) -> Result<(), FlowError> {
 ///
 /// 如果等待 L2/L4 信令时已经把对端的 `relay_token` 暂存进 backlog，直接用它
 /// （对端已经走了 `pair_via_signal` 的 offer 侧）；否则调用 `pair_via_signal`。
+/// `RoleMode::Offerer`（`connect_peer_as_offerer`）跳过上述选举，直接
+/// `offer_relay_token`（取 token → 发 `relay_token` → 连 `/relay`）。
 async fn establish_relay(
     shared: &Shared,
     relay: &RelayClient,
     peer_id: &str,
+    role: RoleMode,
 ) -> Result<Connection, FlowError> {
+    if role == RoleMode::Offerer {
+        let mut signal = shared.signal.lock().await;
+        let connection = signal.offer_relay_token(relay, peer_id).await?;
+        drop(signal);
+        return Ok(Connection::Relay(connection));
+    }
     if let Some(token) = shared.take_relay_token_offer(peer_id).await? {
         let connection = relay.connect_with_token(&token).await?;
         return Ok(Connection::Relay(connection));
@@ -522,6 +813,39 @@ fn is_rtc_signal(signal: &Signal, peer_id: &str, kind: &str, level: Level) -> bo
         None => level == Level::P2p,
         Some(RTC_TURN_LEVEL) => level == Level::Turn,
         Some(_) => false,
+    }
+}
+
+/// 判断一条信令是否是「某个 peer 发起连接」的请求，并解析出层级 / relay token。
+///
+/// 只认三种：L2 `rtc_offer`（无 `level`）、L4 `rtc_offer`（`level:"turn"`）、
+/// `relay_token`（[`RelayTokenOffer`]）。`rtc_answer`、普通聊天、未知 `level`、
+/// 缺少字符串 `sdp` 的 offer 都返回 `None`：调用方会忽略并缓存它们，不会误接。
+fn classify_incoming(signal: &Signal) -> Option<IncomingKind> {
+    if let Some(data) = signal.data.as_object()
+        && data.get("type").and_then(Value::as_str) == Some(RTC_OFFER_TYPE)
+    {
+        let level = match data.get("level").and_then(Value::as_str) {
+            None => Level::P2p,
+            Some(RTC_TURN_LEVEL) => Level::Turn,
+            Some(_) => return None,
+        };
+        if !data.get("sdp").is_some_and(Value::is_string) {
+            return None;
+        }
+        return Some(IncomingKind::Rtc(level));
+    }
+    RelayTokenOffer::parse(&signal.data).map(|offer| IncomingKind::Relay(offer.token().to_string()))
+}
+
+/// 该入站请求的层级是否在本次 `ConnectConfig` 的尝试计划（`plan()`）内。
+///
+/// 被禁用（或强制层级之外）的请求不算候选：调用方会忽略并缓存，不误接。
+fn is_incoming_candidate(signal: &Signal, plan: &[Level]) -> bool {
+    match classify_incoming(signal) {
+        Some(IncomingKind::Rtc(level)) => plan.contains(&level),
+        Some(IncomingKind::Relay(_)) => plan.contains(&Level::TcpRelay),
+        None => false,
     }
 }
 
@@ -669,5 +993,77 @@ mod tests {
             sdp_from_signal(&wrong_type),
             Err(FlowError::Protocol(_))
         ));
+    }
+
+    #[test]
+    fn incoming_classification_only_accepts_offers_and_relay_tokens() {
+        let l2 = signal("alice", json!({"type": "rtc_offer", "sdp": "v=0"}));
+        let l4 = signal(
+            "alice",
+            json!({"type": "rtc_offer", "sdp": "v=0", "level": "turn"}),
+        );
+        let relay = signal("alice", json!({"type": "relay_token", "token": "tok"}));
+
+        assert_eq!(classify_incoming(&l2), Some(IncomingKind::Rtc(Level::P2p)));
+        assert_eq!(classify_incoming(&l4), Some(IncomingKind::Rtc(Level::Turn)));
+        assert_eq!(
+            classify_incoming(&relay),
+            Some(IncomingKind::Relay("tok".to_string()))
+        );
+
+        let answer = signal("alice", json!({"type": "rtc_answer", "sdp": "v=0"}));
+        let chat = signal("alice", json!({"kind": "chat", "text": "hi"}));
+        let bogus_level = signal(
+            "alice",
+            json!({"type": "rtc_offer", "sdp": "v=0", "level": "webrtc"}),
+        );
+        let no_sdp = signal("alice", json!({"type": "rtc_offer"}));
+        let bad_sdp = signal("alice", json!({"type": "rtc_offer", "sdp": 42}));
+        let empty_token = signal("alice", json!({"type": "relay_token", "token": " "}));
+        let not_object = signal("alice", json!("rtc_offer"));
+        for candidate in [
+            &answer,
+            &chat,
+            &bogus_level,
+            &no_sdp,
+            &bad_sdp,
+            &empty_token,
+            &not_object,
+        ] {
+            assert_eq!(classify_incoming(candidate), None, "{candidate:?}");
+        }
+    }
+
+    #[test]
+    fn incoming_candidates_follow_the_connect_plan() {
+        let l2 = signal("alice", json!({"type": "rtc_offer", "sdp": "v=0"}));
+        let l4 = signal(
+            "alice",
+            json!({"type": "rtc_offer", "sdp": "v=0", "level": "turn"}),
+        );
+        let relay = signal("alice", json!({"type": "relay_token", "token": "tok"}));
+
+        let all = [Level::LanDirect, Level::P2p, Level::TcpRelay, Level::Turn];
+        assert!(is_incoming_candidate(&l2, &all));
+        assert!(is_incoming_candidate(&l4, &all));
+        assert!(is_incoming_candidate(&relay, &all));
+
+        let l2_only = [Level::P2p];
+        assert!(is_incoming_candidate(&l2, &l2_only));
+        assert!(!is_incoming_candidate(&l4, &l2_only));
+        assert!(!is_incoming_candidate(&relay, &l2_only));
+
+        let l3_only = [Level::TcpRelay];
+        assert!(!is_incoming_candidate(&l2, &l3_only));
+        assert!(is_incoming_candidate(&relay, &l3_only));
+
+        let l4_only = [Level::Turn];
+        assert!(!is_incoming_candidate(&l2, &l4_only));
+        assert!(is_incoming_candidate(&l4, &l4_only));
+
+        let l1_only = [Level::LanDirect];
+        assert!(!is_incoming_candidate(&l2, &l1_only));
+        assert!(!is_incoming_candidate(&l4, &l1_only));
+        assert!(!is_incoming_candidate(&relay, &l1_only));
     }
 }

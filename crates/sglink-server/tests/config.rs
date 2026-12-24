@@ -198,7 +198,7 @@ fn v2_options_parse_from_env_and_cli_and_validate() {
     assert_eq!(defaults.db_path, PathBuf::from("sglink.db"));
     assert_eq!(defaults.admin_token, None);
     assert_eq!(defaults.turn_secret, None);
-    assert_eq!(defaults.turn_urls, ["turn:9586?transport=udp"]);
+    assert_eq!(defaults.turn_urls, ["turn:9585?transport=udp"]);
     assert_eq!(defaults.turn_ttl, Duration::from_secs(600));
     assert_eq!(defaults.session_ttl, Duration::from_secs(30 * 24 * 60 * 60));
 

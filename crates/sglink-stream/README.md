@@ -2,14 +2,16 @@
 
 # sglink-stream
 
-> SgLink 屏幕流（S5 / WP7j）：把**媒体帧**（H.264 Annex-B）与**输入事件**经
+> SgLink 屏幕流（S5 / WP7j + S6 / WP7n）：把**媒体帧**（H.264 Annex-B）与**输入事件**经
 > [`sglink-flow::Connection`](../sglink-flow/README.md)（WebRTC DataChannel；也兼容
-> L3 中继的 `send_bytes` 语义）端到端传输。
-> 对应 [实施计划 v8 · §15 S5 WP7j](../../docs/计划-v8-实施计划.md) 与
+> L3 中继的 `send_bytes` 语义）端到端传输，并提供把
+> `帧源 → 编码 → 发送` / `接收 → 解码` / `输入 → 映射 → 注入` 串起来的**会话循环**
+> （`HostSession` / `ControllerSession`，见 §3.5）。
+> 对应 [实施计划 v8 · §15 S5 WP7j / §17 S6 WP7n](../../docs/计划-v8-实施计划.md) 与
 > [连接与端口方案 v7 · 四级回落](../../docs/连接与端口方案-v7-四级回落.md)。
 > 许可：AGPL-3.0-or-later。
 
-本 crate 只负责**媒体/输入消息的打包、发送、解包与解码**：
+本 crate 负责**媒体/输入消息的打包、发送、解包与解码**，以及在其上的**会话循环**：
 
 ```text
 发端：YuvFrame ──VideoEncoder::encode──▶ EncodedFrame(Annex-B)
@@ -19,11 +21,19 @@
 收端：conn.recv* ──Message::Bytes──▶ LinkMessage::from_frame
        ├─ Media  ──VideoDecoder::decode──▶ DecodedFrame（I420 + 元数据）
        ├─ Input  ────────────────────────▶ InputEvent
-       └─ 其它   ────────────────────────▶ Incoming::Other(LinkMessage)
+        └─ 其它   ────────────────────────▶ Incoming::Other(LinkMessage)
+
+会话（WP7n）：
+HostSession：FrameSource ──▶ YuvFrame ──StreamSender──▶ Connection
+              Connection ──Incoming::Input──▶ InputEvent
+                        ──map_interconnect_event──▶ DesktopInput ──InputInjector──▶ 桌面
+ControllerSession：Connection ──StreamReceiver──▶ DecodedFrame
+                   InputEvent ──send_input──▶ Connection
 ```
 
-不采集屏幕、不做渲染、不打包 RTP、不实现信令/建连——这些分别属于采集层、
-`sglink-ui`、`sglink-rtc` 与 `sglink-flow`。
+除 `XcapFrameSource` 对 `sglink-media::capture::ScreenCapture` 的薄适配外，不实现采集后端、
+不做渲染、不打包 RTP、不实现信令/建连——这些分别属于采集层、`sglink-ui`、`sglink-rtc`
+与 `sglink-flow`。
 
 ## 1. 这一版做了什么
 
@@ -37,13 +47,20 @@
 | 收端解包 + 解码 | `StreamReceiver::new()`；`next_message` / `next_message_timeout` → `Incoming::{Video, Input, Other}` |
 | 按类型等待 | `recv_video[_timeout]` → `DecodedFrame`；`recv_input[_timeout]` → `InputEvent`；期间不匹配消息**缓存不丢** |
 | 收发统计 | `MediaStats`（发端累计，含 payload/wire 字节、关键帧、跳帧）；`ReceiverStats`（收端累计）；均可 serde JSON |
-| 错误模型 | `StreamError::{Flow, Frame, Media, Protocol, Timeout}`（`FlowError::Timeout` 映射为 `Timeout`） |
+| 错误模型 | `StreamError::{Flow, Frame, Media, Capture, Input, Source, Protocol, Timeout}`（`FlowError::Timeout` 映射为 `Timeout`） |
 | 协议常量 / 映射 | `CODEC_H264`（=1）、`FLAG_KEYFRAME`（bit0）、`media_packet_from_encoded(encoded, pts_ms)` |
 | 端到端测试 | 真实 `sglink-server` + 两个 `FlowClient` L2 loopback DataChannel：8 帧 320×240 → 解码校验 + 输入往返 + `Chat` 透传；另含交错消息缓存与 L3 中继兼容用例 |
+| **会话循环（WP7n）** | `FrameSource`（`TestPatternSource` N 帧测试图案 / `XcapFrameSource` xcap 屏幕采集 / `Box<dyn FrameSource>`）；`HostSession::{new, with_config, run}`；`ControllerSession::{new, recv_frame*, send_input}` |
+| Host 循环 | 按编码器 fps 节奏取帧 → 编码 → 发送；每个帧间隔用 `recv_input_timeout` 读 `InputEvent` → `map_interconnect_event(event, w, h)` → `InputInjector::inject_all`；帧源耗尽 / `max_frames` / 连接关闭 / 调用方取消 时结束 |
+| Controller 循环 | `recv_frame_timeout(timeout)` → `DecodedFrame`（`Ok(None)`=对端关闭，超时 `StreamError::Timeout`）；`send_input(&InputEvent)` / `send_link_message` 与收帧 `&mut self` 串行交替；`next_message*` / `recv_input*` 可取回缓存 |
+| 会话统计 | `HostStats` / `HostSummary`（`stop_reason`、帧/输入计数、`MediaStats`、`ReceiverStats`、`connection_closed`），可 serde JSON；`HostSession::stats()` 取消后仍可读 |
+| 会话 e2e 测试 | `tests/session_e2e.rs`：`HostSession`（8 帧 320×240 + `MockInjector`）↔ `ControllerSession`：解码 8 帧 + 收帧中交错发 `Tap`/`Swipe`/`Key`/`Tap` → Host 按序注入 18 条 `DesktopInput`；另含 `tokio::time::timeout` 取消 + `ConnectionClosed` 与 `max_frames=3` 结束条件用例 |
 
-**没有引入新的第三方运行时依赖**：只新增/复用了 `sglink-flow`、`sglink-interconnect`、
+**运行时依赖**只新增了同仓库的 `sglink-input`（`InputInjector` / `map_interconnect_event`；
+它传递引入的 `enigo 0.6` 已在 workspace 锁定），其余复用 `sglink-flow`、`sglink-interconnect`、
 `sglink-media`、`serde`、`thiserror`；dev-dependencies 为 `sglink-server`、`sglink-rtc`、
 `sglink-connect`、`serde_json` 与 `tokio`（`rt-multi-thread` / `macros` / `time`，测试 runtime）。
+没有新增外部 crate 版本（`Cargo.lock` 只给 `sglink-stream` 的依赖列表加了 `sglink-input` 一行）。
 
 ## 2. 线上协议
 
@@ -217,8 +234,176 @@ impl StreamReceiver {
 | `Flow(FlowError)` | 连接关闭以外的 flow 错误（发送失败、RTC Failed、中继错误等） |
 | `Frame(ChannelError)` | `to_frame` / `from_frame` 失败（非法 ULEB128/CBOR、**帧 > 256 KiB**） |
 | `Media(MediaError)` | OpenH264 编码/解码失败、配置非法、YUV 帧非法 |
+| `Capture(CaptureError)` | `XcapFrameSource::next_frame` 的屏幕采集失败（权限/显示器/目标尺寸） |
+| `Input(InputError)` | `HostSession::run` 中 `InputInjector::inject_all` 失败（权限/后端/参数，遇错即停） |
+| `Source(String)` | 本地帧源配置错误（如 `TestPatternSource` 宽高不是正偶数） |
 | `Protocol(String)` | 文本帧、未知 `MediaPacket.codec`、宽高超出 `u16` 等协议违例 |
 | `Timeout { operation, elapsed }` | `recv_*_timeout` / `next_message_timeout` 超时（`FlowError::Timeout` 也会映射到这里） |
+
+### 3.5 会话循环（HostSession / ControllerSession）
+
+> S6 / WP7n。会话**拥有**一个 `Connection`，所有收发都在 `&mut self` 方法里串行执行，
+> 从而避免 `Connection` 与 `StreamSender` / `StreamReceiver` 的借用冲突。同一时刻只有
+> 一个 `recv*` 在途；调用方不再直接借连接——需要其它消息时用 `send_link_message` /
+> `next_message*`，或 `into_connection()` 取回连接。
+>
+> 输入模型 / 映射 / 注入见 [`crates/sglink-input/README.md`](../sglink-input/README.md)：
+> `InputEvent` 的 `Tap`/`Swipe` 是归一化 `0.0–1.0` 坐标，`map_interconnect_event(event, w, h)`
+> 映射为绝对屏幕像素的 `DesktopInput`，`InputInjector::inject_all` 按序注入。
+
+#### 3.5.1 帧源
+
+```rust
+pub trait FrameSource: Send {
+    /// 下一帧 I420；`Ok(None)` = 帧源耗尽（一次性的测试图案 / 预录帧）。
+    fn next_frame(&mut self) -> Result<Option<YuvFrame>, StreamError>;
+}
+impl<T: FrameSource + ?Sized> FrameSource for Box<T> { /* 委托 */ }
+
+pub struct TestPatternSource { /* width, height, frames, next_phase */ }
+impl TestPatternSource {
+    pub fn new(width: u32, height: u32, frames: u32) -> Result<Self, StreamError>;
+    pub const fn dimensions(&self) -> (u32, u32);
+    pub const fn frame_count(&self) -> u32;
+    pub const fn produced(&self) -> u32;
+    pub const fn remaining(&self) -> u32;
+    pub const fn is_exhausted(&self) -> bool;
+}
+
+pub struct XcapFrameSource { /* ScreenCapture */ }
+impl XcapFrameSource {
+    pub fn new(monitor_index: usize) -> Self; // 显示器原始分辨率
+    pub fn with_target_size(monitor_index: usize, width: u32, height: u32)
+        -> Result<Self, StreamError>;
+    pub const fn monitor_index(&self) -> usize;
+    pub const fn target_size(&self) -> Option<(u32, u32)>;
+    pub const fn capture(&self) -> &ScreenCapture;
+}
+```
+
+- `TestPatternSource::new(w, h, n)` 校验宽高为正偶数（非法 → `StreamError::Source`，不 panic）；
+  第 `i` 帧是 `YuvFrame::test_pattern(w, h, i)`（phase 从 0 递增），产出 `n` 帧后
+  `next_frame` 返回 `Ok(None)`；`frames = 0` 立即耗尽。
+- `XcapFrameSource` 每次 `next_frame` 调 `capture_yuv()`（xcap RGBA → BT.601 limited-range
+  I420），**永不耗尽**；权限/显示器/缩放错误 → `StreamError::Capture`。它只是
+  `sglink-media::capture::ScreenCapture` 的薄适配，真实采集未联调（见 §6）。
+- 帧尺寸必须与 `VideoEncoder` 配置一致，否则 `run` 在编码时以 `StreamError::Media` 结束
+  （不自动缩放/改配置）。`FrameSource` 是**同步** trait；异步节奏与输入处理由 `HostSession`
+  负责。
+
+#### 3.5.2 `HostSession`（被控端）
+
+```rust
+pub struct HostSession<S, I> { /* conn, sender, receiver, source, injector, screen_size, config, stats */ }
+
+impl<S: FrameSource, I: InputInjector> HostSession<S, I> {
+    pub fn new(
+        conn: Connection,
+        sender: StreamSender,
+        source: S,
+        injector: I,
+        screen_size: (u32, u32),
+    ) -> Result<Self, StreamError>; // Err 仅来自 StreamReceiver（OpenH264 解码器）初始化
+    pub fn with_config(self, config: HostSessionConfig) -> Self;
+    pub async fn run(&mut self) -> Result<HostSummary, StreamError>;
+}
+
+impl<S, I> HostSession<S, I> {
+    pub const fn stats(&self) -> HostStats;
+    pub const fn media_stats(&self) -> MediaStats;       // sender.stats()
+    pub const fn receiver_stats(&self) -> ReceiverStats; // 入站（主机侧通常只有 input_events）
+    pub fn pending(&self) -> usize;
+    pub const fn sender(&self) -> &StreamSender;   // + sender_mut()
+    pub const fn source(&self) -> &S;              // + source_mut()
+    pub const fn injector(&self) -> &I;            // + injector_mut()
+    pub const fn connection(&self) -> &Connection; // + connection_mut(), into_connection()
+    pub const fn screen_size(&self) -> (u32, u32);
+    pub async fn close(&mut self) -> Result<(), StreamError>;
+    pub async fn next_message(&mut self) -> Result<Option<Incoming>, StreamError>;
+    pub async fn next_message_timeout(&mut self, timeout: Duration)
+        -> Result<Option<Incoming>, StreamError>;
+    pub async fn send_link_message(&mut self, message: &LinkMessage) -> Result<usize, StreamError>;
+}
+```
+
+`S` 是帧源（`TestPatternSource` / `XcapFrameSource` / `Box<dyn FrameSource>` / 自定义），
+`I` 是 `sglink_input::InputInjector`（真实 `EnigoInjector` 或测试 `MockInjector`）。
+`HostSession::new` 内部创建自己的 `StreamReceiver` 来读入站消息（不要求主机端收视频；
+主机只处理 `Input`，其它入站消息被缓存）。
+
+**`run()` 循环**（按顺序、无并发 `recv`）：
+
+1. 从 `FrameSource::next_frame` 取一帧；第一帧立即发送，之后每帧间隔
+   `interval = max(1, 1000 / fps)` ms。`fps` 取 `sender.encoder().config().fps`，
+   与 `StreamSender::send_video` 的自动 PTS（30fps → 0, 33, 66, …）同源，避免节奏/PTS 漂移。
+2. 在“等下一帧”的间隔里循环调用 `StreamReceiver::recv_input_timeout(&mut conn, 剩余时间)`：
+   每收到一条 `InputEvent` → `map_interconnect_event(event, screen_w, screen_h)` →
+   `injector.inject_all(&mapped)`（同步）；随后继续等到本帧间隔截止。
+   输入不匹配消息（如 `Chat`）由接收端 FIFO 缓存，不丢（`pending()` 可观察）。
+3. 结束条件见下表；帧源结束 / 达到 `max_frames` 后进入 `input_grace`（默认 500ms），
+   继续读并注入迟到输入，到点或连接关闭即结束，返回 `HostSummary`。
+4. 不追帧：下一帧从本次 `send_video` 完成后开始计时；慢编码/慢网络只会降低实际 fps
+   （没有发送队列/丢帧策略/背压）。
+
+**结束条件 / `HostStopReason`**：
+
+| 条件 | 行为 |
+|---|---|
+| `SourceExhausted` | `FrameSource::next_frame` 返回 `Ok(None)`；随后处理 `input_grace` |
+| `MaxFrames` | 已从帧源取 `max_frames` 帧（**计入被编码器跳过的帧**：`frames_taken`，不是 `frames_sent`）；随后处理 `input_grace`。`max_frames = 0` 不取帧，但仍会等 `input_grace` 的输入 |
+| `ConnectionClosed` | 读输入返回 `Ok(None)`、循环检查 `conn.is_closed()` 为真，或 `send_video` 失败时连接已关闭（**按正常结束**，不再上抛 `FlowError`）。`HostSummary.connection_closed = true` |
+| 调用方取消 | 把 `run()` 的 future 放进 `tokio::select!` / `tokio::time::timeout` 并 drop。**不返回 summary**；`stats()` / `media_stats()` / `receiver_stats()` 仍可读。`Connection::recv*` 取消安全；被取消的那次 `send_video` 至多丢当前帧或不确定是否已发出。取消后可显式 `close().await` 或继续 `next_message*` |
+| 错误 | 帧源/采集/编码/帧过大/输入注入/flow（连接未关闭）错误以 `StreamError` 上抛并结束 `run`（注入失败经 `StreamError::Input` 快速失败，`inject_all` 不回滚已注入事件） |
+
+- `input_grace`：宽限期间连接关闭会提前结束并令 `connection_closed = true`，但
+  `stop_reason` 保留 `SourceExhausted`/`MaxFrames`（主因是帧源结束）。
+- `screen_size`：`map_interconnect_event` 的屏幕像素宽高。`Tap`/`Swipe` 映射到
+  `0..=w-1`/`0..=h-1`；0 宽或高时 Tap/Swipe 映射为空，Key/Text 仍可用。
+  采集有 DPI 缩放/目标尺寸时，调用方应传**输入坐标系**的桌面像素尺寸，不要盲目用编码器尺寸。
+- 主机端 `next_message*` **不经过 map→inject**：只用于取回缓存的 `Other`/`Video` 或手动处理
+  `Input`；`run` 借用 `&mut self`，不能与其同时调用。主机端不消费的非 Input 入站消息会缓存
+  在 `pending()`，长期运行需要自行取走。
+- `HostSession` 在 `S`/`I`/`Connection` 满足 `Send` 时可 `tokio::spawn`（标准实现均满足；
+  测试锁定 `HostSession<TestPatternSource, MockInjector>: Send`）。
+
+#### 3.5.3 `ControllerSession`（控制端）
+
+```rust
+pub struct ControllerSession { /* conn, StreamReceiver（含解码器 + 缓存） */ }
+
+impl ControllerSession {
+    pub fn new(conn: Connection) -> Result<Self, StreamError>;
+    pub fn with_receiver(conn: Connection, receiver: StreamReceiver) -> Self;
+    pub async fn recv_frame(&mut self) -> Result<Option<DecodedFrame>, StreamError>;
+    pub async fn recv_frame_timeout(&mut self, timeout: Duration)
+        -> Result<Option<DecodedFrame>, StreamError>;
+    pub async fn next_message(&mut self) -> Result<Option<Incoming>, StreamError>;
+    pub async fn next_message_timeout(&mut self, timeout: Duration)
+        -> Result<Option<Incoming>, StreamError>;
+    pub async fn recv_input(&mut self) -> Result<Option<InputEvent>, StreamError>;
+    pub async fn recv_input_timeout(&mut self, timeout: Duration)
+        -> Result<Option<InputEvent>, StreamError>;
+    pub async fn send_input(&mut self, event: &InputEvent) -> Result<usize, StreamError>;
+    pub async fn send_link_message(&mut self, message: &LinkMessage) -> Result<usize, StreamError>;
+    pub const fn stats(&self) -> ReceiverStats;
+    pub fn pending(&self) -> usize;
+    pub const fn connection(&self) -> &Connection; // + connection_mut(), into_connection()
+    pub async fn close(&mut self) -> Result<(), StreamError>;
+}
+```
+
+- `recv_frame`（无限等） / `recv_frame_timeout(timeout)`（UI 主循环推荐：每帧 10–15s 上限）：
+  `Ok(Some(DecodedFrame))` = 解出一帧；`Ok(None)` = 对端关闭；`Err(Timeout)` = 超时；
+  其它解码/协议/flow 错误同 `StreamReceiver`。**期间读到的 `Input`/`Other` 进入接收端内存
+  缓存，不丢**；`pending()` 可观察，`next_message*` / `recv_input*` 按到达顺序取回（与
+  `recv_frame*` 二选一或交替）。
+- `send_input(&InputEvent)` = 自由函数 `send_input` 的会话版：`LinkMessage::Input` →
+  `to_frame` → `send_bytes`，返回整帧字节数（Tap ≈ 29 B）。`send_link_message` 可发 `Chat` 等。
+- 所有方法 `&mut self` 串行，所以“收到一帧 → 发 Tap/Swipe”的交替调用不会与接收争用连接；
+  也没有内部并发任务/锁，不存在死锁。超时只包单次 `recv_frame_timeout`：整个会话循环由
+  调用方用 `tokio::time::timeout` 兜底。
+- `into_connection()` 取回连接；`close().await` 幂等关闭。`ControllerSession::new` 的 `Err`
+  只来自 OpenH264 解码器初始化。
 
 ## 4. 用法示例
 
@@ -275,6 +460,74 @@ async fn run(a: &mut sglink_flow::Connection, b: &mut sglink_flow::Connection)
 bob.connect_peer)`）见 `tests/e2e.rs` 的 `connect_pair()`；本 crate 的库文档也有一份
 可编译示例（`cargo test -p sglink-stream --doc`）。
 
+### 4.2 会话循环示例（`HostSession` + `ControllerSession`）
+
+```rust
+use std::time::Duration;
+
+use sglink_flow::Connection;
+use sglink_input::MockInjector;
+use sglink_interconnect::channel::InputEvent;
+use sglink_media::VideoEncoderConfig;
+use sglink_stream::{
+    ControllerSession, HostSession, HostSessionConfig, StreamError, StreamSender,
+    TestPatternSource,
+};
+
+// `a` = 控制端（alice）的连接，`b` = 被控端（bob）的连接（建连见 §4.1 / tests/session_e2e.rs）。
+async fn run_sessions(a: Connection, b: Connection) -> Result<(), StreamError> {
+    // ── bob：被控端。真实屏幕把 TestPatternSource 换成 XcapFrameSource::new(0) ──
+    let mut host = HostSession::new(
+        b,
+        StreamSender::from_config(
+            VideoEncoderConfig::new(320, 240, 30, 1_000_000).with_skip_frames(false),
+        )?,
+        TestPatternSource::new(320, 240, 8)?,
+        MockInjector::new(), // 真实注入用 EnigoInjector::without_prompt()?（macOS 需辅助功能权限）
+        (320, 240),          // 输入映射用的桌面像素尺寸
+    )?
+    .with_config(HostSessionConfig::default().with_input_grace(Duration::from_secs(2)));
+
+    // ── alice：控制端 ──
+    let mut controller = ControllerSession::new(a)?;
+    let host_task = tokio::spawn(async move { host.run().await });
+
+    // 收帧的同时交错发输入：Host 在帧间隔 / 收尾宽限里映射并注入。
+    for phase in 0..8u32 {
+        let frame = controller
+            .recv_frame_timeout(Duration::from_secs(15))
+            .await?
+            .expect("connection closed");
+        assert_eq!(frame.dimensions(), (320, 240));
+        if phase == 1 {
+            controller
+                .send_input(&InputEvent::Tap { x: 0.5, y: 0.5 })
+                .await?;
+        }
+    }
+
+    let summary = tokio::time::timeout(Duration::from_secs(20), host_task)
+        .await
+        .expect("host run timed out")
+        .expect("host task join")
+        .expect("host run");
+    assert_eq!(summary.frames_sent, 8);
+
+    controller.close().await?;
+    Ok(())
+}
+```
+
+- e2e 用 `tokio::join!(host_run, controller_run)` 而不是 `spawn`（同一 task 里两个 future
+  即可并发；也避免测试对 `'static` 的要求）；`HostSession` 本身在 `Send` 时也能 `spawn`，
+  有编译期 `session_types_are_send_for_tokio_spawn` 单测锁定。
+- 真实采集：`XcapFrameSource::new(0)`（原始分辨率）或
+  `XcapFrameSource::with_target_size(0, 1280, 720)?`。`screen_size` 传**输入坐标系**的
+  桌面像素尺寸（DPI 缩放/多显示器见 §6）。
+- 取消：`let result = tokio::time::timeout(Duration::from_secs(30), host.run()).await;`
+  ——超时会 drop `run()` future（无 summary；`host.stats()` 仍可读；随后 `host.close().await`）。
+- 完整可运行版本见 `tests/session_e2e.rs`（含交错输入与取消/关闭断言）。
+
 ## 5. 测试
 
 ```bash
@@ -285,8 +538,9 @@ cargo clippy -p sglink-stream --all-targets -- -D warnings
 cargo fmt -p sglink-stream -- --check
 ```
 
-最近一次结果：**14 unit + 3 e2e + 1 doctest = 18 passed, 0 failed**；e2e 约 0.5s；
-clippy `-D warnings` 干净、fmt 干净；`cargo test -p sglink-stream` 连续 3 次全绿。
+最近一次结果：**24 unit + 3 e2e + 3 session e2e + 5 doctest = 35 passed, 0 failed**；
+`tests/e2e.rs` 约 0.5s、`tests/session_e2e.rs` 约 2.5s（主用例含 2s 收尾输入宽限）；
+clippy `-D warnings` 干净、fmt 干净（2026-12-25，本机 macOS）。
 
 ### 5.1 端到端（`tests/e2e.rs`，3 个；真实 `sglink-server`）
 
@@ -307,7 +561,7 @@ bob.connect_peer("alice"))`，断言 `Connection::Rtc`、`Level::P2p`、`transpo
 超时：每个用例整体 20s 截止（`tokio::time::timeout`），单次接收 15s（`recv_*_timeout`）；
 本机通常 < 1s。失败信息带 phase/已收帧数，便于 CI 复跑定位。
 
-### 5.2 单元测试（`src/**`，14 个）
+### 5.2 单元测试（`src/**`，24 个）
 
 - `protocol`：`EncodedFrame` → `MediaPacket` 的 codec/flags/宽高/PTS/payload 映射
   （首帧关键帧、后续出现 flags=0 的增量帧）；`MediaPacket` / 4 种 `InputEvent` / `Chat`
@@ -321,6 +575,32 @@ bob.connect_peer("alice"))`，断言 `Connection::Rtc`、`Level::P2p`、`transpo
   `Chat`/`Pong` → `Incoming::Other`；空负载媒体 → `Ok(None)` + `undecoded_media`；
   未知 codec → `Protocol` 且不计帧；`ReceiverStats` JSON 往返。
 - `error`：`FlowError::Timeout` → `StreamError::Timeout` 映射；`Protocol` 的 Display。
+- `source`（5 个）：`TestPatternSource` 恰好 N 帧、phase 递增、逐帧等于
+  `test_pattern(phase)`、耗尽后恒 `Ok(None)` 且不前进；`frames=0` 立即耗尽；
+  0/奇数宽高 → `StreamError::Source`（不 panic，消息含尺寸）；`Box<dyn FrameSource>`
+  委托；`XcapFrameSource` 的显示器下标/目标尺寸/奇数目标拒绝（**不触发真实采集**）。
+- `session`（5 个）：`HostSessionConfig` 默认值（`None` / `500ms`）与 builder；
+  `HostSummary` / `HostStats` serde 往返与缺省字段；`HostStopReason` 的 snake_case
+  序列化；`HostSession<TestPatternSource, MockInjector>: Send`、`ControllerSession: Send`
+  （可 `tokio::spawn` 的编译期断言）。
+
+### 5.3 会话循环 e2e（`tests/session_e2e.rs`，3 个；真实 `sglink-server` + L2 loopback）
+
+夹具与 §5.1 相同（helper 在测试文件内复制一份，不共享模块）：`RunningServer`（`:memory:`、
+随机端口）+ `alice`（控制端）/ `bob`（被控端）两个 `FlowClient`，
+`RtcConfig::loopback()` + `connect_peer` 并发建连（断言 `Connection::Rtc` / `Level::P2p`），
+然后 `HostSession` / `ControllerSession` 各自拥有 `b` / `a`。不读 `SGLINK_*`、不落盘。
+
+| 测试 | 覆盖 |
+|---|---|
+| `sessions_stream_eight_frames_and_inject_interleaved_input` | bob `HostSession`：`StreamSender`（320×240 @30fps、1Mbps、`skip_frames=false`）+ `TestPatternSource` 8 帧 + `MockInjector` + `screen_size=(320,240)` + `input_grace=2s`。alice `ControllerSession`：`recv_frame_timeout(15s)` 逐帧收 8 帧（**不丢**），并在收到第 2/4/6/8 帧后交错 `send_input`：`Tap{0.5,0.5}`、`Swipe{0.25,0.5→0.75,0.5,120ms}`、`Key{66,down:true}`、`Tap{0.1,0.9}`。断言：8 帧全部解码——尺寸 `(320,240)`、I420 `validate` 与平面长度、`codec=1`、`sequence=0..7`、自动 PTS `0/33/…/231`、首帧关键帧且存在增量帧、`payload_len>0`、亮度范围 `>32`、对 `test_pattern(phase)` 亮度 MAE `<20`；`summary.stop_reason=SourceExhausted`、`frames_taken=frames_sent=8`、`frames_skipped=0`、`input_events=4`、`desktop_events=18`、`media.keyframes_sent == controller.keyframes_received == 解码关键帧数`、`wire_bytes_sent > payload_bytes_sent`；`MockInjector` 按序收到 `map_interconnect_event` 的**全部 18 条**（Tap=3、Swipe=11、Key=1、Tap=3），前 3 条精确为 `MouseMove{x:160,y:120}` → `MouseButton{Left,down:true}` → `MouseButton{Left,down:false}`；controller 统计 8 帧 / 0 输入 / 0 其它 / `pending()==0` |
+| `host_run_can_be_cancelled_and_stops_on_closed_connection` | bob 用 `TestPatternSource::new(320,240,u32::MAX)`（持续源，不会自然耗尽）；`tokio::time::timeout(180ms, host.run())` **取消** `run()`：`timeout` 返回 `Err(Elapsed)`（无 summary），`host.stats().frames_sent >= 1` 且与 `media_stats()` 一致、连接仍可用（取消只 drop future）；controller 同时收到前 3 帧且全部校验通过（首帧关键帧）。随后 `host.close().await` → `connection().is_closed()`；再次 `host.run()` 立即返回 `HostStopReason::ConnectionClosed`（`connection_closed=true`，不再取帧/不等待宽限，`frames_taken/frames_sent` 保留，`input_events=desktop_events=0`，`MockInjector` 为空）。 |
+| `host_session_stops_at_max_frames_before_source_exhaustion` | 8 帧 `TestPatternSource` + `max_frames=3` + `input_grace=0`：只发 3 帧即结束，`stop_reason=MaxFrames`（不是 `SourceExhausted`）、`frames_taken=frames_sent=3`、`frames_skipped=0`、`connection_closed=false` 且 `host.connection().is_closed()==false`；帧源 `produced()==3`、`remaining()==5`（未耗尽）；controller 恰好解出 3 帧且逐帧校验（尺寸/PTS/MAE/首帧关键帧）、无输入、`pending()==0`。 |
+
+超时：每个用例整体 20s 截止（`tokio::time::timeout` 包住 `tokio::join!`），单次接收 15s；
+取消用例 `CANCEL_AFTER=180ms`、`max_frames` 用例约 0.2s；主用例约 2.3s（8×33ms 发帧 +
+33ms 下一帧等待 + 2s `input_grace`），三用例并行共约 2.5s。失败信息带 phase/帧序号与错误，
+便于复跑定位。
 
 ## 6. 限制 / 遗留 / 未验证
 
@@ -335,9 +615,15 @@ bob.connect_peer("alice"))`，断言 `Connection::Rtc`、`Level::P2p`、`transpo
    NACK/FEC/PLI/关键帧请求/抖动缓冲/码率自适应，也没有利用 `QosController`——它属于
    `sglink-media`，需要上层把反馈采样接进来（本 crate 只提供 `encoder_mut()` 供
    `apply_qos_target` 重建编码器，重建后下一帧为关键帧）。
-4. **未验证真实采集 / 硬编 / 渲染**：输入是 `YuvFrame`（测试图案/上层采集转换），输出是
-   `DecodedFrame`（I420）；没有接 xcap/ScreenCaptureKit/DXGI 采集，也没有接到 UI 渲染。
-   采集与 RGBA→I420 转换是 `sglink-media` / 采集层的工作。
+4. **真实采集只是薄适配、未联调**：`XcapFrameSource` 只包 `ScreenCapture::capture_yuv()`
+   （xcap RGBA → BT.601 I420，`sglink-media` 的采集层）；e2e 用 `TestPatternSource`，
+   **未验证**真实屏幕抓帧。macOS 需「屏幕录制」权限（缺失 → `StreamError::Capture`，
+   `CaptureError::hint()` 有指引），Windows/Linux 未真机验证。`next_frame` 与 OpenH264
+   编码都是同步调用，在 async `HostSession::run` 里直接执行（未放 `spawn_blocking`），
+   高分辨率可能阻塞 executor；无采集帧率控制/变化检测/光标采集/DPI 缩放换算/多显示器
+   坐标映射（只有 `monitor_index`）；`screen_size` 由调用方传**输入坐标系**的桌面像素尺寸；
+   采集尺寸必须与编码器配置一致（`capture_yuv` 会把奇数尺寸补成偶数）。没有渲染层，
+   输出 `DecodedFrame`（I420）交给 `sglink-ui` 自行渲染。
 5. **未验证真实网络与 STUN/TURN**：e2e 用 `RtcConfig::loopback()`（本机 host 候选、真实
    UDP/DTLS/SCTP）与 L3 本机中继；**未验证**真实 STUN 9585 / coturn 9586、跨机 NAT 打洞、
    公网弱网下的行为。
@@ -351,16 +637,53 @@ bob.connect_peer("alice"))`，断言 `Connection::Rtc`、`Level::P2p`、`transpo
 8. **`recv_video` / `recv_input` 的缓存语义**：不匹配消息会缓存在内存里直到被取走；
    如果调用方只 `recv_video` 从不 `next_message`/`recv_input`，缓存会随交错消息增长。
    需要严格到达顺序时用 `next_message`；长时间只消费一类消息时应定期清空/处理另一类。
-9. **未接 UI / `link_service`**：本 crate 只提供库 API 与端到端测试；UI 数据面
-   （镜像/控制）接入新 flow 连接仍待后续工作。
+9. **未接 UI / `link_service`**：会话层（`HostSession` / `ControllerSession`）已可供 UI
+   调用，但 UI 数据面（镜像/控制）尚未接入 `sglink-ui` / `link_service`；没有渲染、
+   采集/注入权限引导、断线重连状态机、传输层级展示等 UI 逻辑。
 10. **`StreamError::Flow` 之外无自动重连**：连接断了由调用方重新 `connect_peer` 并重建
-    `StreamReceiver`（解码器状态会丢失，需要等下一个关键帧）。
+    `StreamReceiver` / 会话（解码器状态会丢失，需要等下一个关键帧）。
 11. **测试中的 `skip_frames=false`**：为保证每帧都有码流（与 `sglink-media` 的
     `rtc_loopback` 一致）并验证 8 帧一一对应；生产默认 `skip_frames=true` 时被跳过的帧
     只计入 `frames_skipped`，接收端帧数会少于调用 `send_video` 的次数。
 12. **OpenH264 的 stderr 告警**：`skip_frames=false` 时 OpenH264 会打印
     `bitrate can't be controlled ... without enabling skip frame`（`sglink-media` 已知
     限制），不影响测试结果。
+13. **会话无背压 / 无发送队列**：`HostSession::run` 逐帧 `send_video().await`，下一帧从
+    发送完成后开始计时，不追帧、不攒帧、不丢帧；慢编码/慢网络/DataChannel 拥塞会直接
+    降低实际 fps（并占用帧间隔里的输入等待时间）。`max_frames` 按**取自帧源的帧数**
+    `frames_taken` 计数（含被编码器跳过的帧）；fps 固定取 `sender.encoder().config().fps`
+    （`run` 期间不能改；可在两次 `run` 之间用 `sender_mut()` 调整，重建后下一帧为关键帧、
+    PTS 保留）。没有接入 `QosController` 的自动码率/帧率调节（见 #3）。
+14. **真实注入未联调**：e2e 用 `MockInjector`；真实 `EnigoInjector` 需 macOS 辅助功能
+    权限（本机未授予）。缺权限时 `inject_all` 返回 `InputError::PermissionDenied`，会话在
+    首条输入处以 `StreamError::Input` **结束**（不回滚、不跳过）；`inject_all` 同步执行、
+    遇错即停。`Swipe::duration_ms` 被忽略、无输入节流/合并/按键重复；未知 Android keycode
+    或 `screen_size` 为 0 时 Tap/Swipe/Key 映射为空：仍计 `input_events`，不计
+    `desktop_events`（不会报错）；已按下的修饰键依赖 `EnigoInjector` Drop 释放。
+15. **`input_grace` 与结束/取消语义的边界**：`input_grace` 默认 500ms，是**帧源耗尽 /
+    `max_frames` 之后**的额外输入等待，不是持续采集时每条输入的延迟预算——慢机或控制端
+    在最后一帧之后很晚才发输入可能超出（e2e 调大到 2s），超时后输入不再被处理；
+    宽限期间连接关闭会提前结束且 `connection_closed=true`，但 `stop_reason` 保留
+    `SourceExhausted`/`MaxFrames`。调用方取消 = drop `run()` future：**没有** summary，
+    `HostStopReason` 也没有 `Cancelled` 变体；被取消的那次 `send_video` 至多丢当前帧
+    或不确定是否已发出（`Connection::recv*` 取消安全）。取消后不会自动继续/重连，
+    由调用方重新 `run()` 或 `close().await`。
+16. **输入读取只覆盖 `Input`；其它入站缓存会增长**：`HostSession` 复用 `StreamReceiver`
+    读输入；`Incoming::Video` / `Other`（如 `Chat`）不自动处理，进入内部 FIFO 缓存
+    （`pending()`），需在 `run` 结束后用 `next_message*` 取走；长期不取会随消息增长。
+    `HostSession::new` 因此也会初始化 OpenH264 解码器（只读输入时是少量额外开销）。
+    同 #8：`ControllerSession` 若只 `recv_frame*` 而从不处理缓存中的输入/其它消息，
+    缓存同样会增长。
+17. **单流、单消费者、非并发**：一个会话 = 一条 `Connection` 上的一路视频 + 输入 + 其它
+    `LinkMessage`；会话方法都是 `&mut self`，同一时刻只能有一个在途 `recv*`，没有内部
+    锁/任务（因此不会死锁，也不支持多任务并发消费同一个接收端）。需要并发/多路时用
+    `into_connection()` 或 `next_message*` 自行拆分。上层循环超时（如整段会话 20s 截止）
+    仍需调用方用 `tokio::time::timeout` 兜底；`recv_frame_timeout` 只包单次接收。
+18. **`HostSession` 泛型与 trait object**：`S: FrameSource` 可直接用
+    `Box<dyn FrameSource>`（本地 trait 已为 `Box<T>` 实现）；`I: InputInjector` 是
+    `sglink-input` 的外部 trait，Rust orphan 规则不允许为 `Box<dyn InputInjector>` 直接
+    实现，需要 trait object 时请在调用方自定义 newtype（委托 `inject`）或直接用
+    `EnigoInjector` / `MockInjector` 具体类型。
 
 ## 7. 文件结构
 
@@ -373,18 +696,23 @@ crates/sglink-stream/
 │   ├── error.rs     # StreamError + FlowError::Timeout 映射
 │   ├── protocol.rs  # CODEC_H264 / FLAG_KEYFRAME、media_packet_from_encoded、DecodedFrame、Incoming
 │   ├── sender.rs    # StreamSender、MediaStats、send_input、send_link_message
-│   └── receiver.rs  # StreamReceiver、ReceiverStats、缓存队列、超时接收
+│   ├── receiver.rs  # StreamReceiver、ReceiverStats、缓存队列、超时接收
+│   ├── source.rs    # FrameSource、TestPatternSource、XcapFrameSource
+│   └── session.rs   # HostSession（取帧→编码→发 + 输入→映射→注入）、ControllerSession、HostSummary
 └── tests/
-    └── e2e.rs       # RunningServer + 两个 FlowClient：L2 视频/输入/其它、交错缓存、L3 中继
+    ├── e2e.rs       # RunningServer + 两个 FlowClient：L2 视频/输入/其它、交错缓存、L3 中继
+    └── session_e2e.rs # 会话循环：HostSession↔ControllerSession 8 帧 + 交错 Tap/Swipe/Key/Tap；取消/关闭
 ```
 
 ## 8. 依赖与许可
 
 - 许可：**AGPL-3.0-or-later**（所有源文件首行带 SPDX 头）。
 - 运行时依赖：`sglink-flow`（`Connection` / `Message` / `FlowError`）、
+  `sglink-input`（`InputInjector` / `MockInjector` / `EnigoInjector` / `map_interconnect_event` /
+  `InputError`；传递引入已锁定的 `enigo 0.6`——这是本 crate 唯一新增的直接依赖）、
   `sglink-interconnect`（`LinkMessage` / `MediaPacket` / `InputEvent` / `ChannelError`）、
   `sglink-media`（`VideoEncoder` / `VideoDecoder` / `YuvFrame` / `EncodedFrame`）、
-  `serde`（统计 JSON）、`thiserror`。没有新增第三方 crate。
+  `serde`（统计 JSON）、`thiserror`。没有新增外部 crate 版本。
 - dev-dependencies：`sglink-server`（真实服务端回环）、`sglink-rtc`
   （`RtcConfig::loopback()`）、`sglink-connect`（`ConnectConfig` / `Level`）、`serde_json`、
   `tokio`（`rt-multi-thread` / `macros` / `time`）。`Cargo.lock` 中 `sglink-stream` 的依赖

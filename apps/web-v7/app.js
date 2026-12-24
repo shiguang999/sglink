@@ -332,7 +332,7 @@
     state.stunUrl = `stun:${hostPart}:${STUN_PORT}`;
   }
 
-  /** Turn URLs from the server may omit the host (default `turn:9586?...`). */
+  /** Turn URLs from the server may omit the host (default `turn:9585?...`, the TURN control port). */
   function resolveTurnUrl(raw, host) {
     const value = String(raw == null ? '' : raw).trim();
     if (!value) return '';
@@ -343,7 +343,7 @@
     const queryIndex = rest.indexOf('?');
     const authority = queryIndex >= 0 ? rest.slice(0, queryIndex) : rest;
     const query = queryIndex >= 0 ? rest.slice(queryIndex) : '';
-    if (!authority) return `${scheme}:${hostForUrl(host)}:9586${query}`;
+    if (!authority) return `${scheme}:${hostForUrl(host)}:9585${query}`;
     if (/^:?\d+$/.test(authority)) {
       const port = authority.replace(/^:/, '');
       return `${scheme}:${hostForUrl(host)}:${port}${query}`;

@@ -38,12 +38,12 @@ fn config_builders_are_applied() {
     assert!(l2.ice_servers[0].credential.is_empty());
     assert_eq!(l2.ice_transport_policy, RTCIceTransportPolicy::All);
 
-    // L4：TURN 9586/UDP + 凭据 + 强制 Relay。
+    // L4：TURN 控制 9585/UDP（中继 9586/UDP）+ 凭据 + 强制 Relay。
     let l4 = RtcConfig::l4("turn.example.com", "alice", "secret");
     assert_eq!(l4.ice_servers.len(), 1);
     assert_eq!(
         l4.ice_servers[0].urls,
-        vec!["turn:turn.example.com:9586?transport=udp"]
+        vec!["turn:turn.example.com:9585?transport=udp"]
     );
     assert_eq!(l4.ice_servers[0].username, "alice");
     assert_eq!(l4.ice_servers[0].credential, "secret");

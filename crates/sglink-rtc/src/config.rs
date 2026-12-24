@@ -6,7 +6,7 @@
 //! - [`RtcConfig::loopback`]：只绑定 `127.0.0.1:0`，无 STUN/TURN（本机回环/测试）；
 //! - [`RtcConfig::lan`]：绑定 `0.0.0.0:0`，只用 host 候选（L1 同网段 / Web 端 host）；
 //! - [`RtcConfig::l2`]：仅 `stun:<host>:9585` + [`RTCIceTransportPolicy::All`]，**不发 TURN 凭据**；
-//! - [`RtcConfig::l4`]：`turn:<host>:9586?transport=udp` + 临时凭据 +
+//! - [`RtcConfig::l4`]：`turn:<host>:9585?transport=udp` + 临时凭据 +
 //!   [`RTCIceTransportPolicy::Relay`]（强制走 TURN 中继，L4 兜底）。
 
 use std::time::Duration;
@@ -28,7 +28,7 @@ pub use webrtc::peer_connection::RTCIceTransportPolicy;
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct IceServer {
     /// 一个或多个 ICE URL，例如 `stun:stun.example.com:9585`、
-    /// `turn:turn.example.com:9586?transport=udp`。
+    /// `turn:turn.example.com:9585?transport=udp`。
     pub urls: Vec<String>,
     /// TURN 长期凭据用户名（STUN 留空）。
     pub username: String,
@@ -51,10 +51,10 @@ impl IceServer {
         }
     }
 
-    /// 构造 SgLink v7 的 TURN 服务器：`turn:<host>:9586?transport=udp`（L4）。
+    /// 构造 SgLink v7 的 TURN 服务器：`turn:<host>:9585?transport=udp`（L4）。
     pub fn turn(host: &str, username: impl Into<String>, credential: impl Into<String>) -> Self {
         Self::turn_url(
-            format!("turn:{host}:9586?transport=udp"),
+            format!("turn:{host}:9585?transport=udp"),
             username,
             credential,
         )
@@ -176,7 +176,7 @@ impl RtcConfig {
         }
     }
 
-    /// L4 TURN 兜底：`turn:<host>:9586?transport=udp` + 临时凭据 + 强制 `Relay`。
+    /// L4 TURN 兜底：`turn:<host>:9585?transport=udp` + 临时凭据 + 强制 `Relay`。
     ///
     /// 调用方应使用服务端 `/api/turn-token` 风格的临时凭据；本 crate 不负责获取。
     pub fn l4(turn_host: &str, username: impl Into<String>, credential: impl Into<String>) -> Self {

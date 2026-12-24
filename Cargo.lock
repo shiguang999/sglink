@@ -5789,6 +5789,7 @@ dependencies = [
  "serde_json",
  "sglink-connect",
  "sglink-flow",
+ "sglink-input",
  "sglink-interconnect",
  "sglink-media",
  "sglink-rtc",

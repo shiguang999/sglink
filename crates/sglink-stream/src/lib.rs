@@ -1,9 +1,11 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 //! # sglink-stream
 //!
-//! SgLink 屏幕流（WP7j）：把**媒体帧**（H.264 Annex-B）与**输入事件**经
+//! SgLink 屏幕流（WP7j + WP7n）：把**媒体帧**（H.264 Annex-B）与**输入事件**经
 //! [`sglink_flow::Connection`]（WebRTC DataChannel，L2 P2P / L4 TURN；也兼容 L3
-//! 中继的 `send_bytes` 语义）端到端传输。
+//! 中继的 `send_bytes` 语义）端到端传输，并提供把
+//! `帧源 → 编码 → 发送` / `接收 → 解码` / `输入 → 映射 → 注入` 串起来的**会话循环**
+//! （[`HostSession`] / [`ControllerSession`]）。
 //!
 //! ```text
 //! 发端：YuvFrame ──VideoEncoder::encode──▶ EncodedFrame(Annex-B)
@@ -14,11 +16,18 @@
 //!        ├─ Media  ──VideoDecoder::decode──▶ DecodedFrame（I420 + 元数据）
 //!        ├─ Input  ────────────────────────▶ InputEvent
 //!        └─ 其它   ────────────────────────▶ Incoming::Other(LinkMessage)
+//!
+//! 会话：HostSession：FrameSource → 编码 → 发送；同时 InputEvent → map → InputInjector
+//!       ControllerSession：StreamReceiver → DecodedFrame；send_input → LinkMessage::Input
 //! ```
 //!
-//! 对应 [实施计划 v8 · §15 S5 WP7j](../../docs/计划-v8-实施计划.md) 与
+//! 对应 [实施计划 v8 · §15 S5 WP7j / §17 S6 WP7n](../../docs/计划-v8-实施计划.md) 与
 //! [连接与端口方案 v7 · 四级回落](../../docs/连接与端口方案-v7-四级回落.md)。
 //! 许可：AGPL-3.0-or-later。
+//!
+//! 除 [`XcapFrameSource`] 对 `sglink-media::capture::ScreenCapture` 的薄适配外，
+//! 不实现采集后端、不做渲染、不打包 RTP、不实现信令/建连——这些分别属于采集层、
+//! `sglink-ui`、`sglink-rtc` 与 `sglink-flow`。
 //!
 //! ## 快速开始
 //!
@@ -65,6 +74,10 @@
 //! | [`media_packet_from_encoded`] | `EncodedFrame` → `MediaPacket`（协议字段映射） |
 //! | [`MediaStats`] / [`ReceiverStats`] | 收发统计（可 serde JSON） |
 //! | [`StreamError`] | flow / 帧 / 媒体 / 协议 / 超时错误 |
+//! | [`FrameSource`] / [`TestPatternSource`] / [`XcapFrameSource`] | 会话帧源：N 帧测试图案 / xcap 屏幕采集 |
+//! | [`HostSession::run`] | 被控端循环：按 fps 取帧→编码→发送；读 `InputEvent`→映射→注入；返回 [`HostSummary`] |
+//! | [`ControllerSession::recv_frame_timeout`] / [`send_input`](ControllerSession::send_input) | 控制端循环：收帧解码（`None`=关闭 / 超时错误）；发输入事件 |
+//! | [`HostSessionConfig`] / [`HostStopReason`] / [`HostStats`] / [`HostSummary`] | 会话配置、结束原因与统计 |
 //!
 //! ## 线上协议（摘要）
 //!
@@ -87,13 +100,22 @@
 //! - 无 NACK/FEC/PLI/抖动缓冲/QoS 反馈；依赖 DataChannel 的可靠有序传输。
 //! - 端到端测试只覆盖本机 L2 loopback（`RtcConfig::loopback()`），未验证真实
 //!   STUN/TURN、跨机网络、浏览器 WebCodecs 互通。
+//! - 会话循环**无背压**（逐帧 `send_video().await`，不补帧/不丢帧/无发送队列）；
+//!   真实采集（[`XcapFrameSource`]）与真实注入（`EnigoInjector`）**未在真机联调**，
+//!   UI 数据面接线仍待后续；详见 README §5.3 / §6。
 
 mod error;
 mod protocol;
 mod receiver;
 mod sender;
+mod session;
+mod source;
 
 pub use error::StreamError;
 pub use protocol::{CODEC_H264, DecodedFrame, FLAG_KEYFRAME, Incoming, media_packet_from_encoded};
 pub use receiver::{ReceiverStats, StreamReceiver};
 pub use sender::{MediaStats, StreamSender, send_input, send_link_message};
+pub use session::{
+    ControllerSession, HostSession, HostSessionConfig, HostStats, HostStopReason, HostSummary,
+};
+pub use source::{FrameSource, TestPatternSource, XcapFrameSource};

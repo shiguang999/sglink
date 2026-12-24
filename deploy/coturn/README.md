@@ -1,7 +1,10 @@
 # coturn 部署（SgLink v7 9585/9586）
 
 > 依据：`docs/连接与端口方案-v7-四级回落.md`、`docs/端口规划-v6-9585-简化方案.md` §9–§11。
-> 本目录给 **v7** 的 coturn 模板：**9585/UDP = STUN + TURN 控制**，**9586/UDP = TURN 中继**（multiplex-peer 单端口）。
+> 本目录给 **v7** 的 coturn 模板：**9585/UDP = STUN + TURN 控制**，**9586/UDP（+9587） = TURN 中继**（multiplex-peer）。
+> ⚠️ 2026-12-25 真实联调修订（见 [调研-真实STUN-TURN-联调.md](../../docs/调研-真实STUN-TURN-联调.md)）：
+> ① TURN 客户端 URL 要写 **9585**（控制端口），不是 9586；
+> ② **`relay-threads=1` 单端口下两端 relay-only 会冲突**（relay 候选相同 → coturn 400）→ 模板已改 **`relay-threads=2`**（9586+9587，v4+v6 同号，实测通过）；大并发请改用标准 TURN 端口池。
 > 同号补丁：[`coturn-multiplex-peer-same-port.patch`](coturn-multiplex-peer-same-port.patch)（**已实测**，见下「实测（2026-12-25）」）；
 > 完整过程/证据：[`docs/调研-coturn-multiplex-peer-实测.md`](../../docs/调研-coturn-multiplex-peer-实测.md)。
 
@@ -10,7 +13,8 @@
 | 端口 | 协议 | 用途 | 备注 |
 |---|---|---|---|
 | 9585 | UDP | STUN + TURN 控制 | `--listening-port=9585`；**加 `--no-tcp`**（9585/TCP 是 sglink-server 信令） |
-| 9586 | UDP | TURN 中继（multiplex-peer） | 1 个 relay 线程 = 1 个端口（IPv4）；IPv4+IPv6 同号需补丁（已实测通过） |
+| 9586 | UDP | TURN 中继（multiplex-peer） | 每 relay 线程 1 端口；IPv4+IPv6 同号需补丁（已实测） |
+| 9587 | UDP | TURN 中继（线程 1） | 仅 `relay-threads=2` 时；同号 v4+v6 |
 | 50000–60000 | UDP | 按需：标准 TURN 端口池 | 只有关掉 `--multiplex-peer` 才生效 |
 
 ## 关键点
@@ -34,6 +38,7 @@
    PY
    ```
    TURN 实测：用 `POST https://<host>:9585/api/turn-credentials` 取凭据 → 浏览器/webrtc-rs 以 `iceTransportPolicy=relay` 连接 → 看 `tcpdump -ni any udp port 9586`。
+   > ⚠️ **TURN 客户端 URL 必须写控制端口 9585**（`turn:<host>:9585?transport=udp`）；9586 只是 coturn 在 `XOR-RELAYED-ADDRESS` 里通告的中继地址，**不能**当 TURN URL（实测指 9586 时拿不到任何 relay 候选）。见下「真实 WebRTC 联调」。
 6. **4.19.2 配置选项注意**（实测发现，示例配置已修正）：
    - **没有 `no-dtls`**：写了会 `WARNING Bad configuration format: no-dtls`；DTLS 默认就是关闭的（只有 `--dtls` 才开）→ 删掉该行。
    - `no-cli` 已弃用（会打 `ERROR no-cli option is deprecated, see --cli`）→ 用 **`cli=no`**（实测无报错）。
@@ -170,6 +175,20 @@ turnutils_uclient -x -u testuser -w testpass -p 19585 -n 5 -m 1 -c --no-even-por
 - ⚠️ 4.19.2 配置兼容：`no-dtls` 不是合法选项（`Bad configuration format`；DTLS 默认关）；`no-cli` 已弃用（用 `cli=no`）。示例配置已同步修正。
 - 未验证：公网/云安全组放行、真实浏览器 WebRTC（relay-only）、多会话并发/压测、长期稳定性、`use-auth-secret` 路径、coturn 升级后的补丁 rebase。
 - 上游 `multiplex-peer` 是非标准扩展；本补丁是**本地 fork 改动**，升级 coturn 需重新 apply（版本锁 4.19.2）。
+
+## 真实 WebRTC 联调（2026-12-25，WP7o）
+
+用真实补丁版 coturn 4.19.2（Docker，临时端口 19585/19586 + 第二实例 19595/19596，REST 鉴权）实测 webrtc-rs 0.21.5 / FlowClient：
+
+- ✅ **L2 真 STUN**：`RtcConfig::l2_url("stun:127.0.0.1:19585")` → offer/answer 各 2 条 `typ srflx`；DataChannel 双向文本/二进制 OK。
+- ✅ **L4 真 TURN（两端 relay-only，各连一台 coturn）**：A=19585/19586、B=19595/19596 → SDP 只有 `typ relay`（19586/19596），`ALLOCATE`/`CREATE_PERMISSION`/`CHANNEL_BIND` success，DataChannel 双向 OK；pcap 显示 19586 ↔ 19596 各 36 包。
+- ✅ **FlowClient 端到端**：in-process `RunningServer` + `/api/turn-credentials`（`username=<expires>:alice/bob`）→ `Level::Turn` / `"TURN 中继"`，收发 OK。
+- ❌ **同一台 multiplex-peer（`relay-threads=1`）上两个 relay-only peer 建连失败**：双方 relay 候选都是同一个 `127.0.0.1:19586`（生产即同一 `<公网IP>:9586`），coturn 第二个 allocation 注册同 peer 被拒 `400 Peer address already used by another multiplex-peer allocation`。**v7 默认「单实例单端口 multiplex-peer」与 L4「两端都走 TURN」存在结构性冲突**（需改用标准 TURN 端口池/多线程/多实例等，待 lead 决策；本轮未改部署默认值）。
+- **F2 后续实验（task-24）**：同一实例 `relay-threads=2`（19586/19587，每端口 v4+v6 同号）下两个 relay-only peer **可建连**（relay 候选 19586/19587 不同；pcap 19586=36、19587=36），但只在两端恰好落到不同 relay 线程时成立（容量≈线程数，需放行端口段，非通用解）；`relay-threads=1` + **仅 offerer 有 TURN 凭据**（answerer host+srflx）也**可建连**（pcap 19586=114）。详见 `docs/调研-真实STUN-TURN-联调.md` §9 与 `scripts/interop-stun-turn/run.sh rt2|onesided`。
+- ❌ **TURN URL 指 9586（中继端口）→ 0 relay 候选、无 ALLOCATE**；必须指 9585 控制端口（见上「关键点」5 的 ⚠️）。当前 `RtcConfig::l4` / `FlowConfig` 默认 / `SGLINK_TURN_URLS` 默认仍写 9586，需按实测修正（未在本次写范围）。
+- ⚠️ Docker 测试环境用 `external-ip=127.0.0.1/<容器IP>` public/private 形式（单 IP 形式会 `403 Forbidden IP`）；STUN `srflx` 是 Docker 网关地址（NAT 改写源端口），ICE 实际用 host 候选。
+
+复现：`scripts/interop-stun-turn/run.sh all`（起容器 → 生成凭据 → 跑 STUN/单实例对照/双实例 TURN/Flow L2+L4 → 抓包 → 清理）。完整环境/配置/日志/SDP/结论/未决见 [`docs/调研-真实STUN-TURN-联调.md`](../../docs/调研-真实STUN-TURN-联调.md)。
 
 ## 现状
 

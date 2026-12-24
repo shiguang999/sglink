@@ -4,8 +4,12 @@
 # 端口：
 #   9585/UDP  STUN + TURN 控制（--listening-port=9585）
 #   9586/UDP  TURN 中继（multiplex-peer；IPv4+IPv6 同号需要 coturn 补丁，见 README）
+#   9587/UDP  TURN 中继（relay-threads=2 的第二个线程；同号 v4+v6）
 #   9585/TCP  ❌ 不能用（是 sglink-server 的信令 WSS / 自研 TCP 中继）→ 必须 --no-tcp
 #   50000–60000/UDP 仅在关掉 multiplex-peer、改用标准 TURN 模式时按需开
+#
+# TURN 客户端 URL 必须写控制端口：turn:<host>:9585?transport=udp
+# （9586/9587 是 XOR-RELAYED-ADDRESS 下发的中继端口，不是 TURN URL）
 #
 # 把 <PUBLIC_IPV4>、<TURN_SECRET> 换成实际值（TURN_SECRET 必须 = sglink-server 的 SGLINK_TURN_SECRET）。
 
@@ -25,6 +29,11 @@ external-ip=<PUBLIC_IPV4>
 # 需要 IPv4 + IPv6 同号（C 方案）时：取消注释 IPv6 relay-ip，并打补丁
 #   deploy/coturn/coturn-multiplex-peer-same-port.patch（见 README「实测」/ v6 §11）
 # 补丁后 relay-threads=1 → IPv4 与 IPv6 共用 9586/UDP；stock 4.19.2 会占 9586+9587
+#
+# ⚠️ 实测（2026-12-25）：relay-threads=1 单端口时，**两个 relay-only peer**（两端都只能走 TURN）
+#    的 relay 候选同为 9586 → coturn 400 "Peer address already used by another multiplex-peer allocation"。
+#    缓解：relay-threads=2 → 9586/9587（每线程一端口，v4+v6 同号），两端分落不同线程时可用（已实测）。
+#    大并发/L4 为主时建议改用标准 TURN 端口池（关掉 multiplex-peer，min-port/max-port=50000–60000）。
 # relay-ip=<PUBLIC_IPV6>
 
 # TURN REST API 鉴权（与 sglink-server POST /api/turn-credentials 的 HMAC-SHA1 对应）
@@ -32,10 +41,11 @@ use-auth-secret
 static-auth-secret=<TURN_SECRET>
 realm=sglink
 
-# multiplex-peer：所有 TURN 会话共用 9586/UDP（线程数=1 时只用 1 个端口）
+# multiplex-peer：每个 relay 线程一个中继承端口。
+# 线程数=2 → 9586、9587（已实测：两个 relay-only peer 可建连；同线程仍会冲突）
 multiplex-peer
 multiplex-peer-port=9586
-relay-threads=1
+relay-threads=2
 multiplex-peer-max-peers=256
 
 # 标准 TURN 模式（关掉 multiplex-peer 时）才生效：

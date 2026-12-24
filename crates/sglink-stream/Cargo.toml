@@ -10,6 +10,7 @@ license.workspace = true
 
 [dependencies]
 sglink-flow = { path = "../sglink-flow" }
+sglink-input = { path = "../sglink-input" }
 sglink-interconnect.workspace = true
 sglink-media = { path = "../sglink-media" }
 serde.workspace = true

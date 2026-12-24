@@ -2,7 +2,7 @@
 
 **跨平台设备互联 + 远程控制**（Rust 为主）。
 
-> **当前阶段（2026-12-25，goal round 3）**：**只做远程控制**（Windows / macOS / Linux / Android + Web 客户端），**互联下一期**。开发中（**S0–S5 已完成**，S6 待继续）。
+> **当前阶段（2026-12-25，goal round 3）**：**只做远程控制**（Windows / macOS / Linux / Android + Web 客户端），**互联下一期**。开发中（**S0–S6 已完成**，S7 待继续）。
 > 权威设计：[连接与端口方案 v7](docs/连接与端口方案-v7-四级回落.md) · [技术框架选型 v5](docs/技术框架选型-v5-全平台与音视频.md) · [开发计划 v8](docs/计划-v8-实施计划.md) · [远程页 v4 原型](docs/design/proto/remote-v4.html) · [文档索引](docs/README.md)
 
 许可证：**AGPL-3.0-or-later**（见 [LICENSE](LICENSE)）。第三方许可见 [ATTRIBUTION](third_party/ATTRIBUTION.md)；参考项目许可审计见 [参考-许可审计](docs/参考-许可审计-desk-gitea-demo.md)。
@@ -66,9 +66,12 @@
 | **屏幕流**（`sglink-stream`，Media/Input 经 flow DataChannel） | ✅ 18 tests（8 帧 L2 回环解码 + 输入往返 + L3 变体） |
 | **桌面输入**（`sglink-input`，enigo 注入 + 映射） | ✅ 24 tests（真实注入待 macOS 辅助功能授权） |
 | **屏幕采集**（`sglink-media::capture`，xcap） | ✅ 真实抓帧 2560×1440（macOS）；58 unit + smoke |
-| Android 控制端、真实 STUN/TURN、wss、AEC/麦克风、采集→UI 接线 | ⏳ S6+ |
+| **flow 被动接入**（`accept_incoming` / `connect_peer_as_offerer`） | ✅ 52 tests |
+| **stream 会话**（`HostSession` / `ControllerSession`，帧+输入注入） | ✅ 35 tests（8 帧 + 18 DesktopInput） |
+| **真实 STUN/TURN 联调**（coturn 4.19.2 + 补丁 + webrtc-rs） | ✅ L2 STUN / L4 TURN 成功；F1 TURN URL→9585 已修；F2 → `relay-threads=2`（9586+9587） |
+| Android 控制端、wss、AEC/麦克风、采集→UI 接线、标准 TURN 池 | ⏳ S7+ |
 
-**验证**：`cargo test --workspace` → **551 passed, 0 failed**（S5 末）；新/改 crate clippy 干净；fmt。
+**验证**：`cargo test --workspace` → **582 passed, 0 failed**（S6 末）；新/改 crate clippy 干净；fmt。
 
 ---
 

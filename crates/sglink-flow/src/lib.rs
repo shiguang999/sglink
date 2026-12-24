@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
-//! SgLink 端到端连接编排（WP7f）：把 **`/ws` 信令**、**四级回落引擎**、
-//! **WebRTC（L2/L4）** 与 **自研 TCP 中继（L3）** 串成一次 `connect_peer` 调用。
+//! SgLink 端到端连接编排（WP7f / WP7m）：把 **`/ws` 信令**、**四级回落引擎**、
+//! **WebRTC（L2/L4）** 与 **自研 TCP 中继（L3）** 串成 `connect_peer`（主动发起）、
+//! `connect_peer_as_offerer`（强制 offerer）与 `accept_incoming`（被动接收）调用。
 //!
 //! 对应 [`docs/连接与端口方案-v7-四级回落.md`] 与
 //! [`docs/计划-v8-实施计划.md`] §11（WP7f）。许可：AGPL-3.0-or-later。
@@ -22,6 +23,15 @@
 //!   - **L4 `Turn`**：`POST /api/turn-credentials` 取临时凭据 →
 //!     `RtcConfig::l4`（`Relay` 策略）→ 同一套 SDP 交换（`level: "turn"`）→
 //!     [`Connection::Rtc`]（`level() == Level::Turn`）。
+//! - [`FlowClient::accept_incoming`]：被动接收入站连接（真实「被控端」）。等待任意
+//!   peer 发来的 L2/L4 `rtc_offer` 或 L3 `relay_token`，自动以 **answerer** 角色建连，
+//!   返回 [`IncomingConnection`]（`peer_id` + [`Connection`]）；`timeout` 内没有合适
+//!   请求 → `Ok(None)`。无关信令（聊天 / `rtc_answer` / 未知 level / 被禁用层级）被
+//!   忽略并缓存，不误接。
+//! - [`FlowClient::connect_peer_as_offerer`]：`connect_peer` 的强制 offerer 版本
+//!   （不按 `device_id` 字典序选举）。控制端主动连被控端时用
+//!   `connect_peer_as_offerer` + 对方 `accept_incoming`，与被控端 `device_id` 大小
+//!   无关；对等双端并发仍用 `connect_peer`（按字典序自动分工）。
 //! - [`Connection`]：统一句柄，`send_text` / `send_bytes` / `recv` / `recv_timeout` /
 //!   `close` / `level` / `transport_label`；RTC 与中继语义一致。
 //! - [`FlowClient::last_report`]：最近一次回落的 [`sglink_connect::ConnectReport`]
@@ -77,6 +87,44 @@
 //! # }
 //! ```
 //!
+//! 被动接收（被控端）：`bob.accept_incoming(timeout)` 与 `alice.connect_peer("bob")`
+//! 并发即可（`alice < bob`；若发起方 id 更大，发起方改用
+//! `connect_peer_as_offerer("bob")`）；`accept_incoming` 返回发起方 `peer_id` 与已建立
+//! 的连接。
+//!
+//! ```no_run
+//! use std::time::Duration;
+//! use sglink_flow::{Endpoint, FlowConfig, IncomingConnection};
+//!
+//! # async fn run(addr: std::net::SocketAddr) -> Result<(), sglink_flow::FlowError> {
+//! let mut alice = Endpoint::new(addr.to_string(), "alice")
+//!     .with_config(FlowConfig::default())
+//!     .connect()
+//!     .await?;
+//! let mut bob = Endpoint::new(addr.to_string(), "bob")
+//!     .with_config(FlowConfig::default())
+//!     .connect()
+//!     .await?;
+//!
+//! let (a, incoming) = tokio::join!(
+//!     alice.connect_peer("bob"),
+//!     bob.accept_incoming(Duration::from_secs(10)),
+//! );
+//! let mut a = a?;
+//! let Some(IncomingConnection { peer_id, mut connection }) = incoming? else {
+//!     return Ok(());
+//! };
+//! assert_eq!(peer_id, "alice");
+//! a.send_text("hello").await?;
+//! let _ = connection.recv_timeout(Duration::from_secs(5)).await?;
+//! a.close().await?;
+//! connection.close().await?;
+//! alice.close().await?;
+//! bob.close().await?;
+//! # Ok(())
+//! # }
+//! ```
+//!
 //! # 已知限制
 //!
 //! - **L1 未实现**（9587/mDNS）：探针直接失败，回落引擎会继续 L2。
@@ -104,5 +152,5 @@ pub use config::{
 };
 pub use connection::{Connection, Message, RELAY_BYTES_TAG, RELAY_TEXT_TAG, RtcConnection};
 pub use error::FlowError;
-pub use flow::{FlowClient, RTC_ANSWER_TYPE, RTC_OFFER_TYPE, RTC_TURN_LEVEL};
+pub use flow::{FlowClient, IncomingConnection, RTC_ANSWER_TYPE, RTC_OFFER_TYPE, RTC_TURN_LEVEL};
 pub use http::TurnCredentials;

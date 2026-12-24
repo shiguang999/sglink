@@ -8,6 +8,11 @@
 //!
 //! 该测试证明 `sglink-flow` 的 L4 编排、TURN 凭据获取与 Relay 策略可用；**真实
 //! coturn 9586/UDP（multiplex-peer 补丁）未验证**（见 README「遗留」）。
+//!
+//! 另有 `accept_incoming_answers_l4_turn_offer_with_credentials`：被动接收 L4 时
+//! answerer 同样先取 `/api/turn-credentials` 凭据再应答 `level:"turn"` 的 offer。
+//! 以及 `forced_offerer_connects_to_smaller_id_acceptor_l4`：发起方 id 更大时用
+//! `connect_peer_as_offerer` 强制 offerer，被控端 `accept_incoming` 仍能接上（L4）。
 
 mod support;
 
@@ -233,4 +238,213 @@ async fn l4_reports_turn_disabled_when_server_has_no_secret() {
     alice.close().await.expect("alice signal close");
     bob.close().await.expect("bob signal close");
     server.shutdown().await;
+}
+
+/// 被动接收 L4：alice `connect_peer("bob")`（L4-only）与 bob `accept_incoming` 并发 →
+/// bob 作为 **answerer 也先 `POST /api/turn-credentials` 取凭据**，再经自己的 mock TURN
+/// 应答 `level:"turn"` 的 offer → DataChannel 双向文本/二进制。
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn accept_incoming_answers_l4_turn_offer_with_credentials() {
+    let turn_a = MockTurn::start(TURN_SECRET)
+        .await
+        .expect("start mock TURN for alice");
+    let turn_b = MockTurn::start(TURN_SECRET)
+        .await
+        .expect("start mock TURN for bob");
+    let (server, addr) = start_turn_server().await;
+
+    let base = FlowConfig::default()
+        .with_connect_config(
+            ConnectConfig::new()
+                .disable(Level::P2p)
+                .disable(Level::TcpRelay)
+                .with_timeout(Level::Turn, Duration::from_secs(20)),
+        )
+        .with_udp_addrs(["127.0.0.1:0"]);
+    let alice_config = base
+        .clone()
+        .with_turn_url(format!("turn:{}?transport=udp", turn_a.addr()));
+    let bob_config = base.with_turn_url(format!("turn:{}?transport=udp", turn_b.addr()));
+
+    let mut alice = Endpoint::new(addr.to_string(), "alice")
+        .with_config(alice_config)
+        .connect()
+        .await
+        .expect("alice register");
+    let mut bob = Endpoint::new(addr.to_string(), "bob")
+        .with_config(bob_config)
+        .connect()
+        .await
+        .expect("bob register");
+
+    let (a, incoming) = tokio::join!(
+        alice.connect_peer("bob"),
+        bob.accept_incoming(Duration::from_secs(20))
+    );
+    let mut a = a.expect("alice L4 connect");
+    let incoming = incoming
+        .expect("bob accept_incoming")
+        .expect("an incoming L4 connection");
+    assert_eq!(incoming.peer_id, "alice");
+    let mut b = incoming.connection;
+
+    assert_eq!(a.level(), Level::Turn);
+    assert_eq!(b.level(), Level::Turn);
+    assert_eq!(b.transport_label(), "TURN 中继");
+    assert!(b.is_rtc() && !b.is_relay());
+
+    // L4 answerer 同样取 TURN 凭据：username = "<expires>:bob"。
+    let bob_creds = bob
+        .last_turn_credentials()
+        .await
+        .expect("bob (answerer) TURN credentials");
+    assert!(
+        bob_creds.username.ends_with(":bob"),
+        "unexpected bob TURN username: {}",
+        bob_creds.username
+    );
+    assert_eq!(
+        bob_creds.password,
+        sglink_server::turn_password(TURN_SECRET, &bob_creds.username)
+    );
+
+    a.send_text("hello via accepted TURN")
+        .await
+        .expect("A send text");
+    assert_eq!(
+        b.recv_timeout(Duration::from_secs(10))
+            .await
+            .expect("B recv text"),
+        Some(Message::Text("hello via accepted TURN".to_string()))
+    );
+    b.send_text("reply via accepted TURN")
+        .await
+        .expect("B send text");
+    assert_eq!(
+        a.recv_timeout(Duration::from_secs(10))
+            .await
+            .expect("A recv text"),
+        Some(Message::Text("reply via accepted TURN".to_string()))
+    );
+    let bytes = vec![0u8, 1, 2, 3, 254, 255];
+    a.send_bytes(&bytes).await.expect("A send bytes");
+    assert_eq!(
+        b.recv_timeout(Duration::from_secs(10))
+            .await
+            .expect("B recv bytes"),
+        Some(Message::Bytes(bytes))
+    );
+    b.send_bytes(&[9, 8, 7]).await.expect("B send bytes");
+    assert_eq!(
+        a.recv_timeout(Duration::from_secs(10))
+            .await
+            .expect("A recv bytes"),
+        Some(Message::Bytes(vec![9, 8, 7]))
+    );
+
+    a.close().await.expect("A close");
+    b.close().await.expect("B close");
+    alice.close().await.expect("alice signal close");
+    bob.close().await.expect("bob signal close");
+    server.shutdown().await;
+    turn_a.shutdown().await;
+    turn_b.shutdown().await;
+}
+
+/// 发起方 id 更大（"zoe" > "alex"）的 L4：`zoe.connect_peer_as_offerer("alex")` 强制
+/// offerer（取凭据 → `rtc_offer` + `level:"turn"`），alex 的 `accept_incoming` 作为
+/// answerer 也取凭据并应答 → 两个 mock TURN 转发 → DataChannel 双向文本/二进制。
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn forced_offerer_connects_to_smaller_id_acceptor_l4() {
+    let turn_zoe = MockTurn::start(TURN_SECRET)
+        .await
+        .expect("start mock TURN for zoe");
+    let turn_alex = MockTurn::start(TURN_SECRET)
+        .await
+        .expect("start mock TURN for alex");
+    let (server, addr) = start_turn_server().await;
+
+    let base = FlowConfig::default()
+        .with_connect_config(
+            ConnectConfig::new()
+                .disable(Level::P2p)
+                .disable(Level::TcpRelay)
+                .with_timeout(Level::Turn, Duration::from_secs(20)),
+        )
+        .with_udp_addrs(["127.0.0.1:0"]);
+    let zoe_config = base
+        .clone()
+        .with_turn_url(format!("turn:{}?transport=udp", turn_zoe.addr()));
+    let alex_config = base.with_turn_url(format!("turn:{}?transport=udp", turn_alex.addr()));
+
+    let mut zoe = Endpoint::new(addr.to_string(), "zoe")
+        .with_config(zoe_config)
+        .connect()
+        .await
+        .expect("zoe register");
+    let mut alex = Endpoint::new(addr.to_string(), "alex")
+        .with_config(alex_config)
+        .connect()
+        .await
+        .expect("alex register");
+    assert!("zoe" > "alex");
+
+    let (a, incoming) = tokio::join!(
+        zoe.connect_peer_as_offerer("alex"),
+        alex.accept_incoming(Duration::from_secs(20))
+    );
+    let mut a = a.expect("zoe L4 forced-offerer connect");
+    let incoming = incoming
+        .expect("alex accept_incoming")
+        .expect("an incoming L4 connection");
+    assert_eq!(incoming.peer_id, "zoe");
+    let mut b = incoming.connection;
+
+    assert_eq!(a.level(), Level::Turn);
+    assert_eq!(b.level(), Level::Turn);
+    assert_eq!(
+        zoe.last_report().and_then(|report| report.final_level),
+        Some(Level::Turn)
+    );
+
+    // 两侧都从 /api/turn-credentials 取了各自凭据（answerer 也需要）。
+    let alex_creds = alex
+        .last_turn_credentials()
+        .await
+        .expect("alex (answerer) TURN credentials");
+    assert!(
+        alex_creds.username.ends_with(":alex"),
+        "unexpected alex TURN username: {}",
+        alex_creds.username
+    );
+    let zoe_creds = zoe
+        .last_turn_credentials()
+        .await
+        .expect("zoe (offerer) TURN credentials");
+    assert!(zoe_creds.username.ends_with(":zoe"));
+
+    a.send_text("hello from forced L4 offerer")
+        .await
+        .expect("A send text");
+    assert_eq!(
+        b.recv_timeout(Duration::from_secs(10))
+            .await
+            .expect("B recv text"),
+        Some(Message::Text("hello from forced L4 offerer".to_string()))
+    );
+    b.send_bytes(&[1, 2, 3, 4]).await.expect("B send bytes");
+    assert_eq!(
+        a.recv_timeout(Duration::from_secs(10))
+            .await
+            .expect("A recv bytes"),
+        Some(Message::Bytes(vec![1, 2, 3, 4]))
+    );
+
+    a.close().await.expect("A close");
+    b.close().await.expect("B close");
+    zoe.close().await.expect("zoe signal close");
+    alex.close().await.expect("alex signal close");
+    server.shutdown().await;
+    turn_zoe.shutdown().await;
+    turn_alex.shutdown().await;
 }

@@ -39,7 +39,7 @@ pub const MAX_TURN_TTL_SECS: u64 = 3600;
 /// Default session lifetime: 30 days.
 pub const DEFAULT_SESSION_TTL_SECS: u64 = 30 * 24 * 60 * 60;
 /// Default TURN URL advertised when `SGLINK_TURN_URLS` is not set.
-pub const DEFAULT_TURN_URL: &str = "turn:9586?transport=udp";
+pub const DEFAULT_TURN_URL: &str = "turn:9585?transport=udp";
 
 /// Invalid configuration value or unknown CLI argument.
 #[derive(Debug, Clone, PartialEq, Eq, Error)]
@@ -152,7 +152,7 @@ pub struct ServerOptions {
     /// default) makes `POST /api/turn-credentials` answer `503 turn_disabled`.
     pub turn_secret: Option<String>,
     /// TURN URLs returned by `POST /api/turn-credentials` (default
-    /// `turn:9586?transport=udp`; `SGLINK_TURN_URLS` is a comma-separated list).
+    /// `turn:9585?transport=udp`; `SGLINK_TURN_URLS` is a comma-separated list).
     pub turn_urls: Vec<String>,
     /// Default TURN credential lifetime (default 600s; 1–3600s).
     pub turn_ttl: Duration,

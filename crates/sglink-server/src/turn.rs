@@ -283,7 +283,7 @@ mod tests {
         let credentials = mint_credentials(
             "test-turn-secret",
             "alice",
-            &["turn:9586?transport=udp".to_string()],
+            &["turn:9585?transport=udp".to_string()],
             1_700_000_000,
             600,
         );
@@ -291,7 +291,7 @@ mod tests {
         assert_eq!(credentials.password, "PCD++NhbVgx17+CEIAyy5f8jVb4=");
         assert_eq!(credentials.expires_at, 1_700_000_600);
         assert_eq!(credentials.ttl, 600);
-        assert_eq!(credentials.urls, ["turn:9586?transport=udp"]);
+        assert_eq!(credentials.urls, ["turn:9585?transport=udp"]);
 
         assert_eq!(
             turn_password("north", "1700000000:alice"),

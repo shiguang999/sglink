@@ -4,8 +4,9 @@
 use std::time::Duration;
 
 use sglink_flow::FlowError;
+use sglink_input::InputError;
 use sglink_interconnect::channel::ChannelError;
-use sglink_media::MediaError;
+use sglink_media::{CaptureError, MediaError};
 
 /// 屏幕流（媒体帧 + 输入事件）在 flow 连接上传输时的错误。
 #[derive(Debug, thiserror::Error)]
@@ -22,6 +23,15 @@ pub enum StreamError {
     /// H.264 编解码错误（`sglink-media`）。
     #[error("media error: {0}")]
     Media(#[from] MediaError),
+    /// 屏幕采集错误（[`crate::XcapFrameSource`]，`sglink-media::capture`）。
+    #[error("capture error: {0}")]
+    Capture(#[from] CaptureError),
+    /// 输入注入错误（[`sglink_input::InputInjector`]）。
+    #[error("input error: {0}")]
+    Input(#[from] InputError),
+    /// 本地帧源/会话配置错误（例如 `TestPatternSource` 的宽高不是正偶数）。
+    #[error("frame source error: {0}")]
+    Source(String),
     /// 收到的内容不符合本 crate 的流协议（非二进制帧、未知 codec 等）。
     #[error("stream protocol error: {0}")]
     Protocol(String),

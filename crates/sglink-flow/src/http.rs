@@ -26,7 +26,7 @@ pub struct TurnCredentials {
     pub username: String,
     /// TURN 长期凭据密码（`base64(HMAC-SHA1(secret, username))`）。
     pub password: String,
-    /// 服务端配置的 TURN URL 列表（可能不含主机，例如 `turn:9586?transport=udp`）。
+    /// 服务端配置的 TURN URL 列表（可能不含主机，例如 `turn:9585?transport=udp`）。
     #[serde(default)]
     pub urls: Vec<String>,
     /// 凭据有效期（秒）。
@@ -234,7 +234,7 @@ mod tests {
     #[test]
     fn response_parser_handles_content_length_and_status() {
         let body =
-            r#"{"ok":true,"username":"u","password":"p","urls":["turn:9586?transport=udp"]}"#;
+            r#"{"ok":true,"username":"u","password":"p","urls":["turn:9585?transport=udp"]}"#;
         let raw = format!(
             "HTTP/1.1 200 OK\r\ncontent-type: application/json\r\ncontent-length: {}\r\n\r\n{body}",
             body.len()
@@ -294,7 +294,7 @@ mod tests {
         TurnCredentials {
             username: "1766574600:alice".to_string(),
             password: "PCD++NhbVgx17+CEIAyy5f8jVb4=".to_string(),
-            urls: vec!["turn:9586?transport=udp".to_string()],
+            urls: vec!["turn:9585?transport=udp".to_string()],
             ttl: Some(300),
             expires_at: Some(1766574600),
         }
@@ -306,14 +306,14 @@ mod tests {
             "ok": true,
             "username": "1766574600:alice",
             "password": "PCD++NhbVgx17+CEIAyy5f8jVb4=",
-            "urls": ["turn:9586?transport=udp"],
+            "urls": ["turn:9585?transport=udp"],
             "ttl": 300,
             "expires_at": 1766574600
         }"#;
         let credentials: TurnCredentials = serde_json::from_str(body).unwrap();
         assert_eq!(credentials.username, "1766574600:alice");
         assert_eq!(credentials.password, "PCD++NhbVgx17+CEIAyy5f8jVb4=");
-        assert_eq!(credentials.urls, vec!["turn:9586?transport=udp"]);
+        assert_eq!(credentials.urls, vec!["turn:9585?transport=udp"]);
         assert_eq!(credentials.ttl, Some(300));
         assert_eq!(credentials.expires_at, Some(1766574600));
     }

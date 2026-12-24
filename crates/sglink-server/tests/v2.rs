@@ -66,7 +66,7 @@ fn test_options() -> ServerOptions {
         admin_token: Some(ADMIN_TOKEN.to_string()),
         turn_secret: Some(TURN_SECRET.to_string()),
         turn_urls: vec![
-            "turn:127.0.0.1:9586?transport=udp".to_string(),
+            "turn:127.0.0.1:9585?transport=udp".to_string(),
             "turns:turn.example.com:5349?transport=tcp".to_string(),
         ],
         turn_ttl: Duration::from_secs(300),
@@ -1185,7 +1185,7 @@ async fn turn_credentials_match_coturn_rest_hmac_and_ttl() {
     assert_eq!(
         body["urls"],
         json!([
-            "turn:127.0.0.1:9586?transport=udp",
+            "turn:127.0.0.1:9585?transport=udp",
             "turns:turn.example.com:5349?transport=tcp"
         ])
     );
@@ -1276,7 +1276,7 @@ async fn turn_credentials_match_coturn_rest_hmac_and_ttl() {
     let fixed = mint_credentials(
         "test-turn-secret",
         "alice",
-        &["turn:9586?transport=udp".to_string()],
+        &["turn:9585?transport=udp".to_string()],
         1_700_000_000,
         600,
     );

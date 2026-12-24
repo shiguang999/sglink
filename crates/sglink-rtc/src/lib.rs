@@ -2,7 +2,7 @@
 //! SgLink WebRTC transport（S2 主实现）：基于 **webrtc 0.21.5（webrtc-rs）** 的
 //! async（tokio）ICE/STUN/TURN → DTLS → SCTP DataChannel 封装，附带最小媒体轨 smoke 能力。
 //!
-//! 本 crate 是 v7 四级回落中 **L2（STUN 9585 / P2P）** 与 **L4（TURN 9586/UDP 强制中继）**
+//! 本 crate 是 v7 四级回落中 **L2（STUN 9585 / P2P）** 与 **L4（TURN 控制 9585/UDP、中继 9586/UDP，强制中继）**
 //! 的 Rust 侧传输实现：webrtc-rs 内置 STUN/TURN 客户端，`RtcConfig::l2` / `RtcConfig::l4`
 //! 直接生成对应的 ICE 配置（L2 不带 TURN 凭据；L4 用 `Relay` 强制走中继）。
 //!
@@ -33,7 +33,7 @@
 //! # 能力（S2，2026-12-25）
 //!
 //! - ✅ ICE/STUN/TURN（webrtc-rs 内置）：`RtcConfig::l2` 只给 STUN 9585；
-//!   `RtcConfig::l4` 给 `turn:<host>:9586?transport=udp` + 凭据 + `Relay` 策略；
+//!   `RtcConfig::l4` 给 `turn:<host>:9585?transport=udp`（控制端口）+ 凭据 + `Relay` 策略；
 //! - ✅ 非 trickle SDP 交换（等 gathering 完成）、offerer / answerer 两种角色；
 //! - ✅ DataChannel：打开/关闭事件、`send_text`/`send_bytes`、`recv()` 事件流；
 //! - ✅ 连接状态事件（Connected/Disconnected/Failed/Closed + 原始状态 + ICE 状态）；

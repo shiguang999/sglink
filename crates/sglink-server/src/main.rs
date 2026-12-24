@@ -22,7 +22,7 @@ OPTIONS:
     --relay-token-ttl-secs <SECS>        Relay token lifetime (default: 30)
     --relay-pair-timeout-secs <SECS>     First relay client's wait for the second (default: 15)
     --db <PATH>                          SQLite database file (default: sglink.db; `:memory:` supported)
-    --turn-urls <CSV>                    Comma-separated TURN URLs (default: turn:9586?transport=udp)
+    --turn-urls <CSV>                    Comma-separated TURN URLs (default: turn:9585?transport=udp)
     --turn-ttl-secs <SECS>               Default TURN credential TTL, 1-3600 (default: 600)
     --session-ttl-secs <SECS>            Login session lifetime (default: 2592000 = 30 days)
     -h, --help                           Print this help
@@ -36,7 +36,7 @@ ENVIRONMENT (CLI flags take precedence over these; defaults apply when neither i
     SGLINK_RELAY_TOKEN_TTL_SECS          default 30
     SGLINK_RELAY_PAIR_TIMEOUT_SECS       default 15
     SGLINK_DB_PATH                       default sglink.db (parent directories are created)
-    SGLINK_TURN_URLS                     comma-separated turn:/turns: URLs, default turn:9586?transport=udp
+    SGLINK_TURN_URLS                     comma-separated turn:/turns: URLs, default turn:9585?transport=udp
     SGLINK_TURN_TTL_SECS                 default 600 (1-3600)
     SGLINK_SESSION_TTL_SECS              default 2592000 (30 days)
     SGLINK_ADMIN_TOKEN                   bearer token for /api/admin/* on 9588; unset => 503 admin_disabled

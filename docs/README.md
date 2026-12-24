@@ -8,6 +8,7 @@
 
 | 文档 | 内容 |
 |---|---|
+| [调研-真实STUN-TURN-联调.md](调研-真实STUN-TURN-联调.md) | **真实 coturn ↔ webrtc-rs 联调**：L2 STUN / L4 TURN 成功；F1 TURN URL 9585；F2 multiplex-peer 双 relay 冲突 → relay-threads=2 / 单边 TURN；v7.1 修订 |
 | [调研-coturn-multiplex-peer-实测.md](调研-coturn-multiplex-peer-实测.md) | **coturn multiplex-peer 同号实测**：补丁（4.19.2）、Linux 容器验证（v4+v6 同 19586/UDP）、turnutils 5/5 中转、部署注意（Linux only） |
 | [调研-WebRTC-spike.md](调研-WebRTC-spike.md) | **WebRTC 选型 spike + S2 实施**：webrtc 0.21.5（已落地 `sglink-rtc`，含 mock TURN/媒体 smoke）vs str0m（已移除）vs datachannel；构建耗时/能力/建议 |
 | [计划-v8-实施计划.md](计划-v8-实施计划.md) | **2026-12-24 开发计划（实施）**：WP1–WP10 工作流 + S0 本轮 Sprint（connect/auth/devices/server/ui）+ 质量门 |

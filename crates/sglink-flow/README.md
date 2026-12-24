@@ -2,11 +2,12 @@
 
 # sglink-flow
 
-> SgLink 端到端连接编排（S3 / WP7f）：把 **`/ws` 信令**、**四级回落引擎**、
-> **WebRTC（L2 P2P / L4 TURN）** 与 **自研 TCP 中继（L3）** 串成一次
-> `connect_peer(peer_id)` 调用。
+> SgLink 端到端连接编排（S3 / WP7f，S6 / WP7m 补被动接收）：把 **`/ws` 信令**、
+> **四级回落引擎**、**WebRTC（L2 P2P / L4 TURN）** 与 **自研 TCP 中继（L3）** 串成
+> `connect_peer(peer_id)`（对等主动发起）、`connect_peer_as_offerer(peer_id)`（强制
+> offerer）与 `accept_incoming(timeout)`（被动接收）三种调用方式。
 > 对应 [连接与端口方案 v7 · 四级回落](../../docs/连接与端口方案-v7-四级回落.md)、
-> [实施计划 v8 · §11 WP7f](../../docs/计划-v8-实施计划.md)。许可：AGPL-3.0-or-later。
+> [实施计划 v8 · §11 WP7f / §17 WP7m](../../docs/计划-v8-实施计划.md)。许可：AGPL-3.0-or-later。
 
 ## 1. 这一版做了什么
 
@@ -20,6 +21,8 @@
 | **L4 `Turn`（WebRTC，Relay 策略）** | `POST /api/turn-credentials` 取临时凭据 → `RtcConfig::l4_url(url, username, password)`（等价于 `RtcConfig::l4`，策略 `Relay`）→ 同一套 SDP 交换（带 `"level":"turn"`）→ `Connection::Rtc`（`level() == Turn`） |
 | 统一连接句柄 | `Connection::{Rtc, Relay}`：`send_text` / `send_bytes` / `recv` / `recv_timeout` / `close` / `level` / `transport_label` / `is_closed` / `as_rtc[_mut]` / `as_relay[_mut]` |
 | 连接报告 | `FlowClient::last_report() -> Option<&ConnectReport>`；全部失败返回 `FlowError::ConnectFailed(ConnectReport)`（`attempts` / `final_level` / `elapsed_ms`） |
+| **被动接收入站（被控端，S6 / WP7m）** | `FlowClient::accept_incoming(timeout)`：等待任意 peer 的 L2/L4 `rtc_offer` 或 L3 `relay_token` → 强制以 **answerer** 建连 → `IncomingConnection { peer_id, connection }`；超时 `Ok(None)`；无关 / 计划外信令忽略并缓存 |
+| **强制 offerer（控制端连被控端，S6 / WP7m）** | `FlowClient::connect_peer_as_offerer(peer_id)`：与 `connect_peer` 同计划/预检/报告，但强制 offerer（L2/L4 `rtc_offer`、L3 `offer_relay_token`），不按 `device_id` 字典序选举；与 `accept_incoming` 配对时被控端 id 大小无关 |
 | TURN 凭据 | `TurnCredentials { username, password, urls, ttl, expires_at }`；`FlowClient::last_turn_credentials()` 可观测；`Debug` 对密码打码 |
 | 错误模型 | `FlowError`：`Link` / `Rtc` / `Io` / `PeerOffline` / `ConnectFailed(ConnectReport)` / `Protocol` / `UnimplementedLevel` / `TurnCredentials{status,body}` / `TurnResponse` / `ConnectionFailed` / `Timeout` |
 | 预检 | `connect_peer` 默认先 `lookup(peer_id)`：离线快速返回 `FlowError::PeerOffline`（可用 `with_preflight_lookup(false)` 关闭） |
@@ -66,6 +69,40 @@ let _ = message;
 Ok(())
 }
 ```
+
+被动接收（被控端，S6 / WP7m）：控制端照常 `connect_peer`，被控端注册后
+`accept_incoming` 等待入站请求。
+
+```rust
+use std::time::Duration;
+use sglink_flow::{Endpoint, FlowConfig};
+
+async fn run(addr: std::net::SocketAddr) -> Result<(), sglink_flow::FlowError> {
+    // 被控端：注册后等待入站连接（与 alice.connect_peer("bob") 并发）。
+    let mut bob = Endpoint::new(addr.to_string(), "bob")
+        .with_config(FlowConfig::default())
+        .connect()
+        .await?;
+    match bob.accept_incoming(Duration::from_secs(30)).await? {
+        Some(incoming) => {
+            let peer = incoming.peer_id;        // 发起方 device_id（如 "alice"）
+            let mut conn = incoming.connection; // 已建立：L2 P2p / L3 TcpRelay / L4 Turn
+            assert_eq!(peer, "alice");
+            let _ = conn.recv_timeout(Duration::from_secs(5)).await?;
+            conn.close().await?;
+        }
+        None => { /* 30s 内没有入站请求：继续循环 */ }
+    }
+    bob.close().await?;
+    Ok(())
+}
+```
+
+> **角色 / 适用场景**：对等双端并发用 `connect_peer`（双方都调用，按 `device_id`
+> 字典序自动分工，较小者 offer）；控制端主动连被控端用
+> `connect_peer_as_offerer("bob")` + `bob.accept_incoming(...)`——控制端强制 offerer，
+> 与被控端 `device_id` 大小无关。若控制端仍用 `connect_peer` 且其 `device_id` 更大，
+> 双方会各自等待对方发 offer（`accept_incoming` 最终 `Ok(None)`）。
 
 强制/禁用层级与测试用配置：
 
@@ -172,8 +209,20 @@ impl FlowClient {
     /// 与对端建立连接：L1(未实现) → L2 → L3 → L4，按 FlowConfig::connect 计划回落。
     pub async fn connect_peer(&mut self, peer_id: &str) -> Result<Connection, FlowError>;
 
+    /// 强制 offerer 的 connect_peer：不按 device_id 字典序选举（控制端连被控端用）。
+    pub async fn connect_peer_as_offerer(&mut self, peer_id: &str) -> Result<Connection, FlowError>;
+
+    /// 被动接收入站连接：等待任意 peer 的 L2/L4 rtc_offer 或 L3 relay_token，
+    /// 以 answerer 建连；timeout 内无合适请求 → Ok(None)。
+    pub async fn accept_incoming(&mut self, timeout: Duration) -> Result<Option<IncomingConnection>, FlowError>;
+
     /// 关闭 /ws 信令连接（幂等）；未取走的连接句柄也会关闭。
     pub async fn close(&mut self) -> Result<(), FlowError>;
+}
+
+pub struct IncomingConnection {
+    pub peer_id: String,      // 发起方 device_id（signal.from）
+    pub connection: Connection,
 }
 ```
 
@@ -188,6 +237,35 @@ impl FlowClient {
 - 默认预检：`lookup(peer_id)` 返回 `device_not_found` → `FlowError::PeerOffline(peer_id)`，
   此时 `last_report()` 为 `None`（引擎未运行）。预检本身失败（信令错误/关闭）→
   `FlowError::Link`。
+
+`connect_peer_as_offerer` 的保证：
+
+- 与 `connect_peer` 同一套参数校验、`lookup` 预检、回落计划/超时、`last_report()` 与
+  错误模型；唯一区别是角色：L2/L4 总是 offerer（`create_offer` → 发 `rtc_offer` →
+  等 `rtc_answer`），L3 总是 `offer_relay_token`（取 token → 发 `relay_token` →
+  连 `/relay`），不按 `device_id` 字典序选举。
+- 与 `accept_incoming` 配对时，控制端 `device_id` 可大于被控端（真实「被控端」场景）。
+- 对等双端并发仍用 `connect_peer`：若双方都调 `connect_peer_as_offerer` 会同时 offer，
+  不是受支持的用法。
+
+`accept_incoming` 的保证：
+
+- 等待任意 peer 的**连接请求**：L2 `rtc_offer`（无 `level`）、L4 `rtc_offer`
+  （`level:"turn"`）、L3 `relay_token`；`timeout` 内没有 → `Ok(None)`。
+- 收到后**强制作为 answerer**（不按 `device_id` 重新选举）：L2/L4 复用 `connect_peer`
+  的 SDP 交换 + DataChannel 等待；L4 answerer 同样先 `POST /api/turn-credentials`；
+  L3 直接用 `relay_token` 连 `/relay`。
+- 只接受 `FlowConfig::connect.plan()` 内的层级；普通聊天、`rtc_answer`、未知 `level`、
+  缺字符串 `sdp` 的 offer、以及被禁用层级的请求都被忽略并按到达顺序缓存（之后
+  `recv_signal()` 可取回），不会误接。
+- 单次应答用 `ConnectConfig::timeout_for(level)` 超时；失败后在剩余 `timeout` 内继续
+  等待下一个入站请求（承接发起方 L2→L3→L4 回落）。超时前收到过请求但都失败 →
+  `Err(最后一次失败原因)`；等待期间信令连接关闭 → `FlowError::Link(SignalClosed)`。
+- `timeout` 只限定「等待入站请求」；拿到请求后的建连最长 `timeout_for(level)`。
+- `last_report()` 被刷新为 `None`（被动接收不走四级回落引擎）；层级看
+  `incoming.connection.level()`。
+- 同一个 `FlowClient` 可以**顺序** `accept_incoming` 多次（每次返回的连接独立）；
+  `accept_incoming` 与 `connect_peer` 都取 `&mut self`，不能并发。
 
 `connect_peer` 内部用 `Arc<Shared>` 把 `SignalClient` / backlog / 连接槽共享给
 `sglink_connect` 的 `'static` 探针闭包；`FlowClient` 的方法需串行调用（`connect_peer`
@@ -320,6 +398,31 @@ answerer（等 `rtc_offer` → `accept_offer` → 发 `rtc_answer`）。两端�
   `FlowConfig::udp_addrs`（若设置）。
 - 凭据按 L4 尝试获取，不缓存/不预取；失败时不会提前发 TURN 凭据（符合 v7「L4 才发凭据」）。
 
+### 4.6 被动接收（`accept_incoming`）
+
+| 入站 `signal.data` | 层级 | answerer 动作 |
+|---|---|---|
+| `{"type":"rtc_offer","sdp":"..."}`（无 `level`） | L2 `P2p` | `accept_offer` → 回 `rtc_answer`（无 level）→ 等 `ChannelOpen` |
+| `{"type":"rtc_offer","sdp":"...","level":"turn"}` | L4 `Turn` | 先 `POST /api/turn-credentials` → `RtcConfig::l4_url`（`Relay`）→ 同上（answer 带 `level:"turn"`） |
+| `{"type":"relay_token","token":"..."}`（`RelayTokenOffer`） | L3 `TcpRelay` | `relay.connect_with_token(token)` 连 `/relay` |
+
+- **不重新选举角色**：`connect_peer` 的 offerer 由 `device_id` 字典序决定；`accept_incoming`
+  收到 offer 后直接作为 answerer 应答（`exchange_rtc` 的 answerer 分支抽成
+  `answer_rtc_offer`，与 `connect_peer` 共用）。L4 answerer 与 `connect_peer` 一样先取
+  `/api/turn-credentials` 凭据。控制端可用 `connect_peer_as_offerer` 强制 offerer
+  （L2/L4 `create_offer`；L3 `offer_relay_token`），因此被控端 `device_id` 更小时也能接。
+- **候选判定**：`classify_incoming` 只认上表三种；`is_incoming_candidate` 再要求层级在
+  `ConnectConfig::plan()` 内。其它信令（聊天 / `rtc_answer` / 未知 level / 缺 `sdp` /
+  被禁用层级）进 flow backlog（按到达顺序），不丢也不误接。
+- **backlog 复用**：`accept_incoming` 开始时会先按到达顺序取出 backlog 中已有的入站候选
+  （例如上一次 `connect_peer` 等待期间收到的其它 peer offer / `relay_token`）。
+- **失败继续等**：每次应答以 `timeout_for(level)` 为上限；失败后继续等待下一个入站请求
+  直到 `timeout` 到期（发起方 L2 失败后回落 L3/L4 时，接收方能承接）。若超时前收到过
+  请求但都失败，返回最后一次错误；一个请求都没收到才返回 `Ok(None)`。
+- **L4 answerer 也取凭据**：与 `connect_peer` 相同，进入 L4 就
+  `POST /api/turn-credentials`（`last_turn_credentials()` 可观测；测试断言 username 以
+  `:bob` 结尾）。
+
 ## 5. 中继帧 framing（`Connection::Relay`）
 
 `/relay` 是透明二进制 WebSocket 管道（`sglink-link` 用 `LinkMessage::to_frame()` 或裸
@@ -367,10 +470,11 @@ cargo clippy -p sglink-flow --all-targets -- -D warnings
 cargo fmt -p sglink-flow -- --check
 ```
 
-最近一次结果：**27 unit + 7 e2e + 2 L4(mock TURN) + 2 doctest = 38 passed, 0 failed**
-（`cargo test -p sglink-flow`；e2e 约 0.65s、L4 约 2.1s）。clippy / fmt 干净。
+最近一次结果：**29 unit + 16 e2e + 4 L4(mock TURN) + 3 doctest = 52 passed, 0 failed**
+（`cargo test -p sglink-flow`；e2e 约 1.1s、L4 约 2.1s；e2e + L4 连续跑 3 次均绿）。
+clippy / fmt 干净。
 
-### 7.1 单元测试（`src/**`，27 个）
+### 7.1 单元测试（`src/**`，29 个）
 
 - `config`：authority → host 提取（含 `[::1]`）、TURN URL 是否带主机、默认 host / 凭据地址
   推导、`stun_host` / `turn_host` / `turn_url` / `turn_credentials_url` 覆盖、默认 L2 配置
@@ -379,12 +483,14 @@ cargo fmt -p sglink-flow -- --check
 - `connection`：中继 `0x01` / `0x02` 标记往返（含空 payload）、未知标记 / 空帧按原始
   `Bytes`、非法 UTF-8 文本 → `Protocol`、层级中文文案。
 - `flow`：L2 payload 恰为 `type`+`sdp`；L4 payload 带 `level:"turn"`；RTC 信令谓词
-  （peer / type / level）；无关信令不匹配；`sdp` 字段校验。
+  （peer / type / level）；无关信令不匹配；`sdp` 字段校验；入站分类（只认 L2/L4
+  `rtc_offer` 与 `relay_token`，拒绝 `rtc_answer` / 聊天 / 未知 level / 缺 sdp）与
+  `ConnectConfig::plan()` 过滤（L2-only / L3-only / L4-only / L1-only）。
 - `http`：URL 解析（拒绝 `https://`、缺主机）、`Content-Length` / 503 / chunked 响应、
   畸形输入、`TurnCredentials` 反序列化、`Debug` 密码打码。
 - `error`：`ConnectFailed` 的 Display 汇总、空报告、`connect_report()`。
 
-### 7.2 端到端（`tests/e2e.rs`，7 个；真实 `sglink-server`）
+### 7.2 端到端（`tests/e2e.rs`，16 个；真实 `sglink-server`）
 
 夹具：`RunningServer::start_with(ServerConfig { role: Role::Signal, bind_signal: 127.0.0.1:0, ..Default::default() }, ServerOptions { db_path: ":memory:", ..Default::default() })`
 → `signal_addr()` 随机端口；不读 `SGLINK_*` 环境变量、不落盘。两端各注册一个
@@ -399,8 +505,17 @@ cargo fmt -p sglink-flow -- --check
 | `flow_clients_can_connect_again_after_closing_a_relay_connection` | 同一对 `FlowClient` 关闭 L3 连接后再次 `connect_peer`：信令连接保持、backlog/槽清空、报告刷新、消息可收发 |
 | `connecting_to_an_offline_peer_fails_fast` | 预检 `lookup` → `FlowError::PeerOffline`（< 2s）、`last_report()` 为 `None` |
 | `invalid_peer_ids_are_rejected_locally` | 空 `peer_id` / 自身 `device_id` → 本地 `FlowError::Protocol`，不发网络请求、`last_report()` 为 `None` |
+| `accept_incoming_accepts_l2_offer_and_exchanges_messages` | 被动接收 L2：`alice.connect_peer("bob")` 并发 `bob.accept_incoming(10s)` → `IncomingConnection.peer_id == "alice"`、`level == P2p`、双向文本+二进制；bob 的 `last_report()` 为 `None` |
+| `accept_incoming_times_out_without_any_signal` | 无入站信号：`accept_incoming(300ms)` → `Ok(None)`（约 300ms 返回，< 3s） |
+| `accept_incoming_ignores_unrelated_signals_and_caches_them` | 先发其它 peer 聊天 / 迟到 `rtc_answer` / 未知 level / 缺 sdp / 计划外 L4 offer（bob 仅 `force_level(P2p)`）→ 均被忽略且 `recv_signal_timeout` 按序取回；随后真正 L2 offer 仍接上 |
+| `accept_incoming_handles_sequential_connections` | 同一对 `FlowClient` 连续两轮 `alice.connect_peer` + `bob.accept_incoming` → 两轮都 L2 成功、收发正常 |
+| `accept_incoming_answers_l3_relay_token` | 被动接收 L3：禁用 L2 → alice 发 `relay_token` → bob `accept_incoming` 用它连 `/relay` → 双向文本/二进制 |
+| `accept_incoming_falls_back_to_l3_after_l2_answer_times_out` | accept 侧 L2 应答 500ms 超时（不可达 STUN）→ `accept_incoming` 继续等待 → 承接 alice 回落的 `relay_token` → 两端 L3 成功 |
+| `accept_incoming_reports_last_answer_error_after_timeout` | 收到 offer 但应答失败（非法 UDP 绑定）、之后无新请求 → 等到 `timeout` 后返回最后一次失败原因（非 `Ok(None)`）；发起方单级 L2 失败返回 `ConnectFailed` |
+| `forced_offerer_connects_to_smaller_id_acceptor` | 发起方 id 更大（"zoe" > "alex"）：`zoe.connect_peer_as_offerer("alex")` 强制 offerer + `alex.accept_incoming` → L2 成功、双向收发；报告 `[L1 Failed, L2 Succeeded]` |
+| `forced_offerer_connects_to_smaller_id_acceptor_l3` | 同上但禁用 L2 → L3 `offer_relay_token`（强制 offerer）→ 被控端 `accept_incoming` 用 `relay_token` 配对成功 |
 
-### 7.3 L4（`tests/l4_mock_turn.rs` + `tests/support/mock_turn.rs`，2 个）
+### 7.3 L4（`tests/l4_mock_turn.rs` + `tests/support/mock_turn.rs`，4 个）
 
 夹具：`tests/support/mock_turn.rs` 是仓库内最小 TURN UDP relay（Allocate / Refresh /
 CreatePermission / ChannelBind / Send / Data / ChannelData 转发；不校验请求签名）。
@@ -414,6 +529,8 @@ username 动态派生密码**（`sglink_server::turn_password(secret, username)`
 |---|---|
 | `l4_turn_forced_relay_through_mock_turn` | 服务端 `turn_secret` 已配置；两端禁用 L2/L3 → L4；各自 `POST /api/turn-credentials`（凭据 username `<expires>:<device_id>`、password 与 `turn_password` 一致）→ `RtcConfig::l4_url(mock_url, user, pass)`（`Relay` 策略）→ SDP（`level:"turn"`）→ 两个 mock TURN 转发 → DataChannel 双向文本/二进制；报告 `[L1 Failed, L4 Succeeded]`、`level == Turn`、`transport_label == "TURN 中继"` |
 | `l4_reports_turn_disabled_when_server_has_no_secret` | 服务端未配置 `turn_secret` → L4 凭据请求 503 `turn_disabled` → 两端 `FlowError::ConnectFailed`，报告 L4 Failed 且 detail 含 `503` + `turn_disabled` |
+| `accept_incoming_answers_l4_turn_offer_with_credentials` | 被动接收 L4：L4-only 两端；bob `accept_incoming` 作为 answerer 也 `POST /api/turn-credentials`（`last_turn_credentials().username` 以 `:bob` 结尾）→ mock TURN → 双向文本/二进制；`level == Turn` |
+| `forced_offerer_connects_to_smaller_id_acceptor_l4` | 发起方 id 更大（"zoe" > "alex"）的 L4：`connect_peer_as_offerer` 强制 offerer + 被控端 `accept_incoming`（answerer 也取凭据）→ mock TURN → 双向文本/二进制 |
 
 ### 7.4 测试说明
 
@@ -424,7 +541,10 @@ username 动态派生密码**（`sglink_server::turn_password(secret, username)`
 - **L4 用 mock TURN 验证**：覆盖凭据获取、`Relay` 策略、SDP `level` 隔离与 DataChannel；
   **真实 coturn 9586/UDP（multiplex-peer 补丁）未验证**。
 - 回落测试的 L2 失败用「不可达 STUN / 非法 UDP 绑定」确定性触发，不依赖 sleep 竞态；
-  测试实际耗时远小于默认超时（e2e 约 0.65s）。
+  测试实际耗时远小于默认超时（e2e 约 1.1s）。`accept_incoming` 的回落测试同样用不可达
+  STUN 触发 accept 侧 L2 应答 500ms 超时，随后由发起方回落的 `relay_token` 在剩余 10s
+  accept 窗口内被接收；强制 offerer 测试用 "zoe"（发起方，字典序更大）与 "alex"（被控端）
+  验证与 `device_id` 顺序无关。e2e + L4 连续跑 3 次均通过（不 flake）。
 - 全部测试不读 `SGLINK_*` 环境变量；`ServerOptions { db_path: ":memory:" }` 不落盘。
 
 ## 8. 设计 / 实现要点
@@ -437,6 +557,16 @@ username 动态派生密码**（`sglink_server::turn_password(secret, username)`
 - **L2/L4 信号隔离**：L4 带 `level:"turn"`，L2 不带；避免回落过程中 L4 SDP 被 L2 等待者
   误收。L3 的 `relay_token` 是第三种 `type`，天然隔离。
 - **不丢信令**：flow 级 backlog + `wait_for_signal`；L3 进入时先复用暂存 token。
+- **被动接收复用同一条建连路径**：`accept_incoming` 把收到的 `rtc_offer` 直接交给
+  `establish_rtc(..., Some(&offer))`（强制 answerer 的 `answer_rtc_offer`）；L4 仍走
+  `obtain_turn_credentials`；L3 用 `relay.connect_with_token`。`connect_peer` 的路径
+  （`exchange_rtc` 按字典序选举）不受影响。
+- **角色模式**：`RoleMode::{Auto, Offerer}` 经 `probe_level` 传入 `exchange_rtc` /
+  `establish_relay`；`connect_peer` 用 `Auto`（字典序），`connect_peer_as_offerer`
+  用 `Offerer`（L3 直接 `offer_relay_token`），`accept_incoming` 用
+  `establish_rtc(..., Some(&offer))` 强制 answerer。
+- **入站候选 / backlog**：`classify_incoming` + `ConnectConfig::plan()` 过滤；无关信令
+  进 flow backlog；`accept_incoming` 开始先复用 backlog 里已有的候选。
 - **L4 才取 TURN 凭据**（符合 v7）：L2 的 `RtcConfig::l2` 不含 TURN 用户名/凭据；
   `Relay` 策略只在 L4 的 `RtcConfig::l4_url` 使用。
 - **清理**：`PeerGuard`（探针内）/ `RtcConnection::Drop`（成功后）在未显式关闭时 spawn
@@ -460,8 +590,8 @@ crates/sglink-flow/
 │   ├── flow.rs       # FlowClient / Shared / 探针（L2、L3、L4）/ 信令谓词与 backlog
 │   └── http.rs       # 手写 HTTP POST + TurnCredentials + chunked 解析
 └── tests/
-    ├── e2e.rs               # 真实 sglink-server 回环：L2 / L3 / L2→L3 回落 / 重连 / 预检 / 非法 peer_id（7）
-    ├── l4_mock_turn.rs      # L4 mock TURN 端到端 + TURN 未配置（2）
+    ├── e2e.rs               # 真实 sglink-server 回环：L2 / L3 / L2→L3 回落 / 重连 / 预检 / 非法 peer_id / accept_incoming / 强制 offerer（16）
+    ├── l4_mock_turn.rs      # L4 mock TURN 端到端 + TURN 未配置 + accept_incoming L4 + 强制 offerer L4（4）
     └── support/
         ├── mod.rs
         └── mock_turn.rs     # 最小 TURN UDP relay 夹具（按 username 派生密码）
@@ -499,9 +629,10 @@ crates/sglink-flow/
    隔离时请为每次尝试新建 `FlowClient`。
 5. **L4 凭据不缓存 / 不预取**：每次进入 L4 都 `POST /api/turn-credentials`（受服务端
    30 次/分钟/IP 限速约束）；没有 TURN 凭据刷新循环（单次连接期间凭据 TTL 默认 600s）。
-6. **单 `FlowClient` 串行**：`connect_peer` 取 `&mut self`，一次只跑一轮回落；同一
-   `FlowClient` 并发 `connect_peer` 不同对端不支持（需要多个客户端或多个 `Endpoint`）。
-   同一 `FlowClient` 可顺序重连（已有测试）。
+6. **单 `FlowClient` 串行**：`connect_peer` 与 `accept_incoming` 都取 `&mut self`，一次
+   只跑一轮回落 / 一条入站请求；同一 `FlowClient` 并发 connect / accept 不同对端不支持
+   （需要多个客户端或多个 `Endpoint`）。同一 `FlowClient` 可顺序重连 / 顺序 accept
+   多条连接（已有测试）。
 7. **中继 framing 是 flow 私有约定**：`Connection::Relay` 的 `send_text` / `send_bytes`
    带 `0x01` / `0x02` 标记；与直接 `LinkMessage` / `send_raw` 对端互通需使用
    `as_relay_mut()` 并自行保持 framing 一致（见 §5）。
@@ -517,3 +648,23 @@ crates/sglink-flow/
     接入四级引擎 / 新信令仍待后续工作。
 12. **无指标/日志**：没有 tracing 埋点；报告可通过 `last_report()` 序列化为 JSON 供上层
     记录。`SignalClient` / `RelayClient` 的心跳、自动重连等限制沿用 `sglink-link` README。
+13. **角色选择 / 适用场景（重要）**：`connect_peer` 按 `device_id` 字典序选举 offerer
+    （较小者 offer），用于**对等双端并发**（双方都调 `connect_peer`）；
+    `connect_peer_as_offerer` 强制 offerer（L2/L3/L4），用于**控制端主动连被控端**
+    （对方 `accept_incoming`），与被控端 `device_id` 大小无关。若控制端用
+    `connect_peer` 而它字典序更大，双方会各自等对方发 offer（`accept_incoming` 等满
+    `timeout` 返回 `Ok(None)`）；若双方都调 `connect_peer_as_offerer` 会同时 offer
+    （不支持）。当前协议无 session id / 角色协商，角色由调用方式显式决定；测试
+    `alice.connect_peer("bob")` + `bob.accept_incoming`（`alice < bob`）与
+    `zoe.connect_peer_as_offerer("alex")` + `alex.accept_incoming`（`zoe > alex`）都覆盖。
+14. **`accept_incoming` 不跑四级回落引擎**：只应答入站请求，自己不会主动发起 L2/L3/L4。
+    单次应答失败（如 accept 侧 L2 超时）后依赖发起方回落并继续等下一个入站请求；若发起
+    方只尝试单级（`force_level`）且失败，`accept_incoming` 会在 `timeout` 后返回最后一次
+    错误。`last_report()` 为 `None`（无报告）。
+15. **`accept_incoming` 的 `timeout` 语义**：只限定等待入站请求的时间；收到请求后的
+    应答最长 `ConnectConfig::timeout_for(level)`（L2 默认 5s / L3 5s / L4 8s）。若
+    `timeout` 小于该级超时，单次调用可能超过 `timeout` 才返回。多个候选按到达顺序
+    依次尝试，直到成功或 `timeout` 到期。
+16. **`accept_incoming` 与 stale offer**：同第 4 条的「无 session id」限制——上一次
+    失败尝试残留的 `rtc_offer` 仍在 backlog / 信令队列里时，`accept_incoming` 会把它
+    当作入站请求（无法区分新旧）。需要严格隔离时新建 `FlowClient`。
