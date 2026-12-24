@@ -40,7 +40,7 @@
 | [参考-许可审计-desk-gitea-demo.md](参考-许可审计-desk-gitea-demo.md) | `desk-gitea-demo` 许可审计（逐项目许可矩阵 / 义务 / 红线） |
 | [参考-实测问题-CrossDesk模糊与mxpyrd内网IP.md](参考-实测问题-CrossDesk模糊与mxpyrd内网IP.md) | 实测问题排查：CrossDesk 内网画面糊（中继/已知 bug/默认码率）、mxpyrd 内网 IP 连不上（防火墙 9527/IP 填错） |
 | [调研-CrossDesk-vs-mxpyrd-画质与框架对比.md](调研-CrossDesk-vs-mxpyrd-画质与框架对比.md) | 画质差异原因（默认码率策略）+ 两者技术框架/优缺点对比 + 对 SgLink 的借鉴 |
-| [端口规划-v6-9585-简化方案.md](端口规划-v6-9585-简化方案.md) | **按你的编号**：9585 TCP+UDP 主入口 · **9588 管理台 / 9589 Web 客户端（两个独立服务）** · 9586 可去 · 9587 被控端直连 · TURN 小 UDP 段；附「为什么 mxpyrd 9528 一个端口就够」+ 信令/中继/STUN/Web 网关解释 |
+| [端口规划-v6-9585-简化方案.md](端口规划-v6-9585-简化方案.md) | **端口定稿（2026-12-24 C 方案）**：服务端 **9585 TCP+UDP**（信令/STUN/TURN控制）· **9586/UDP**（TURN 中继，IPv4+IPv6 同号，coturn multiplex-peer 补丁）· **9588 管理台** · **9589 Web 客户端**；客户端 9587 TCP+UDP（局域网直连）。含 §9 multiplex-peer、§10 IPv4/IPv6 同号、§11 补丁实现 |
 | [调研-端口对比-三家与SgLink.md](调研-端口对比-三家与SgLink.md) | **端口对比（供你确定）**：CrossDesk / RustDesk / mxpyrd / SgLink 要放开的端口；SgLink 三个套餐 P1 WebRTC（推荐）/ P2 保守 / P3 混合 |
 | [调研-三项目技术框架与优先级.md](调研-三项目技术框架与优先级.md) | **CrossDesk / RustDesk / mxpyrd / SgLink 推荐方案 四方技术框架总表** + 「哪个好 / 优先用哪个」+ SgLink 逐项来源与现状差距：优先 RustDesk（Rust 核心+WebRTC+音视频），CrossDesk 做功能/Web，mxpyrd 做画质/QoS/运维 |
 
