@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
-//! HTML pages for the admin listener (9588) and the web placeholder listener
+//! HTML pages for the admin listener (9588) and the real web client listener
 //! (9589), plus their `/health` endpoints.
 //!
 //! The 9588 page is a small, dependency-free admin console: one inline script
@@ -7,6 +7,13 @@
 //! `/api/admin/users` and `/api/admin/devices` with `Authorization: Bearer`.
 //! The page itself carries no data, so it is served without auth; every API
 //! response behind it is token-protected. No external CDNs or fonts are used.
+//!
+//! The 9589 listener serves the static SgLink web client from `apps/web-v7/`
+//! (`index.html`, `app.js`, `styles.css`, `favicon.svg`). The files are pure
+//! static (no build step) and compiled into the binary with `include_str!`, so
+//! running the server binary needs no extra files at runtime. The page talks
+//! to the 9585 API/WS on the same host; `signal.rs` adds CORS headers for
+//! `/api/*` so the cross-origin (9589 -> 9585) browser requests are allowed.
 
 use axum::Router;
 use axum::extract::State;
@@ -268,34 +275,22 @@ code { background: #0b1220; padding: 0.08rem 0.3rem; border-radius: 0.25rem; }
 </html>
 "##;
 
-const WEB_HTML: &str = r#"<!doctype html>
-<html lang="zh-CN">
-<head>
-<meta charset="utf-8">
-<meta name="viewport" content="width=device-width, initial-scale=1">
-<title>SgLink Web 客户端 — 占位</title>
-<style>
-body { margin: 0; background: #0f172a; color: #e2e8f0; font-family: system-ui, -apple-system, "Segoe UI", sans-serif; }
-main { max-width: 40rem; margin: 4rem auto; padding: 2rem; background: #1e293b; border-radius: 0.75rem; }
-h1 { margin-top: 0; font-size: 1.5rem; }
-p { line-height: 1.7; }
-code { background: #0f172a; padding: 0.1rem 0.35rem; border-radius: 0.25rem; }
-a { color: #93c5fd; }
-</style>
-</head>
-<body>
-<main>
-<h1>SgLink Web 客户端 — 占位</h1>
-<p>WP4 占位页：Web 客户端服务已在 <code>9589/TCP</code> 就绪。浏览器原生 WebRTC 控制端（WP9）将在后续 Sprint 接入。</p>
-<p>健康检查：<a href="/health"><code>/health</code></a></p>
-</main>
-</body>
-</html>
-"#;
+/// The SgLink web client (WP9a) is maintained as plain files in
+/// `apps/web-v7/` and embedded at compile time; there is no frontend build.
+const WEB_INDEX_HTML: &str = include_str!("../../../apps/web-v7/index.html");
+const WEB_APP_JS: &str = include_str!("../../../apps/web-v7/app.js");
+const WEB_APP_CSS: &str = include_str!("../../../apps/web-v7/styles.css");
+const WEB_FAVICON_SVG: &str = include_str!("../../../apps/web-v7/favicon.svg");
 
-/// Content-Security-Policy for the two self-contained pages: inline scripts
-/// and styles only, fetches limited to this origin, no framing.
+/// Content-Security-Policy for the self-contained 9588 admin console: inline
+/// scripts and styles only, fetches limited to this origin, no framing.
 const PAGE_CSP: &str = "default-src 'self'; script-src 'unsafe-inline'; style-src 'unsafe-inline'; connect-src 'self'; img-src 'self' data:; base-uri 'none'; form-action 'none'; frame-ancestors 'none'";
+
+/// Content-Security-Policy for the 9589 web client: scripts/styles are the
+/// same-origin `/app.js` and `/app.css`. `connect-src` must allow the 9585
+/// API/WS on the same host and any `?server=host:port` override, hence
+/// `http:`/`https:`/`ws:`/`wss:` in addition to `'self'`.
+const WEB_CSP: &str = "default-src 'self'; script-src 'self'; style-src 'self'; connect-src 'self' http: https: ws: wss:; img-src 'self' data:; font-src 'self'; base-uri 'none'; form-action 'none'; frame-ancestors 'none'";
 
 /// Build the router served on the 9588/TCP admin listener: console page,
 /// `/health`, and the token-protected `/api/admin/*` API.
@@ -308,22 +303,30 @@ pub(crate) fn admin_router(state: AppState) -> Router {
         .with_state(state)
 }
 
-/// Build the router served on the 9589/TCP web placeholder listener.
+/// Build the router served on the 9589/TCP web client listener.
+///
+/// `/` and `/app` serve the client HTML; `/app.js`, `/app.css` and
+/// `/favicon.svg` serve the static assets (`/styles.css` is an alias for the
+/// CSS file); `/health` stays a JSON health check. Every other path is a 404.
 pub(crate) fn web_router(state: AppState) -> Router {
     Router::new()
         .route("/", get(web_index))
         .route("/app", get(web_index))
+        .route("/app.js", get(web_app_js))
+        .route("/app.css", get(web_app_css))
+        .route("/styles.css", get(web_app_css))
+        .route("/favicon.svg", get(web_favicon))
         .route("/health", get(web_health))
         .with_state(state)
 }
 
-fn html_page(body: &'static str) -> Response {
+fn html_page(body: &'static str, csp: &'static str) -> Response {
     let mut response = Html(body).into_response();
     let headers = response.headers_mut();
     headers.insert(header::CACHE_CONTROL, HeaderValue::from_static("no-store"));
     headers.insert(
         header::CONTENT_SECURITY_POLICY,
-        HeaderValue::from_static(PAGE_CSP),
+        HeaderValue::from_static(csp),
     );
     headers.insert(
         header::X_CONTENT_TYPE_OPTIONS,
@@ -336,12 +339,43 @@ fn html_page(body: &'static str) -> Response {
     response
 }
 
+/// Response for one embedded static asset: explicit content type plus the
+/// hardening headers that make sense for a script/style/image. Assets are
+/// revalidated (`no-cache`) so a rebuilt binary is picked up on reload.
+fn web_asset(body: &'static str, content_type: &'static str) -> Response {
+    let mut response = Response::new(axum::body::Body::from(body));
+    let headers = response.headers_mut();
+    headers.insert(header::CONTENT_TYPE, HeaderValue::from_static(content_type));
+    headers.insert(header::CACHE_CONTROL, HeaderValue::from_static("no-cache"));
+    headers.insert(
+        header::X_CONTENT_TYPE_OPTIONS,
+        HeaderValue::from_static("nosniff"),
+    );
+    headers.insert(
+        header::REFERRER_POLICY,
+        HeaderValue::from_static("no-referrer"),
+    );
+    response
+}
+
 async fn admin_index() -> Response {
-    html_page(ADMIN_HTML)
+    html_page(ADMIN_HTML, PAGE_CSP)
 }
 
 async fn web_index() -> Response {
-    html_page(WEB_HTML)
+    html_page(WEB_INDEX_HTML, WEB_CSP)
+}
+
+async fn web_app_js() -> Response {
+    web_asset(WEB_APP_JS, "text/javascript; charset=utf-8")
+}
+
+async fn web_app_css() -> Response {
+    web_asset(WEB_APP_CSS, "text/css; charset=utf-8")
+}
+
+async fn web_favicon() -> Response {
+    web_asset(WEB_FAVICON_SVG, "image/svg+xml; charset=utf-8")
 }
 
 async fn admin_health(State(state): State<AppState>) -> axum::Json<Value> {

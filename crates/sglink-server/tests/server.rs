@@ -197,7 +197,7 @@ async fn free_ports(count: usize) -> Vec<u16> {
 // ---------------------------------------------------------------------------
 
 #[tokio::test]
-async fn all_role_serves_health_and_placeholder_pages() {
+async fn all_role_serves_health_and_pages() {
     let server = RunningServer::start(test_config(Role::All))
         .await
         .expect("start server");
@@ -263,7 +263,7 @@ async fn all_role_serves_health_and_placeholder_pages() {
     assert_eq!(body["role"], json!("all"));
     assert!(body["time"].as_u64().is_some());
 
-    // 9589: web placeholder HTML on / and /app, JSON /health.
+    // 9589: the real SgLink web client HTML on / and /app, JSON /health.
     for path in ["/", "/app"] {
         let reply = http_get(web, path).await;
         assert_eq!(reply.status, 200, "GET web {path}");
@@ -275,8 +275,12 @@ async fn all_role_serves_health_and_placeholder_pages() {
             reply.header("content-type")
         );
         assert!(
-            reply.body.contains("SgLink Web 客户端 — 占位"),
-            "web placeholder text missing at {path}"
+            reply.body.contains("<title>SgLink · Web 客户端</title>"),
+            "web client title missing at {path}"
+        );
+        assert!(
+            reply.body.contains("href=\"/app.css\"") && reply.body.contains("src=\"/app.js\""),
+            "web client assets not referenced at {path}"
         );
     }
     let health = http_get(web, "/health").await;

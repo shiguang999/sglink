@@ -2,7 +2,7 @@
 
 **跨平台设备互联 + 远程控制**（Rust 为主）。
 
-> **当前阶段（2026-12-25，goal round 3）**：**只做远程控制**（Windows / macOS / Linux / Android + Web 客户端），**互联下一期**。开发中（**S0–S3 已完成**，S4 待继续）。
+> **当前阶段（2026-12-25，goal round 3）**：**只做远程控制**（Windows / macOS / Linux / Android + Web 客户端），**互联下一期**。开发中（**S0–S4 已完成**，S5 待继续）。
 > 权威设计：[连接与端口方案 v7](docs/连接与端口方案-v7-四级回落.md) · [技术框架选型 v5](docs/技术框架选型-v5-全平台与音视频.md) · [开发计划 v8](docs/计划-v8-实施计划.md) · [远程页 v4 原型](docs/design/proto/remote-v4.html) · [文档索引](docs/README.md)
 
 许可证：**AGPL-3.0-or-later**（见 [LICENSE](LICENSE)）。第三方许可见 [ATTRIBUTION](third_party/ATTRIBUTION.md)；参考项目许可审计见 [参考-许可审计](docs/参考-许可审计-desk-gitea-demo.md)。
@@ -60,9 +60,12 @@
 | `sglink-flow` 连接编排（signal + webrtc L2/L4 + relay L3） | ✅ 38 tests（含 mock TURN、L2/L3 e2e） |
 | 媒体↔RTC 联动（VideoEncoder→H264→Rtp→Decoder） | ✅ 8 帧回环 |
 | coturn `multiplex-peer` 同号 9586 | ✅ 补丁 + 实测（Linux 容器：v4+v6 同 19586，TURN 中转 5/5） |
-| 采集/硬编/注入、Web 客户端、Android 控制端、音视频/麦克风 | ⏳ S4+ |
+| **Web 客户端（9589，`apps/web-v7/`）** | ✅ 登录/设备/WebRTC；**Chrome ↔ Rust L2 互通 19/19**；截图 `design/live/50–51` |
+| **UI 连接接线**（`sglink-ui` → `sglink-flow`） | ✅ 设备 ID 规范化、flow 连接、在线保活、层级/attempts 显示 |
+| **音频**（`sglink-audio`，Opus 0.4 + libopus） | ✅ 18 tests（FEC/PLC/DTX/码率；Opus RTP track 回环 corr 0.999） |
+| 采集/硬编/注入、Android 控制端、真实 STUN/TURN、wss、AEC/麦克风 | ⏳ S5+ |
 
-**验证**：`cargo test --workspace` → **456 passed, 0 failed**（S3 末）；新/改 crate clippy 干净；fmt。
+**验证**：`cargo test --workspace` → **487 passed, 0 failed**（S4 末）；新/改 crate clippy 干净；fmt。
 
 ---
 

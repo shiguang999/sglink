@@ -2,8 +2,8 @@
 
 # sglink-server
 
-> SgLink Rust 服务端 **v2（WP4b）**：**9585/TCP 信令 + 自研 TCP 中继 + 账号 / 设备 / TURN 凭据 API**，**9588 管理 API + 简易管理台**，**9589 Web 客户端占位**，一个二进制按角色启动；账号 / 会话 / 设备持久化到 **SQLite**。
-> 对应 [连接与端口方案 v7](../../docs/连接与端口方案-v7-四级回落.md)、[开发计划 v8 · WP4/WP4b](../../docs/计划-v8-实施计划.md)、[技术框架选型 v5 §3.5](../../docs/技术框架选型-v5-全平台与音视频.md)。
+> SgLink Rust 服务端 **v2（WP4b + WP9a）**：**9585/TCP 信令 + 自研 TCP 中继 + 账号 / 设备 / TURN 凭据 API**，**9588 管理 API + 简易管理台**，**9589 真 Web 客户端（WP9a，纯静态页面 + 9585 API CORS）**，一个二进制按角色启动；账号 / 会话 / 设备持久化到 **SQLite**。
+> 对应 [连接与端口方案 v7](../../docs/连接与端口方案-v7-四级回落.md)、[开发计划 v8 · WP4/WP4b/WP9a](../../docs/计划-v8-实施计划.md)、[技术框架选型 v5 §3.5](../../docs/技术框架选型-v5-全平台与音视频.md)、[Web 客户端 README](../../apps/web-v7/README.md)。
 > 许可：AGPL-3.0-or-later。
 
 ## 1. 这一版做了什么
@@ -12,12 +12,12 @@
 |---|---|---|---|
 | **9585/TCP** | 信令 + 自研 TCP 中继（v7 L3）+ 账号/设备/TURN API | `--role signal`；`relay` 是它的别名 | `GET /`（路由表）、`GET /health`、`GET /ws`、`GET /relay?token=...`、`POST /api/relay-token`、`POST /api/auth/register`、`POST /api/auth/login`、`GET /api/auth/me`、`POST /api/auth/logout`、`GET/POST /api/devices`、`GET /api/devices/{id}`、`POST /api/turn-credentials` |
 | **9588/TCP** | 管理台 + 管理 API | `--role admin` | `GET /`、`GET /admin`（同一管理台 HTML）、`GET /health`、`GET /api/admin/stats`、`GET /api/admin/users`、`GET /api/admin/devices`（后三者需 admin token） |
-| **9589/TCP** | Web 客户端占位 | `--role web` | `GET /`、`GET /app`（占位 HTML）、`GET /health` |
+| **9589/TCP** | Web 客户端（真页面，WP9a） | `--role web` | `GET /`、`GET /app`（Web 客户端 HTML）、`GET /app.js`、`GET /app.css`、`GET /styles.css`（别名）、`GET /favicon.svg`、`GET /health` |
 
 - **TLS 由 nginx 终止**；本进程只监听明文 HTTP/WS（`ws://`），公网对应 `wss://`。
 - 9585/TCP **同端口按路径分流**：`/ws` 信令、`/relay` 中继；`/api/auth/*`、`/api/devices*`、`/api/turn-credentials` 也在 9585。
 - **SQLite 持久化**：`users` / `sessions` / `devices` 三张表；重启后账号、会话、设备仍在。**在线设备表与 relay token 表仍在内存**（重启即丢，见 §7）。
-- 兼容 v1（WP4）：原有 9585 信令 / `/relay` / `/api/relay-token` / 三个 `/health` / 9589 占位页行为不变；9588 占位页换成真实管理台。v1 的 15 个测试保留并全部通过。
+- 兼容 v1（WP4）：原有 9585 信令 / `/relay` / `/api/relay-token` / 三个 `/health` 行为不变；9588 占位页已换成真实管理台，9589 占位页已换成真实 Web 客户端（`apps/web-v7/`，WP9a）；v1 的测试保留，其中涉及 9588/9589 页面文案的断言随页面替换更新。
 - v7 里 **9585/UDP 的 STUN/TURN 控制**、**9586/UDP 的 TURN 中继**（coturn multiplex-peer 补丁）不在本 crate；本 crate 只按 coturn REST 约定**签发临时凭据**（§6）。9587/TCP+UDP 是客户端侧（被控端局域网直连），也不在服务端。
 
 ## 2. 构建 / 启动
@@ -31,7 +31,7 @@ cargo run -p sglink-server
 # 按角色拆进程（像 RustDesk hbbs/hbbr）：
 cargo run -p sglink-server -- --role signal   # 只起 9585（信令 + 中继 + 账号/设备/TURN API）
 cargo run -p sglink-server -- --role admin    # 只起 9588（管理台 + 管理 API）
-cargo run -p sglink-server -- --role web      # 只起 9589（Web 占位）
+cargo run -p sglink-server -- --role web      # 只起 9589（Web 客户端）
 cargo run -p sglink-server -- --role all      # 三个 listener 同进程
 
 # 指定监听地址与数据库；端口写 0 让系统分配随机端口（启动时打印实际地址）
@@ -418,9 +418,21 @@ WebSocket，**JSON 文本帧**，每条客户端消息得到一条服务端回�
 - 页面公开可访问（不含数据），数据只在 token 校验通过后经管理 API 返回；**生产请让 9588 走 nginx TLS**（否则 token 明文过网）。
 - v1 的“占位”文案已替换为真实管理台（`tests/server.rs` 中对应的 title 断言随之更新为 `SgLink 管理台` + `/api/admin/stats` 引用）。
 
-### 10.6 9589 Web 占位
+### 10.6 9589 Web 客户端（WP9a，真页面）
 
-- `GET /` 与 `GET /app` 仍返回 v1 占位页（标题 `SgLink Web 客户端 — 占位`），`GET /health` → `{"service":"sglink-web",...}`；其余路径 404。后续 WP9 接入浏览器原生 WebRTC 控制端。
+- `GET /` 与 `GET /app` 返回 `apps/web-v7/index.html`（标题 `SgLink · Web 客户端`）；`GET /app.js`、`GET /app.css`（别名 `/styles.css`）、`GET /favicon.svg` 返回静态资源；`GET /health` 仍返回 `{"service":"sglink-web",...}`；其余路径 404。
+- 文件是纯静态（`apps/web-v7/{index.html,styles.css,app.js,favicon.svg}`，无构建步骤）；`pages.rs` 用 `include_str!` 内嵌进二进制，**运行时不需要 `apps/web-v7/` 存在**；改页面后重新 `cargo build -p sglink-server` 即可。
+- HTML 响应头：`Cache-Control: no-store`、CSP、`X-Content-Type-Options: nosniff`、`Referrer-Policy: no-referrer`。CSP 为 `default-src 'self'; script-src 'self'; style-src 'self'; connect-src 'self' http: https: ws: wss:; img-src 'self' data:; font-src 'self'; base-uri 'none'; form-action 'none'; frame-ancestors 'none'`（`connect-src` 需允许同 host 9585 的跨源 API/WS 以及 `?server=` 覆盖）；静态资源 `Cache-Control: no-cache`。
+- 页面功能：自动生成 9 位设备 ID 并 `/ws` `register`（无需登录）；登录/注册（`POST /api/auth/register` / `/api/auth/login`，Bearer 仅保存在内存）；设备列表（`GET /api/devices`，可 `POST /api/devices` 登记本机）；按设备 ID 连接（`lookup` 预检 → L2 WebRTC `rtc_offer`/`rtc_answer` → `sglink` DataChannel 文本/二进制收发 → 失败后 L4 TURN 凭据 `/api/turn-credentials` + `"level":"turn"`）；断开/错误/超时提示。浏览器不支持 L3 自研 TCP 中继。
+- 协议与 `sglink-flow` 一致（`device_id` 字典序较小者 offerer、非 trickle SDP、L2 不带 `level`、L4 带 `"level":"turn"`、DataChannel 标签 `sglink`）；页面默认把 9585 推导为「同 host、9585 端口」，可用 `?server=host:port` 覆盖。详见 [apps/web-v7/README.md](../../apps/web-v7/README.md)。
+- 新增 `tests/web.rs`（2 个）验证静态页/资源/头/CSP/404；原有 `tests/server.rs`、`tests/v2.rs` 的 9589 占位文案断言改为真实客户端标题与资源引用。
+
+### 10.7 9585 `/api/*` CORS（给 9589 页面用）
+
+- `signal.rs` 的 `api_cors` 中间件只作用于路径以 `/api/` 开头的请求：普通响应加 `Access-Control-Allow-Origin: *`；`OPTIONS` 预检在路由前直接返回 `204 No Content`，带 `Access-Control-Allow-Methods: GET, POST, OPTIONS`、`Access-Control-Allow-Headers: Authorization, Content-Type`、`Access-Control-Max-Age: 600`。
+- 使用 `*` 而不是回显 Origin：API 只用显式 `Authorization: Bearer`，不使用 Cookie/环境凭据，故无需 `Allow-Credentials`；`/ws`、`/relay` 的 WebSocket 升级不受 CORS 影响，也不加这些头；`/`、`/health`、管理路由不加 CORS 头。
+- 401/400/409 等错误响应同样带 `ACAO: *`（浏览器才能读到错误 JSON）；`WWW-Authenticate` 保留。`tests/web.rs` 覆盖预检、跨源注册 → 带 Bearer 的 `POST/GET /api/devices` 全链路；既有测试不受影响（仅在 `/api/*` 上新增响应头）。
+- 安全注意：`*` 允许任意站点调用 9585 的公开 API（注册/登录/TURN 凭据本来就公开；设备 API 仍需 Bearer）；如未来加 Cookie 会话应改为回显指定 Origin 并加 `Vary: Origin`。
 
 ## 11. 与 v7 端口方案的对应
 
@@ -429,14 +441,14 @@ WebSocket，**JSON 文本帧**，每条客户端消息得到一条服务端回�
 | **9585/TCP 信令 WSS `/ws`** | ✅ 明文 WS `/ws`（TLS 由 nginx 终止），设备注册 / 查找 / 信号转发 / 断开清理 |
 | **9585/TCP 自研 TCP 中继 `/relay`（L3）** | ✅ 同端口 `/relay`，短时一次性 token 配对，双向转发二进制帧 |
 | **9588/TCP 管理台** | ✅ 真实管理台 HTML + 管理 API（`/api/admin/stats|users|devices`，admin token 保护）+ `/health` |
-| **9589/TCP Web 客户端** | 🟡 占位 HTML + `/health`（WP9 接入） |
+| **9589/TCP Web 客户端** | ✅ 真 Web 客户端（登录/设备/WebRTC 会话，`apps/web-v7/`）+ 静态资源 + `/health`；L2 已与 `sglink-flow` 示例互通验证（`tests/web.rs` + headless Chrome） |
 | 账号（邮箱+用户名）/ 会话 / 设备档案 | ✅ SQLite + Argon2id + Bearer 会话 + 设备 upsert/列表/查询 |
 | TURN 临时凭据（REST 风格） | ✅ `POST /api/turn-credentials`（HMAC-SHA1，公开+限速，需 `SGLINK_TURN_SECRET`） |
 | 9585/UDP STUN + TURN 控制 | ❌ 不在本 crate（部署 coturn，`--no-tcp` 避免占 9585/TCP） |
 | 9586/UDP TURN 中继（multiplex-peer 补丁） | ❌ 不在本 crate（凭据由本服务签发，中继由 coturn 承担） |
 | 50000–60000/UDP 按需标准 TURN 池 | ❌ 默认不开 |
 | 9587/TCP+UDP 被控端局域网直连（L1） | ❌ 客户端侧，不在服务端 |
-| WebRTC 候选交换 / 连接码握手 / 首次确认 | ⏳ 后续 Sprint；当前 `signal.data` 原样转发，可先承载 SDP/ICE |
+| WebRTC 候选交换 / 连接码握手 / 首次确认 | 🟡 Web 客户端已用 `signal.data` 承载 SDP/ICE（`rtc_offer`/`rtc_answer`，L4 带 `level:"turn"`）；连接码握手/首次确认仍待后续 |
 
 ### 11.1 TLS：nginx 反代（示意，未在本轮实测）
 
@@ -471,20 +483,23 @@ cargo clippy -p sglink-server --all-targets -- -D warnings
 cargo fmt -p sglink-server -- --check
 ```
 
-**共 32 个测试**（旧 v1 15 个 + 新 17 个）：
+**共 34 个测试**（v1/v2 32 个保留 + WP9a 新增 2 个）：
 
 - `tests/config.rs`（7 个，纯单测）：v1 默认值/优先级/别名/非法值 6 个 + v2 `ServerOptions`（env/CLI 优先级、token/secret 只来自 env、URL 校验、TTL 范围、默认值）1 个。
-- `tests/server.rs`（9 个，v1 端到端，全部保留）：health / 原占位页（9588 断言更新为真实管理台标题 + API 引用，9589 占位文案不变）、角色 listener、WS 信令全部语义与错误码、relay 配对/转发/TTL/超时/一次性。使用 `RunningServer::start`（默认 `:memory:` DB，不落盘）。
+- `tests/server.rs`（9 个，v1 端到端，全部保留）：health / 页面（9588 断言更新为真实管理台标题 + API 引用，9589 断言更新为真实 Web 客户端标题 `SgLink · Web 客户端` + `/app.js`/`/app.css` 引用）、角色 listener、WS 信令全部语义与错误码、relay 配对/转发/TTL/超时/一次性。使用 `RunningServer::start`（默认 `:memory:` DB，不落盘）。
 - `tests/v2.rs`（9 个，新端到端，均用临时/内存库、`127.0.0.1:0`）：
   1. `auth_register_login_me_and_validation`：注册 201/token/用户视图；`/me`；邮箱/用户名大小写不敏感登录；错密码/未知账号 401；重复邮箱/用户名（含大小写）409；非法输入 400；被拒绝的注册不产生账号。
   2. `sessions_expire_and_logout`：logout 只撤销当前会话、重复 logout 401、登出后仍可重新登录。
   3. `sessions_expire_after_the_configured_ttl`：1 秒 TTL 会话先有效后过期（401），账号仍可重新登录。
   4. `devices_are_owned_upserted_and_validated`：注册/更新保留字段、`id` 别名、仅见自己的设备、他人设备 404、跨用户同 `device_id` 隔离、输入校验。
   5. `admin_api_requires_token_and_reports_stats_users_and_devices`：Bearer / `X-Admin-Token` / 缺/错 token；统计；用户/设备列表无密码哈希；WS 在线 → `online_devices` 与设备 `online` 变化，断开归零；admin API 不在 9585。
-  6. `admin_console_is_self_contained_and_admin_api_can_be_disabled`：`/`、`/admin` 页面含 token 输入框与三个 API 调用、无外部 URL、CSP 头；未配置 token 时三个 API 503 `admin_disabled`；`/health`、9589 占位、9585 health 不变。
+  6. `admin_console_is_self_contained_and_admin_api_can_be_disabled`：`/`、`/admin` 页面含 token 输入框与三个 API 调用、无外部 URL、CSP 头；未配置 token 时三个 API 503 `admin_disabled`；`/health`、9589 真 Web 客户端标题、9585 health 不变。
   7. `turn_credentials_match_coturn_rest_hmac_and_ttl`：已知 secret 独立 HMAC 校验、默认/自定义 name、`device_id`、TTL 范围、1 秒凭据过期、非法输入、405；纯函数已知向量与过期边界。
   8. `turn_endpoint_is_disabled_without_secret_and_rate_limited`：未配置 secret 503；30 次后 429 + `Retry-After`，限速先于 body 校验。
   9. `sqlite_state_survives_a_server_restart`：临时文件库（含嵌套目录）重启；旧 token / 密码 / 设备 / 统计 / 唯一约束保留；直接读库确认 Argon2 哈希、token 哈希、无明文。
+- `tests/web.rs`（2 个，WP9a 新增）：
+  1. `web_client_serves_real_page_and_embedded_assets`：`/`、`/app` 的 HTML 标题/资源引用/CSP/安全头；`/app.js`（协议、API、WebRTC 关键字，`text/javascript`）；`/app.css` 与 `/styles.css` 别名；`/favicon.svg`；`/health`；`/does-not-exist` 等 404；不再含占位文案。
+  2. `api_cors_allows_browser_preflight_and_cross_origin_requests`：`OPTIONS /api/{auth/register,auth/login,devices,turn-credentials}` → 204 + `ACAO: *` + 允许 `Authorization, Content-Type`；跨源 401/201/200 响应带 `ACAO: *`；跨源注册 → 带 Bearer 的 `POST /api/devices` → `GET /api/devices`；`/`、`/health`、未知路径不含 CORS 头。
 - 单元测试（lib 内 7 个）：Argon2 往返/错密码/随机盐；邮箱/用户名/密码校验；token 随机性与哈希；TURN 已知 HMAC-SHA1 向量；TTL/过期边界与饱和；限速器窗口；TURN name 校验。
 - WS 客户端用 `tokio-tungstenite 0.29`；HTTP 用测试内原始 `TcpStream` 客户端；密码哈希测试在 debug 构建下较慢（Argon2 默认参数），整套测试在本机约十几秒。
 - 依赖：新增 `rusqlite`（bundled，自带 SQLite C 源码）、`argon2 0.6`、`hmac`（workspace）、`sha1`、`sha2`（workspace）、`base64`；dev 新增 `tempfile`。
@@ -501,7 +516,8 @@ cargo fmt -p sglink-server -- --check
 - **会话 token**：随机 256-bit、只存 SHA-256；但无 refresh/rotation、无“登出全部”、无管理员强制下线；默认 30 天较长，可按部署调短 `--session-ttl-secs`。logout 仅删当前 token 会话。
 - **无密码重置 / 邮箱验证 / 改密 / 删号 / 禁用 / 注销**；`users` 没有 `disabled` 列（登录错误里的“禁用”只是预留说法，当前不存在该功能）。
 - **设备 API** 无删除/分组/信任标记；`last_seen_at` 仅由 `POST /api/devices` 更新，WS 在线不更新；`online` 可能被任意 WS `register` 伪造。
-- **无 CORS 头**：9589 上的 Web 客户端无法直接跨源调用 9585 API；管理台只在 9588 同源调用；后续需补 CORS 或同源反代。
+- **CORS 已放开（`/api/*` → `Access-Control-Allow-Origin: *`）**：9589 Web 客户端可跨源调用 9585 API。API 不使用 Cookie（Bearer 显式携带），故 `*` 无凭据泄露风险；但任意站点也能调用公开端点（注册/登录/TURN 凭据，仍受限速），生产如需限制来源应在 nginx 层做 Origin 白名单或以后改为回显指定 Origin。
+- **9589 Web 客户端（WP9a）的验证边界**：真实 STUN 9585/UDP 与 coturn 9586/UDP 联调未做；L4 TURN 成功路径未验证（只验证了未配置 TURN 时 503 的报错）；Chrome↔webrtc-rs L2 互通测试用了 `--disable-features=WebRtcHideLocalIpsWithMdns`（默认 mDNS 混淆未验）；浏览器无 L3；仅 Chrome 150 headless；详见 [apps/web-v7/README.md](../../apps/web-v7/README.md) §7.4。
 - **在线统计跨进程**：拆 `--role signal` / `--role admin` 时 `online_devices` 为 0（仅本进程内存）；DB 可由多进程共享但需注意 SQLite 并发写。
 - **无结构化日志 / 指标 / 审计**：只有启动日志、stderr 错误与 `/health`；无请求日志（不会打印 token/密码）。
 - 无 UDP STUN/TURN（9585/UDP、9586/UDP）、无 coturn 补丁、未在真实 TLS/nginx 下实测；TURN 默认 URL 不含主机名，部署必改。
@@ -528,13 +544,17 @@ crates/sglink-server/
 │   ├── devices.rs   # /api/devices*：upsert/列表/单查 + online 视图
 │   ├── admin.rs     # /api/admin/*：admin token 校验、stats/users/devices
 │   ├── turn.rs      # TURN REST 纯函数 + 限速器 + /api/turn-credentials
-│   ├── signal.rs    # /ws 信令、/api/relay-token、/relay WS、/health、/ 路由表；合并 auth/devices/turn 路由
+│   ├── signal.rs    # /ws 信令、/api/relay-token、/relay WS、/health、/ 路由表；合并 auth/devices/turn 路由 + /api/* CORS 中间件
 │   ├── relay.rs     # relay token 表与配对状态（一次性 token、TTL、pair timeout）
-│   └── pages.rs     # 9588 管理台 HTML + /health + 合并 admin 路由；9589 Web 占位
+│   └── pages.rs     # 9588 管理台 HTML + /health + 合并 admin 路由；9589 静态 Web 客户端（include_str! apps/web-v7/*）
 └── tests/
     ├── config.rs    # v1 + v2 配置纯测试（7）
     ├── server.rs    # v1 端到端（9，保留）
-    └── v2.rs        # v2 端到端：账号/会话/设备/管理/TURN/持久化（9）
+    ├── v2.rs        # v2 端到端：账号/会话/设备/管理/TURN/持久化（9）
+    └── web.rs       # WP9a：9589 真页面/资源 + 9585 /api CORS（2）
+
+apps/web-v7/         # 9589 静态 Web 客户端（index.html / styles.css / app.js / favicon.svg / screenshots）
+crates/sglink-flow/examples/web_peer.rs  # 可选：L2 互通示例（Rust FlowClient 对端）
 ```
 
 ## 15. 后续（本次未做）
@@ -542,7 +562,7 @@ crates/sglink-server/
 1. **WS 与账号/设备绑定**：`register` 接受 Bearer 或设备挑战响应；`last_seen` 在 WS 上线时更新；首次确认/可信设备/连接码 challenge-response（配合 WP2）。
 2. 账号完善：邮箱验证、密码重置/改密、管理员禁用/删除、登录失败限速/锁定、会话列表/强制下线、token 轮换。
 3. SQLite 迁移版本管理、备份/归档、`spawn_blocking` 或连接池；`online_devices` 跨进程共享（例如 admin 向 signal 查询或共享内存/Redis）。
-4. 管理台增强：分页/搜索、审计日志、TURN 使用统计、公告/准入密钥；9588 管理台与 9589 Web 客户端的登录态与 CORS。
+4. 管理台增强：分页/搜索、审计日志、TURN 使用统计、公告/准入密钥；9588 管理台与 9589 Web 客户端的登录态统一（同源/SSO）。
 5. TURN 实操：coturn 部署（9585/UDP STUN + 9586/UDP multiplex-peer 补丁）、真实 relay 联调、按账号限额与吊销策略。
-6. Web 客户端（WP9）：浏览器原生 WebRTC；9589 从占位变为真实页面。
+6. Web 客户端后续（WP9a 已落地 9589 真页面 + L2 互通）：真实 STUN 9585/UDP 与 coturn 9586/UDP 联调（验证 L4 TURN 成功路径）、TURN/TCP 或 TURN/TLS 兜底（UDP 全封时）、默认 mDNS 混淆下的 Chrome↔webrtc-rs 互操作、音视频/输入注入、移动端浏览器。
 7. 结构化日志 / 指标 / 请求限流 / 安全头统一中间件；L3 复用 `sglink-interconnect` 的 Media/Input/Chat 帧格式对接（当前转发裸字节，帧语义由客户端约定）。

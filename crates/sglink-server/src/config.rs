@@ -58,7 +58,7 @@ pub enum Role {
     Signal,
     /// Admin API + console listener only (9588/TCP).
     Admin,
-    /// Web client placeholder listener only (9589/TCP).
+    /// Web client listener only (9589/TCP).
     Web,
 }
 
@@ -116,7 +116,7 @@ pub struct ServerConfig {
     pub bind_signal: SocketAddr,
     /// Admin listener address (default `0.0.0.0:9588`).
     pub bind_admin: SocketAddr,
-    /// Web placeholder listener address (default `0.0.0.0:9589`).
+    /// Web client listener address (default `0.0.0.0:9589`).
     pub bind_web: SocketAddr,
     /// How long a relay token stays valid for its first connect (default 30s).
     pub relay_token_ttl: Duration,

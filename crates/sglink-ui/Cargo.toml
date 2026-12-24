@@ -18,6 +18,7 @@ path = "src/main.rs"
 sglink-ble = { path = "../sglink-ble" }
 sglink-relay = { path = "../sglink-relay" }
 sglink-p2p = { path = "../sglink-p2p" }
+sglink-flow = { path = "../sglink-flow" }
 slint = { version = "1.17", default-features = false, features = [
     "compat-1-2",
     "backend-winit",
@@ -27,10 +28,13 @@ slint = { version = "1.17", default-features = false, features = [
 sglink-identity.workspace = true
 sglink-interconnect.workspace = true
 openh264 = { version = "0.9", features = ["source"] } # P2 视频编解码（BSD-2，源码编译）
+tokio = { workspace = true, features = ["rt", "time", "sync", "macros"] }
 
 [lints]
 workspace = true
 
+[dev-dependencies]
+sglink-connect = { path = "../sglink-connect" } # 仅用于单测构造 ConnectFailed 报告
+
 [build-dependencies]
 slint-build = "1.17"
-

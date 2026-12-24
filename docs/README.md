@@ -45,6 +45,7 @@
 | [参考-实测问题-CrossDesk模糊与mxpyrd内网IP.md](参考-实测问题-CrossDesk模糊与mxpyrd内网IP.md) | 实测问题排查：CrossDesk 内网画面糊（中继/已知 bug/默认码率）、mxpyrd 内网 IP 连不上（防火墙 9527/IP 填错） |
 | [调研-CrossDesk-vs-mxpyrd-画质与框架对比.md](调研-CrossDesk-vs-mxpyrd-画质与框架对比.md) | 画质差异原因（默认码率策略）+ 两者技术框架/优缺点对比 + 对 SgLink 的借鉴 |
 | [连接与端口方案-v7-四级回落.md](连接与端口方案-v7-四级回落.md) | **最新：四级回落 + 端口定稿（2026-12-24）**：局域网直连 → P2P 直连 → **自研 TCP 中继（9585/TCP）** → TURN 中继（9586/UDP 默认；按需 50000–60000）；Web 端跳过 L3；含状态机与实现要点 |
+| [apps/web-v7/README.md](../apps/web-v7/README.md) | **Web 客户端（9589）**：登录/设备列表/WebRTC（flow 协议）、Chrome 测试；截图 `design/live/50–51` |
 | [deploy/coturn/README.md](../deploy/coturn/README.md) | coturn v7 配置模板（9585 STUN/TURN 控制 + 9586 multiplex-peer 中继 + `--no-tcp`；IPv4+IPv6 同号补丁） |
 | [端口规划-v6-9585-简化方案.md](端口规划-v6-9585-简化方案.md) | **（已被 v7 取代，细节仍有效）** 端口定稿（2026-12-24 C 方案）：服务端 **9585 TCP+UDP**（信令/STUN/TURN控制）· **9586/UDP**（TURN 中继，IPv4+IPv6 同号，coturn multiplex-peer 补丁）· **9588 管理台** · **9589 Web 客户端**；客户端 9587 TCP+UDP（局域网直连）。含 §9 multiplex-peer、§10 IPv4/IPv6 同号、§11 补丁实现 |
 | [调研-端口对比-三家与SgLink.md](调研-端口对比-三家与SgLink.md) | **端口对比（供你确定）**：CrossDesk / RustDesk / mxpyrd / SgLink 要放开的端口；SgLink 三个套餐 P1 WebRTC（推荐）/ P2 保守 / P3 混合 |

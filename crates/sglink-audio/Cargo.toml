@@ -1,0 +1,24 @@
+[package]
+name = "sglink-audio"
+description = "SgLink audio: Opus encode/decode (48 kHz/20 ms, FEC, PLC, DTX) for voice and system audio"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+authors.workspace = true
+repository.workspace = true
+license.workspace = true
+
+[dependencies]
+# 最新稳定版（2026-08）：opus 0.4.0 通过 opusic-sys 0.7（bundled 特性）自带 libopus
+# 源码并用 cmake 编译，不依赖系统 libopus。见 README「选库」。
+opus = "0.4"
+thiserror = { workspace = true }
+
+[dev-dependencies]
+# 仅集成测试（tests/rtc_loopback.rs）用：把编码后的 Opus 包经 sglink-rtc 的
+# SampleTrack（PT 111）本机回环后再解码。库本身不依赖 webrtc。
+sglink-rtc = { path = "../sglink-rtc" }
+tokio = { workspace = true, features = ["rt-multi-thread"] }
+
+[lints]
+workspace = true

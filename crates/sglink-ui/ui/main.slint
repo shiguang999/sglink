@@ -880,7 +880,7 @@ export component MainWindow inherits Window {
                                 }
                                 Text {
                                     text: root.remote-tab == 0
-                                        ? "输入对方 9 位设备 ID 与 6 位连接码；自动尝试 局域网 → P2P → TCP 中继 → TURN 中继。"
+                                        ? "输入对方 9 位设备 ID（字母或数字）与 6 位连接码；自动尝试 局域网 → P2P → TCP 中继 → TURN 中继。"
                                         : "输入远端 IP 或域名（可带端口），例如 192.168.1.20:19222 · home.example.net:19222。";
                                     font-size: 11.5px; color: Theme.muted; wrap: word-wrap;
                                 }
@@ -892,7 +892,7 @@ export component MainWindow inherits Window {
                                     height: 46px; border-radius: 12px; background: Theme.field;
                                     if root.remote-id-input == "": Text {
                                         x: 14px; width: parent.width - 28px;
-                                        text: root.remote-tab == 0 ? "请输入 9 位设备 ID" : "例如 192.168.1.20:19222";
+                                        text: root.remote-tab == 0 ? "请输入 9 位设备 ID（字母或数字）" : "例如 192.168.1.20:19222";
                                         font-size: 13px; color: Theme.faint;
                                         vertical-alignment: TextVerticalAlignment.center;
                                     }

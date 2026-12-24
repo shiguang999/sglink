@@ -4,6 +4,7 @@ members = [
     "crates/sglink-transport",
     "crates/sglink-proto",
     "crates/sglink-identity",
+    "crates/sglink-audio",
     "crates/sglink-authz",
     "crates/sglink-session",
     "crates/sglink-interconnect",

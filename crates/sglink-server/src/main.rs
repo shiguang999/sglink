@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 //! `sglink-server` binary: 9585/TCP signaling + relay + account/device/TURN
-//! APIs, 9588 admin API + console, 9589 web placeholder. TLS is terminated by
+//! APIs, 9588 admin API + console, 9589 web client. TLS is terminated by
 //! a reverse proxy (nginx); this process listens plaintext HTTP/WS.
 
 use std::process::ExitCode;
@@ -18,7 +18,7 @@ OPTIONS:
                                          `relay` is an alias of `signal`)
     --bind-signal <IP:PORT>              Signaling + relay listener (default: 0.0.0.0:9585)
     --bind-admin <IP:PORT>               Admin console + API listener (default: 0.0.0.0:9588)
-    --bind-web <IP:PORT>                 Web placeholder listener (default: 0.0.0.0:9589)
+    --bind-web <IP:PORT>                 Web client listener (default: 0.0.0.0:9589)
     --relay-token-ttl-secs <SECS>        Relay token lifetime (default: 30)
     --relay-pair-timeout-secs <SECS>     First relay client's wait for the second (default: 15)
     --db <PATH>                          SQLite database file (default: sglink.db; `:memory:` supported)
@@ -107,7 +107,9 @@ async fn main() -> ExitCode {
         );
     }
     if let Some(addr) = server.web_addr() {
-        println!("[sglink-server] web placeholder listening on {addr} (/, /app, /health)");
+        println!(
+            "[sglink-server] web client listening on {addr} (/, /app, /app.js, /app.css, /favicon.svg, /health)"
+        );
     }
 
     if let Err(error) = tokio::signal::ctrl_c().await {

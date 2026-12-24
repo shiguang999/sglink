@@ -1,0 +1,566 @@
+// SPDX-License-Identifier: AGPL-3.0-or-later
+//! 「远程连接」ID 模式到 [`sglink_flow`] 的接线（WP7i）。
+//!
+//! 本模块放可单测的纯逻辑与后台任务：
+//! - 设备 ID 规范化：去空白/连字符、转大写，必须是 9 位 `[A-Z0-9]`；
+//!   显示仍用 `BD9 360 3B6` 的三段格式。
+//! - 连接结果文案：成功显示最终层级 + 尝试次数；失败展开 `ConnectFailed` 报告。
+//! - [`connect_flow`]：`Endpoint::new(server, local_id).connect()` →
+//!   `connect_peer(remote_id)`（新 `/ws` 信令 + 四级回落）。
+//! - [`RemoteFlowState`]：ID 连接会话状态（连接中 / 已连接 / 断开 / 取消），供 UI
+//!   定时刷新读取（避免旧 `LinkService` 快照把 flow 连接状态覆盖回「未连接」）。
+//! - [`spawn_presence`]：启动时用 `/ws` 信令 `register(device_id)` 保持在线，断线重试；
+//!   取代旧的 HTTP 目录注册（`sglink-relay`，与新 Rust 服务器不兼容）。
+//!
+//! UI 属性（Slint）只能在 UI 线程写，所以本模块不依赖 Slint；`main.rs` 通过
+//! `slint::invoke_from_event_loop` 把状态写回界面。
+//!
+//! 说明：本模块只做「发起方」建连与连接保活；对端（应答方）由同一套
+//! `sglink-flow` 协议并发 `connect_peer`（例如手机端 / Web 端）。数据面消息
+//! 目前在保活循环里读取后丢弃，聊天/镜像尚未改走 flow 连接。
+
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::{Arc, Mutex};
+use std::time::Duration;
+
+use sglink_flow::{Connection, Endpoint, FlowClient, FlowError};
+
+/// 设备 ID 长度（9 位大写字母或数字）。
+pub const DEVICE_ID_LEN: usize = 9;
+/// 保活连接断线后的重试间隔。
+pub const PRESENCE_RETRY: Duration = Duration::from_secs(5);
+/// 保活连接等待下一条信令的轮询间隔（用于发现断线 / 排空信令队列）。
+pub const PRESENCE_POLL: Duration = Duration::from_secs(15);
+
+/// 把用户输入/显示用的设备 ID 规范化为 canonical device ID。
+///
+/// 去掉空白与连字符、ASCII 字母转大写；结果必须恰好是 9 位 `[A-Z0-9]`。
+/// 例如 `"bd9 360-3b6"` → `Some("BD93603B6")`；长度不对或含其它字符 → `None`。
+pub fn canonical_device_id(input: &str) -> Option<String> {
+    let mut cleaned = String::with_capacity(input.len());
+    for character in input.chars() {
+        if character.is_whitespace() || character == '-' {
+            continue;
+        }
+        if !character.is_ascii() {
+            return None;
+        }
+        cleaned.push(character.to_ascii_uppercase());
+    }
+    if cleaned.len() == DEVICE_ID_LEN
+        && cleaned
+            .bytes()
+            .all(|byte| byte.is_ascii_uppercase() || byte.is_ascii_digit())
+    {
+        Some(cleaned)
+    } else {
+        None
+    }
+}
+
+/// 把 canonical device ID 格式化为显示用的三段（`BD93603B6` → `BD9 360 3B6`）。
+///
+/// 非 9 位 ASCII 的输入原样返回。
+pub fn display_device_id(canonical: &str) -> String {
+    if canonical.len() == DEVICE_ID_LEN && canonical.is_ascii() {
+        format!(
+            "{} {} {}",
+            &canonical[0..3],
+            &canonical[3..6],
+            &canonical[6..9]
+        )
+    } else {
+        canonical.to_string()
+    }
+}
+
+/// 成功文案：`已连接：P2P 直连（尝试 2 级）`。
+pub fn format_connect_success(transport_label: &str, attempts: usize) -> String {
+    format!("已连接：{transport_label}（尝试 {attempts} 级）")
+}
+
+/// 失败文案：`ConnectFailed` 展开每级结果与失败原因；其它错误用 `Display`。
+pub fn format_connect_failure(error: &FlowError) -> String {
+    let Some(report) = error.connect_report() else {
+        return format!("连接失败：{error}");
+    };
+    if report.attempts.is_empty() {
+        return "连接失败：没有可尝试的层级".to_string();
+    }
+    let attempts = report
+        .attempts
+        .iter()
+        .map(|attempt| {
+            let head = format!(
+                "L{} {}={}",
+                attempt.level.index() + 1,
+                attempt.level.label(),
+                attempt.outcome.label()
+            );
+            match attempt.detail.as_deref().map(str::trim) {
+                Some(detail) if !detail.is_empty() => {
+                    format!("{head}（{}）", truncate_chars(detail, 80))
+                }
+                _ => head,
+            }
+        })
+        .collect::<Vec<_>>()
+        .join("；");
+    format!(
+        "连接失败（已尝试 {} 级）：{attempts}",
+        report.attempts.len()
+    )
+}
+
+fn truncate_chars(text: &str, limit: usize) -> String {
+    let mut out: String = text.chars().take(limit).collect();
+    if text.chars().count() > limit {
+        out.push('…');
+    }
+    out
+}
+
+/// 一次成功的 ID 模式连接：保活所需的一切。
+pub struct FlowConnection {
+    /// 已注册的 `FlowClient`（保持 `/ws` 信令连接在线）。
+    pub client: FlowClient,
+    /// 已建立的数据连接（最终层级见 `Connection::level`）。
+    pub connection: Connection,
+    /// 成功文案（含最终层级与尝试次数）。
+    pub message: String,
+}
+
+/// 建一次 ID 模式连接：`Endpoint::new(server, local_id).connect()` →
+/// `FlowClient::connect_peer(remote_id)`（新信令 + 四级回落）。
+///
+/// 调用方必须保证两个 ID 已是 [`canonical_device_id`] 的结果，并且两端并发
+/// `connect_peer`（offerer 由 `device_id` 字典序决定，由 `sglink-flow` 内部完成）。
+pub async fn connect_flow(
+    server: &str,
+    local_device_id: &str,
+    remote_device_id: &str,
+) -> Result<FlowConnection, FlowError> {
+    let mut client = Endpoint::new(server, local_device_id).connect().await?;
+    let connection = client.connect_peer(remote_device_id).await?;
+    let attempts = client
+        .last_report()
+        .map_or(0, |report| report.attempts.len());
+    let message = format_connect_success(connection.transport_label(), attempts);
+    Ok(FlowConnection {
+        client,
+        connection,
+        message,
+    })
+}
+
+/// 一次 ID 模式连接会话的取消令牌；新会话会让旧令牌失效。
+#[derive(Debug, Clone)]
+pub struct FlowSessionToken {
+    generation: u64,
+    cancel: Arc<AtomicBool>,
+}
+
+impl FlowSessionToken {
+    /// 会话代号（递增）。
+    pub fn generation(&self) -> u64 {
+        self.generation
+    }
+
+    /// 是否已被取消（新的连接请求 / IP 直连 / 显式取消）。
+    pub fn is_cancelled(&self) -> bool {
+        self.cancel.load(Ordering::SeqCst)
+    }
+
+    /// 取消本次会话。
+    pub fn cancel(&self) {
+        self.cancel.store(true, Ordering::SeqCst);
+    }
+
+    /// 取消标志（供 [`wait_cancelled`] 在 `tokio::select!` 中等待）。
+    pub fn cancel_flag(&self) -> &AtomicBool {
+        &self.cancel
+    }
+}
+
+/// 等待取消令牌被置位（每 100 ms 检查一次）；用于 `tokio::select!` 中断
+/// 正在进行的 `connect_peer`。
+pub async fn wait_cancelled(cancel: &AtomicBool) {
+    while !cancel.load(Ordering::SeqCst) {
+        tokio::time::sleep(Duration::from_millis(100)).await;
+    }
+}
+
+/// UI 可见的远程 flow 连接快照。
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct RemoteFlowSnapshot {
+    /// 是否有 flow 会话在连接中/已连接（为 true 时覆盖 `LinkService` 的
+    /// `connected` / `transport`）。
+    pub active: bool,
+    pub connected: bool,
+    pub transport: String,
+}
+
+#[derive(Debug, Default)]
+struct RemoteFlowInner {
+    generation: u64,
+    cancel: Option<Arc<AtomicBool>>,
+    active: bool,
+    connected: bool,
+    transport: String,
+}
+
+/// 远程 flow 连接状态（线程安全；`main.rs` 的连接线程写、UI 定时刷新读）。
+#[derive(Debug, Clone, Default)]
+pub struct RemoteFlowState {
+    inner: Arc<Mutex<RemoteFlowInner>>,
+}
+
+impl RemoteFlowState {
+    pub fn new() -> Self {
+        Self::default()
+    }
+
+    fn lock(&self) -> std::sync::MutexGuard<'_, RemoteFlowInner> {
+        self.inner
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+    }
+
+    /// 开始一次新的 ID 连接：取消旧会话、递增代号，状态设为「正在连接…」。
+    pub fn begin(&self) -> FlowSessionToken {
+        let mut inner = self.lock();
+        if let Some(previous) = inner.cancel.take() {
+            previous.store(true, Ordering::SeqCst);
+        }
+        inner.generation = inner.generation.wrapping_add(1);
+        let cancel = Arc::new(AtomicBool::new(false));
+        inner.cancel = Some(Arc::clone(&cancel));
+        inner.active = true;
+        inner.connected = false;
+        inner.transport = "正在连接…".to_string();
+        FlowSessionToken {
+            generation: inner.generation,
+            cancel,
+        }
+    }
+
+    /// 取消当前 flow 会话（例如开始 IP 直连前），并回到「未连接」。
+    pub fn cancel(&self) {
+        let mut inner = self.lock();
+        if let Some(previous) = inner.cancel.take() {
+            previous.store(true, Ordering::SeqCst);
+        }
+        inner.generation = inner.generation.wrapping_add(1);
+        inner.active = false;
+        inner.connected = false;
+        inner.transport = "未连接".to_string();
+    }
+
+    fn token_is_current(inner: &RemoteFlowInner, token: &FlowSessionToken) -> bool {
+        inner.generation == token.generation && !token.is_cancelled()
+    }
+
+    /// 该会话令牌是否仍是当前会话（未被新连接 / IP 模式 / 取消作废）。
+    pub fn is_current(&self, token: &FlowSessionToken) -> bool {
+        Self::token_is_current(&self.lock(), token)
+    }
+
+    /// 会话成功建立：记录最终层级并返回 `true`（仅当前会话生效）。
+    pub fn mark_connected(&self, token: &FlowSessionToken, transport: &str) -> bool {
+        let mut inner = self.lock();
+        if !Self::token_is_current(&inner, token) {
+            return false;
+        }
+        inner.active = true;
+        inner.connected = true;
+        inner.transport = transport.to_string();
+        true
+    }
+
+    /// 会话结束（对端关闭 / 出错 / 断开）：回到「未连接」；仅当前会话生效。
+    pub fn mark_disconnected(&self, token: &FlowSessionToken) -> bool {
+        let mut inner = self.lock();
+        if !Self::token_is_current(&inner, token) {
+            return false;
+        }
+        inner.cancel = None;
+        inner.active = false;
+        inner.connected = false;
+        inner.transport = "未连接".to_string();
+        true
+    }
+
+    /// 当前 UI 快照。
+    pub fn snapshot(&self) -> RemoteFlowSnapshot {
+        let inner = self.lock();
+        RemoteFlowSnapshot {
+            active: inner.active,
+            connected: inner.connected,
+            transport: inner.transport.clone(),
+        }
+    }
+}
+
+/// 启动后台「设备在线」保活：用 `/ws` 信令 `register(device_id)` 注册，随后持有
+/// `FlowClient` 直到连接断开，再按 [`PRESENCE_RETRY`] 重试。
+///
+/// 这是旧 `LinkService::register_to_server` / `spawn_registration_keepalive` 的替代：
+/// 旧实现走 `sglink-relay` 的 HTTP 目录，与新 Rust 服务器不兼容。
+pub fn spawn_presence(
+    server: String,
+    device_id: String,
+    log: impl Fn(String) + Send + 'static,
+) -> std::thread::JoinHandle<()> {
+    std::thread::Builder::new()
+        .name("sglink-presence".to_string())
+        .spawn(move || {
+            let runtime = match tokio::runtime::Builder::new_current_thread()
+                .enable_all()
+                .build()
+            {
+                Ok(runtime) => runtime,
+                Err(error) => {
+                    log(format!("[信令] 创建 tokio 运行时失败：{error}"));
+                    return;
+                }
+            };
+            loop {
+                match runtime.block_on(run_presence(&server, &device_id, &log)) {
+                    Ok(()) => log(format!(
+                        "[信令] 与服务器 {server} 的连接已断开，{} 秒后重试",
+                        PRESENCE_RETRY.as_secs()
+                    )),
+                    Err(error) => log(format!(
+                        "[信令] 注册/保持在线失败（{server}）：{error}；{} 秒后重试",
+                        PRESENCE_RETRY.as_secs()
+                    )),
+                }
+                std::thread::sleep(PRESENCE_RETRY);
+            }
+        })
+        .unwrap_or_else(|error| {
+            // 线程创建失败时没有后台任务可跑；返回一个立即结束的句柄。
+            eprintln!("[信令] 启动在线保活线程失败：{error}");
+            std::thread::spawn(|| {})
+        })
+}
+
+async fn run_presence<F: Fn(String)>(
+    server: &str,
+    device_id: &str,
+    log: &F,
+) -> Result<(), FlowError> {
+    let client = Endpoint::new(server, device_id).connect().await?;
+    log(format!("[信令] 已注册在线：{device_id} @ {server}"));
+    loop {
+        match client.recv_signal_timeout(PRESENCE_POLL).await {
+            Ok(Some(_signal)) => {
+                // 在线保活连接只负责 register；需要应答的信令由每次连接的
+                // FlowClient 读取（服务端会把同一 signal 广播给该设备的所有连接）。
+            }
+            Ok(None) => return Ok(()),
+            Err(FlowError::Timeout { .. }) => {
+                // 空闲时发一次 ping，保持 NAT/代理映射；失败则走重连。
+                client.signal_client().lock().await.ping().await?;
+            }
+            Err(error) => return Err(error),
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use sglink_connect::{AttemptOutcome, AttemptRecord, ConnectReport, Level};
+
+    #[test]
+    fn canonical_device_id_strips_spaces_hyphens_and_uppercases() {
+        assert_eq!(
+            canonical_device_id("BD9 360 3B6").as_deref(),
+            Some("BD93603B6")
+        );
+        assert_eq!(
+            canonical_device_id("bd9-360-3b6").as_deref(),
+            Some("BD93603B6")
+        );
+        assert_eq!(
+            canonical_device_id("  bd93603b6\t").as_deref(),
+            Some("BD93603B6")
+        );
+        assert_eq!(
+            canonical_device_id("246 813 579").as_deref(),
+            Some("246813579")
+        );
+    }
+
+    #[test]
+    fn canonical_device_id_rejects_wrong_length_or_characters() {
+        for invalid in [
+            "",
+            "BD9 360 3B",
+            "BD9 360 3B6A",
+            "BD9 360 3B_",
+            "BD9.360.3B6",
+            "BD9 360 3B中",
+            "BD9 360 3B6!",
+        ] {
+            assert!(
+                canonical_device_id(invalid).is_none(),
+                "should reject {invalid:?}"
+            );
+        }
+    }
+
+    #[test]
+    fn display_device_id_groups_nine_chars_in_threes() {
+        assert_eq!(display_device_id("BD93603B6"), "BD9 360 3B6");
+        assert_eq!(display_device_id("246813579"), "246 813 579");
+        assert_eq!(display_device_id("short"), "short");
+        // 显示格式可以再规范化回同一个 canonical ID。
+        let canonical = canonical_device_id("BD93603B6").unwrap();
+        assert_eq!(
+            canonical_device_id(&display_device_id(&canonical)).as_deref(),
+            Some("BD93603B6")
+        );
+    }
+
+    #[test]
+    fn success_message_contains_transport_and_attempt_count() {
+        assert_eq!(
+            format_connect_success("P2P 直连", 2),
+            "已连接：P2P 直连（尝试 2 级）"
+        );
+        assert_eq!(
+            format_connect_success("TURN 中继", 4),
+            "已连接：TURN 中继（尝试 4 级）"
+        );
+    }
+
+    #[test]
+    fn connect_failed_message_lists_every_attempt() {
+        let report = ConnectReport {
+            attempts: vec![
+                AttemptRecord {
+                    level: Level::LanDirect,
+                    outcome: AttemptOutcome::Failed,
+                    elapsed_ms: 0,
+                    detail: Some("not implemented".to_string()),
+                },
+                AttemptRecord {
+                    level: Level::P2p,
+                    outcome: AttemptOutcome::TimedOut,
+                    elapsed_ms: 500,
+                    detail: Some("超时（500 ms）".to_string()),
+                },
+            ],
+            final_level: None,
+            elapsed_ms: 500,
+        };
+        let text = format_connect_failure(&FlowError::ConnectFailed(report));
+        assert!(text.starts_with("连接失败（已尝试 2 级）"), "{text}");
+        assert!(
+            text.contains("L1 局域网直连=失败（not implemented）"),
+            "{text}"
+        );
+        assert!(
+            text.contains("L2 P2P 直连=超时（超时（500 ms））"),
+            "{text}"
+        );
+    }
+
+    #[test]
+    fn connect_failed_message_handles_empty_report() {
+        let report = ConnectReport {
+            attempts: Vec::new(),
+            final_level: None,
+            elapsed_ms: 0,
+        };
+        let text = format_connect_failure(&FlowError::ConnectFailed(report));
+        assert_eq!(text, "连接失败：没有可尝试的层级");
+    }
+
+    #[test]
+    fn non_report_errors_use_the_error_display() {
+        let text = format_connect_failure(&FlowError::PeerOffline("BD93603B6".to_string()));
+        assert!(text.starts_with("连接失败："));
+        assert!(text.contains("BD93603B6"), "{text}");
+        assert!(text.contains("offline"), "{text}");
+    }
+
+    #[test]
+    fn long_attempt_details_are_truncated() {
+        let report = ConnectReport {
+            attempts: vec![AttemptRecord {
+                level: Level::TcpRelay,
+                outcome: AttemptOutcome::Failed,
+                elapsed_ms: 1,
+                detail: Some("x".repeat(200)),
+            }],
+            final_level: None,
+            elapsed_ms: 1,
+        };
+        let text = format_connect_failure(&FlowError::ConnectFailed(report));
+        assert!(text.contains('…'), "{text}");
+        assert!(text.chars().count() < 160, "{text}");
+    }
+
+    #[test]
+    fn remote_state_tracks_connecting_connected_and_disconnected() {
+        let state = RemoteFlowState::new();
+        assert!(!state.snapshot().active);
+
+        let token = state.begin();
+        assert!(state.is_current(&token));
+        let snapshot = state.snapshot();
+        assert!(snapshot.active);
+        assert!(!snapshot.connected);
+        assert_eq!(snapshot.transport, "正在连接…");
+
+        assert!(state.mark_connected(&token, "P2P 直连"));
+        let snapshot = state.snapshot();
+        assert!(snapshot.active);
+        assert!(snapshot.connected);
+        assert_eq!(snapshot.transport, "P2P 直连");
+
+        assert!(state.mark_disconnected(&token));
+        let snapshot = state.snapshot();
+        assert!(!snapshot.active);
+        assert!(!snapshot.connected);
+        assert_eq!(snapshot.transport, "未连接");
+    }
+
+    #[test]
+    fn a_new_session_cancels_the_previous_one() {
+        let state = RemoteFlowState::new();
+        let first = state.begin();
+        let second = state.begin();
+
+        assert!(first.is_cancelled());
+        assert!(!second.is_cancelled());
+        assert!(!state.is_current(&first));
+        assert!(state.is_current(&second));
+        assert_eq!(first.generation() + 1, second.generation());
+        // 旧会话迟到的结果不能覆盖新会话状态。
+        assert!(!state.mark_connected(&first, "TCP 中继"));
+        assert!(!state.mark_disconnected(&first));
+        assert_eq!(state.snapshot().transport, "正在连接…");
+
+        assert!(state.mark_connected(&second, "TURN 中继"));
+        assert_eq!(state.snapshot().transport, "TURN 中继");
+    }
+
+    #[test]
+    fn cancel_stops_the_session_and_resets_the_snapshot() {
+        let state = RemoteFlowState::new();
+        let token = state.begin();
+        state.cancel();
+
+        assert!(token.is_cancelled());
+        assert!(!state.is_current(&token));
+        let snapshot = state.snapshot();
+        assert!(!snapshot.active);
+        assert!(!snapshot.connected);
+        assert_eq!(snapshot.transport, "未连接");
+        assert!(!state.mark_connected(&token, "P2P 直连"));
+    }
+}

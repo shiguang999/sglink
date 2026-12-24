@@ -3,6 +3,12 @@
 //! upgrade (`GET /relay?token=...`), relay token issuance
 //! (`POST /api/relay-token`), account/device/TURN APIs and `/health`.
 //!
+//! Every `/api/*` response carries permissive CORS headers so the 9589 web
+//! client (same host, different port) can call the 9585 API from the browser;
+//! `OPTIONS` preflights under `/api/*` are answered with 204 before routing.
+//! WebSocket endpoints (`/ws`, `/relay`) are not CORS-protected and stay
+//! untouched.
+//!
 //! Signaling messages are JSON text frames (see `README.md` for the protocol
 //! table). The online-device directory lives in memory only.
 
@@ -13,7 +19,9 @@ use std::time::Duration;
 
 use axum::body::Bytes;
 use axum::extract::ws::{Message, WebSocket, WebSocketUpgrade};
-use axum::extract::{Query, State};
+use axum::extract::{Query, Request, State};
+use axum::http::{HeaderValue, Method, StatusCode, header};
+use axum::middleware::{self, Next};
 use axum::response::{IntoResponse, Response};
 use axum::routing::{get, post};
 use axum::{Json, Router};
@@ -42,7 +50,50 @@ pub(crate) fn router(state: AppState) -> Router {
         .merge(auth::routes())
         .merge(devices::routes())
         .merge(turn::routes())
+        .layer(middleware::from_fn(api_cors))
         .with_state(state)
+}
+
+/// CORS for `/api/*` only. The 9589 web client calls the 9585 API cross-origin
+/// (same host, different port); `Access-Control-Allow-Origin: *` is safe here
+/// because the API authenticates with an explicit `Authorization: Bearer`
+/// header, never with cookies/ambient credentials.
+///
+/// Preflights (`OPTIONS /api/...`) are answered with 204 and the allowed
+/// methods/headers. Note that axum's `Router::layer` wraps the whole router,
+/// so this runs before route matching and can short-circuit preflights even
+/// though no `OPTIONS` route is registered.
+async fn api_cors(request: Request, next: Next) -> Response {
+    if !request.uri().path().starts_with("/api/") {
+        return next.run(request).await;
+    }
+    if request.method() == Method::OPTIONS {
+        let mut response = StatusCode::NO_CONTENT.into_response();
+        let headers = response.headers_mut();
+        headers.insert(
+            header::ACCESS_CONTROL_ALLOW_ORIGIN,
+            HeaderValue::from_static("*"),
+        );
+        headers.insert(
+            header::ACCESS_CONTROL_ALLOW_METHODS,
+            HeaderValue::from_static("GET, POST, OPTIONS"),
+        );
+        headers.insert(
+            header::ACCESS_CONTROL_ALLOW_HEADERS,
+            HeaderValue::from_static("Authorization, Content-Type"),
+        );
+        headers.insert(
+            header::ACCESS_CONTROL_MAX_AGE,
+            HeaderValue::from_static("600"),
+        );
+        return response;
+    }
+    let mut response = next.run(request).await;
+    response.headers_mut().insert(
+        header::ACCESS_CONTROL_ALLOW_ORIGIN,
+        HeaderValue::from_static("*"),
+    );
+    response
 }
 
 async fn root() -> Json<Value> {

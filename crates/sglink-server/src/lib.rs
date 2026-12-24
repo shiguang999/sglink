@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 //! SgLink Rust server (v2): 9585 signaling + self-hosted TCP relay + account,
-//! device and TURN-credential APIs, 9588 admin API + console, and 9589 web
-//! placeholder, in one binary. Account, session and device state is persisted
+//! device and TURN-credential APIs, 9588 admin API + console, and the 9589
+//! web client, in one binary. Account, session and device state is persisted
 //! in SQLite (`--db` / `SGLINK_DB_PATH`, default `sglink.db`).
 //!
 //! See this crate's `README.md` for CLI/environment configuration, the route

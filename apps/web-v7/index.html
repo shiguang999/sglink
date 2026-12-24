@@ -1,0 +1,192 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>SgLink · Web 客户端</title>
+<meta name="description" content="SgLink Web 客户端：浏览器原生 WebRTC 远程连接（9589），信令与 API 在 9585。">
+<meta name="color-scheme" content="light">
+<link rel="icon" type="image/svg+xml" href="/favicon.svg">
+<link rel="stylesheet" href="/app.css">
+<script src="/app.js" defer></script>
+</head>
+<body>
+<a class="skip-link" href="#main">跳到主要内容</a>
+<div class="shell">
+  <aside class="sidebar" aria-label="SgLink Web 客户端侧栏">
+    <div class="brand">
+      <span class="brand-mark" aria-hidden="true">sg</span>
+      <div class="brand-text"><strong>SgLink</strong><span>Web 客户端</span></div>
+    </div>
+    <div class="side-status">
+      <span class="dot" id="side-signal-dot" aria-hidden="true"></span>
+      <span id="side-signal-text">信令未连接</span>
+    </div>
+    <nav class="side-nav" aria-label="页面分区">
+      <a href="#identity"><span>01</span>本机身份</a>
+      <a href="#account"><span>02</span>账号与设备</a>
+      <a href="#connect"><span>03</span>连接目标</a>
+      <a href="#session"><span>04</span>会话</a>
+    </nav>
+    <div class="side-spacer"></div>
+    <div class="side-identity">
+      <span class="side-label">当前设备 ID</span>
+      <code id="side-device-id">—</code>
+    </div>
+    <div class="side-endpoints">
+      <div><span>API</span><code id="endpoint-api">—</code></div>
+      <div><span>WS</span><code id="endpoint-ws">—</code></div>
+    </div>
+    <p class="side-foot">SgLink v7 · WP9a<br>纯静态页面 · 无构建步骤</p>
+  </aside>
+
+  <main id="main" class="main">
+    <header class="page-head">
+      <div>
+        <h1>远程连接 <span class="head-tag">Web</span></h1>
+        <p class="sub">浏览器原生 WebRTC · P2P DataChannel · 信令与 API 9585 · 页面 9589</p>
+      </div>
+      <div class="head-pills">
+        <span class="pill" id="pill-signal"><i aria-hidden="true"></i><span id="pill-signal-text">信令未连接</span></span>
+        <span class="pill" id="pill-conn"><i aria-hidden="true"></i><span id="pill-conn-text">未连接</span></span>
+      </div>
+    </header>
+    <noscript><p class="noscript">此页面需要启用 JavaScript 才能注册信令、登录账号并发起 WebRTC 连接。</p></noscript>
+
+    <section class="card" id="identity" aria-labelledby="identity-title">
+      <div class="card-head">
+        <h2 id="identity-title"><span class="step">01</span>本机身份</h2>
+        <span class="card-note">无需登录即可连接</span>
+      </div>
+      <p class="desc">本页自动生成 9 位大写字母/数字设备 ID，并以它注册到信令服务器 <code id="sig-endpoint">—</code>。自定义 ID 区分大小写；同一 ID 的多个连接会同时收到信令。</p>
+      <div class="field-row">
+        <label class="field grow" for="device-id">
+          <span class="field-label">本机设备 ID</span>
+          <input id="device-id" name="device-id" type="text" maxlength="128" spellcheck="false" autocomplete="off" autocapitalize="characters" placeholder="例如 A7K2M9QX4">
+        </label>
+        <button id="btn-apply-id" class="btn primary" type="button">应用并上线</button>
+        <button id="btn-new-id" class="btn ghost" type="button">换一个 ID</button>
+      </div>
+      <p id="identity-status" class="status-line" role="status" aria-live="polite">正在初始化…</p>
+    </section>
+
+    <section class="card" id="account" aria-labelledby="account-title">
+      <div class="card-head">
+        <h2 id="account-title"><span class="step">02</span>账号与设备</h2>
+        <span class="card-note" id="account-note">可选 · 登录后可查看我的设备</span>
+      </div>
+      <p class="desc">账号用于保存「我的设备」列表（<code>GET /api/devices</code>）；不登录也能通过设备 ID 直连。登录 token 只保存在本页内存，不写 Cookie / localStorage，刷新页面后需重新登录。</p>
+
+      <div id="auth-guest">
+        <div class="seg" role="tablist" aria-label="登录或注册">
+          <button class="seg-btn active" id="tab-login" type="button" role="tab" aria-selected="true" aria-controls="login-form" data-auth-tab="login">登录</button>
+          <button class="seg-btn" id="tab-register" type="button" role="tab" aria-selected="false" aria-controls="register-form" data-auth-tab="register">注册</button>
+        </div>
+
+        <form id="login-form" class="auth-form" role="tabpanel" aria-labelledby="tab-login" novalidate>
+          <label class="field grow" for="login-identifier">
+            <span class="field-label">邮箱或用户名</span>
+            <input id="login-identifier" name="identifier" type="text" autocomplete="username" spellcheck="false" placeholder="alice@example.com 或 alice">
+          </label>
+          <label class="field grow" for="login-password">
+            <span class="field-label">密码</span>
+            <input id="login-password" name="password" type="password" autocomplete="current-password" placeholder="至少 8 字节">
+          </label>
+          <button id="btn-login" class="btn primary" type="submit">登录</button>
+        </form>
+
+        <form id="register-form" class="auth-form" role="tabpanel" aria-labelledby="tab-register" novalidate hidden>
+          <label class="field grow" for="register-email">
+            <span class="field-label">邮箱</span>
+            <input id="register-email" name="email" type="email" autocomplete="email" spellcheck="false" placeholder="alice@example.com">
+          </label>
+          <label class="field grow" for="register-username">
+            <span class="field-label">用户名</span>
+            <input id="register-username" name="username" type="text" autocomplete="username" spellcheck="false" placeholder="3–32 位字母/数字/._-">
+          </label>
+          <label class="field grow" for="register-password">
+            <span class="field-label">密码</span>
+            <input id="register-password" name="password" type="password" autocomplete="new-password" placeholder="至少 8 字节">
+          </label>
+          <button id="btn-register" class="btn primary" type="submit">注册并登录</button>
+        </form>
+        <p id="auth-status" class="status-line" role="status" aria-live="polite">未登录。可登录查看设备列表，或直接填写对方设备 ID 连接。</p>
+      </div>
+
+      <div id="auth-user" hidden>
+        <div class="account-bar">
+          <div class="avatar" id="account-avatar" aria-hidden="true">?</div>
+          <div class="account-meta">
+            <strong id="account-name">—</strong>
+            <span id="account-email">—</span>
+          </div>
+          <div class="account-actions">
+            <button id="btn-register-device" class="btn primary small" type="button">登记本机为我的设备</button>
+            <button id="btn-refresh-devices" class="btn ghost small" type="button">刷新设备</button>
+            <button id="btn-logout" class="btn ghost small" type="button">退出登录</button>
+          </div>
+        </div>
+        <p id="devices-status" class="status-line" role="status" aria-live="polite">登录后显示设备列表。</p>
+        <ul id="device-list" class="device-list" aria-live="polite"></ul>
+      </div>
+    </section>
+
+    <section class="card" id="connect" aria-labelledby="connect-title">
+      <div class="card-head">
+        <h2 id="connect-title"><span class="step">03</span>连接目标</h2>
+        <span class="card-note">L2 P2P → L4 TURN</span>
+      </div>
+      <p class="desc">输入对方设备 ID，或从上方设备列表点「连接」。角色由 <code>device_id</code> 字典序决定：较小的一方是 offerer（发 <code>rtc_offer</code>），较大的一方是 answerer（回 <code>rtc_answer</code>）。</p>
+      <div class="field-row">
+        <label class="field grow" for="peer-id">
+          <span class="field-label">对方设备 ID</span>
+          <input id="peer-id" name="peer-id" type="text" maxlength="128" spellcheck="false" autocomplete="off" autocapitalize="characters" placeholder="例如 B8N3P5RW2">
+        </label>
+        <button id="btn-connect" class="btn primary" type="button">连接</button>
+        <button id="btn-disconnect" class="btn ghost" type="button" disabled>断开</button>
+      </div>
+      <p id="role-hint" class="hint">填写对方设备 ID 后，这里会显示本机将担任 offerer 还是 answerer。</p>
+
+      <div class="conn-panel" id="conn-panel" data-state="idle">
+        <div class="conn-line">
+          <span class="state-dot" id="conn-dot" aria-hidden="true"></span>
+          <strong id="conn-status">未连接</strong>
+          <span id="conn-sub" class="conn-sub">填写对方设备 ID 后点击「连接」。</span>
+        </div>
+        <dl class="facts">
+          <div><dt>角色</dt><dd id="fact-role">—</dd></div>
+          <div><dt>层级</dt><dd id="fact-level">—</dd></div>
+          <div><dt>ICE 状态</dt><dd id="fact-ice">—</dd></div>
+          <div><dt>DataChannel</dt><dd id="fact-dc">—</dd></div>
+        </dl>
+      </div>
+    </section>
+
+    <section class="card" id="session" aria-labelledby="session-title">
+      <div class="card-head">
+        <h2 id="session-title"><span class="step">04</span>会话</h2>
+        <span class="pill" id="pill-dc"><i aria-hidden="true"></i><span id="pill-dc-text">DataChannel 未打开</span></span>
+        <button id="btn-clear-log" class="btn ghost small" type="button">清空记录</button>
+      </div>
+      <p class="desc">DataChannel 标签 <code>sglink</code>，非 trickle SDP。收到的文本与二进制帧、连接事件都会记录在下方；文本消息通过输入框发送。</p>
+      <div id="message-log" class="message-log" role="log" aria-live="polite" aria-label="会话消息与事件记录"></div>
+      <div class="composer">
+        <label class="sr-only" for="message-input">要发送的文本消息</label>
+        <textarea id="message-input" rows="2" placeholder="输入要发送的文本，Enter 发送，Shift+Enter 换行" disabled></textarea>
+        <div class="composer-actions">
+          <button id="btn-send" class="btn primary" type="button" disabled>发送</button>
+          <button id="btn-send-binary" class="btn ghost small" type="button" disabled title="发送 8 字节二进制测试帧（00 01 02 03 04 05 06 07）">发送二进制示例</button>
+        </div>
+      </div>
+      <p id="composer-hint" class="hint">连接建立并打开 DataChannel 后才能收发消息。</p>
+    </section>
+
+    <footer class="page-foot">
+      <p><strong>协议</strong>：与 <code>sglink-flow</code> 一致——<code>rtc_offer</code> / <code>rtc_answer</code> 经 <code>/ws</code> 信令转发；L2 不带 <code>level</code>，L4 带 <code>"level":"turn"</code>；DataChannel 标签 <code>sglink</code>。</p>
+      <p><strong>回退</strong>：浏览器不支持 L3 自研 TCP 中继；本页先尝试 L2 P2P（STUN <code>stun:&lt;host&gt;:9585</code>），失败后若 9585 已配置 <code>SGLINK_TURN_SECRET</code> 再尝试 L4 TURN。全失败时给出原因，可重新点击「连接」重试。</p>
+      <p><strong>端点</strong>：默认推导为同 host 的 9585 端口；也可在 URL 加 <code>?server=host:port</code> 覆盖（例如 <code>/app?server=127.0.0.1:19585</code>）。</p>
+    </footer>
+  </main>
+</div>
+</body>
+</html>

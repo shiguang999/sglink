@@ -4,6 +4,8 @@
 //! 设计稿见 docs/design/mockups/。本程序目前是 P1 骨架：
 //! - 显示真实设备 ID（sglink-identity）
 //! - 「启动互联」按钮驱动 sglink-interconnect 的监听状态（P1 只做状态展示）
+//! - 「远程 → ID 连接」走 `sglink-flow`（`/ws` 信令 + 四级回落）；IP 连接暂留旧的
+//!   本地 TCP 直连（`LinkService::connect_direct`）
 //! - 后续接 QUIC/回环链路、镜像窗口
 
 // Slint 生成代码不实现 Debug；workspace 的 missing_debug_implementations 会让 -D warnings 失败
@@ -13,6 +15,7 @@ slint::include_modules!();
 
 use sglink_ui::frame;
 use sglink_ui::link_service::LinkService;
+use sglink_ui::remote_flow::{self, FlowSessionToken, RemoteFlowState};
 use sglink_ui::video;
 
 use std::sync::Arc;
@@ -44,6 +47,13 @@ fn main() -> Result<(), slint::PlatformError> {
         id_hex[0..3].to_uppercase(),
         id_hex[3..6].to_uppercase(),
         id_hex[6..9].to_uppercase()
+    );
+    // 新信令/flow 使用的 canonical device ID：9 位大写字母数字、无空格（`BD93603B6`）。
+    // 显示仍用带空格的 short_id；旧 link_service / IP 直连仍使用完整 id_hex。
+    let local_device_id = short_id.replace(' ', "");
+    debug_assert_eq!(
+        remote_flow::canonical_device_id(&local_device_id).as_deref(),
+        Some(local_device_id.as_str())
     );
     let access_code = match sglink_ui::identity_store::load_or_create_code(&config_dir) {
         Ok(code) => code,
@@ -167,7 +177,7 @@ fn main() -> Result<(), slint::PlatformError> {
                 ui.set_remote_tab(mode);
                 ui.set_remote_connect_result(
                     if mode == 0 {
-                        "ID 连接：输入 9 位设备 ID"
+                        "ID 连接：输入 9 位设备 ID（字母或数字）"
                     } else {
                         "IP 连接：输入 对方IP:端口"
                     }
@@ -182,7 +192,7 @@ fn main() -> Result<(), slint::PlatformError> {
             if let Some(ui) = window_weak.upgrade() {
                 // P1：文本框弹窗在 P2 实现，这里填入示例值便于验证交互
                 let sample = if ui.get_remote_tab() == 0 {
-                    "246 813 579"
+                    "BD9 360 3B6"
                 } else {
                     "192.168.1.238:52888"
                 };
@@ -204,6 +214,9 @@ fn main() -> Result<(), slint::PlatformError> {
 
     // 互联监听：真正调用 sglink-interconnect（TCP 19222 + 帧通道）
     let service = Arc::new(LinkService::new());
+    // ID 模式的 flow 连接状态：定时刷新用它覆盖 LinkService 的 connected/transport，
+    // 否则旧的 LinkService 快照会把 flow 连接状态每 400ms 覆盖回「未连接」。
+    let remote_state = RemoteFlowState::new();
     // 自动化/无头验证用：SGLINK_AUTOSTART_LINK=1 启动即监听，SGLINK_OPEN_MIRROR=1 直接打开镜像窗口
     if std::env::var("SGLINK_AUTOSTART_LINK").as_deref() == Ok("1") {
         let port = std::env::var("SGLINK_LINK_PORT")
@@ -216,9 +229,10 @@ fn main() -> Result<(), slint::PlatformError> {
         let window_weak = window.as_weak();
         let direct = service.clone();
         let service_for_p2p = service.clone();
-        let lookup = service.clone();
         let service_for_relay = service.clone();
         let id_for_relay = id_hex.clone();
+        let local_device_id_for_connect = local_device_id.clone();
+        let remote_state_for_connect = remote_state.clone();
         window.on_connect_remote(move || {
             let Some(ui) = window_weak.upgrade() else {
                 return;
@@ -229,9 +243,13 @@ fn main() -> Result<(), slint::PlatformError> {
                 return;
             }
             if ui.get_remote_tab() == 0 {
-                let digits: String = value.chars().filter(|c| c.is_ascii_digit()).collect();
-                if digits.len() != 9 {
-                    ui.set_remote_connect_result("设备 ID 需要 9 位数字".into());
+                // 设备 ID：去空白/连字符、转大写后必须恰好 9 位 [A-Z0-9]。
+                let Some(remote_device_id) = remote_flow::canonical_device_id(&value) else {
+                    ui.set_remote_connect_result("设备 ID 需要 9 位字母或数字".into());
+                    return;
+                };
+                if remote_device_id == local_device_id_for_connect {
+                    ui.set_remote_connect_result("不能连接本机设备 ID".into());
                     return;
                 }
                 // D09=B：设备 ID + 6 位连接码。连接码校验的握手接入在下一步（M0 安全基线）。
@@ -240,28 +258,30 @@ fn main() -> Result<(), slint::PlatformError> {
                     ui.set_remote_connect_result("请输入对方显示的 6 位连接码".into());
                     return;
                 }
-            } else if !value.contains(':') {
+                // ID 模式：新信令 + sglink-flow 四级回落（L1 未实现 → L2 P2P → L3 TCP 中继 → L4 TURN）。
+                let server = ui.get_relay_address().to_string();
+                let token = remote_state_for_connect.begin();
+                ui.set_remote_connect_result(format!("正在连接 {remote_device_id} …").into());
+                spawn_flow_connect(
+                    window_weak.clone(),
+                    remote_state_for_connect.clone(),
+                    direct.clone(),
+                    token,
+                    server,
+                    local_device_id_for_connect.clone(),
+                    remote_device_id,
+                );
+                return;
+            }
+            if !value.contains(':') {
                 ui.set_remote_connect_result("IP 连接需要「IP:端口」格式".into());
                 return;
             }
 
-            // 传输方式自动判断：IP 模式直接按地址直连；ID 模式先向服务器查地址
-            let direct_address = if value.contains(':') {
-                value.clone()
-            } else {
-                let digits: String = value.chars().filter(|c| c.is_ascii_digit()).collect();
-                let relay_server = ui.get_relay_address().to_string();
-                match lookup.lookup_device(&relay_server, &digits) {
-                    Some(address) => address,
-                    None => {
-                        ui.set_remote_connect_result(
-                            format!("服务器未登记设备 {digits}，直接尝试经服务器配对…").into(),
-                        );
-                        String::new()
-                    }
-                }
-            };
-            ui.set_remote_connect_result(format!("正在直连 {direct_address} …").into());
+            // IP 模式：暂时保留旧路径——本地直接 TCP（connect_direct），
+            // 失败时仍沿用旧的 P2P / 中继回落；不走 sglink-flow。
+            remote_state_for_connect.cancel();
+            ui.set_remote_connect_result(format!("正在直连 {value} …").into());
             let direct_service = direct.clone();
             let p2p_service = service_for_p2p.clone();
             let relay_service = service_for_relay.clone();
@@ -270,10 +290,9 @@ fn main() -> Result<(), slint::PlatformError> {
             let device = id_for_relay.clone();
             let window_for_worker = window_weak.clone();
             std::thread::spawn(move || {
-                let direct_ok =
-                    direct_service.connect_direct(direct_address.clone(), device.clone());
+                let direct_ok = direct_service.connect_direct(value.clone(), device.clone());
                 let message = if direct_ok {
-                    format!("已直连 {direct_address}")
+                    format!("已直连 {value}")
                 } else {
                     // 局域网直连不通 → 尝试 P2P 打洞（STUN + 候选交换 + QUIC）
                     let p2p_ok = p2p_service.connect_p2p(
@@ -288,22 +307,32 @@ fn main() -> Result<(), slint::PlatformError> {
                         format!("直连与 P2P 均不可用，已走服务器中继（{relay_address}）")
                     }
                 };
-                let _ = window_for_worker.upgrade().map(|ui| {
-                    ui.set_remote_connect_result(message.into());
+                let _ = slint::invoke_from_event_loop(move || {
+                    if let Some(ui) = window_for_worker.upgrade() {
+                        ui.set_remote_connect_result(message.into());
+                    }
                 });
             });
         });
     }
 
-    // 向服务器登记本机地址并保持刷新（供「ID 连接」自动寻址；失败不影响局域网直连）
-    service.register_to_server(&server_address, &id_hex.clone(), 19222);
-    let _keepalive =
-        service.spawn_registration_keepalive(server_address.clone(), id_hex.clone(), 19222);
+    // 启动即用新 `/ws` 信令 `register(device_id)` 保持设备在线（取代旧 HTTP 目录注册；
+    // 旧的 register_to_server / spawn_registration_keepalive 走 sglink-relay 协议，
+    // 与新 Rust 服务器不兼容，已不再调用）。断线后由后台线程自动重连。
+    let _presence = {
+        let log_service = service.clone();
+        remote_flow::spawn_presence(
+            server_address.clone(),
+            local_device_id.clone(),
+            move |text| log_service.log(text),
+        )
+    };
 
     // 聊天：纯文本，走互联链路（未连接时提示）
     {
         let window_weak = window.as_weak();
         let service = service.clone();
+        let remote_state = remote_state.clone();
         window.on_chat_send(move |text| {
             let text = text.to_string();
             if text.trim().is_empty() {
@@ -315,7 +344,7 @@ fn main() -> Result<(), slint::PlatformError> {
                 if !sent {
                     service.log("发送失败：请先在「远程」或「互联」页连接手机");
                 }
-                refresh(&ui, &service);
+                refresh(&ui, &service, &remote_state);
             }
         });
     }
@@ -325,6 +354,7 @@ fn main() -> Result<(), slint::PlatformError> {
         let window_weak = window.as_weak();
         let service = service.clone();
         let local_id = id_hex.clone();
+        let remote_state = remote_state.clone();
         window.on_connect_relay(move || {
             let Some(ui) = window_weak.upgrade() else {
                 return;
@@ -335,6 +365,8 @@ fn main() -> Result<(), slint::PlatformError> {
                 ui.set_remote_connect_result("请先填写房间号（两端必须一致）".into());
                 return;
             }
+            // 旧中继与 flow 是两套连接状态：开始旧中继前取消正在进行的 flow 会话。
+            remote_state.cancel();
             ui.set_remote_connect_result(format!("正在经中继连接 {address} / {room} …").into());
             service.start_via_relay(address, room, local_id.clone());
         });
@@ -357,6 +389,7 @@ fn main() -> Result<(), slint::PlatformError> {
     {
         let window_weak = window.as_weak();
         let service = service.clone();
+        let remote_state = remote_state.clone();
         window.on_toggle_listen(move || {
             let Some(ui) = window_weak.upgrade() else {
                 return;
@@ -366,18 +399,19 @@ fn main() -> Result<(), slint::PlatformError> {
             } else {
                 service.start(19222, device_id.clone());
             }
-            refresh(&ui, &service);
+            refresh(&ui, &service, &remote_state);
         });
     }
     {
         let window_weak = window.as_weak();
         let service = service.clone();
+        let remote_state = remote_state.clone();
         window.on_allow_firewall(move || {
             service.log(
                 "防火墙：请以管理员执行 enable-firewall.ps1（TCP 19222 / UDP 1716 / UDP 19223）",
             );
             if let Some(ui) = window_weak.upgrade() {
-                refresh(&ui, &service);
+                refresh(&ui, &service, &remote_state);
             }
         });
     }
@@ -385,13 +419,14 @@ fn main() -> Result<(), slint::PlatformError> {
     {
         let window_weak = window.as_weak();
         let service = service.clone();
+        let remote_state = remote_state.clone();
         let timer = slint::Timer::default();
         timer.start(
             slint::TimerMode::Repeated,
             std::time::Duration::from_millis(400),
             move || {
                 if let Some(ui) = window_weak.upgrade() {
-                    refresh(&ui, &service);
+                    refresh(&ui, &service, &remote_state);
                 }
             },
         );
@@ -556,6 +591,7 @@ fn main() -> Result<(), slint::PlatformError> {
     {
         let window_weak = window.as_weak();
         let service = service.clone();
+        let remote_state = remote_state.clone();
         window.on_transport_changed(move |mode| {
             if let Some(ui) = window_weak.upgrade() {
                 ui.set_transport_mode(mode);
@@ -566,7 +602,7 @@ fn main() -> Result<(), slint::PlatformError> {
                 };
                 service.log(format!("传输优先级切换为：{name}"));
                 ui.set_transport(name.into());
-                refresh(&ui, &service);
+                refresh(&ui, &service, &remote_state);
             }
         });
     }
@@ -585,14 +621,169 @@ fn main() -> Result<(), slint::PlatformError> {
     window.run()
 }
 
-fn refresh(ui: &MainWindow, service: &LinkService) {
+/// 把远程连接的 UI 状态写回 Slint 事件循环线程（Slint 属性只能在 UI 线程写）。
+/// 写入前再核对一次会话代号，避免已取消/被替换的旧会话迟到覆盖新会话。
+fn update_remote_ui(
+    window: &slint::Weak<MainWindow>,
+    state: &RemoteFlowState,
+    token: &FlowSessionToken,
+    connected: bool,
+    transport: &str,
+    result: &str,
+) {
+    let window = window.clone();
+    let state = state.clone();
+    let token = token.clone();
+    let transport = transport.to_string();
+    let result = result.to_string();
+    let _ = slint::invoke_from_event_loop(move || {
+        if !state.is_current(&token) {
+            return;
+        }
+        if let Some(ui) = window.upgrade() {
+            ui.set_connected(connected);
+            ui.set_transport(transport.into());
+            ui.set_remote_connect_result(result.into());
+        }
+    });
+}
+
+/// 在后台线程里跑一次 ID 模式连接（`sglink-flow` 新信令 + 四级回落）：
+/// 建连 → 更新 UI → 用 `Connection::recv_timeout(500ms)` 保活直到断开/取消。
+fn spawn_flow_connect(
+    window: slint::Weak<MainWindow>,
+    state: RemoteFlowState,
+    service: Arc<LinkService>,
+    token: FlowSessionToken,
+    server: String,
+    local_device_id: String,
+    remote_device_id: String,
+) {
+    let state_for_error = state.clone();
+    let token_for_error = token.clone();
+    let window_for_error = window.clone();
+    let service_for_error = service.clone();
+    let spawned = std::thread::Builder::new()
+        .name(format!("sglink-flow-{remote_device_id}"))
+        .spawn(move || {
+            let runtime = match tokio::runtime::Builder::new_current_thread()
+                .enable_all()
+                .build()
+            {
+                Ok(runtime) => runtime,
+                Err(error) => {
+                    let text = format!("连接失败：无法创建异步运行时（{error}）");
+                    service.log(format!("[远程] {text}"));
+                    if state.mark_disconnected(&token) {
+                        update_remote_ui(&window, &state, &token, false, "未连接", &text);
+                    }
+                    return;
+                }
+            };
+            runtime.block_on(async move {
+                let outcome = tokio::select! {
+                    result = remote_flow::connect_flow(&server, &local_device_id, &remote_device_id) => Some(result),
+                    _ = remote_flow::wait_cancelled(token.cancel_flag()) => None,
+                };
+                let flow = match outcome {
+                    // 已被新的连接请求 / IP 模式取消：旧会话不能覆盖新会话的 UI。
+                    None => return,
+                    Some(Err(error)) => {
+                        let text = remote_flow::format_connect_failure(&error);
+                        service.log(format!("[远程] {text}"));
+                        if state.mark_disconnected(&token) {
+                            update_remote_ui(&window, &state, &token, false, "未连接", &text);
+                        }
+                        return;
+                    }
+                    Some(Ok(flow)) => flow,
+                };
+
+                let remote_flow::FlowConnection {
+                    mut client,
+                    mut connection,
+                    message,
+                } = flow;
+                let transport = connection.transport_label();
+                if state.mark_connected(&token, transport) {
+                    service.log(format!("[远程] {message}"));
+                    update_remote_ui(&window, &state, &token, true, transport, &message);
+                } else {
+                    // 建连成功但会话已被取消：立即关闭，避免泄漏。
+                    let _ = connection.close().await;
+                    let _ = client.close().await;
+                    return;
+                }
+
+                // 连接保活：读消息 / 等断线；每 500ms 检查一次取消。
+                let mut disconnect_reason = None;
+                loop {
+                    if token.is_cancelled() {
+                        break;
+                    }
+                    match connection
+                        .recv_timeout(std::time::Duration::from_millis(500))
+                        .await
+                    {
+                        Ok(Some(_message)) => {
+                            // 数据面消息：当前只接连接状态，聊天/镜像仍走旧链路。
+                        }
+                        Ok(None) => {
+                            disconnect_reason = Some("对端已关闭连接".to_string());
+                            break;
+                        }
+                        Err(sglink_flow::FlowError::Timeout { .. }) => continue,
+                        Err(error) => {
+                            disconnect_reason = Some(format!("连接异常：{error}"));
+                            break;
+                        }
+                    }
+                }
+                let _ = connection.close().await;
+                let _ = client.close().await;
+
+                if state.mark_disconnected(&token) {
+                    let text = match disconnect_reason {
+                        Some(reason) => format!("连接已断开：{reason}"),
+                        None => "连接已断开".to_string(),
+                    };
+                    service.log(format!("[远程] {text}"));
+                    update_remote_ui(&window, &state, &token, false, "未连接", &text);
+                }
+            });
+        });
+    if let Err(error) = spawned {
+        // 线程创建失败极少见；此时闭包已被丢弃，用预先克隆的句柄回退为「未连接」。
+        let text = format!("连接失败：无法启动后台线程（{error}）");
+        service_for_error.log(format!("[远程] {text}"));
+        if state_for_error.mark_disconnected(&token_for_error) {
+            update_remote_ui(
+                &window_for_error,
+                &state_for_error,
+                &token_for_error,
+                false,
+                "未连接",
+                &text,
+            );
+        }
+    }
+}
+
+fn refresh(ui: &MainWindow, service: &LinkService, remote: &RemoteFlowState) {
     let snapshot = service.snapshot();
     ui.set_listening(snapshot.listening);
-    if !snapshot.transport.is_empty() {
-        ui.set_transport(snapshot.transport.as_str().into());
+    let remote_snapshot = remote.snapshot();
+    if remote_snapshot.active {
+        // flow 连接（连接中 / 已连接）优先于旧的 LinkService 状态。
+        ui.set_transport(remote_snapshot.transport.as_str().into());
+        ui.set_connected(remote_snapshot.connected);
+    } else {
+        if !snapshot.transport.is_empty() {
+            ui.set_transport(snapshot.transport.as_str().into());
+        }
+        ui.set_connected(snapshot.connected);
     }
     ui.set_listen_port(i32::from(snapshot.port));
-    ui.set_connected(snapshot.connected);
     ui.set_event_count(i32::try_from(snapshot.event_count).unwrap_or(i32::MAX));
     let lines: Vec<LogLine> = snapshot
         .logs

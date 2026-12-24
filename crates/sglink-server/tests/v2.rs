@@ -1120,8 +1120,8 @@ async fn admin_console_is_self_contained_and_admin_api_can_be_disabled() {
     }
     assert_eq!(get(admin, "/does-not-exist").await.status, 404);
 
-    // /health stays public and keeps its v1 service names; the web placeholder
-    // on 9589 and the signal listener on 9585 are untouched.
+    // /health stays public and keeps its v1 service names; the 9589 web client
+    // and the signal listener on 9585 are untouched.
     let health = get(admin, "/health").await;
     assert_eq!(health.status, 200);
     assert_eq!(health.json()["service"], json!("sglink-admin"));
@@ -1130,7 +1130,10 @@ async fn admin_console_is_self_contained_and_admin_api_can_be_disabled() {
     for path in ["/", "/app"] {
         let reply = get(web, path).await;
         assert_eq!(reply.status, 200);
-        assert!(reply.body.contains("SgLink Web 客户端 — 占位"));
+        assert!(
+            reply.body.contains("<title>SgLink · Web 客户端</title>"),
+            "9589 web client title missing at {path}"
+        );
     }
 
     server.shutdown().await;

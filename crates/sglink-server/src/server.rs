@@ -186,12 +186,12 @@ impl RunningServer {
         self.signal_addr
     }
 
-    /// Actual admin placeholder listener address, if this role started it.
+    /// Actual admin listener address, if this role started it.
     pub fn admin_addr(&self) -> Option<SocketAddr> {
         self.admin_addr
     }
 
-    /// Actual web placeholder listener address, if this role started it.
+    /// Actual web client listener address, if this role started it.
     pub fn web_addr(&self) -> Option<SocketAddr> {
         self.web_addr
     }
