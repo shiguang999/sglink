@@ -14,6 +14,9 @@ members = [
     "crates/sglink-ble",
     "crates/sglink-p2p",
     "crates/sglink-control",
+    "crates/sglink-connect",
+    "crates/sglink-devices",
+    "crates/sglink-server",
     "crates/sglink-ui",
 ]
 

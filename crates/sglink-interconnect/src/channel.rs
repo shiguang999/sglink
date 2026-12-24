@@ -9,6 +9,7 @@
 use std::io::{Read, Write};
 
 use serde::{Deserialize, Serialize};
+use sglink_identity::{AuthChallenge, AuthResponse, ClientAuthState, ServerAuthState};
 
 use crate::{
     CapabilityUpdate, DiscoveryAnnouncement, InterconnectEvent, InterconnectHello, LinkRole,
@@ -16,6 +17,12 @@ use crate::{
 
 /// Maximum frame payload accepted on an interconnect link (256 KiB).
 pub const MAX_INTERCONNECT_FRAME: usize = 256 * 1024;
+
+/// Handshake context bound into connection-code proofs for interconnect links.
+///
+/// Bump the version suffix if the authenticated handshake transcript or message
+/// order changes incompatibly.
+pub const AUTH_CONTEXT: &str = "sglink.interconnect/1";
 
 /// Errors raised while establishing or using a link.
 #[derive(Debug, thiserror::Error)]
@@ -32,6 +39,9 @@ pub enum ChannelError {
     /// Link closed by the peer.
     #[error("peer closed the link")]
     Closed,
+    /// Connection-code challenge-response authentication failed.
+    #[error("authentication failed: {0}")]
+    Auth(#[from] sglink_identity::AuthError),
 }
 
 /// 一条反向控制输入事件（PC → 手机）。
@@ -134,6 +144,10 @@ impl MediaPacket {
 pub enum LinkMessage {
     /// Handshake with role/identity/capabilities.
     Hello(InterconnectHello),
+    /// Connection-code challenge from the responder (sent after both Hellos).
+    AuthChallenge(AuthChallenge),
+    /// Connection-code proof from the initiator, answering [`AuthChallenge`].
+    AuthResponse(AuthResponse),
     /// Capability change after pairing.
     Capabilities(CapabilityUpdate),
     /// An interconnect event (notification/clipboard/file/...).
@@ -280,6 +294,68 @@ impl Link {
         Ok(link)
     }
 
+    /// Initiator side of the connection-code-authenticated handshake.
+    ///
+    /// Sends our hello, reads the peer hello, waits for the responder's
+    /// [`AuthChallenge`], verifies that it binds this handshake's device ids and
+    /// [`AUTH_CONTEXT`] and proves knowledge of `connection_code`, then sends
+    /// our [`AuthResponse`].
+    ///
+    /// A wrong code makes challenge verification fail (the responder cannot
+    /// prove knowledge of the code either), returning [`ChannelError::Auth`]
+    /// before any response is sent.
+    pub fn handshake_with_code<S: Read + Write>(
+        stream: &mut S,
+        local_hello: &InterconnectHello,
+        connection_code: &str,
+    ) -> Result<Self, ChannelError> {
+        write_message(stream, &LinkMessage::Hello(local_hello.clone()))?;
+        let link = Self::accept_hello(stream, local_hello)?;
+        let challenge = read_auth_challenge(stream)?;
+        if !challenge.binds(
+            local_hello.device_id.as_str(),
+            link.peer.device_id.as_str(),
+            AUTH_CONTEXT,
+        ) {
+            return Err(ChannelError::Protocol(
+                "auth challenge does not match the handshake".into(),
+            ));
+        }
+        let client = ClientAuthState::new(connection_code, challenge)?;
+        write_message(stream, &LinkMessage::AuthResponse(client.respond()))?;
+        Ok(link)
+    }
+
+    /// Responder side of the connection-code-authenticated handshake.
+    ///
+    /// Reads the initiator's hello, sends ours, issues a fresh single-use
+    /// challenge bound to both hello device ids and [`AUTH_CONTEXT`], and
+    /// verifies the initiator's [`AuthResponse`] in constant time.
+    ///
+    /// Each call creates a new [`ServerAuthState`] with a fresh nonce, so a
+    /// response replayed from an earlier handshake is rejected.
+    pub fn handshake_responder_with_code<S: Read + Write>(
+        stream: &mut S,
+        local_hello: &InterconnectHello,
+        connection_code: &str,
+    ) -> Result<Self, ChannelError> {
+        let link = Self::accept_hello(stream, local_hello)?;
+        write_message(stream, &LinkMessage::Hello(local_hello.clone()))?;
+        let mut server = ServerAuthState::new(
+            connection_code,
+            link.peer.device_id.as_str(),
+            local_hello.device_id.as_str(),
+            AUTH_CONTEXT,
+        )?;
+        write_message(
+            stream,
+            &LinkMessage::AuthChallenge(server.challenge().clone()),
+        )?;
+        let response = read_auth_response(stream)?;
+        server.verify_response(&response)?;
+        Ok(link)
+    }
+
     fn accept_hello<S: Read>(
         stream: &mut S,
         local_hello: &InterconnectHello,
@@ -334,10 +410,30 @@ impl Link {
     }
 }
 
+fn read_auth_message<S: Read>(stream: &mut S, what: &str) -> Result<LinkMessage, ChannelError> {
+    read_message(stream)?
+        .ok_or_else(|| ChannelError::Protocol(format!("peer closed before {what}")))
+}
+
+fn read_auth_challenge<S: Read>(stream: &mut S) -> Result<AuthChallenge, ChannelError> {
+    match read_auth_message(stream, "auth challenge")? {
+        LinkMessage::AuthChallenge(challenge) => Ok(challenge),
+        _ => Err(ChannelError::Protocol("expected auth challenge".into())),
+    }
+}
+
+fn read_auth_response<S: Read>(stream: &mut S) -> Result<AuthResponse, ChannelError> {
+    match read_auth_message(stream, "auth response")? {
+        LinkMessage::AuthResponse(response) => Ok(response),
+        _ => Err(ChannelError::Protocol("expected auth response".into())),
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
     use crate::{InterconnectSettings, PhoneCapabilities};
+    use sglink_identity::AUTH_PROTOCOL_VERSION;
 
     fn hello(role: LinkRole, phone: PhoneCapabilities) -> InterconnectHello {
         let mut hello = InterconnectHello::new(role, "00112233445566778899aabbccddeeff", "dev");
@@ -348,8 +444,22 @@ mod tests {
 
     #[test]
     fn frame_roundtrip_all_messages() {
+        let challenge = AuthChallenge {
+            version: AUTH_PROTOCOL_VERSION,
+            nonce: [0x11; sglink_identity::NONCE_LEN],
+            initiator_device_id: "00112233445566778899aabbccddeeff".into(),
+            responder_device_id: "ffeeddccbbaa99887766554433221100".into(),
+            context: AUTH_CONTEXT.into(),
+            responder_proof: [0x22; sglink_identity::PROOF_LEN],
+        };
+        let response = AuthResponse {
+            nonce: challenge.nonce,
+            proof: [0x33; sglink_identity::PROOF_LEN],
+        };
         let messages = [
             LinkMessage::Hello(hello(LinkRole::Pc, PhoneCapabilities::safe_defaults())),
+            LinkMessage::AuthChallenge(challenge),
+            LinkMessage::AuthResponse(response),
             LinkMessage::Event(InterconnectEvent::ClipboardText("hello".into())),
             LinkMessage::Event(InterconnectEvent::Battery {
                 level_percent: 42,

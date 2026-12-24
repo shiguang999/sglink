@@ -1,0 +1,21 @@
+[package]
+name = "sglink-connect"
+description = "SgLink connection fallback engine: LAN -> P2P -> self-hosted TCP relay -> TURN"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+authors.workspace = true
+repository.workspace = true
+license.workspace = true
+
+[dependencies]
+serde.workspace = true
+serde_json.workspace = true
+thiserror.workspace = true
+tokio = { workspace = true, features = ["time", "sync", "rt", "macros"] }
+
+[dev-dependencies]
+tokio = { workspace = true, features = ["test-util"] }
+
+[lints]
+workspace = true

@@ -7,6 +7,18 @@
 //!
 //! Key material lives only on the device (OS secure storage integration is
 //! platform-specific; this crate defines the portable model).
+//!
+//! Connection-code challenge-response authentication lives in [`auth`] (also
+//! re-exported at the crate root).
+
+pub mod auth;
+
+pub use auth::{
+    AUTH_PROTOCOL_VERSION, AuthChallenge, AuthError, AuthResponse, CONNECTION_CODE_ALPHABET,
+    CONNECTION_CODE_LEN, ClientAuthState, NONCE_LEN, PROOF_LEN, ServerAuthState, answer_challenge,
+    constant_time_eq, is_valid_connection_code, normalize_connection_code, random_connection_code,
+    verify_challenge, verify_response,
+};
 
 use std::collections::HashMap;
 use std::fmt;

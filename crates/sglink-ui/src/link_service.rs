@@ -457,7 +457,7 @@ impl LinkService {
 
     /// P2P 打洞直连：STUN 取公网候选 → 经服务器交换候选 → 打洞 → QUIC → 互联握手 → 会话循环。
     ///
-    /// `signal_server`：用于交换 ICE 候选的服务器（与中继同一个，默认 443）。
+    /// `signal_server`：用于交换 ICE 候选的服务器（v7 默认 9585）。
     pub fn connect_p2p(&self, signal_server: String, room: String, device_id: String) -> bool {
         if self.running.swap(true, Ordering::SeqCst) {
             return false;

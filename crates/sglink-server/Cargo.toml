@@ -1,0 +1,25 @@
+[package]
+name = "sglink-server"
+description = "SgLink Rust server: signaling (9585), self TCP relay, admin (9588), web (9589)"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+authors.workspace = true
+repository.workspace = true
+license.workspace = true
+
+[dependencies]
+axum = { workspace = true, features = ["ws"] }
+tokio = { workspace = true, features = ["net", "rt-multi-thread", "signal", "sync", "time"] }
+serde.workspace = true
+serde_json.workspace = true
+thiserror.workspace = true
+rand.workspace = true
+
+[dev-dependencies]
+# WS client used by the local loopback integration tests (already in Cargo.lock via axum's `ws` feature).
+futures-util = "0.3"
+tokio-tungstenite = "0.29"
+
+[lints]
+workspace = true

@@ -174,8 +174,8 @@ pub fn query(server: &SocketAddr, timeout: std::time::Duration) -> Result<Socket
     parse_binding_response(response).map_err(|error| error.to_string())
 }
 
-/// 自建 STUN（复用已有的 coturn：它同时提供 STUN 与 TURN）。
-pub const SELF_HOSTED_STUN: &str = "sglink.jdouzi.net:3480";
+/// 自建 STUN（coturn：9585/UDP = STUN + TURN 控制，v7 定稿）。
+pub const SELF_HOSTED_STUN: &str = "sglink.jdouzi.net:9585";
 
 /// 常用公共 STUN 服务器（自建不可用时的兜底）。
 pub fn default_servers() -> Vec<&'static str> {
