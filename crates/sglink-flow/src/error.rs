@@ -49,6 +49,19 @@ pub enum FlowError {
     /// L1 局域网直连握手失败（6 位连接码不对、协议不匹配、对端非本协议等）。
     #[error("LAN direct handshake failed: {0}")]
     LanHandshake(String),
+    /// 建连后的 6 位连接码 challenge-response 认证失败（错码 / 超时 / 帧协议不符）。
+    ///
+    /// 发生在 L2 / L3 / L4 建连成功之后（L1 的连接码握手在 `lan_connect` /
+    /// `LanListener` 内完成）。该级按失败处理，回落引擎会继续尝试下一级；
+    /// 未配置 `FlowConfig::connection_code` 时不会出现。
+    #[error("connection code authentication failed: {0}")]
+    Auth(String),
+    /// `FlowConfig::connection_code` 不是合法的 6 位连接码（字符表外的字符 / 长度不对）。
+    ///
+    /// 这是**本地配置错误**：在 `connect_peer` / `accept_incoming` 开始前返回，
+    /// 不跑回落引擎，`last_report()` 为 `None`。
+    #[error("invalid connection code configuration: {0}")]
+    ConnectionCode(String),
     /// `POST /api/turn-credentials` 返回非 200（例如 503 `turn_disabled`、429 `rate_limited`）。
     #[error("turn credentials request returned HTTP {status}: {body}")]
     TurnCredentials {

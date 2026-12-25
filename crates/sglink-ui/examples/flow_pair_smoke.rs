@@ -44,6 +44,7 @@ fn main() {
     let presence = remote_flow::spawn_presence(
         address.clone(),
         HOST_ID.to_string(),
+        "ABC234".to_string(),
         log_state,
         move |line| println!("{line}"),
     );
@@ -57,7 +58,7 @@ fn main() {
     let outcome = runtime.block_on(async {
         let flow = tokio::time::timeout(
             Duration::from_secs(30),
-            remote_flow::connect_flow(&address, CONTROLLER_ID, HOST_ID),
+            remote_flow::connect_flow(&address, CONTROLLER_ID, HOST_ID, "ABC234"),
         )
         .await
         .map_err(|_| "connect_flow timed out (30s)".to_string())?

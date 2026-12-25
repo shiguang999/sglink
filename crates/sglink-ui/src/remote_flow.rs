@@ -298,8 +298,13 @@ pub async fn connect_flow(
     server: &str,
     local_device_id: &str,
     remote_device_id: &str,
+    connection_code: &str,
 ) -> Result<FlowConnection, FlowError> {
-    let mut client = Endpoint::new(server, local_device_id).connect().await?;
+    let config = sglink_flow::FlowConfig::default().with_connection_code(connection_code);
+    let mut client = Endpoint::new(server, local_device_id)
+        .with_config(config)
+        .connect()
+        .await?;
     let connection = client.connect_peer_as_offerer(remote_device_id).await?;
     let attempts = client
         .last_report()
@@ -486,6 +491,7 @@ impl RemoteFlowState {
 pub fn spawn_presence(
     server: String,
     device_id: String,
+    connection_code: String,
     state: RemoteFlowState,
     log: impl Fn(String) + Send + 'static,
 ) -> std::thread::JoinHandle<()> {
@@ -503,7 +509,13 @@ pub fn spawn_presence(
                 }
             };
             loop {
-                match runtime.block_on(run_presence(&server, &device_id, &state, &log)) {
+                match runtime.block_on(run_presence(
+                    &server,
+                    &device_id,
+                    &connection_code,
+                    &state,
+                    &log,
+                )) {
                     Ok(()) => log(format!(
                         "[信令] 与服务器 {server} 的连接已断开，{} 秒后重试",
                         PRESENCE_RETRY.as_secs()
@@ -526,10 +538,15 @@ pub fn spawn_presence(
 async fn run_presence<F: Fn(String)>(
     server: &str,
     device_id: &str,
+    connection_code: &str,
     state: &RemoteFlowState,
     log: &F,
 ) -> Result<(), FlowError> {
-    let mut client = Endpoint::new(server, device_id).connect().await?;
+    let config = sglink_flow::FlowConfig::default().with_connection_code(connection_code);
+    let mut client = Endpoint::new(server, device_id)
+        .with_config(config)
+        .connect()
+        .await?;
     log(format!("[信令] 已注册在线：{device_id} @ {server}"));
     let mut last_ping = Instant::now();
     loop {

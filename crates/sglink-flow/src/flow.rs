@@ -61,6 +61,7 @@ use sglink_rtc::{PeerEvent, RtcPeer};
 use tokio::sync::Mutex;
 use tokio::time::Instant;
 
+use crate::auth::{AuthRole, authenticate_connection};
 use crate::config::{Endpoint, FlowConfig, ResolvedFlowConfig};
 use crate::connection::{Connection, RtcConnection};
 use crate::error::FlowError;
@@ -379,6 +380,8 @@ impl FlowClient {
         peer_id: &str,
         role: RoleMode,
     ) -> Result<Connection, FlowError> {
+        // 本地配置校验：连接码不合法时直接失败（不跑回落引擎，last_report 保持 None）。
+        self.config.connection_code()?;
         if peer_id.is_empty() {
             return Err(FlowError::Protocol("peer_id must not be empty".to_string()));
         }
@@ -470,6 +473,8 @@ impl FlowClient {
         &mut self,
         timeout: Duration,
     ) -> Result<Option<IncomingConnection>, FlowError> {
+        // 本地配置校验：连接码不合法时直接失败（不进入等待循环）。
+        let connection_code = self.config.connection_code()?;
         self.last_report = None;
         *self.shared.slot.lock().await = None;
         let plan = self.config.flow.connect.plan();
@@ -497,20 +502,33 @@ impl FlowClient {
                 continue;
             };
             let peer_id = signal.from.clone();
+            let auth_timeout = self.config.flow.auth_timeout;
             let attempt = match kind {
                 IncomingKind::Rtc(level) => {
                     let attempt_timeout = self.config.flow.connect.timeout_for(level);
-                    match tokio::time::timeout(
-                        attempt_timeout,
-                        establish_rtc(
+                    match tokio::time::timeout(attempt_timeout, async {
+                        let mut connection = establish_rtc(
                             &self.shared,
                             &self.config,
                             &peer_id,
                             level,
                             RoleMode::Auto,
                             Some(&signal),
-                        ),
-                    )
+                        )
+                        .await?;
+                        if let Some(code) = connection_code.as_deref() {
+                            authenticate_connection(
+                                &mut connection,
+                                AuthRole::Responder,
+                                code,
+                                &self.shared.device_id,
+                                &peer_id,
+                                auth_timeout,
+                            )
+                            .await?;
+                        }
+                        Ok::<Connection, FlowError>(connection)
+                    })
                     .await
                     {
                         Ok(result) => result,
@@ -523,8 +541,20 @@ impl FlowClient {
                 IncomingKind::Relay(token) => {
                     let attempt_timeout = self.config.flow.connect.timeout_for(Level::TcpRelay);
                     match tokio::time::timeout(attempt_timeout, async {
-                        let connection = self.relay.connect_with_token(&token).await?;
-                        Ok::<Connection, FlowError>(Connection::Relay(connection))
+                        let mut connection =
+                            Connection::Relay(self.relay.connect_with_token(&token).await?);
+                        if let Some(code) = connection_code.as_deref() {
+                            authenticate_connection(
+                                &mut connection,
+                                AuthRole::Responder,
+                                code,
+                                &self.shared.device_id,
+                                &peer_id,
+                                auth_timeout,
+                            )
+                            .await?;
+                        }
+                        Ok::<Connection, FlowError>(connection)
                     })
                     .await
                     {
@@ -575,6 +605,47 @@ async fn probe_level(
         Level::P2p => establish_rtc(&shared, &config, &peer_id, Level::P2p, role, None).await,
         Level::TcpRelay => establish_relay(&shared, &relay, &peer_id, role).await,
         Level::Turn => establish_rtc(&shared, &config, &peer_id, Level::Turn, role, None).await,
+    };
+    // D09=B：L2/L3/L4 建连后做一次 6 位连接码 challenge-response。
+    // L1（lan_connect）的连接码握手已在链路握手阶段完成，不再重复。
+    // 主动 connect 的两侧都会走到这里：offerer 侧 = Initiator（client），
+    // answerer 侧 = Responder（server），与被控端的 accept_incoming 语义一致。
+    let result = match result {
+        Ok(mut connection) => {
+            if level != Level::LanDirect {
+                match config.connection_code() {
+                    Ok(Some(code)) => {
+                        let is_offerer = match role {
+                            RoleMode::Offerer => true,
+                            RoleMode::Auto => shared.device_id.as_str() < peer_id.as_str(),
+                        };
+                        let auth_role = if is_offerer {
+                            AuthRole::Initiator
+                        } else {
+                            AuthRole::Responder
+                        };
+                        let timeout = config.flow.auth_timeout;
+                        if let Err(error) = authenticate_connection(
+                            &mut connection,
+                            auth_role,
+                            &code,
+                            &shared.device_id,
+                            &peer_id,
+                            timeout,
+                        )
+                        .await
+                        {
+                            let _ = connection.close().await;
+                            return Err(ProbeError::new(error.to_string()));
+                        }
+                    }
+                    Ok(None) => {}
+                    Err(error) => return Err(ProbeError::new(error.to_string())),
+                }
+            }
+            Ok(connection)
+        }
+        Err(error) => Err(error),
     };
     match result {
         Ok(connection) => {

@@ -52,6 +52,8 @@ struct FlowConnectRequest {
     server: String,
     local_device_id: String,
     remote_device_id: String,
+    /// 对方 6 位连接码（D09=B；L2/L3/L4 建连后的 challenge-response）。
+    connection_code: String,
     devices: DeviceArchive,
 }
 
@@ -409,6 +411,7 @@ fn main() -> Result<(), slint::PlatformError> {
         remote_flow::spawn_presence(
             server_address.clone(),
             local_device_id.clone(),
+            access_code.clone(),
             remote_state.clone(),
             move |text| log_service.log(text),
         )
@@ -809,6 +812,7 @@ fn connect_from_input(ui: &MainWindow, context: &ConnectContext) {
                 server,
                 local_device_id: context.local_device_id.clone(),
                 remote_device_id,
+                connection_code: code,
                 devices: context.devices.clone(),
             },
         );
@@ -883,6 +887,7 @@ fn spawn_flow_connect(
         server,
         local_device_id,
         remote_device_id,
+        connection_code,
         devices,
     } = request;
     let state_for_error = state.clone();
@@ -913,7 +918,12 @@ fn spawn_flow_connect(
             };
             runtime.block_on(async move {
                 let outcome = tokio::select! {
-                    result = remote_flow::connect_flow(&server, &local_device_id, &remote_device_id) => Some(result),
+                    result = remote_flow::connect_flow(
+                        &server,
+                        &local_device_id,
+                        &remote_device_id,
+                        &connection_code,
+                    ) => Some(result),
                     _ = remote_flow::wait_cancelled(token.cancel_flag()) => None,
                 };
                 let flow = match outcome {

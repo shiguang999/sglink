@@ -24,6 +24,8 @@ pub const DEFAULT_STUN_PORT: u16 = 9585;
 pub const DEFAULT_TURN_PORT: u16 = 9585;
 /// 默认 TURN 凭据 HTTP 请求超时。
 pub const DEFAULT_TURN_HTTP_TIMEOUT: Duration = Duration::from_secs(5);
+/// 默认的连接码认证（challenge-response）超时：建连成功后等挑战 / 等响应的时间。
+pub const DEFAULT_AUTH_TIMEOUT: Duration = Duration::from_secs(5);
 
 /// 一次 `connect_peer` 的配置：四级回落计划/超时 + L2/L4 的 RTC 参数。
 ///
@@ -74,6 +76,16 @@ pub struct FlowConfig {
     pub lan_target: Option<String>,
     /// L1 连接码（6 位，与被控端本机连接码一致）；设置 `lan_target` 时必填。
     pub lan_code: Option<String>,
+    /// 建连后的 **6 位连接码**（D09=B）：L2/L3/L4 建连成功后做一次
+    /// challenge-response 认证（发起方 [`sglink_identity::ClientAuthState`]、
+    /// 接收方 [`sglink_identity::ServerAuthState`]）；对端连接码不一致时该级失败并
+    /// 继续回落下一级。为 `None` 时跳过认证（与未接入连接码的旧对端兼容）。
+    ///
+    /// L1 的连接码握手已内置在 `lan_connect` / `LanListener`，设置 [`Self::lan_code`]
+    /// 时用 `lan_code`；只设置本字段时 L1 也回退用它作为握手连接码。
+    pub connection_code: Option<String>,
+    /// 连接码认证超时（默认 [`DEFAULT_AUTH_TIMEOUT`] = 5s）。
+    pub auth_timeout: Duration,
 }
 
 impl Default for FlowConfig {
@@ -91,6 +103,8 @@ impl Default for FlowConfig {
             preflight_lookup: true,
             lan_target: None,
             lan_code: None,
+            connection_code: None,
+            auth_timeout: DEFAULT_AUTH_TIMEOUT,
         }
     }
 }
@@ -194,6 +208,27 @@ impl FlowConfig {
         self.lan_code = Some(code.into());
         self
     }
+
+    /// 建连后的 6 位连接码（D09=B）：L2/L3/L4 建连成功后强制做一次
+    /// challenge-response 认证；错码 / 超时 / 协议不符 → 该级失败并继续回落。
+    ///
+    /// 接受用户输入形式（首尾空白会被去掉、ASCII 字母转大写），必须在
+    /// [`normalize_connection_code`](sglink_identity::normalize_connection_code)
+    /// 意义上合法，否则 `connect_peer` / `accept_incoming` 直接返回
+    /// [`FlowError::ConnectionCode`]。
+    ///
+    /// 发起方（L2/L4 的 offerer、L3 的 relay_token offerer、`lan_connect`）是
+    /// **client**；接收方（`accept_incoming`、`LanListener`）是 **server**。
+    pub fn with_connection_code(mut self, code: impl Into<String>) -> Self {
+        self.connection_code = Some(code.into());
+        self
+    }
+
+    /// 连接码认证超时（建连成功后等挑战 / 等响应的上限）。
+    pub fn with_auth_timeout(mut self, timeout: Duration) -> Self {
+        self.auth_timeout = timeout;
+        self
+    }
 }
 
 /// 解析后的配置：把 `None` 的主机/URL 从信令 endpoint 推导出来。
@@ -278,6 +313,21 @@ impl ResolvedFlowConfig {
             serde_json::json!({ "name": device_id })
         } else {
             serde_json::json!({})
+        }
+    }
+
+    /// 归一化后的 6 位连接码：`None` = 未配置（跳过认证）；`Some(code)` = 大写且
+    /// 已校验的 canonical 形式。配置不合法 → [`FlowError::ConnectionCode`]。
+    pub(crate) fn connection_code(&self) -> Result<Option<String>, FlowError> {
+        match self.flow.connection_code.as_deref() {
+            None => Ok(None),
+            Some(raw) => sglink_identity::normalize_connection_code(raw)
+                .map(Some)
+                .map_err(|_| {
+                    FlowError::ConnectionCode(
+                        "6 位连接码只能包含大写字母（不含 I/O）与数字 2-9".to_string(),
+                    )
+                }),
         }
     }
 }

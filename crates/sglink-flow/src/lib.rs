@@ -148,6 +148,7 @@
 //!   用 `0x01` / `0x02` 前缀区分文本与二进制；需要直接收发 `LinkMessage` 时用
 //!   `Connection::as_relay_mut()`（不要混用两种 framing）。
 
+mod auth;
 mod config;
 mod connection;
 mod error;
