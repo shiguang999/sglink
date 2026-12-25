@@ -19,17 +19,35 @@
 | 本地端点：`SignalClient` 连接 `ws://<server>/ws`（TLS 时 `wss://`）+ `register(device_id)` | `Endpoint::new(server, device_id)` / `Endpoint::from_addr` / `Endpoint::connect() -> FlowClient` |
 | 回落配置：四级计划/超时 + L2/L4 的 RTC 参数 + TURN 凭据地址 + TLS 额外 CA | `FlowConfig`（`with_connect_config` / `disable_level` / `force_level` / `with_stun_host` / `with_turn_host` / `with_turn_url` / `with_udp_addrs` / `with_l2_rtc` / `with_tls_extra_ca` / …） |
 | **TLS（WP7r）** | `Endpoint::new("wss://host:port", ...)` 或 `"https://host:port"`：信令 `wss://`、中继 `wss://`、TURN 凭据 `https://`；系统 roots + `SGLINK_TLS_EXTRA_CA`（PEM）或 `FlowConfig::with_tls_extra_ca(path)`；`FlowClient::server()` 返回归一化 endpoint（TLS 为 `wss://host:port`） |
-| **L1 `LanDirect`** | 未实现（9587/mDNS 未接入）：探针直接返回 `UnimplementedLevel`，引擎继续 L2 |
+| **L1 `LanDirect`（9587/TCP，S9 / WP7s）** | **已实现**：`FlowConfig::with_lan_target(addr)` + `with_lan_code(code)` → `lan_connect`（6 位连接码握手，`Connection::Lan`）；未配置时仍 `UnimplementedLevel` 快速失败。另有 `LanListener` 被控端监听（`accept()`，错码继续等） |
 | **L2 `P2p`（WebRTC）** | `RtcConfig::l2(stun_host)`（`stun:<host>:9585`，策略 `All`，不带 TURN）；SDP/ICE 经 `/ws` `signal` 交换；等 `ChannelOpen` → `Connection::Rtc`（`level() == P2p`） |
 | **L3 `TcpRelay`** | 复用 `sglink_link::pair_via_signal`（字典序分角、`relay_token` 经 signal 交换）→ `Connection::Relay(RelayConnection)`；等待 SDP 时暂存的 `relay_token` 优先复用 |
 | **L4 `Turn`（WebRTC，Relay 策略）** | `POST /api/turn-credentials` 取临时凭据 → `RtcConfig::l4_url(url, username, password)`（等价于 `RtcConfig::l4`，策略 `Relay`）→ 同一套 SDP 交换（带 `"level":"turn"`）→ `Connection::Rtc`（`level() == Turn`） |
-| 统一连接句柄 | `Connection::{Rtc, Relay}`：`send_text` / `send_bytes` / `recv` / `recv_timeout` / `close` / `level` / `transport_label` / `is_closed` / `as_rtc[_mut]` / `as_relay[_mut]` |
+| 统一连接句柄 | `Connection::{Rtc, Relay, Lan}`：`send_text` / `send_bytes` / `recv` / `recv_timeout` / `close` / `level` / `transport_label` / `is_closed` / `as_rtc[_mut]` / `as_relay[_mut]` |
 | 连接报告 | `FlowClient::last_report() -> Option<&ConnectReport>`；全部失败返回 `FlowError::ConnectFailed(ConnectReport)`（`attempts` / `final_level` / `elapsed_ms`） |
 | **被动接收入站（被控端，S6 / WP7m）** | `FlowClient::accept_incoming(timeout)`：等待任意 peer 的 L2/L4 `rtc_offer` 或 L3 `relay_token` → 强制以 **answerer** 建连 → `IncomingConnection { peer_id, connection }`；超时 `Ok(None)`；无关 / 计划外信令忽略并缓存 |
 | **强制 offerer（控制端连被控端，S6 / WP7m）** | `FlowClient::connect_peer_as_offerer(peer_id)`：与 `connect_peer` 同计划/预检/报告，但强制 offerer（L2/L4 `rtc_offer`、L3 `offer_relay_token`），不按 `device_id` 字典序选举；与 `accept_incoming` 配对时被控端 id 大小无关 |
 | TURN 凭据 | `TurnCredentials { username, password, urls, ttl, expires_at }`；`FlowClient::last_turn_credentials()` 可观测；`Debug` 对密码打码 |
 | 错误模型 | `FlowError`：`Link` / `Rtc` / `Io` / `Tls` / `PeerOffline` / `ConnectFailed(ConnectReport)` / `Protocol` / `UnimplementedLevel` / `TurnCredentials{status,body}` / `TurnResponse` / `ConnectionFailed` / `Timeout` |
 | 预检 | `connect_peer` 默认先 `lookup(peer_id)`：离线快速返回 `FlowError::PeerOffline`（可用 `with_preflight_lookup(false)` 关闭） |
+
+
+### L1 局域网直连（9587/TCP，S9 / WP7s）
+
+- **被控端**：`LanListener::bind("0.0.0.0:9587", code, device_id, name).await` →
+  `accept().await` → `LanAccept { peer_id, peer_name, connection }`（`Connection::Lan`）。
+  `accept` 在一次握手失败（错码等）后继续等下一个；可顺序多次 `accept`。
+- **控制端**：`lan_connect(target, code, device_id, name).await` → `Connection::Lan`。
+- **帧格式**（握手后）：`tag(1) || len(u32 BE) || payload`；`0x01` = UTF-8 文本，
+  `0x02` = 二进制（`sglink-stream` 的 `LinkMessage` 帧作为二进制负载）。TCP 流无消息
+  边界，所以比 L3 relay 的 `tag||bytes` 多了 4 字节长度。
+- **握手**：复用 `sglink-interconnect` 的 `Link::handshake_with_code` /
+  `handshake_responder_with_code`（6 位连接码、BLAKE3 challenge-response、防重放）。
+- **回落**：`FlowConfig::default().with_lan_target("192.168.1.20:9587").with_lan_code("ABC234")`
+  → `connect_peer` 先试 L1；成功即停（report `final_level=LanDirect`），失败自动 L2→L3→L4。
+  设置 `lan_target` 时跳过 `lookup` 预检（局域网直连不依赖信令在线）。
+- **限制**：mDNS/UDP 发现未做（手工 IP:port）；UI 的 IP 模式尚未切到本路径（下一轮）；
+  未做 LAN 内多播发现/端口转发/NAT 穿透。
 
 **没有引入新的第三方运行时依赖**：TLS 复用 `sglink-link` 的 `rustls` / `tokio-rustls`
 实现（`sglink_link::tls`）。dev-dependency 新增 `rcgen`（自签 CA / 服务器证书）、
@@ -55,7 +73,7 @@ let mut bob = Endpoint::new(addr.to_string(), "bob")
     .connect()
     .await?;
 
-// 两端必须并发调用；默认顺序 L1(失败) → L2 → L3 → L4。
+// 两端必须并发调用；默认顺序 L1(未配置则失败) → L2 → L3 → L4。
 let (a, b) = tokio::join!(alice.connect_peer("bob"), bob.connect_peer("alice"));
 let (mut a, mut b) = (a?, b?);
 
@@ -220,7 +238,7 @@ impl FlowClient {
     pub async fn recv_signal(&self) -> Result<Option<Signal>, FlowError>;
     pub async fn recv_signal_timeout(&self, timeout: Duration) -> Result<Option<Signal>, FlowError>;
 
-    /// 与对端建立连接：L1(未实现) → L2 → L3 → L4，按 FlowConfig::connect 计划回落。
+    /// 与对端建立连接：L1(可选) → L2 → L3 → L4，按 FlowConfig::connect 计划回落。
     pub async fn connect_peer(&mut self, peer_id: &str) -> Result<Connection, FlowError>;
 
     /// 强制 offerer 的 connect_peer：不按 device_id 字典序选举（控制端连被控端用）。
@@ -342,7 +360,8 @@ impl Connection {
 | `PeerOffline(String)` | 预检 `lookup` 返回 `device_not_found` |
 | `ConnectFailed(ConnectReport)` | 四级回落全部失败；`Display` 列出每级结果与 detail |
 | `Protocol(String)` | 信令缺少 `sdp` / 非法 `peer_id` / 报告与连接层级不一致等 |
-| `UnimplementedLevel(Level)` | 当前仅 L1（`LanDirect`） |
+| `UnimplementedLevel(Level)` | 未配置 `lan_target` 的 L1（`LanDirect`） |
+| `LanHandshake(String)` | L1 连接码握手失败（错码/协议不匹配） |
 | `TurnCredentials { status, body }` | `/api/turn-credentials` 非 200（如 503 `turn_disabled`、429 `rate_limited`） |
 | `TurnResponse(String)` | TURN 凭据 HTTP 响应格式 / JSON 非法 |
 | `ConnectionFailed(String)` | RTC `Failed` 或通道打开前关闭 |
@@ -462,7 +481,7 @@ answerer（等 `rtc_offer` → `accept_offer` → 发 `rtc_answer`）。两端�
 
 | 级 | 探针实现 | 成功结果 |
 |---|---|---|
-| L1 `LanDirect` | 未实现：`Err(UnimplementedLevel)` | — |
+| L1 `LanDirect` | `FlowConfig::lan_target` 已设 → `lan_connect(target, lan_code, local_id)`（6 位码握手）；未设 → `Err(UnimplementedLevel)` | `Connection::Lan`，`level() == LanDirect` |
 | L2 `P2p` | `RtcConfig::l2(stun_host)`（或 `l2_rtc` 覆盖）→ SDP 交换 → `ChannelOpen` | `Connection::Rtc`，`level() == P2p` |
 | L3 `TcpRelay` | 复用暂存 `relay_token` 或 `pair_via_signal` → `/relay` 配对 | `Connection::Relay` |
 | L4 `Turn` | `/api/turn-credentials` → `RtcConfig::l4_url`（`Relay`）→ SDP 交换（`level:"turn"`）→ `ChannelOpen` | `Connection::Rtc`，`level() == Turn` |
@@ -653,8 +672,9 @@ crates/sglink-flow/
 
 ## 11. 遗留 / 未验证
 
-1. **L1 未实现**：`LanDirect`（9587/TCP+UDP / mDNS / 手工 IP）探针直接返回
-   `UnimplementedLevel`；v7 的 L1 仍待接入。
+1. **L1 已实现（9587/TCP + 连接码握手）**：`lan_connect` / `LanListener` + `FlowConfig::with_lan_target/with_lan_code`；
+   未配置 `lan_target` 时仍 `UnimplementedLevel`。**mDNS 发现未做**（需手工 IP:port），UDP 发现未做，
+   也未接入 UI 的 IP 模式（下一轮）。
 2. **真实 STUN / coturn 未验证**：默认 L2 使用 `RtcConfig::l2(host)`（`stun:<host>:9585`），
    L4 使用 `/api/turn-credentials` + `RtcConfig::l4_url`（`Relay` 策略）。本仓库测试用
    `RtcConfig::loopback()`（L2）与 mock TURN（L4）验证编排与数据收发；**未连真实 coturn

@@ -10,6 +10,7 @@ license.workspace = true
 
 [dependencies]
 sglink-connect = { path = "../sglink-connect" }
+sglink-interconnect.workspace = true
 sglink-link = { path = "../sglink-link" }
 sglink-rtc = { path = "../sglink-rtc" }
 serde.workspace = true

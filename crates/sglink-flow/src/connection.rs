@@ -17,6 +17,7 @@ use sglink_link::RelayConnection;
 use sglink_rtc::{PeerEvent, RtcPeer};
 
 use crate::error::FlowError;
+use crate::lan::LanConnection;
 
 /// 中继帧的文本标记：`0x01 || UTF-8`。
 pub const RELAY_TEXT_TAG: u8 = 0x01;
@@ -148,6 +149,8 @@ pub enum Connection {
     Rtc(RtcConnection),
     /// L3 自研 TCP 中继（`/relay` WebSocket）。
     Relay(RelayConnection),
+    /// L1 局域网直连（9587/TCP，连接码握手；见 [`crate::lan`]）。
+    Lan(LanConnection),
 }
 
 impl Connection {
@@ -156,6 +159,7 @@ impl Connection {
         match self {
             Self::Rtc(rtc) => rtc.level(),
             Self::Relay(_) => Level::TcpRelay,
+            Self::Lan(_) => Level::LanDirect,
         }
     }
 
@@ -174,11 +178,17 @@ impl Connection {
         matches!(self, Self::Relay(_))
     }
 
+    /// 是否为 L1 局域网直连。
+    pub fn is_lan(&self) -> bool {
+        matches!(self, Self::Lan(_))
+    }
+
     /// 连接是否已关闭。
     pub fn is_closed(&self) -> bool {
         match self {
             Self::Rtc(rtc) => rtc.is_closed(),
             Self::Relay(relay) => relay.is_closed(),
+            Self::Lan(lan) => lan.is_closed(),
         }
     }
 
@@ -186,7 +196,7 @@ impl Connection {
     pub fn as_rtc(&self) -> Option<&RtcConnection> {
         match self {
             Self::Rtc(rtc) => Some(rtc),
-            Self::Relay(_) => None,
+            Self::Relay(_) | Self::Lan(_) => None,
         }
     }
 
@@ -194,7 +204,7 @@ impl Connection {
     pub fn as_rtc_mut(&mut self) -> Option<&mut RtcConnection> {
         match self {
             Self::Rtc(rtc) => Some(rtc),
-            Self::Relay(_) => None,
+            Self::Relay(_) | Self::Lan(_) => None,
         }
     }
 
@@ -202,7 +212,7 @@ impl Connection {
     pub fn as_relay(&self) -> Option<&RelayConnection> {
         match self {
             Self::Relay(relay) => Some(relay),
-            Self::Rtc(_) => None,
+            Self::Rtc(_) | Self::Lan(_) => None,
         }
     }
 
@@ -210,7 +220,15 @@ impl Connection {
     pub fn as_relay_mut(&mut self) -> Option<&mut RelayConnection> {
         match self {
             Self::Relay(relay) => Some(relay),
-            Self::Rtc(_) => None,
+            Self::Rtc(_) | Self::Lan(_) => None,
+        }
+    }
+
+    /// 借用底层 L1 局域网连接（非 LAN 返回 `None`）。
+    pub fn as_lan(&self) -> Option<&LanConnection> {
+        match self {
+            Self::Lan(lan) => Some(lan),
+            Self::Rtc(_) | Self::Relay(_) => None,
         }
     }
 
@@ -224,6 +242,7 @@ impl Connection {
                     .await?;
                 Ok(())
             }
+            Self::Lan(lan) => lan.send_text(text).await,
         }
     }
 
@@ -237,6 +256,7 @@ impl Connection {
                     .await?;
                 Ok(())
             }
+            Self::Lan(lan) => lan.send_bytes(data).await,
         }
     }
 
@@ -248,6 +268,7 @@ impl Connection {
                 None => Ok(None),
                 Some(payload) => Ok(Some(decode_relay_payload(payload)?)),
             },
+            Self::Lan(lan) => lan.recv().await,
         }
     }
 
@@ -272,6 +293,7 @@ impl Connection {
                 relay.close().await?;
                 Ok(())
             }
+            Self::Lan(lan) => lan.close().await,
         }
     }
 }

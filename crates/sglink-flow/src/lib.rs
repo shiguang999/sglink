@@ -15,7 +15,9 @@
 //!   连接 `ws://<server>/ws` 并 `register`，得到 [`FlowClient`]。
 //! - [`FlowClient::connect_peer`]：按 [`sglink_connect::ConnectConfig`] 的顺序回落
 //!   （`connect_with` + 探针）：
-//!   - **L1 `LanDirect`**：尚未实现（9587/mDNS 未接入），探针直接返回错误；
+//!   - **L1 `LanDirect`**：`FlowConfig::with_lan_target(addr)` + `with_lan_code(code)`
+//!     时走 [`lan::lan_connect`]（9587/TCP + 6 位连接码握手 → [`Connection::Lan`]）；
+//!     未配置 `lan_target` 时返回 `UnimplementedLevel`；
 //!   - **L2 `P2p`**：`RtcConfig::l2(stun_host)` → offer/answer 经 `/ws` signal 交换 →
 //!     等 `ChannelOpen` → [`Connection::Rtc`]（`level() == Level::P2p`）；
 //!   - **L3 `TcpRelay`**：`pair_via_signal`（或复用已暂存的 `relay_token`）→
@@ -33,7 +35,9 @@
 //!   `connect_peer_as_offerer` + 对方 `accept_incoming`，与被控端 `device_id` 大小
 //!   无关；对等双端并发仍用 `connect_peer`（按字典序自动分工）。
 //! - [`Connection`]：统一句柄，`send_text` / `send_bytes` / `recv` / `recv_timeout` /
-//!   `close` / `level` / `transport_label`；RTC 与中继语义一致。
+//!   `close` / `level` / `transport_label`；RTC / 中继 / LAN 语义一致。
+//! - [`lan`]：L1 局域网直连模块 —— [`LanListener`]（被控端 9587 监听）与
+//!   [`lan_connect`]（控制端直连），连接码握手 + `tag||len||payload` 帧。
 //! - [`FlowClient::last_report`]：最近一次回落的 [`sglink_connect::ConnectReport`]
 //!   （每级 `attempts`、`final_level`、耗时、失败原因）。
 //!
@@ -149,6 +153,7 @@ mod connection;
 mod error;
 mod flow;
 mod http;
+pub mod lan;
 
 pub use config::{
     DEFAULT_STUN_PORT, DEFAULT_TURN_HTTP_TIMEOUT, DEFAULT_TURN_PORT, Endpoint, FlowConfig,
@@ -157,3 +162,7 @@ pub use connection::{Connection, Message, RELAY_BYTES_TAG, RELAY_TEXT_TAG, RtcCo
 pub use error::FlowError;
 pub use flow::{FlowClient, IncomingConnection, RTC_ANSWER_TYPE, RTC_OFFER_TYPE, RTC_TURN_LEVEL};
 pub use http::TurnCredentials;
+pub use lan::{
+    LAN_BYTES_TAG, LAN_HANDSHAKE_TIMEOUT, LAN_MAX_FRAME, LAN_TEXT_TAG, LanAccept, LanConnection,
+    LanListener, lan_connect,
+};

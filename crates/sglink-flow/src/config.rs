@@ -68,6 +68,12 @@ pub struct FlowConfig {
     /// `connect_peer` 前先 `lookup` 对端是否在线（默认 `true`）：
     /// 离线时快速返回 [`FlowError::PeerOffline`]，避免 acceptor 空等各级超时。
     pub preflight_lookup: bool,
+    /// L1 局域网直连目标 `ip:port`（例如 `192.168.1.20:9587`）。设置后
+    /// `connect_peer` 会先尝试 L1（用 `lan_code` 做连接码握手），失败再回落
+    /// L2/L3/L4；为 `None` 时 L1 保持「未实现」快速失败。
+    pub lan_target: Option<String>,
+    /// L1 连接码（6 位，与被控端本机连接码一致）；设置 `lan_target` 时必填。
+    pub lan_code: Option<String>,
 }
 
 impl Default for FlowConfig {
@@ -83,6 +89,8 @@ impl Default for FlowConfig {
             tls_extra_ca: None,
             turn_http_timeout: DEFAULT_TURN_HTTP_TIMEOUT,
             preflight_lookup: true,
+            lan_target: None,
+            lan_code: None,
         }
     }
 }
@@ -168,6 +176,22 @@ impl FlowConfig {
     /// 是否在 `connect_peer` 前做 `lookup` 预检（默认开启）。
     pub fn with_preflight_lookup(mut self, enabled: bool) -> Self {
         self.preflight_lookup = enabled;
+        self
+    }
+
+    /// L1 局域网直连目标（`ip:port`，被控端默认监听 `9587/TCP`）。
+    ///
+    /// 设置后 `connect_peer` 的 L1 探针会调 [`crate::lan::lan_connect`]；成功即停在
+    /// L1（`Connection::Lan`），失败则照常回落 L2/L3/L4。设置 `lan_target` 时会
+    /// **跳过 `lookup` 预检**（局域网直连不依赖信令）。
+    pub fn with_lan_target(mut self, target: impl Into<String>) -> Self {
+        self.lan_target = Some(target.into());
+        self
+    }
+
+    /// L1 连接码（6 位，与被控端本机连接码一致）；与 [`Self::with_lan_target`] 配套。
+    pub fn with_lan_code(mut self, code: impl Into<String>) -> Self {
+        self.lan_code = Some(code.into());
         self
     }
 }

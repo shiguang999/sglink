@@ -43,9 +43,12 @@ pub enum FlowError {
     /// 信令内容不符合约定，或某一级报告成功却没有产生连接句柄。
     #[error("protocol error: {0}")]
     Protocol(String),
-    /// 请求了尚未实现的层级（当前 L1 局域网直连）。
+    /// 请求了尚未实现的层级。
     #[error("level `{0}` is not implemented yet")]
     UnimplementedLevel(Level),
+    /// L1 局域网直连握手失败（6 位连接码不对、协议不匹配、对端非本协议等）。
+    #[error("LAN direct handshake failed: {0}")]
+    LanHandshake(String),
     /// `POST /api/turn-credentials` 返回非 200（例如 503 `turn_disabled`、429 `rate_limited`）。
     #[error("turn credentials request returned HTTP {status}: {body}")]
     TurnCredentials {

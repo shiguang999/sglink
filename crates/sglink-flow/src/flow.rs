@@ -389,7 +389,8 @@ impl FlowClient {
         }
         self.last_report = None;
 
-        if self.config.flow.preflight_lookup {
+        // 配置了 L1 局域网直连目标时跳过 lookup 预检：局域网直连不依赖信令在线。
+        if self.config.flow.preflight_lookup && self.config.flow.lan_target.is_none() {
             let mut signal = self.shared.signal.lock().await;
             match signal.lookup(peer_id).await {
                 Ok(result) if result.is_online() => {}
@@ -570,7 +571,7 @@ async fn probe_level(
     role: RoleMode,
 ) -> Result<(), ProbeError> {
     let result = match level {
-        Level::LanDirect => Err(FlowError::UnimplementedLevel(level)),
+        Level::LanDirect => establish_lan(&shared, &config).await,
         Level::P2p => establish_rtc(&shared, &config, &peer_id, Level::P2p, role, None).await,
         Level::TcpRelay => establish_relay(&shared, &relay, &peer_id, role).await,
         Level::Turn => establish_rtc(&shared, &config, &peer_id, Level::Turn, role, None).await,
@@ -582,6 +583,22 @@ async fn probe_level(
         }
         Err(error) => Err(ProbeError::new(error.to_string())),
     }
+}
+
+/// L1：若 `FlowConfig::lan_target` 已设，用 `lan_connect` 直连；否则返回未实现。
+async fn establish_lan(
+    shared: &Shared,
+    config: &ResolvedFlowConfig,
+) -> Result<Connection, FlowError> {
+    let Some(target) = config.flow.lan_target.as_deref() else {
+        return Err(FlowError::UnimplementedLevel(Level::LanDirect));
+    };
+    let Some(code) = config.flow.lan_code.as_deref() else {
+        return Err(FlowError::Protocol(
+            "lan_code is required when lan_target is configured".to_string(),
+        ));
+    };
+    crate::lan::lan_connect(target, code, &shared.device_id, "SgLink").await
 }
 
 /// L2 / L4：建 `RtcPeer`、经信令交换 SDP、等 DataChannel 打开。
