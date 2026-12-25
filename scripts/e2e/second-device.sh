@@ -1,4 +1,5 @@
 #!/usr/bin/env bash
+# SPDX-License-Identifier: AGPL-3.0-or-later
 # 启动第二个虚拟被控设备（容器 sglink-test）用于多设备端到端验证。
 # 前提：容器已存在（首次创建见 docs/构建指南.md），镜像含 Xvfb/openbox。
 set -euo pipefail

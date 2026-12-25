@@ -4,6 +4,7 @@
 > 从下面的「★ 当前权威」看起；历史文档在 `docs/archive/`。
 > **连接/端口（2026-12-24 定稿，v7.1 修订）**：[连接与端口方案-v7-四级回落.md](连接与端口方案-v7-四级回落.md)（局域网 → P2P → 自研 TCP 中继 9585 → TURN 9586）。
 > **2026-12-25 新增**：架构/目录/命名 = [架构总览与目录规范.md](架构总览与目录规范.md) + [ADR-0005](adr/0005-工作区目录与命名规范.md)；legacy 清理盘点 = [调研-目录清理清单.md](调研-目录清理清单.md)。自检：`./scripts/check-conventions.sh`。
+> **2026-12-25 P1 规范清理（cleanup-p1）**：scripts/crates SPDX、13 个缺失 crate README、`.gitignore` 本地资料、`scripts/verify-all.sh` 当前门禁；结果与遗留见清理清单 §0.1。
 
 ## ★ 架构与规范（2026-12-25 新增）
 
@@ -73,7 +74,7 @@
 |---|---|
 | `design/proto/` | **v4 原型**（`remote-v4.html`） |
 | `design/mockups/` | v1/v2 UI 设计稿（9 张 SVG + HTML 预览，历史） |
-| `design/live/` | 运行截图 53 张（编号 05–39、41–58；**40 为历史缺号**，01–04 在 `mockups/`；`42–45` 为 v4 原型；`41` 为 v3 远程页；`46–58` 为 Slint/Web/设备页实测；**下一张 59**） |
+| `design/live/` | **运行截图唯一入库归档**，运行截图 61 张（编号 05–39、41–66；**40 为历史缺号**，01–04 在 `mockups/`；`41` 为 v3 远程页；`42–45` 为 v4 原型；`46–49` 为 Slint 远程页；`50–54` 为 Web 客户端；`55–58` 为我的设备页；`59–60`、`64–66` 为 Android Rust；`61–63` 为 Web L3（WebSocket + WebCodecs）；**下一张 67**） |
 | `archive/` | 归档文档 |
 | `adr/` | 架构决策（0000 模板；0001–0005，含 0004 Android Rust 路线） |
 | `protocol/`、`upstream/` | 线协议 + golden 向量 / 上游 README、LICENSE 参考 |
@@ -84,6 +85,6 @@
 1. **连接/端口以《连接与端口方案-v7》为准**；技术方案/计划以 v4 为底、v5 为全景选型；需求变动先改权威文档。
 2. 旧文档一旦被取代 → 移入 `docs/archive/` 并在 `archive/README.md` 登记。
 3. 不要新增「第 N 版方案」——直接改权威文档（历史交给 git）。
-4. 截图放 `docs/design/live/`（`NN-描述.png`）；原型放 `docs/design/proto/`；设计稿放 `docs/design/mockups/`。
+4. 运行截图统一归档 `docs/design/live/`（`NN-描述.png`；**唯一入库归档、编号只增不改，下一张 67**）；原型放 `docs/design/proto/`；设计稿放 `docs/design/mockups/`。app 目录的 `screenshots/` 只保留 app 自有截图（如 `apps/android/screenshots/`）；与 `live/` 重复的副本不入库（`apps/web-v7/screenshots/` 的 5 张与 `live/50–54` 重复，去重待统一处理）。
 5. 架构分层、目录、命名、新代码放置以 [架构总览与目录规范.md](架构总览与目录规范.md) + [ADR-0005](adr/0005-工作区目录与命名规范.md) 为准；提交前跑 `./scripts/check-conventions.sh`（只读；`--strict` 将 WARN 视为失败，清理后接入 CI）。
 6. 旧端口/旧服务端文档（`端口映射清单`、`部署-nginx-中继配置`、`自建服务器部署`、`远程与信令配置`、`端口规划-v6`）仅作历史参考，**当前一律以《连接与端口方案 v7》为准**；归档动作见清理清单 P1/P2。

@@ -1,4 +1,5 @@
 #!/usr/bin/env python3
+# SPDX-License-Identifier: AGPL-3.0-or-later
 """把 assets/brand 的 sg 图标与 SgLink 名称应用到各端工程（可重复执行）。"""
 import os, re, json, shutil, sys
 from PIL import Image

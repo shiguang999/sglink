@@ -13,10 +13,17 @@
 > `<canvas>`）与 **`InputEvent` 回传**（Tap/Swipe/Key/Text）；Chrome ↔ Rust `HostSession`
 > （`web_host_stream` 示例）端到端 **30/30** 通过，旧 `web_peer` 文本/二进制互通回归 **20/20** 通过。
 > 详见 §6 与 §8.4。
+>
+> **WP9c（2026-12-25）**：新增 **L3 自研 TCP 中继（WebSocket + WebCodecs）**路径：浏览器
+> `POST /api/relay-token` → `/ws` 发 `{"type":"relay_token",...}` → `ws(s)://<host>:9585/relay?token=…`
+> 与对端配对 → 每帧 `tag ‖ payload`（`0x02` 二进制 / `0x01` UTF-8 文本），复用同一套
+> `LinkMessage`/WebCodecs/canvas/输入/日志。连接顺序 **L2 P2P → L3 WebSocket 中继 → L4 TURN**；
+> `?l3=1` 或「强制走 TCP 中继」复选框跳过 L2。Chrome ↔ Rust `web_host_stream --l3-only`
+> 的 L3 端到端验证见 §5.5 与 §8.6。
 
-![已连接：Chrome（9589 页面）↔ Rust web_peer 的 L2 P2P DataChannel 文本/二进制往返](screenshots/interop-connected.png)
+![已连接：Chrome（9589 页面）↔ Rust web_peer 的 L2 P2P DataChannel 文本/二进制往返](../../docs/design/live/51-web-v7-interop-connected.png)
 
-![WebCodecs 解码：Chrome 页面显示 Rust HostSession 的 H.264 测试图案（320×240，已解码 30 帧 · 14.0 fps · avc1.640c14）](screenshots/video-host-stream.png)
+![WebCodecs 解码：Chrome 页面显示 Rust HostSession 的 H.264 测试图案（320×240，已解码 30 帧 · 14.0 fps · avc1.640c14）](../../docs/design/live/52-web-v7-video-host-stream.png)
 
 ## 1. 文件
 
@@ -24,13 +31,14 @@
 |---|---|
 | [`index.html`](index.html) | 单页结构：侧栏 + 4 张卡片（01 本机身份 / 02 账号与设备 / 03 连接目标 / 04 会话）；无内联脚本/样式 |
 | [`styles.css`](styles.css) | 全部样式（SgLink v4 的浅色卡片 + 深海军蓝侧栏 + 蓝色强调）；由服务端以 `/app.css`（别名 `/styles.css`）提供 |
-| [`app.js`](app.js) | 全部逻辑（原生 JS，无依赖、无打包）：WS 信令、WebRTC、DataChannel、账号/设备 API、DOM 渲染 |
+| [`app.js`](app.js) | 全部逻辑（原生 JS，无依赖、无打包）：WS 信令、WebRTC、DataChannel、**L3 `/relay` WebSocket 传输**、账号/设备 API、DOM 渲染 |
 | [`favicon.svg`](favicon.svg) | 小图标（蓝色 `sg`） |
-| [`screenshots/`](screenshots) | 验证截图：`account-devices.png`（登录 + 设备列表）、`interop-connected.png`（WP9a 与 Rust `web_peer` 互通）、`video-host-stream.png` / `video-input.png` / `video-fullpage.png`（WP9b WebCodecs 画面 + 输入） |
+| 截图归档 | **统一在 [`docs/design/live/`](../../docs/design/live/)（50–54、61–63）**；`apps/web-v7/screenshots/` 仅为 CDP 测试脚本的临时输出，**不入库**（见 `.gitignore`）。说明：`50-…-account-devices`（登录+设备列表）、`51-…-interop-connected`（WP9a 与 Rust `web_peer` 互通）、`52/53/54`（WebCodecs 解码/输入/整页）、`61/62/63`（L3 `/relay` WebSocket + WebCodecs 解码/输入/整页）nput.png` / `video-fullpage.png`（WP9b WebCodecs 画面 + 输入）、**`video-l3-relay.png` / `video-l3-input.png` / `video-l3-fullpage.png`（WP9c 强制走 L3 `/relay` 的画面 + 输入）** |
 | [`tests/video-input-cdp.mjs`](tests/video-input-cdp.mjs) | WP9b 端到端脚本（Node 24 + 原生 CDP/WebSocket，无第三方依赖）：起 headless Chrome + `web_host_stream`，验证 canvas 像素、Tap/Swipe/Key/Text、`INPUT`/`SUMMARY` 与截图 |
+| [`tests/l3-relay-cdp.mjs`](tests/l3-relay-cdp.mjs) | WP9c 端到端脚本：必要时自起 `sglink-server`，headless Chrome 打开 `/app?server=…&l3=1`（跳过 L2）+ `web_host_stream --l3-only`；断言 `level=TcpRelay`、WebCodecs 画面、`0x02` 前缀输入到达、`SUMMARY` 与截图 |
 | [`../../crates/sglink-server/src/pages.rs`](../../crates/sglink-server/src/pages.rs) | 9589 静态托管：`include_str!` 内嵌上述文件（**运行时不需要 `apps/web-v7/` 存在**） |
 | [`../../crates/sglink-flow/examples/web_peer.rs`](../../crates/sglink-flow/examples/web_peer.rs) | 可选示例：Rust `FlowClient` 对端（仅 L2），用于与浏览器做 DataChannel 文本/二进制往返（WP9a） |
-| [`../../crates/sglink-flow/examples/web_host_stream.rs`](../../crates/sglink-flow/examples/web_host_stream.rs) | WP9b 示例：Rust `HostSession`（`TestPatternSource` + OpenH264 `StreamSender` + `MockInjector`）被动接入浏览器 offer，发 H.264 帧、收 `InputEvent`，打印 `SUMMARY` / `INPUT <json>` |
+| [`../../crates/sglink-flow/examples/web_host_stream.rs`](../../crates/sglink-flow/examples/web_host_stream.rs) | WP9b/WP9c 示例：Rust `HostSession`（`TestPatternSource` + OpenH264 `StreamSender` + `MockInjector`）被动接入浏览器 L2 `rtc_offer` 或（`--l3`/`--l3-only`）L3 `relay_token`，发 H.264 帧、收 `InputEvent`，打印 `SUMMARY` / `INPUT <json>` |
 
 页面不加载任何外部资源（无 CDN / 字体 / 图片 / 外链 JS）；CSP 只允许同源脚本、样式与图片，
 `connect-src` 允许 `http/https/ws/wss`（因为默认要连同 host 的 9585 端口，也允许 `?server=` 覆盖）。
@@ -95,6 +103,8 @@ cargo build -p sglink-flow --example web_host_stream
 #    画面出现在会话区，点击/拖动/按键/文本输入会发回 InputEvent。
 # 4) 或一条命令跑完整 CDP 验证（自己起 headless Chrome + example；需 server 已起）：
 node apps/web-v7/tests/video-input-cdp.mjs
+# 5) L3（WebSocket /relay）强制路径端到端（脚本自起 server；host 用 --l3-only）：
+node apps/web-v7/tests/l3-relay-cdp.mjs
 ```
 
 `web_host_stream` 默认 320×240@15fps、30 帧（约 2 秒）、帧源耗尽后再等 5 秒（`--input-grace-ms`）
@@ -104,17 +114,23 @@ node apps/web-v7/tests/video-input-cdp.mjs
 （本机 ID 任意，测试仍用 `CTRLWEB01` / `RUSTHOST1`）。示例只在 `MockInjector` 记录/打印映射后的
 `DesktopInput`，不注入真实桌面；`INPUT` 行在 `run()` 返回（帧源耗尽 + `input_grace`）后统一打印。
 
+**L3 参数（WP9c）**：`web_host_stream` 默认仍只接 L2（与旧脚本/文档一致）；`--l3` 额外接受
+浏览器的 L3 `relay_token`（用于 L2 失败后的自动回落演示），`--l3-only` 只接受 L3（配合页面
+`?l3=1` / 勾选「强制走 TCP 中继」）。`--l3-only` 时 `ACCEPTED` 行会打印
+`level=TcpRelay transport=TCP 中继`。页面端 `?l3=1` 与复选框联动（勾选状态会同步到
+`state.forceRelay`，也可运行中勾选后点击「连接」）。
+
 ## 3. 页面功能
 
 | 区块 | 行为 |
 |---|---|
 | **01 本机身份** | 自动生成 9 位大写字母/数字（`A-Z` 去掉 `I/O`、`2-9`，32 字符表，无偏 `& 31`），存 localStorage（仅设备 ID，不存 token）；自动 `register`；可改自定义 ID（区分大小写，trim 后 1–128 字节、无空白/控制字符）→「应用并上线」；「换一个 ID」自动生成并注册。同一 `device_id` 的多个 WS 连接会同时收到信令（服务端 fan-out）。 |
 | **02 账号与设备** | 登录（`POST /api/auth/login`，字段 `email_or_username` + `password`）或注册（`POST /api/auth/register`，`email` + `username` + `password`）；成功后 Bearer token 只放 JS 内存，刷新即丢；`GET /api/devices` 展示我的设备（ID / 名称 / 平台 / 版本 / 在线徽标 / 最近活跃）；「登记本机为我的设备」`POST /api/devices`（`device_id` 为当前本机 ID，`name`=SgLink Web 客户端，`platform`=web，`app_version`=web-v7）；点设备行的「连接」即填目标并发起连接；「刷新设备」重新拉列表；「退出登录」`POST /api/auth/logout` 并清本地登录态。401 会清登录态并提示重新登录。 |
-| **03 连接目标** | 填对方设备 ID（或从设备列表点连接）；**点「连接」= 本机发起 = offerer**（L2/L4 同一套 `rtc_offer`/`rtc_answer`，不再按 `device_id` 字典序）；若闲置时收到过该 peer 的 `rtc_offer`（已暂存 60 秒），点连接会改为 answerer 应答。角色提示随状态显示。`lookup` 预检（对方离线立即提示）；「断开」在连接中/已连接时可用。状态栏显示连接/失败原因、角色、层级（L2 P2P / L4 TURN）、ICE 状态、DataChannel 状态。 |
-| **04 会话** | **远程画面**：`<canvas id="remote-video">`（WebCodecs 解码 `LinkMessage::Media`；等待时显示占位「等待远端画面…」，收到首帧显示；`#video-stats` 显示已解码帧数 / fps / 宽高 / codec；不可用时降级为帧信息）。**远程输入**：画布点击=Tap、拖动=Swipe、聚焦后特殊键=Key/可打印字符=Text；「发送 InputEvent::Text」输入框；均显示为「发出 · 输入」日志。**日志面板**：系统事件（加载/注册/连接/断开/忽略的信令等）、发出/收到的文本、发出/收到的二进制（十六进制预览，最多前 64 字节并注明总长）、错误。原文本消息输入框 Enter 发送、Shift+Enter 换行（IME composing 时不误发）；「发送二进制示例」发 `00..07` 8 字节；「清空记录」清空日志。消息与日志一律 `textContent` 渲染，不拼 HTML。 |
+| **03 连接目标** | 填对方设备 ID（或从设备列表点连接）；**点「连接」= 本机发起 = offerer**（L2/L4 同一套 `rtc_offer`/`rtc_answer`，不再按 `device_id` 字典序）；若闲置时收到过该 peer 的 `rtc_offer`（已暂存 60 秒），点连接会改为 answerer 应答。角色提示随状态显示。`lookup` 预检（对方离线立即提示）；「断开」在连接中/已连接时可用。**「强制走 TCP 中继」复选框**（与 URL `?l3=1` 联动）：跳过 L2，直接走 L3 `WebSocket /relay`。状态栏显示连接/失败原因、角色、层级（L2 P2P / **L3 TCP 中继（WebSocket）** / L4 TURN）、ICE 状态（L3 显示「—（WebSocket，无需 ICE）」）、传输通道（`open · /relay` 或 DataChannel 状态）。 |
+| **04 会话** | **远程画面**：`<canvas id="remote-video">`（WebCodecs 解码 `LinkMessage::Media`；等待时显示占位「等待远端画面…」，收到首帧显示；`#video-stats` 显示已解码帧数 / fps / 宽高 / codec；不可用时降级为帧信息）。**传输抽象**：DataChannel（L2/L4，无前缀）或 L3 `/relay` WebSocket（发送前加 `0x02`/`0x01` 前缀、收到后剥离）；WebCodecs、canvas、输入、日志全部共用。**远程输入**：画布点击=Tap、拖动=Swipe、聚焦后特殊键=Key/可打印字符=Text；「发送 InputEvent::Text」输入框；均显示为「发出 · 输入」日志。**日志面板**：系统事件（加载/注册/连接/断开/忽略的信令等）、发出/收到的文本、发出/收到的二进制（十六进制预览，最多前 64 字节并注明总长）、错误。原文本消息输入框 Enter 发送、Shift+Enter 换行（IME composing 时不误发）；「发送二进制示例」发 `00..07` 8 字节；「清空记录」清空日志。消息与日志一律 `textContent` 渲染，不拼 HTML。 |
 
 连接失败/超时都会给出原因并可再次点「连接」重试（不做自动重连）；信令断开时若正在协商会
-中止本次尝试并提示；**已建立的 DataChannel 不依赖信令 WS**，信令断开不影响会话。
+中止本次尝试并提示；**已建立的 DataChannel / L3 `/relay` 都不依赖信令 WS**，信令断开不影响会话。
 
 ## 4. 端点推导 / `?server=` 覆盖
 
@@ -135,7 +151,7 @@ stunUrl = `stun:${location.hostname}:9585`
   `Authorization, Content-Type`），所以 9589→9585 可跨源 fetch；`/ws` 的 WebSocket 不受 CORS 限制。
   详见 server README §10.6 / §10.7。
 
-## 5. 信令与 WebRTC 协议（对齐 `sglink-flow`）
+## 5. 信令、WebRTC 与 L3 中继协议（对齐 `sglink-flow`）
 
 ### 5.1 `/ws` JSON 文本帧（以 `crates/sglink-server/src/signal.rs` 为准）
 
@@ -195,19 +211,79 @@ stunUrl = `stun:${location.hostname}:9585`
 **不会自动建立连接**；连接期间来自非目标 peer 的信令一律忽略。这个行为让「对方先发 offer、
 本机后点连接」也能接上（回归 B 轮即走此路径：`web_peer` 先发 offer、Chrome 暂存后点连接 → answerer）。
 
-### 5.4 L2 → L4 TURN 兜底（计划内；成功路径未用真实 coturn 验证）
+### 5.4 连接顺序与 L4 TURN 兜底（计划内；成功路径未用真实 coturn 验证）
 
-1. L2 `RTCPeerConnection({iceServers:[{urls:["stun:<host>:9585"]}]})`，不带 TURN；
-2. L2 失败（等待 SDP 超时 / ICE 失败 / DataChannel 未打开）后，`POST /api/turn-credentials`
-   （公开接口，body `{"device_id":"<own>"}`，无 Authorization）；
-3. 200 → 用 `username`/`password` 与 `urls`（服务端默认 `turn:9586?transport=udp` 不带 host，页面补成
+页面点「连接」后：`ensureSignaling` → `lookup` 预检（离线立即提示）→ **L2 P2P** →
+**L3 WebSocket 中继（§5.5）** → **L4 TURN**。`?l3=1` / 勾选「强制走 TCP 中继」跳过 L2
+（`state.forceRelay`），L3 失败后仍会尝试 L4。
+
+1. L2 `RTCPeerConnection({iceServers:[{urls:["stun:<host>:9585"]}]})`，不带 TURN（§5.2）；
+2. L2 失败（等待 SDP 超时 / ICE 失败 / DataChannel 未打开）→ 先尝试 L3（§5.5）；
+3. L3 失败（HTTP/relay token 错误 / 服务端 error 帧 / 配对超时 / WS 关闭）→
+   `POST /api/turn-credentials`（公开接口，body `{"device_id":"<own>"}`，无 Authorization）；
+4. 200 → 用 `username`/`password` 与 `urls`（服务端默认 `turn:9586?transport=udp` 不带 host，页面补成
    `turn:<api host>:9586?transport=udp`）建新 `RTCPeerConnection`，
    `iceTransportPolicy: 'relay'`，同一套 SDP 交换但 `rtc_offer`/`rtc_answer` 带 `"level":"turn"`；
-4. 503 `turn_disabled`（未配置 `SGLINK_TURN_SECRET`）或 `rate_limited` → 合并到最终错误文案。
+5. 503 `turn_disabled`（未配置 `SGLINK_TURN_SECRET`）或 `rate_limited` → 与前置失败原因合并到最终错误文案
+   （如 `L2 P2P 未连通（…）；L3 TCP 中继（WebSocket）未连通（…）；L4 TURN 不可用（…）`）。
 
-浏览器没有 L3 自研 TCP 中继，也不使用 9587；L1 在网页里就是同一次 ICE 的 host 候选，因此实际只有
-「一次 ICE（host/srflx = L1/L2）→ 失败后 L4 TURN」。**真实 STUN 9585/UDP 与 coturn 9586/UDP 的成功
-路径未在本轮验证**（见 §8.5）。
+网页没有 L1（9587 LanDirect）；L1 在网页里就是同一次 ICE 的 host 候选。**真实 STUN 9585/UDP 与
+coturn 9586/UDP 的成功路径未在本轮验证**（见 §8.5）。
+
+### 5.5 L3：WebSocket `/relay` + 帧前缀（WP9c，2026-12-25）
+
+触发：L2 失败后自动尝试；或 `?l3=1` / 勾选「强制走 TCP 中继」跳过 L2（`state.forceRelay`，
+URL 与复选框联动）。**浏览器在 L3 里总是 offerer（发放 token 的一方），没有 SDP
+offer/answer**；对端 `accept_incoming`（例如 `web_host_stream --l3` / `--l3-only`）收到
+`relay_token` 后直接 `connect_with_token(token)` 加入同一个 `/relay`。
+
+1. `POST http(s)://<api host>:9585/api/relay-token`，body `{"device_id":"<own>"}`，无 Authorization。
+   响应 `{"ok":true,"token":"<32 hex>","relay_path":"/relay?token=<token>","expires_in_secs":30,"pair_timeout_secs":15,"device_id":"<own>"}`
+   （token 一次性、默认 30 s 有效；首个客户端 claim 后等待第二个客户端最多 15 s）。
+2. 经 `/ws` 的 `{"type":"signal","to":"<peer>","data":{...}}` 发送 `RelayTokenOffer`，与
+   `crates/sglink-link/src/signal.rs` 的 `RelayTokenOffer` 字段完全一致：
+   `{"type":"relay_token","token":"…","relay_path":"/relay?token=…","expires_in_secs":30,"pair_timeout_secs":15,"device_id":"<own>"}`
+   （`type` 字段名就是 `type`；Rust 内部字段名 `kind` 由 `#[serde(rename = "type")]` 映射）。
+3. `new WebSocket("ws(s)://<api host>:9585" + relay_path)`：https 页面推导 `wss`，`?server=` 覆盖也
+   走同一 host:port；`binaryType = 'arraybuffer'`。token 取本地 POST 响应的 `token`（不依赖对端回声）。
+4. 帧格式（与 `Connection::Relay` 一致，`0x01` = 文本 / `0x02` = 二进制）：
+   - **收 `ArrayBuffer`**：首字节 `0x02` → 去掉后交给现有 `parseLinkMessageFrame`（`Media` →
+     WebCodecs；`Input` 等照旧）；首字节 `0x01` → 去掉按 UTF-8 文本记「收到」；其它首字节/空帧 →
+     容错按未加前缀的裸帧直接解析（`handleRelayBinary` → `handleBinaryFrame`）。
+   - **收 WS 文本帧**：普通文本记「收到」；服务端错误 JSON
+     `{"type":"error","code":"relay_token_invalid|relay_token_expired|relay_pair_timeout",…}` 在
+     `Close` 前以文本帧到达 → 记 `L3 /relay 服务端错误：…` 并让本次尝试失败。
+   - **发**：`encodeLinkFrame(...)` 结果前置 `0x02` 再 `ws.send`（Input / 二进制示例）；
+     文本消息 → `0x01 ‖ UTF-8` 作为一个 binary WS 帧发送（与 Rust `send_text` 对 `/relay` 的
+     发送方式一致；`HostSession` 仍不接受纯文本，见 §7）。DataChannel 路径不加前缀。
+   - 发送统一走 `sendTransportBinary` / `sendTransportText`，接收统一走 `handleRelayBinary`
+     （WS）或 `handleIncomingData`（DC）→ `handleBinaryFrame`；WebCodecs/canvas/输入/日志完全复用。
+5. 连接判定与错误：
+   - `/relay` WS `open` 只说明升级完成（首个客户端还在等对端配对）；`performRelayAttempt` 继续等
+     「首个对端帧/文本」作为已配对证据（若 `pair_timeout_secs + 2 s` 内无帧则记提示并继续等待）。
+     期间 `conn-panel[data-state]` 保持 connecting；`web_host_stream` 在 `HostSession` 启动后立即
+     发帧，所以实际毫秒级进入 connected。
+   - token 无效/过期/配对超时：服务端发 error 文本帧后 `Close` → 等待被拒绝 → `connectPeer` 记
+     `L3 TCP 中继（WebSocket）失败：…` 后继续 L4 TURN（若 TURN 未配置则合并报错）；强制 L3 时
+     同样会在 L3 失败后尝试 L4。
+   - 已连接后对端关闭 → `endSession(ctx, 'L3 /relay 连接已关闭…')` → `closePeer` 关闭 relay socket、
+     `resetVideo()`（canvas 清空并回到占位）；`connNote` 显示原因；可重新点「连接」。
+   - 取消/断开/新连接：`abortAttempt` 拒绝 `opened`/`paired` 的 race；`closePeer` 清理 socket 与
+     grace timer。信令 WS 断开只中止协商阶段（同现有行为），**已连接的 `/relay` 不依赖信令 WS**。
+   - 日志不打印明文 token（URL 的 `token=` 打码）。
+6. 代码落点（`app.js`）：`performRelayAttempt`（申请 token → 发 signal → 开 WS → 等配对）、
+   `attachRelaySocket`（open/message/close/error、服务端 error JSON、grace timer）、
+   `fetchRelayToken`、`sendTransportBinary` / `sendTransportText`、`handleRelayBinary`、
+   `transportReady`；`renderConn` / `updateComposer` / `sendInputEvent` / `sendText` /
+   `sendBinarySample` 按 `ctx.transport`（`'dc' | 'relay'`）分流；`levelLabel('relay')` =
+   `L3 TCP 中继（WebSocket）`。
+7. 与 Rust 侧对齐：`crates/sglink-server/src/signal.rs`（`issue_relay_token` / `relay_ws` /
+   `relay_session`）、`crates/sglink-link/src/signal.rs`（`RelayTokenOffer`）、
+   `crates/sglink-flow/src/connection.rs`（`Connection::Relay` 的 `0x01`/`0x02`）、
+   `crates/sglink-flow/src/flow.rs`（`accept_incoming` 的 `IncomingKind::Relay(token)` →
+   `relay.connect_with_token`）。
+8. 限制：浏览器不实现被动接收 `relay_token`（收到入站 `relay_token` 只记日志并忽略）；仅验证
+   Chrome 150 headless + `127.0.0.1:19585` 明文 `ws`；`wss` 经 TLS 反代未在本轮实测。详见 §7。
 
 ## 6. 视频与输入（WP9b，2026-12-25）
 
@@ -219,8 +295,9 @@ stunUrl = `stun:${location.hostname}:9585`
 
 ### 6.1 线上格式（与 `sglink-interconnect` / `sglink-stream` 完全一致）
 
-DataChannel 每条**二进制**消息 = `uleb128(len) || CBOR(LinkMessage)`；`LinkMessage` 是
-`#[serde(tag="t", content="b")]` → CBOR map `{"t": "...", "b": {...}}`：
+DataChannel 每条**二进制**消息 = `uleb128(len) || CBOR(LinkMessage)`；L3 `/relay` 把**同一条
+字节串**放在一个 `0x02` 前缀之后作为 WebSocket binary 帧（文本为 `0x01 || UTF-8`，见 §5.5）；
+`LinkMessage` 是 `#[serde(tag="t", content="b")]` → CBOR map `{"t": "...", "b": {...}}`：
 
 | 消息 | CBOR（`b` 内） |
 |---|---|
@@ -266,8 +343,7 @@ DataChannel 每条**二进制**消息 = `uleb128(len) || CBOR(LinkMessage)`；`L
 > 用局域网 IP 的明文 `http://192.168.x.x:9589` 打开时 `VideoDecoder` 未定义 → 页面走降级路径并提示。
 > 本机验证使用 `http://127.0.0.1:19589/app`（`isSecureContext === true`）。
 
-截图：`screenshots/video-host-stream.png`（解码中）、`screenshots/video-input.png`（最终帧 + 输入日志）、
-`screenshots/video-fullpage.png`（整页）。
+截图（统一归档）：`docs/design/live/52-web-v7-video-host-stream.png`（解码中）、`53-…-video-input`（最终帧 + 输入日志）、`54-…-video-fullpage`（整页）。
 
 ### 6.3 输入：canvas 鼠标 / 键盘 → `InputEvent`
 
@@ -339,7 +415,24 @@ DataChannel 每条**二进制**消息 = `uleb128(len) || CBOR(LinkMessage)`；`L
   `web_host_stream` 只等入站 offer，没等到会 `ACCEPT_TIMEOUT`。
 - **没有真 STUN/TURN 的 L4 视频验证**：本轮仍只用 `--rtc lan` 的 host 候选（Chrome 禁用 mDNS + 回环放行）。
 - **登录/设备/信令/安全说明**（无鉴权 register、CORS `*`、TLS、mDNS 等）沿用 WP9a，见 §7 其余条目与 §8.3。
-- **L3 不支持**：浏览器不会说自研 TCP relay 协议；`/relay` 不参与本页。
+- **L3 浏览器侧范围（WP9c）**：只实现 **发起方**（`POST /api/relay-token` → 发 `relay_token` →
+  连 `/relay`）；不实现被动接收 `relay_token`（入站 `relay_token` 只记日志忽略），也不做
+  `connect_peer` 的按 `device_id` 字典序 L3 选角。因此 L3 自动回落主要与 `accept_incoming` 被控端
+  （`web_host_stream --l3` / `web_host_stream --l3-only` / `sglink-ui` 被控端）配对；与旧
+  `web_peer`（`connect_peer`，按字典序）在 L3 上是否配对取决于 ID 大小——页面 ID 小于对端时
+  对端等 token 可由页面发放；页面 ID 更大时对端也会发自己的 token，页面忽略后双方可能超时
+  （L2 正常时不会进入 L3；L4 仍可作为最后兜底）。
+- **L3 连接判定**：`/relay` WS `open` 不等于已配对（服务端先升级再等第二个客户端）。页面在收到
+  首个对端帧/文本（或 `pair_timeout_secs + 2 s` 无帧的 grace）后才进入 connected；对端一直不
+  发任何帧时 UI 会多等一个配对窗口。`PairTimeout` 由服务端 `SGLINK_RELAY_PAIR_TIMEOUT_SECS`
+  控制（默认 15 s；token TTL 默认 30 s，由 `SGLINK_RELAY_TOKEN_TTL_SECS` 控制）。
+- **L3 已验证范围**：仅 Chrome 150 headless + `127.0.0.1:19585` 明文 `ws://` + `web_host_stream
+  --l3-only`（`--rtc lan`，无 STUN/TURN）；跨网络/高延迟/丢包、`wss`（TLS 反代）、其它浏览器未验。
+  token 为一次性且只在本次连接日志中打码，但页面已把它发给对端（`RelayTokenOffer`），能读到
+  `/ws` 信令的在线端仍可能抢先 claim；生产请走 TLS（既有信令无鉴权限制同 §7 其它条目）。
+- **L3 文本**：浏览器文本消息按 `0x01 || UTF-8` 发送；`HostSession` 同 DataChannel 一样不接受
+  纯文本（会当协议错误），文本/日志仅用于 `web_peer` 类对端或页面自身日志。8 字节二进制示例
+  在 L3 上按 `0x02` 前缀发送，回显后的 `handleBinaryFrame` 回退 hex 预览（同 DC 行为）。
 - **L4 成功未实测**：只在无 TURN 配置的服务端上验证了「L2 失败 → 请求 TURN 凭据 503 → 清楚报错」；
   真实 coturn（9586/UDP、multiplex-peer 补丁）联调待做。
 - **STUN 未实测**：本地没有 9585/UDP STUN；浏览器收集 3 秒后带 host 候选继续。
@@ -365,7 +458,7 @@ DataChannel 每条**二进制**消息 = `uleb128(len) || CBOR(LinkMessage)`；`L
 - 打开方式：建议 `http://host:9589/app`（或经 nginx）；`file://` 打开不保证（fetch/WS 的 Origin 为 null，
   CSP/CORS 行为未验）。
 
-## 8. 验证记录（2026-12-24 WP9a；2026-12-25 WP9b 见 §8.4）
+## 8. 验证记录（2026-12-24 WP9a；2026-12-25 WP9b 见 §8.4；WP9c 见 §8.6）
 
 ### 8.1 服务端测试 / 静态检查（全部通过）
 
@@ -415,7 +508,7 @@ Chrome：`/Applications/Google Chrome.app/Contents/MacOS/Google Chrome` **150.0.
 - 连接自己 → 立即拒绝并提示「不能连接本机设备 ID」；
 - 「换一个 ID」→ 生成并重新注册（如 `8QHXSAVF2`）；自定义 `CUSTOM9AA` →「应用并上线」→ 已上线为该 ID；
 - 「清空记录」→ 日志只剩 1 条系统行；
-- **Console 无错**：0 `Runtime.exceptionThrown`、0 `console.error/assert`、0 `Log.entryAdded` error、0 `Network.loadingFailed`；仅有 1 条 `console.info`（`[SgLink Web] loaded http://… ws://…`，重载前有 1 条更早的同文案 info 被 CDP 重放，按时间戳归类为 replayed）。截图：`screenshots/account-devices.png`。
+- **Console 无错**：0 `Runtime.exceptionThrown`、0 `console.error/assert`、0 `Log.entryAdded` error、0 `Network.loadingFailed`；仅有 1 条 `console.info`（`[SgLink Web] loaded http://… ws://…`，重载前有 1 条更早的同文案 info 被 CDP 重放，按时间戳归类为 replayed）。截图：`../../docs/design/live/50-web-v7-account-devices.png`。
 
 **B. Chrome ↔ Rust `sglink-flow`（`web_peer`）L2 互通（19/19 项检查通过）**
 
@@ -432,17 +525,18 @@ Chrome：`/Applications/Google Chrome.app/Contents/MacOS/Google Chrome` **150.0.
 | A | **Chrome offerer**（`CUSTOM9AA` < `RUSTWEB01`） | Chrome「已连接 RUSTWEB01 · L2 P2P 直连 · offerer」；Rust `REPORT`：L1 failed 0ms → **L2 p2p succeeded 3571 ms**，`final_level:"p2p"`；Chrome 收到 Rust 的 `hello from rust web_peer` 文本 + `00 01 02 03 fe ff`（6 字节）；Chrome 发 `hello from chrome` → Rust `RX text` / `TX text: echo: hello from chrome` → Chrome 收到 `echo: hello from chrome`；Chrome 点「发送二进制示例」`00..07` → Rust `RX bytes (8)` / 原样回显 `TX bytes (8)` → Chrome 日志出现 `[8 字节] 00 01 02 03 04 05 06 07`；点断开 → 空闲（日志「已断开：用户断开连接」），Rust 输出 `PEER_CLOSED` … `DONE`，**exit 0**。 |
 | B | **Rust offerer**（`RUSTWEB02` < `ZZTEST001`） | Rust 先注册并发 `rtc_offer`；Chrome 闲置时收到并暂存（日志「收到来自 RUSTWEB02 的 rtc_offer（已暂存 60 秒）…」），随后把 `ZZTEST001` 应用并上线、填 `RUSTWEB02` 点连接 → 「使用暂存的…offer；本机作为 answerer 应答」→ Chrome「已连接 RUSTWEB02 · L2 P2P 直连 · answerer」；Rust `REPORT`：**L2 p2p succeeded 4835 ms**；文本往返 `round two from chrome` → `echo: round two from chrome`；断开后 Rust `PEER_CLOSED` → `DONE`，**exit 0**。 |
 
-- 两轮期间页面 **0 异常 / 0 console.error / 0 Log error / 0 network failure**（CDP 重放的 1 条旧 info 已按时间戳排除）；截图：`screenshots/interop-connected.png`（A 轮连接中 + 文本/二进制往返）。
+- 两轮期间页面 **0 异常 / 0 console.error / 0 Log error / 0 network failure**（CDP 重放的 1 条旧 info 已按时间戳排除）；截图：`../../docs/design/live/51-web-v7-interop-connected.png`（A 轮连接中 + 文本/二进制往返）。
 - 说明：本轮以 host 候选互通（Rust `--rtc lan`；Chrome 带禁用 mDNS 的启动参数，浏览器 STUN 3 秒超时后带 host 候选继续）。**不是**真实 STUN（9585/UDP）或真实 TURN 的验证。
 - L2 失败后的 L4 兜底请求路径曾被观察到：一次调试运行里（当时尚未修好 `rtc_answer` 的 `level` 匹配）Chrome 等 answer 超时后调用 `POST /api/turn-credentials`，因服务端未配置 `SGLINK_TURN_SECRET` 返回 503，页面最终提示「L2 P2P 未连通（…）；L4 TURN 不可用（服务端未启用 TURN（需要 SGLINK_TURN_SECRET））」。修复后 19/19 通过；**成功经 TURN 建连未验证**。
 
 ### 8.4 WP9b：WebCodecs 视频 + 输入（Chrome ↔ Rust `HostSession`，2026-12-25）
 
-- `cargo test -p sglink-flow --examples`：**6/6**（`web_host_stream` 参数解析 4 + JS 编码帧的 Rust
-  `LinkMessage::from_frame` 兼容性 1 + `host_of` 1）；`web_peer` 2/2 仍通过。
+- `cargo test -p sglink-flow --examples`：WP9b 当时 **6/6**（`web_host_stream` 参数解析 4 + JS 编码帧的 Rust
+  `LinkMessage::from_frame` 兼容性 1 + `host_of` 1）；`web_peer` 2/2 仍通过。WP9c 新增 `--l3`/`--l3-only` 后
+  `web_host_stream` 为 **7/7**（见 §8.6）。
 - `cargo clippy -p sglink-flow --examples -- -D warnings`：干净；`cargo fmt -p sglink-flow -- --check`：通过。
 - `cargo test -p sglink-flow`：全部通过（含 16 e2e + 4 L4 + 3 doc；本次仅新增 dev-deps/示例，未改 flow 源码）。
-- `node apps/web-v7/tests/video-input-cdp.mjs`：**30/30**（详见 §6.4；截图 `screenshots/video-host-stream.png`、
+- `node apps/web-v7/tests/video-input-cdp.mjs`：**30/30**（详见 §6.4；截图 `../../docs/design/live/52-web-v7-video-host-stream.png`、
   `video-input.png`、`video-fullpage.png`；原始结果 `/tmp/sglink-web-video-result.json`，不入库）。
 - 旧 `/tmp/sglink-web-cdp-interop.mjs` 回归：**20/20**（`web_peer` 文本 + 二进制双轮；A 轮页面发起 →
   offerer；B 轮 Rust 先发 offer → 页面暂存后 answerer）。角色改为「点连接 = offerer」后重跑仍 20/20。
@@ -452,11 +546,62 @@ Chrome：`/Applications/Google Chrome.app/Contents/MacOS/Google Chrome` **150.0.
 ### 8.5 未验证 / 待后续
 
 - 真实 **STUN 9585/UDP** 与 **coturn 9586/UDP（multiplex-peer 补丁）** 联调；L4 TURN 成功建连（需真实失败 L2 + 可用 TURN 凭据 + coturn）。
+- L3 `/relay` 的**真实跨网络**（公网/高延迟/丢包）、TLS `wss` 反代、大消息/长时间流；L3 失败后 **L4 TURN 成功**回落
+  （本轮只验证了 L3 配对超时 → L4 凭据 503 的失败链，见 §8.6）。
+- 浏览器被动接收 L3 `relay_token`（被控端）与 `connect_peer` 字典序 L3 选角；本轮只做浏览器发起方。
 - 默认 Chrome（**未**禁用 mDNS 混淆）↔ webrtc-rs 的 L2；真实 NAT/对称 NAT/公网。
 - 浏览器 ↔ 浏览器（两个页面/两台设备）实连（协议相同，本轮用 Rust 端验证；未专门跑双页面）。
 - nginx TLS/WSS 反代下的 `https://…:9589` 与 `https://…:9585`。
 - Firefox/Safari/移动端；`file://` 打开；大消息/分片/背压；长时间稳定性。
 - 登录限速、WS register 与账号绑定等（服务端既有遗留，见 server README §13）。
+
+### 8.6 WP9c：L3 WebSocket `/relay` + WebCodecs（Chrome ↔ Rust `web_host_stream --l3-only`，2026-12-25）
+
+- 构建：`cargo build -p sglink-server -p sglink-flow --example web_host_stream`（server 必须重编，页面由
+  `include_str!` 内嵌；`--example` 不会重编 `-p sglink-server` 的 bin，需单独 `cargo build -p sglink-server`）。
+- 单测：`cargo test -p sglink-flow --example web_host_stream` → **7/7**（含新增
+  `l3_flags_enable_the_self_tcp_relay_level`，以及 `--l3=1` / `--l3-only=yes` 带值被拒）；
+  `cargo clippy -p sglink-flow --all-targets -- -D warnings` 干净；`cargo fmt -p sglink-flow -- --check` 通过。
+- L3 端到端：`node apps/web-v7/tests/l3-relay-cdp.mjs` → **44/44**，exit 0；原始结果
+  `/tmp/sglink-web-l3-result.json`（不入库）。**脚本自起 `sglink-server`**（19585/19588/19589，`:memory:`；
+  若 19585 `/health` 已就绪则复用），host 用 `web_host_stream --l3-only`，Chrome 150 headless（CDP 9363）打开
+  `/app?server=127.0.0.1:19585&l3=1`（`#force-l3` 复选框自动勾选）。
+  - 浏览器日志（成功路径）：`已强制走 L3` → `已申请 L3 relay token（有效期 30 秒，配对超时 15 秒，
+    relay_path /relay?token=<redacted>）` → `已发送 relay_token → RUSTHOST1（RelayTokenOffer，type=relay_token…）`
+    → `正在连接 L3 中继 ws://127.0.0.1:19585/relay?token=<redacted>` → `L3 /relay WebSocket 已打开；等待对端加入配对…`
+    → `收到首帧视频 Media：H.264 Annex-B 320×240，关键帧，pts=0ms，1404 字节` → `已连接 RUSTHOST1 · L3 TCP 中继（WebSocket）`；
+    日志**无** `已发送 rtc_offer` / `L2 P2P 失败`（确认 L2 被跳过）。
+  - Rust：`ACCEPTED peer_id=CTRLWEB01 level=TcpRelay transport=TCP 中继` → `SESSION_START … frames=30` →
+    `SUMMARY stop_reason=MaxFrames frames_taken=30 frames_sent=30 frames_skipped=0 keyframes_sent=1
+    payload_bytes_sent=4950 input_events=6 desktop_events=18` → exit 0。
+  - WebCodecs：L3 `0x02` 前缀的 Media 帧全部解出 → `已解码 30 帧 · 14.0 fps · 320×240 · avc1.640c14`；
+    canvas `getImageData` 非背景像素 **66,233 / 76,800**（首帧检查时点；末帧 **66,252 / 76,800**）、平均 RGB **127.9**、
+    `toDataURL` 43,394 字节（真实测试图案，非空白）。
+  - 输入（`0x02` 前缀的 `LinkMessage::Input` 经 `/relay` 发出）：Tap `x=0.499 y=0.499` →
+    `mouse_move (159,119)` + left down/up；Swipe `(0.299,0.499)→(0.699,0.499) · 175ms` → 11 条 DesktopInput；
+    Enter → Key 66 down/up → `{"type":"key","key":"enter","down":true/false}`；Text `"a"`、`"hello 世界"` 均到达；
+    `input_events=6 desktop_events=18`（与 WP9b 的 DC 路径一致）。
+  - 面板：`#fact-level=L3 TCP 中继（WebSocket）`、`#fact-role=发起方（relay_token）`、
+    `#fact-ice=—（WebSocket，无需 ICE）`、`#fact-dc=open · /relay`、`#pill-dc-text=L3 /relay 已连接`、
+    `#pill-conn-text=已连接 · L3 中继`。
+  - 结束：对端关闭 `/relay` → 页面 `conn-panel[data-state=idle]`、canvas 隐藏、占位恢复、`video-stats` 回
+    「等待远端画面…」。
+  - **失败链**（同脚本第二段）：页面 reload 后保持 `?l3=1`，起**默认 L2-only** 的 `web_host_stream`
+    （不接 `relay_token`）→ 浏览器 `/relay` 等配对 → 服务端 `relay_pair_timeout`（15 s）→ 页面日志
+    `L3 /relay 服务端错误：relay_pair_timeout` → 错误文案
+    `L3 TCP 中继（WebSocket）未连通（L3 /relay 服务端错误（relay_pair_timeout: no second client connected with this token before the pairing timeout））；L4 TURN 不可用（服务端未启用 TURN（需要 SGLINK_TURN_SECRET））`
+    → `conn-panel[data-state=error]`、`连接` 重新可用、`/ws` 仍在线。这是**预期的 1 条 503 网络日志**
+    （`POST /api/turn-credentials`）；其余全流程 **0 未捕获异常 / 0 console.error / 0 意外 Log error / 0 loadingFailed**。
+  - 截图：`../../docs/design/live/61-web-v7-l3-relay.png`（解码中 13 帧 + L3 日志）、`video-l3-input.png`（30 帧 + 6 条输入）、
+    `video-l3-fullpage.png`（整页）。
+- 回归（旧 L2 路径，同一新版页面/新版 server）：
+  - `apps/web-v7/tests/video-input-cdp.mjs`（复制到 `/tmp` 并把 `SHOT_DIR` 改到 `/tmp`，避免覆盖已入库截图）→
+    **30/30**，exit 0；Rust `ACCEPTED … level=P2p`，`input_events=6 desktop_events=18`。
+  - `/tmp/sglink-web-cdp-interop.mjs`（`web_peer` 文本 + 二进制 A/B 双轮）→ **20/20**，exit 0。
+    **已知脚本竞态**：该脚本在 Round B 启动 `web_peer` 后**立刻**读取 `role-hint`，不等待
+    `web_peer` 的 `rtc_offer` 到达；重跑第一次读到通用提示而失败，第二次 20/20 通过（Round A 两次都通过）。
+    Round B 的暂存→answerer 逻辑未改，属于既有测试时序问题（如需稳定可在读 hint 前轮询等待暂存提示）。
+- 未验证：见 §8.5（真实跨网络 `/relay`、`wss`、L4 成功回落、其它浏览器）。
 
 ## 9. 与 WP9a 验收对应
 
@@ -464,8 +609,8 @@ Chrome：`/Applications/Google Chrome.app/Contents/MacOS/Google Chrome` **150.0.
 |---|---|
 | `apps/web-v7/{index.html,styles.css,app.js}`，纯静态无构建 | 见 §1；`crates/sglink-server/src/pages.rs` 用 `include_str!` 内嵌 |
 | 登录/注册（9585 `/api/auth/register`、`/api/auth/login`，Bearer） | §3 02；`app.js` `submitLogin/submitRegister`；测试 UI 38/38 |
-| 设备列表（`GET /api/devices`）、点设备连接 | §3 02；`loadDevices/renderDevices`；`screenshots/account-devices.png` |
-| 连接目标 + 会话区（状态、收消息、输入框发送） | §3 03/04；`screenshots/interop-connected.png` |
+| 设备列表（`GET /api/devices`）、点设备连接 | §3 02；`loadDevices/renderDevices`；`../../docs/design/live/50-web-v7-account-devices.png` |
+| 连接目标 + 会话区（状态、收消息、输入框发送） | §3 03/04；`../../docs/design/live/51-web-v7-interop-connected.png` |
 | `/ws` register；`rtc_offer`/`rtc_answer`；offerer 角色（WP9a 为字典序；2026-12-25 起为「点连接 = 发起方 offerer」，见 §5.2）；STUN 9585；非 trickle；`sglink` 标签；`from` 校验 | §5.1–5.4；`tests/web.rs` + Chrome UI/互通验证 |
 | 失败/超时提示；断开按钮 | §5.2；UI 测试覆盖离线、连接自己、断开；L4 503 提示 |
 | 9589 `/`、`/app`、`/app.js`、`/app.css`；保留 `/health`；其它 404 | `pages.rs` + `tests/web.rs` + curl |
@@ -487,3 +632,31 @@ Chrome：`/Applications/Google Chrome.app/Contents/MacOS/Google Chrome` **150.0.
 | Chrome ↔ Rust 端到端 + 截图（`apps/web-v7/screenshots/video-*.png`） | §6.4、§8.4；`tests/video-input-cdp.mjs` **30/30**；`video-host-stream.png`、`video-input.png`、`video-fullpage.png` |
 | 接口同步：点「连接」= 发起方 = offerer（与 `accept_incoming` 被控端 `web_host_stream`/`sglink-ui` 配对）；answerer 分支保留用于暂存 offer | §5.2、§5.3、§7；`performRtcAttempt(..., roleOverride)` / `connectPeer` 的 `attemptRole` / `pendingOffers`；e2e 与 `web_peer` 回归（A 轮 offerer、B 轮暂存 offer→answerer） |
 | 只改 `apps/web-v7/**`、`crates/sglink-flow/examples/web_host_stream.rs`（+ flow dev-deps） | `git status`：`apps/web-v7/{index.html,styles.css,app.js,README.md,tests/,screenshots/}`、`crates/sglink-flow/{Cargo.toml,examples/web_host_stream.rs}`、`Cargo.lock`（dev-deps 记录） |
+
+## 11. 与 WP9c 验收对应
+
+| 要求 | 落点 |
+|---|---|
+| 连接顺序 L2 P2P → L3 WebSocket 中继 → L4 TURN；`?l3=1` / 复选框跳过 L2 | §5.4、§5.5；`connectPeer` 的 `state.forceRelay`、`#force-l3` / `?l3=1`；`l3-relay-cdp.mjs` 日志确认无 `rtc_offer` |
+| L3 流程：`POST /api/relay-token`（`{device_id}`）→ `/ws` signal `{"type":"relay_token",…}` → WS `/relay?token=` | §5.5 1–3；`fetchRelayToken` / `performRelayAttempt` / `attachRelaySocket`；测试断言浏览器日志 + Rust `level=TcpRelay` |
+| 帧加/去 `0x02`（二进制）/`0x01`（文本）前缀，复用 LinkMessage/WebCodecs/canvas/输入/日志 | §5.5 4；`sendTransportBinary` / `sendTransportText` / `handleRelayBinary`；测试 30 帧解码、canvas 非空、Tap/Swipe/Key/Text 全部到达 |
+| 传输层抽象（DataChannel vs `/relay` WS）：`sendFrame` / `onBinary` 共用；DC 不加 tag | §5.5 6；`ctx.transport`、`transportReady`、`sendTransport*`、`handleRelayBinary` vs `handleIncomingData` 共享 `handleBinaryFrame` |
+| 状态文案 `L3 TCP 中继（WebSocket）`；错误提示并继续 L4 或报错 | §5.5 5；`levelLabel('relay')`、`renderConn`、`attachRelaySocket` 的 error/close 处理；测试失败链 `relay_pair_timeout` → 合并 L4 503 错误 |
+| 角色：页面发起方总是 offerer；L3 无 offer/answer；`accept_incoming` 直接接受 token | §5.5 开头；`web_host_stream --l3-only`；测试 `ACCEPTED peer_id=CTRLWEB01 level=TcpRelay transport=TCP 中继` |
+| 验证 Chrome ↔ Rust host 走 L3：WebCodecs 解帧、canvas 非空、点击 canvas → Rust `InputEvent`、截图、console 0 error | §8.6；`tests/l3-relay-cdp.mjs` **44/44**；截图 `screenshots/video-l3-{relay,input,fullpage}.png` |
+| 回归旧 L2 互通与 WebCodecs L2 测试 | §8.6 回归：`video-input-cdp.mjs` **30/30**；`/tmp/sglink-web-cdp-interop.mjs` **20/20** |
+| 更新 README（L3 流程/协议/验证/限制） | §1、§2.2、§5.4、§5.5、§6.1、§7、§8.6、本节 |
+| 只改 `apps/web-v7/**` + 可选 `crates/sglink-flow/examples/web_host_stream.rs` | 见下方 git 变更清单；未改 sglink-ui/android/media |
+
+**WP9c 变更清单**（不 commit）：
+
+- `apps/web-v7/app.js`：L3 传输（`performRelayAttempt` / `attachRelaySocket` / `fetchRelayToken` /
+  `sendTransportBinary` / `sendTransportText` / `handleRelayBinary` / `transportReady` /
+  `socketStateLabel`）、`connectPeer` 顺序 L2→L3→L4、`state.forceRelay` / `?l3=1`、
+  `renderConn` / `updateComposer` / `sendInputEvent` / `sendText` / `sendBinarySample` 按 transport 分流。
+- `apps/web-v7/index.html`：`#force-l3` 复选框与文案（保留既有 SPDX 头）；`apps/web-v7/styles.css`：`.l3-toggle`；
+  `apps/web-v7/tests/l3-relay-cdp.mjs`：新增 WP9c 端到端（含失败链）；
+  `apps/web-v7/../../docs/design/live/61-web-v7-l3-relay.png`、`video-l3-input.png`、`video-l3-fullpage.png`（新图，未复制到
+  `docs/design/live/`，由 lead 按编号统一入库）。
+- `crates/sglink-flow/examples/web_host_stream.rs`：`--l3` / `--l3-only`（默认仍 L2-only）、`l3_enabled` /
+  `l2_enabled`、`ACCEPTED` 已含 `level=TcpRelay`、单测 7/7；L4 仍禁用。

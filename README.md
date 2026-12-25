@@ -2,7 +2,7 @@
 
 **跨平台设备互联 + 远程控制**（Rust 为主）。
 
-> **当前阶段（2026-12-25，goal round 9）**：**只做远程控制**（Windows / macOS / Linux / Android + Web 客户端），**互联下一期**。开发中（**S0–S9 已完成**，S10 待继续）。
+> **当前阶段（2026-12-25，goal round 10）**：**只做远程控制**（Windows / macOS / Linux / Android + Web 客户端），**互联下一期**。开发中（**S0–S10 已完成**，S11 待继续）。
 > 权威设计：[连接与端口方案 v7](docs/连接与端口方案-v7-四级回落.md) · [技术框架选型 v5](docs/技术框架选型-v5-全平台与音视频.md) · [开发计划 v8](docs/计划-v8-实施计划.md) · [远程页 v4 原型](docs/design/proto/remote-v4.html) · [文档索引](docs/README.md)
 
 许可证：**AGPL-3.0-or-later**（见 [LICENSE](LICENSE)）。第三方许可见 [ATTRIBUTION](third_party/ATTRIBUTION.md)；参考项目许可审计见 [参考-许可审计](docs/参考-许可审计-desk-gitea-demo.md)。
@@ -79,9 +79,13 @@
 | **采集性能**（`to_yuv420` 快路径 + Q8 定点 resize + bench） | ✅ 2560×1440 **12.8ms**（release）；xcap 73.7ms 成瓶颈；1280×720 target 10.3fps |
 | **Android Rust 化**（Slint + android-activity；APK + 模拟器截图） | ✅ APK 17.1MB；`apps/android/screenshots/01-home.png`；ADR-0004 |
 | **架构与目录规范**（分层/命名/决策树 + 清理清单 + 检查脚本） | ✅ `docs/架构总览与目录规范.md`、ADR-0005、`scripts/check-conventions.sh` |
-| Android 接 flow/stream、UI IP 接 LAN、AEC/硬编、公网 TLS 实测 | ⏳ S10+ |
+| **Android 接 flow/stream**（连接页 + H.264 画面 + 触摸输入；L3 e2e） | ✅ APK + 模拟器：`TCP 中继` 8.6fps·640×360；点画面 → host `input_events=1 desktop_events=3`；截图 64–66；**NDK r30 必需** |
+| **UI IP 模式接 L1 LAN**（9587 + 连接码握手；被控端 LanListener） | ✅ 40 unit + 7 integration |
+| **Web L3（WebSocket `/relay` + WebCodecs）** | ✅ Chrome↔Rust 44/44（30 帧 decoded + 6 输入→18 DesktopInput）；截图 61–63 |
+| **规范 P1 清理** | ✅ WARN 46→6；`verify-all.sh` 门禁更新；截图去重；13 crate README |
+| AEC/NS/AGC、硬编/连续采集、连接码握手接 flow（L2–L4）、公网 TLS 实测、Android 被控端 | ⏳ S11+ |
 
-**验证**：`cargo test --workspace` → **680 passed, 0 failed**（S9 末）；新/改 crate clippy 干净；fmt。
+**验证**：`cargo test --workspace` → **691 passed, 0 failed**（S10 末）；clippy workspace 干净；fmt。
 
 ---
 

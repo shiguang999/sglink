@@ -1,4 +1,5 @@
 #!/bin/bash
+# SPDX-License-Identifier: AGPL-3.0-or-later
 # SgLink 信令链路分层诊断：从源站 → 反代 → CDN/公网，逐层定位 WebSocket 是否可用。
 #
 # 用法：

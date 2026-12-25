@@ -1,10 +1,11 @@
 <!doctype html>
+<!-- SPDX-License-Identifier: AGPL-3.0-or-later -->
 <html lang="zh-CN">
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>SgLink · Web 客户端</title>
-<meta name="description" content="SgLink Web 客户端：浏览器原生 WebRTC 远程连接（9589），信令与 API 在 9585。">
+<meta name="description" content="SgLink Web 客户端：浏览器原生 WebRTC（L2 P2P / L4 TURN）+ L3 WebSocket 自研中继 + WebCodecs 远程画面（9589），信令与 API 在 9585。">
 <meta name="color-scheme" content="light">
 <link rel="icon" type="image/svg+xml" href="/favicon.svg">
 <link rel="stylesheet" href="/app.css">
@@ -44,14 +45,14 @@
     <header class="page-head">
       <div>
         <h1>远程连接 <span class="head-tag">Web</span></h1>
-        <p class="sub">浏览器原生 WebRTC · P2P DataChannel · 信令与 API 9585 · 页面 9589</p>
+        <p class="sub">浏览器原生 WebRTC（L2/L4）· L3 WebSocket 中继 + WebCodecs · 信令与 API 9585 · 页面 9589</p>
       </div>
       <div class="head-pills">
         <span class="pill" id="pill-signal"><i aria-hidden="true"></i><span id="pill-signal-text">信令未连接</span></span>
         <span class="pill" id="pill-conn"><i aria-hidden="true"></i><span id="pill-conn-text">未连接</span></span>
       </div>
     </header>
-    <noscript><p class="noscript">此页面需要启用 JavaScript 才能注册信令、登录账号并发起 WebRTC 连接。</p></noscript>
+    <noscript><p class="noscript">此页面需要启用 JavaScript 才能注册信令、登录账号并发起 WebRTC / WebSocket 中继连接。</p></noscript>
 
     <section class="card" id="identity" aria-labelledby="identity-title">
       <div class="card-head">
@@ -134,9 +135,9 @@
     <section class="card" id="connect" aria-labelledby="connect-title">
       <div class="card-head">
         <h2 id="connect-title"><span class="step">03</span>连接目标</h2>
-        <span class="card-note">L2 P2P → L4 TURN</span>
+        <span class="card-note">L2 P2P → L3 TCP 中继 → L4 TURN</span>
       </div>
-      <p class="desc">输入对方设备 ID，或从上方设备列表点「连接」。本机是发起方，作为 <strong>offerer</strong> 发 <code>rtc_offer</code>（L2/L4 同一套 <code>rtc_offer</code>/<code>rtc_answer</code>，不再按 <code>device_id</code> 字典序）；若闲置时已暂存对方的 <code>rtc_offer</code>，点「连接」则以 answerer 应答。</p>
+      <p class="desc">输入对方设备 ID，或从上方设备列表点「连接」。本机是发起方，作为 <strong>offerer</strong> 发 <code>rtc_offer</code>（L2/L4 同一套 <code>rtc_offer</code>/<code>rtc_answer</code>，不再按 <code>device_id</code> 字典序）；L2 失败后自动走 <strong>L3 TCP 中继</strong>：<code>POST /api/relay-token</code> → 经 <code>/ws</code> 发 <code>relay_token</code> → 连接 <code>ws(s)://…/relay?token=…</code> 与对端配对，帧加/去 <code>0x02</code>（二进制）/ <code>0x01</code>（文本）前缀，复用同一套 WebCodecs/画布/输入；再失败才走 L4 TURN。若闲置时已暂存对方的 <code>rtc_offer</code>，点「连接」则以 answerer 应答。</p>
       <div class="field-row">
         <label class="field grow" for="peer-id">
           <span class="field-label">对方设备 ID</span>
@@ -145,6 +146,10 @@
         <button id="btn-connect" class="btn primary" type="button">连接</button>
         <button id="btn-disconnect" class="btn ghost" type="button" disabled>断开</button>
       </div>
+      <label class="l3-toggle" for="force-l3">
+        <input id="force-l3" type="checkbox">
+        <span>强制走 TCP 中继（L3 <code>WebSocket /relay</code>，跳过 L2 P2P；也可在 URL 加 <code>?l3=1</code>）</span>
+      </label>
       <p id="role-hint" class="hint">填写对方设备 ID 后点击「连接」：本机发起，作为 offerer 发 rtc_offer。</p>
 
       <div class="conn-panel" id="conn-panel" data-state="idle">
@@ -157,7 +162,7 @@
           <div><dt>角色</dt><dd id="fact-role">—</dd></div>
           <div><dt>层级</dt><dd id="fact-level">—</dd></div>
           <div><dt>ICE 状态</dt><dd id="fact-ice">—</dd></div>
-          <div><dt>DataChannel</dt><dd id="fact-dc">—</dd></div>
+          <div><dt>传输通道</dt><dd id="fact-dc">—</dd></div>
         </dl>
       </div>
     </section>
@@ -168,7 +173,7 @@
         <span class="pill" id="pill-dc"><i aria-hidden="true"></i><span id="pill-dc-text">DataChannel 未打开</span></span>
         <button id="btn-clear-log" class="btn ghost small" type="button">清空记录</button>
       </div>
-      <p class="desc">DataChannel 标签 <code>sglink</code>，非 trickle SDP。收到的 <code>LinkMessage::Media</code>（H.264 Annex-B）经 <strong>WebCodecs <code>VideoDecoder</code></strong> 解码到下方画布；画布上的点击/拖动/按键会作为 <code>InputEvent</code> 发回。文本消息与日志仍走原输入框与日志区。</p>
+      <p class="desc">传输抽象：L2/L4 用 DataChannel（标签 <code>sglink</code>，非 trickle SDP），L3 用 WebSocket <code>/relay</code>（<code>0x02</code> 二进制 / <code>0x01</code> 文本前缀）。收到的 <code>LinkMessage::Media</code>（H.264 Annex-B）经 <strong>WebCodecs <code>VideoDecoder</code></strong> 解码到下方画布；画布上的点击/拖动/按键会作为 <code>InputEvent</code> 发回。文本消息与日志仍走原输入框与日志区。</p>
       <div class="video-panel" id="video-panel">
         <div class="video-head">
           <span class="video-title">远程画面 <small>WebCodecs · H.264 Annex-B</small></span>
@@ -196,13 +201,13 @@
           <button id="btn-send-binary" class="btn ghost small" type="button" disabled title="发送 8 字节二进制测试帧（00 01 02 03 04 05 06 07）">发送二进制示例</button>
         </div>
       </div>
-      <p id="composer-hint" class="hint">连接建立并打开 DataChannel 后才能收发消息。</p>
+      <p id="composer-hint" class="hint">连接建立并打开传输通道（DataChannel 或 L3 /relay）后才能收发消息。</p>
     </section>
 
     <footer class="page-foot">
-      <p><strong>协议</strong>：与 <code>sglink-flow</code> 一致——<code>rtc_offer</code> / <code>rtc_answer</code> 经 <code>/ws</code> 信令转发；点「连接」= 发起方 = offerer（L2/L4 同一套，不再按 <code>device_id</code> 字典序；只有暂存 offer 时以 answerer 应答）；L2 不带 <code>level</code>，L4 带 <code>"level":"turn"</code>；DataChannel 标签 <code>sglink</code>。</p>
-      <p><strong>回退</strong>：浏览器不支持 L3 自研 TCP 中继；本页先尝试 L2 P2P（STUN <code>stun:&lt;host&gt;:9585</code>），失败后若 9585 已配置 <code>SGLINK_TURN_SECRET</code> 再尝试 L4 TURN。全失败时给出原因，可重新点击「连接」重试。</p>
-      <p><strong>端点</strong>：默认推导为同 host 的 9585 端口；也可在 URL 加 <code>?server=host:port</code> 覆盖（例如 <code>/app?server=127.0.0.1:19585</code>）。</p>
+      <p><strong>协议</strong>：与 <code>sglink-flow</code> 一致——<code>rtc_offer</code> / <code>rtc_answer</code> 经 <code>/ws</code> 信令转发；点「连接」= 发起方 = offerer（L2/L4 同一套，不再按 <code>device_id</code> 字典序；只有暂存 offer 时以 answerer 应答）；L2 不带 <code>level</code>，L4 带 <code>"level":"turn"</code>；DataChannel 标签 <code>sglink</code>。L3：<code>POST /api/relay-token</code> 取一次性 token → <code>signal.data = {"type":"relay_token",token,relay_path,expires_in_secs,pair_timeout_secs,device_id}</code> → <code>ws(s)://&lt;api host&gt;:9585/relay?token=…</code> 与对端配对 → 每帧 <code>tag || payload</code>（<code>0x02</code> 二进制 / <code>0x01</code> UTF-8）；对端 <code>accept_incoming</code> 收到 <code>relay_token</code> 即直接加入 <code>/relay</code>。</p>
+      <p><strong>回退</strong>：连接顺序 L2 P2P（STUN <code>stun:&lt;host&gt;:9585</code>）→ <strong>L3 TCP 中继（WebSocket /relay）</strong> → L4 TURN（需 9585 配置 <code>SGLINK_TURN_SECRET</code>）。勾选「强制走 TCP 中继」或 URL 加 <code>?l3=1</code> 可跳过 L2 直接验证 L3。任一层失败都会记录原因并继续下一层；全失败时给出合并原因，可重新点击「连接」重试。</p>
+      <p><strong>端点</strong>：默认推导为同 host 的 9585 端口；也可在 URL 加 <code>?server=host:port</code> 覆盖（例如 <code>/app?server=127.0.0.1:19585</code>）；<code>?l3=1</code> 强制跳过 L2（与页面复选框联动）。</p>
     </footer>
   </main>
 </div>

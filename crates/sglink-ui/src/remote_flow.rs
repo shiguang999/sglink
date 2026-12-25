@@ -15,6 +15,10 @@
 //!   并循环 `accept_incoming` 接受入站连接 → `remote_session::run_host_session`
 //!   （`XcapFrameSource` + `HostSession`）；取代旧的 HTTP 目录注册
 //!   （`sglink-relay`，与新 Rust 服务器不兼容）。
+//! - [`spawn_lan_listener`]：被控端 L1 局域网直连监听（`LanListener::bind("0.0.0.0:9587",
+//!   本机连接码, ...)`）→ `accept()` → `remote_session::run_host_session`；与信令
+//!   `accept_incoming` 是两个独立循环/线程，可并存。连接码重新生成后通过
+//!   [`LanListenerHandle::update_code`] 重新绑定监听。
 //!
 //! UI 属性（Slint）只能在 UI 线程写，所以本模块不依赖 Slint；`main.rs` 通过
 //! `slint::invoke_from_event_loop` 把状态写回界面。
@@ -27,7 +31,7 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
-use sglink_flow::{Connection, Endpoint, FlowClient, FlowError};
+use sglink_flow::{Connection, Endpoint, FlowClient, FlowError, LanAccept, LanListener};
 
 use crate::remote_session;
 
@@ -40,6 +44,14 @@ pub const PRESENCE_RETRY: Duration = Duration::from_secs(5);
 pub const PRESENCE_POLL: Duration = Duration::from_secs(15);
 /// 被控端 `accept_incoming` 的轮询间隔（超时返回 `Ok(None)` 后继续等待）。
 pub const INCOMING_POLL: Duration = Duration::from_millis(500);
+/// 被控端 L1 局域网直连监听端口（固定 9587，与 `sglink-flow` / `sglink-connect` 一致）。
+pub const LAN_PORT: u16 = 9587;
+/// 被控端 L1 局域网监听地址（监听所有网卡；UI 需手输 `本机IP:9587`）。
+pub const LAN_LISTEN_ADDR: &str = "0.0.0.0:9587";
+/// 被控端 L1 监听失败（端口占用 / 权限不足）后的重试间隔。
+pub const LAN_LISTEN_RETRY: Duration = Duration::from_secs(5);
+/// 握手 `Hello` 里声明的设备名（LAN 两端都用同一文案）。
+pub const LAN_DEVICE_NAME: &str = "SgLink 电脑";
 
 /// 把用户输入/显示用的设备 ID 规范化为 canonical device ID。
 ///
@@ -121,12 +133,149 @@ pub fn format_connect_failure(error: &FlowError) -> String {
     )
 }
 
+/// IP 页「本机地址」显示：`本机局域网 IP:9587`。
+pub fn lan_local_address(ip: &str) -> String {
+    format!("{ip}:{LAN_PORT}")
+}
+
+/// L1 局域网直连成功文案：`已连接：局域网直连（192.168.1.20:9587）`。
+pub fn format_lan_success(transport_label: &str, target: &str) -> String {
+    format!("已连接：{transport_label}（{target}）")
+}
+
+/// L1 局域网直连失败文案：连接码错 / 超时 / 连不上分别给出可操作提示。
+pub fn format_lan_failure(error: &FlowError) -> String {
+    match error {
+        FlowError::LanHandshake(_) => "局域网连接失败：连接码不对或对端未开启".to_string(),
+        FlowError::Timeout { .. } => {
+            "局域网连接失败：连接超时（请检查 IP/端口与防火墙）".to_string()
+        }
+        FlowError::Io(_) => "局域网连接失败：无法连接（请检查 IP/端口与对端是否开启）".to_string(),
+        other => format!("局域网连接失败：{other}"),
+    }
+}
+
 fn truncate_chars(text: &str, limit: usize) -> String {
     let mut out: String = text.chars().take(limit).collect();
     if text.chars().count() > limit {
         out.push('…');
     }
     out
+}
+
+/// 被控端 L1 局域网监听句柄：UI 重新生成连接码后用它更新监听器握手用的连接码。
+#[derive(Debug, Clone)]
+pub struct LanListenerHandle {
+    code_tx: tokio::sync::watch::Sender<String>,
+}
+
+impl LanListenerHandle {
+    /// 更新连接码：监听循环会放弃旧连接码，用新连接码重新绑定 `0.0.0.0:9587`。
+    pub fn update_code(&self, code: &str) {
+        let _ = self.code_tx.send(code.to_string());
+    }
+}
+
+/// 启动被控端 L1 局域网监听线程（`0.0.0.0:9587`，用本机连接码做握手）。
+///
+/// - 绑定失败（端口占用 / 权限不足）只记日志，[`LAN_LISTEN_RETRY`] 后重试，不致命；
+/// - `accept()` 返回 `LanAccept { peer_id, connection }` → 记录 `host_peer` →
+///   `remote_session::run_host_session`（`HostSession` 720p30 推流 + 注入输入）；
+/// - 与 `spawn_presence` 的 `/ws` 信令 `accept_incoming` 是两个独立线程/循环，可并存；
+/// - 连接码更新（[`LanListenerHandle::update_code`]）后重新绑定监听。
+pub fn spawn_lan_listener(
+    code: String,
+    device_id: String,
+    state: RemoteFlowState,
+    log: impl Fn(String) + Send + 'static,
+) -> LanListenerHandle {
+    let (code_tx, code_rx) = tokio::sync::watch::channel(code);
+    let handle = LanListenerHandle { code_tx };
+    let spawned = std::thread::Builder::new()
+        .name("sglink-lan-listener".to_string())
+        .spawn(move || {
+            let runtime = match tokio::runtime::Builder::new_current_thread()
+                .enable_all()
+                .build()
+            {
+                Ok(runtime) => runtime,
+                Err(error) => {
+                    log(format!("[LAN] 创建 tokio 运行时失败：{error}"));
+                    return;
+                }
+            };
+            runtime.block_on(run_lan_listener(code_rx, &device_id, &state, &log));
+        });
+    if let Err(error) = spawned {
+        eprintln!("[LAN] 启动局域网监听线程失败：{error}");
+    }
+    handle
+}
+
+async fn run_lan_listener<F: Fn(String)>(
+    mut code_rx: tokio::sync::watch::Receiver<String>,
+    device_id: &str,
+    state: &RemoteFlowState,
+    log: &F,
+) {
+    loop {
+        let code = code_rx.borrow_and_update().clone();
+        let listener =
+            match LanListener::bind(LAN_LISTEN_ADDR, code, device_id, LAN_DEVICE_NAME).await {
+                Ok(listener) => listener,
+                Err(error) => {
+                    log(format!(
+                        "[LAN] 监听 {LAN_LISTEN_ADDR} 失败：{error}；{} 秒后重试（不影响 ID 信令）",
+                        LAN_LISTEN_RETRY.as_secs()
+                    ));
+                    tokio::select! {
+                        _ = tokio::time::sleep(LAN_LISTEN_RETRY) => {}
+                        changed = code_rx.changed() => {
+                            if changed.is_err() {
+                                return;
+                            }
+                        }
+                    }
+                    continue;
+                }
+            };
+        log(format!(
+            "[LAN] 正在监听 {LAN_LISTEN_ADDR}（6 位连接码握手）"
+        ));
+        loop {
+            tokio::select! {
+                accepted = listener.accept() => match accepted {
+                    Ok(LanAccept { peer_id, connection, .. }) => {
+                        let transport = connection.transport_label();
+                        log(format!(
+                            "[LAN] 接受来自 {peer_id} 的局域网连接（{transport}）"
+                        ));
+                        state.mark_host_connected(&peer_id);
+                        remote_session::run_host_session(connection, &peer_id, log).await;
+                        state.mark_host_disconnected();
+                        log(format!(
+                            "[LAN] 与 {peer_id} 的局域网会话结束，继续监听 {LAN_LISTEN_ADDR}"
+                        ));
+                    }
+                    Err(error) => {
+                        log(format!(
+                            "[LAN] 接受局域网连接失败：{error}；{} 秒后重新绑定监听",
+                            LAN_LISTEN_RETRY.as_secs()
+                        ));
+                        tokio::time::sleep(LAN_LISTEN_RETRY).await;
+                        break;
+                    }
+                },
+                changed = code_rx.changed() => {
+                    if changed.is_err() {
+                        return;
+                    }
+                    log("[LAN] 连接码已更新，重新绑定监听".to_string());
+                    break;
+                }
+            }
+        }
+    }
 }
 
 /// 一次成功的 ID 模式连接：保活所需的一切。
@@ -176,7 +325,7 @@ impl FlowSessionToken {
         self.generation
     }
 
-    /// 是否已被取消（新的连接请求 / IP 直连 / 显式取消）。
+    /// 是否已被取消（新的连接请求 / 旧中继 / 显式取消）。
     pub fn is_cancelled(&self) -> bool {
         self.cancel.load(Ordering::SeqCst)
     }
@@ -258,7 +407,7 @@ impl RemoteFlowState {
         }
     }
 
-    /// 取消当前 flow 会话（例如开始 IP 直连前），并回到「未连接」。
+    /// 取消当前 flow 会话（例如开始旧中继前），并回到「未连接」。
     pub fn cancel(&self) {
         let mut inner = self.lock();
         if let Some(previous) = inner.cancel.take() {
@@ -636,5 +785,51 @@ mod tests {
         state.mark_host_disconnected();
         assert_eq!(state.snapshot().host_peer, None);
         assert!(!state.snapshot().active);
+    }
+
+    #[test]
+    fn lan_address_uses_the_9587_port() {
+        assert_eq!(LAN_PORT, 9587);
+        assert_eq!(LAN_LISTEN_ADDR, "0.0.0.0:9587");
+        assert_eq!(lan_local_address("192.168.1.238"), "192.168.1.238:9587");
+    }
+
+    #[test]
+    fn lan_failure_messages_are_actionable() {
+        assert_eq!(
+            format_lan_failure(&FlowError::LanHandshake("bad code".to_string())),
+            "局域网连接失败：连接码不对或对端未开启"
+        );
+        let timeout = format_lan_failure(&FlowError::Timeout {
+            operation: "LAN connect",
+            elapsed: Duration::from_secs(3),
+        });
+        assert!(timeout.contains("连接超时"), "{timeout}");
+        let io = format_lan_failure(&FlowError::Io(std::io::Error::new(
+            std::io::ErrorKind::ConnectionRefused,
+            "refused",
+        )));
+        assert!(io.contains("无法连接"), "{io}");
+        let other = format_lan_failure(&FlowError::Protocol("unexpected".to_string()));
+        assert!(other.starts_with("局域网连接失败："), "{other}");
+    }
+
+    #[test]
+    fn lan_success_message_contains_transport_and_target() {
+        assert_eq!(
+            format_lan_success("局域网直连", "192.168.1.20:9587"),
+            "已连接：局域网直连（192.168.1.20:9587）"
+        );
+    }
+
+    #[test]
+    fn lan_listener_handle_updates_the_code_for_rebinding() {
+        let (tx, mut rx) = tokio::sync::watch::channel("ABCDEF".to_string());
+        assert_eq!(*rx.borrow_and_update(), "ABCDEF");
+        let handle = LanListenerHandle { code_tx: tx };
+        handle.update_code("GHJKLM");
+        assert!(rx.has_changed().unwrap_or(false));
+        assert_eq!(*rx.borrow_and_update(), "GHJKLM");
+        assert!(!rx.has_changed().unwrap_or(true));
     }
 }

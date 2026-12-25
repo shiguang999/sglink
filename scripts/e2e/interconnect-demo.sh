@@ -1,4 +1,5 @@
 #!/usr/bin/env bash
+# SPDX-License-Identifier: AGPL-3.0-or-later
 # PC <-> 手机 互联链路本地演示：真实 PC 客户端 + 假手机对端（Rust tcp_phone）
 # 用法：./scripts/e2e/interconnect-demo.sh [秒数]
 set -euo pipefail

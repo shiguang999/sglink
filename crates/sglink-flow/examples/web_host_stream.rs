@@ -9,8 +9,8 @@
 //! sends `LinkMessage::Input` frames back. This example:
 //!
 //! 1. registers `--device-id` and waits passively (`accept_incoming`) for the
-//!    browser's L2 `rtc_offer` (L3/L4 are disabled on purpose: browsers do not
-//!    speak the self TCP relay and local demos have no TURN);
+//!    browser's L2 `rtc_offer`, or (with `--l3` / `--l3-only`) for an L3
+//!    `relay_token` offer; L4 TURN stays disabled (local demos have no TURN);
 //! 2. runs `HostSession` with `TestPatternSource` (default 320×240, 15 fps,
 //!    30 frames) + OpenH264 (`StreamSender`) and `MockInjector`;
 //! 3. prints every mapped `DesktopInput` as `[web_host_stream] INPUT <json>`
@@ -18,7 +18,9 @@
 //! 4. closes after the frame source is exhausted and the input grace window
 //!    has passed.
 //!
-//! Protocol: `uleb128(len) || CBOR(LinkMessage)` on the DataChannel; Media =
+//! Protocol: `uleb128(len) || CBOR(LinkMessage)` on the DataChannel; with L3
+//! the same frames travel inside `/relay` WebSocket frames prefixed with
+//! `0x02` (binary; `0x01` = UTF-8 text, mirroring `Connection::Relay`). Media =
 //! `{"t":"Media","b":{codec:1,flags,width,height,pts_ms,payload:<Annex-B>}}`,
 //! Input = `{"t":"Input","b":{"k":"Tap","x":..,"y":..}}` (also `Swipe`/`Key`/
 //! `Text`). See `apps/web-v7/README.md` §7 for the browser side.
@@ -30,6 +32,8 @@
 //!     --server 127.0.0.1:19585 --device-id RUSTHOST1
 //! # 3) in the page: set device id to something sorting BEFORE RUSTHOST1
 //! #    (e.g. CTRLWEB01), fill RUSTHOST1, click 连接
+//! #    (add `--l3` to also accept the browser's L3 relay_token fallback, or
+//! #     use `--l3-only` together with the page's `?l3=1` / 强制走 TCP 中继)
 //! ```
 //!
 //! The browser must be the offerer here because this example is a passive
@@ -75,14 +79,21 @@ OPTIONS:
     --linger-ms <N>               Keep the connection open N ms after SUMMARY
                                   before closing (default: 300)
     --l2-timeout-secs <N>         L2 connect budget in seconds (default: 30)
+    --l3                          Also accept L3 relay_token offers (self-hosted
+                                  TCP relay over WebSocket /relay); default: off
+    --l3-only                     Accept only L3 relay_token offers (implies
+                                  --l3, disables L2); pair with page ?l3=1
     --connections <N>             How many sequential incoming connections to
                                   serve before exiting (default: 1)
     -h, --help                    Print this help
 
-L3/L4 are disabled: only L2 (P2P, plain rtc_offer/rtc_answer, DataChannel
-\"sglink\") is accepted. Input is only observed (MockInjector) — nothing is
-injected into the real desktop. Every mapped DesktopInput is printed as
-`INPUT <json>`; `SUMMARY` reports input_events / desktop_events / frames.
+L4 TURN is disabled (no TURN server in the local demo). By default only L2
+(P2P, plain rtc_offer/rtc_answer, DataChannel \"sglink\") is accepted; `--l3`
+enables L3 (relay_token → WebSocket /relay, frames tagged 0x02/0x01) and
+`--l3-only` disables L2 so the host waits for the browser's forced L3 path.
+Input is only observed (MockInjector) — nothing is injected into the real
+desktop. Every mapped DesktopInput is printed as `INPUT <json>`; `SUMMARY`
+reports input_events / desktop_events / frames.
 ";
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -124,6 +135,8 @@ struct Args {
     accept_timeout_secs: u64,
     linger_ms: u64,
     l2_timeout_secs: u64,
+    l3_enabled: bool,
+    l2_enabled: bool,
     connections: u32,
 }
 
@@ -143,6 +156,8 @@ impl Default for Args {
             accept_timeout_secs: 120,
             linger_ms: 300,
             l2_timeout_secs: 30,
+            l3_enabled: false,
+            l2_enabled: true,
             connections: 1,
         }
     }
@@ -247,6 +262,19 @@ fn parse_args<I: IntoIterator<Item = String>>(args: I) -> Result<Args, String> {
             "--l2-timeout-secs" => {
                 let value = next_value(&flag, inline, &mut iter)?;
                 parsed.l2_timeout_secs = parse_number(&flag, &value)?.clamp(1, 300);
+            }
+            "--l3" => {
+                if inline.is_some() {
+                    return Err("--l3 does not take a value".to_string());
+                }
+                parsed.l3_enabled = true;
+            }
+            "--l3-only" => {
+                if inline.is_some() {
+                    return Err("--l3-only does not take a value".to_string());
+                }
+                parsed.l3_enabled = true;
+                parsed.l2_enabled = false;
             }
             "--connections" => {
                 let value = next_value(&flag, inline, &mut iter)?;
@@ -408,19 +436,26 @@ async fn run(args: Args) -> Result<(), FlowError> {
         RtcMode::Loopback => RtcConfig::loopback(),
         RtcMode::Stun => RtcConfig::l2(host_of(&args.server)),
     };
-    let connect_config = ConnectConfig::new()
-        .disable(Level::TcpRelay)
+    let mut connect_config = ConnectConfig::new()
         .disable(Level::Turn)
         .with_timeout(Level::P2p, Duration::from_secs(args.l2_timeout_secs));
+    if !args.l3_enabled {
+        connect_config = connect_config.disable(Level::TcpRelay);
+    }
+    if !args.l2_enabled {
+        connect_config = connect_config.disable(Level::P2p);
+    }
     let config = FlowConfig::default()
         .with_l2_rtc(rtc_config)
         .with_connect_config(connect_config);
 
     println!(
-        "[web_host_stream] server={} local_device_id={} rtc={:?} video={}x{}@{}fps frames={} input_grace_ms={}",
+        "[web_host_stream] server={} local_device_id={} rtc={:?} l2={} l3={} video={}x{}@{}fps frames={} input_grace_ms={}",
         args.server,
         args.device_id,
         args.rtc,
+        args.l2_enabled,
+        args.l3_enabled,
         args.width,
         args.height,
         args.fps,
@@ -436,8 +471,8 @@ async fn run(args: Args) -> Result<(), FlowError> {
         args.device_id
     );
     println!(
-        "[web_host_stream] READY peer_id=<browser> role=answerer (browser device id must sort before {})",
-        args.device_id
+        "[web_host_stream] READY peer_id=<browser> role=answerer l2={} l3={}",
+        args.l2_enabled, args.l3_enabled
     );
 
     let mut served = 0u32;
@@ -510,6 +545,8 @@ mod tests {
         assert_eq!(args.input_grace_ms, 5_000);
         assert_eq!(args.profile, ProfileMode::High);
         assert_eq!(args.connections, 1);
+        assert!(!args.l3_enabled);
+        assert!(args.l2_enabled);
     }
 
     #[test]
@@ -552,9 +589,23 @@ mod tests {
             vec!["--device-id=has space".to_string()],
             vec!["--unknown".to_string()],
             vec!["--frames".to_string()],
+            vec!["--l3=1".to_string()],
+            vec!["--l3-only=yes".to_string()],
         ] {
             assert!(parse_args(bad.clone()).is_err(), "should reject {bad:?}");
         }
+    }
+
+    #[test]
+    fn l3_flags_enable_the_self_tcp_relay_level() {
+        let l2_only = parse_args(Vec::<String>::new()).expect("defaults");
+        assert!(!l2_only.l3_enabled && l2_only.l2_enabled);
+
+        let l2_then_l3 = parse_args(["--l3".to_string()]).expect("--l3");
+        assert!(l2_then_l3.l3_enabled && l2_then_l3.l2_enabled);
+
+        let l3_only = parse_args(["--l3-only".to_string()]).expect("--l3-only");
+        assert!(l3_only.l3_enabled && !l3_only.l2_enabled);
     }
 
     fn hex_bytes(hex: &str) -> Vec<u8> {

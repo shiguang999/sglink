@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: AGPL-3.0-or-later
 fn main() {
     for server in sglink_p2p::stun::default_servers() {
         let addr: std::net::SocketAddr = match server.parse() {

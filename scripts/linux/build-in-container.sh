@@ -1,4 +1,5 @@
 #!/usr/bin/env bash
+# SPDX-License-Identifier: AGPL-3.0-or-later
 # 在 CrossDesk CI 镜像内执行：安装系统依赖 + meson shim + 配置并编译 SgLink Linux 客户端
 set -euo pipefail
 VERSION="${CROSSDESK_VERSION:-0.1.0}"

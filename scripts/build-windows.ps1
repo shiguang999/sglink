@@ -1,3 +1,4 @@
+# SPDX-License-Identifier: AGPL-3.0-or-later
 # SgLink Windows 构建脚本（在 Windows 上执行）
 #
 # 用法：

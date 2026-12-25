@@ -1,4 +1,5 @@
 #!/usr/bin/env bash
+# SPDX-License-Identifier: AGPL-3.0-or-later
 # 构建 SgLink 鸿蒙 HAP（无需打开 DevEco IDE，用其自带 hvigor/node/jbr/SDK）
 #
 # 依赖：

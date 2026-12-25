@@ -1,4 +1,5 @@
 #!/usr/bin/env bash
+# SPDX-License-Identifier: AGPL-3.0-or-later
 # 鸿蒙 HAP 自签（OpenHarmony 本地调试签名，无需华为账号）
 #
 # 用法：

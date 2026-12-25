@@ -1,4 +1,5 @@
 #!/usr/bin/env bash
+# SPDX-License-Identifier: AGPL-3.0-or-later
 # 构建可安装到真机的 SgLink Android APK（arm64-v8a + x86_64 双 ABI）
 #
 # 依赖：Android SDK（build-tools 34 / platform android-34）、NDK 26、JDK（Android Studio JBR）

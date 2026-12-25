@@ -1,4 +1,5 @@
 #!/usr/bin/env bash
+# SPDX-License-Identifier: AGPL-3.0-or-later
 # 构建 SgLink Android 壳 APK（无需 Gradle）：Rust FFI → JNI → javac/d8/aapt2/zipalign/apksigner
 #
 # 依赖：Android SDK（build-tools 34, platform android-34, NDK 26.x）、JDK（Android Studio 自带 JBR）、

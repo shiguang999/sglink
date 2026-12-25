@@ -1,3 +1,4 @@
+# SPDX-License-Identifier: AGPL-3.0-or-later
 # SgLink Windows 防火墙放行（需管理员权限）
 # 放行：TCP 19222（互联）、UDP 1716（发现）、UDP 19223（QUIC）
 #

@@ -81,6 +81,12 @@ temp/
 # ---------------------------------------------------------------------------
 /demo/
 
+# 本地参考克隆 / 许可盘点资料（不入库，也不删除；见 docs/调研-目录清理清单.md §1）
+/desk-gitea-demo/
+/gitdemo/
+/LICENSE-files-inventory.md
+/desk-gitea-demo-license-audit.md
+
 # ---------------------------------------------------------------------------
 # 复制自上游的工程构建产物（client = CrossDesk 客户端工程）
 # ---------------------------------------------------------------------------
@@ -116,3 +122,6 @@ bindings/harmony/app/**/oh_modules/
 
 # 本地安装包产物（不入库）
 dist/
+
+# apps/web-v7 的 CDP 测试临时截图（不入库；统一归档在 docs/design/live/）
+/apps/web-v7/screenshots/

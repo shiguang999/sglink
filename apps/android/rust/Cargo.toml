@@ -17,10 +17,28 @@ slint = { version = "1.19.1", default-features = false, features = [
     "compat-1-2",
     "std",
     "backend-android-activity-06",
+    # 品牌图标用 @image-url("...png") 嵌入：生成的代码调用
+    # load_image_from_embedded_data，需要 image-decoders（PNG/JPEG 默认格式）。
+    "image-default-formats",
 ] }
+# S10 / WP10b：Android 控制端接 SgLink 的连接编排 + 屏幕流/输入。
+# 全部是 workspace 内路径依赖；不引入新的第三方运行时 crate（传递依赖见 Cargo.lock）。
+sglink-flow = { path = "../../../crates/sglink-flow" }
+sglink-stream = { path = "../../../crates/sglink-stream" }
+sglink-media = { path = "../../../crates/sglink-media" }
+sglink-interconnect = { path = "../../../crates/sglink-interconnect" }
+# current_thread runtime（后台线程）+ tokio::select! 驱动「连接 / 收帧 / 输入 / 断开」。
+tokio = { workspace = true, features = ["rt", "net", "sync", "time"] }
 
 [build-dependencies]
 slint-build = "1.19.1"
+
+# 仅宿主 `cargo test -p sglink-android` 需要：`@image-url` 生成的代码会调用
+# `load_image_from_embedded_data`（i-slint-core 的 `image-decoders` feature）。Android 目标上
+# 该 feature 由 backend-android-activity 启用；宿主单包构建没有 Android 后端，所以这里显式启用。
+# （`cargo test --workspace` 时 sglink-ui 的 slint 后端已启用它；单独跑本 crate 的测试时靠这一行。）
+[target.'cfg(not(target_os = "android"))'.dev-dependencies]
+i-slint-core = { version = "=1.19.1", default-features = false, features = ["std", "image-decoders"] }
 
 # 不继承 workspace lints：workspace 的 `unsafe_code = "deny"` 会以 `-D unsafe-code` 传给
 # rustc，命令行级别高于 `#[allow]`，会阻止 `#[unsafe(no_mangle)]` 的 NativeActivity 入口

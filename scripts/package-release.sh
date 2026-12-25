@@ -1,4 +1,5 @@
 #!/usr/bin/env bash
+# SPDX-License-Identifier: AGPL-3.0-or-later
 # 打包 Linux 发行产物（客户端/服务端/控制面/CLI/FFI 库 + 文档）为 tar.gz。
 # 用法：./scripts/package-release.sh [版本号]  (默认 v0.1.0-m1)
 set -euo pipefail

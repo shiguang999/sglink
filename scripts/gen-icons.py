@@ -1,4 +1,5 @@
 #!/usr/bin/env python3
+# SPDX-License-Identifier: AGPL-3.0-or-later
 """SgLink 品牌图标生成器（sg 主题）。
 
 用法：python3 scripts/gen-icons.py

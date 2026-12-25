@@ -1,4 +1,5 @@
 #!/usr/bin/env bash
+# SPDX-License-Identifier: AGPL-3.0-or-later
 # 真机测试用 PC 端：在 macOS 上起 SgLink 协议监听（与 PC 客户端同一 Rust 核心）
 #
 # 手机与 Mac 同一 Wi-Fi 时，手机 App 里填本机局域网 IP + 端口（默认 19222）即可。

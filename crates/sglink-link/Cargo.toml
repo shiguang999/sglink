@@ -25,6 +25,7 @@ tokio-tungstenite = { version = "0.29", features = ["rustls-tls-native-roots"] }
 
 [dev-dependencies]
 rcgen = "0.14"
+# dev 回边（L1→L3）仅用于 tests/ 的 e2e 服务端夹具；运行时依赖不引用 sglink-server。
 sglink-server = { path = "../sglink-server" }
 tempfile = "3"
 

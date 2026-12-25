@@ -1,4 +1,5 @@
 #!/usr/bin/env bash
+# SPDX-License-Identifier: AGPL-3.0-or-later
 # 在 Docker 中交叉编译 Windows 版 Rust 核心（sglink_ffi.dll）。
 # 说明：C++ 桌面客户端仍需在 Windows 上构建（见 docs/Windows构建指南.md）。
 set -euo pipefail

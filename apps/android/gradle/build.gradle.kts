@@ -7,7 +7,7 @@ plugins {
 android {
     namespace = "com.sglink.android"
     compileSdk = 36
-    ndkVersion = "28.2.13676358"
+    ndkVersion = "30.0.16248370" // NDK r30：Skia 0.157 预编译库需要 r30 的 libc++（否则 __hash_memory 启动崩溃）
 
     defaultConfig {
         applicationId = "com.sglink.android"

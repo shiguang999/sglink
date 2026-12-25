@@ -1,4 +1,5 @@
 #!/usr/bin/env bash
+# SPDX-License-Identifier: AGPL-3.0-or-later
 # 在 Docker 中构建 SgLink Linux 客户端（复用 CrossDesk CI 镜像）
 # 依赖：Docker；首次自动源码构建 xmake 3.1.3；容器内脚本见 scripts/linux/build-in-container.sh
 # 用法：

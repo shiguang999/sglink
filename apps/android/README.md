@@ -49,7 +49,11 @@ android.app.NativeActivity
 
 ## 环境
 
-- Android SDK：platform `android-36`、build-tools（本机 36.0.0）、NDK（本机验证 `28.2.13676358`）
+- Android SDK：platform `android-36`、build-tools（本机 36.0.0）
+- **NDK：r30（`30.0.16248370`）** ← **必须**：Skia 预编译库（skia-bindings 0.157.0）需要 NDK r30 的 libc++；
+  用 NDK r28 构建会**启动崩溃**（`dlopen failed: cannot locate symbol "__hash_memory"`）。
+  安装：`sdkmanager "ndk;30.0.16248370"`。`scripts/build-android-rust.sh` 取 `$ANDROID_NDK_HOME` 或 SDK 里最新 NDK。
+  详见 [docs/调研-Android-Rust方案.md](../../docs/调研-Android-Rust方案.md) §6（2026-12-25 晚实测修订）。
 - JDK：Android Studio 自带 JBR（本机 25.0.4.1）；`JAVA_HOME` 可覆盖
 - Rust：stable 1.100.1 + `rustup target add x86_64-linux-android aarch64-linux-android`
 - Gradle 9.9.0（wrapper 已带；本机在 `~/.gradle/wrapper/dists` 已有缓存）
@@ -93,20 +97,41 @@ cp "$CARGO_TARGET_DIR/x86_64-linux-android/release/libsglink_android.so" \
 (cd apps/android/gradle && ./gradlew assembleDebug)
 ```
 
-## 当前功能（骨架）
+## 当前功能（S10 / WP10b：可用的控制端）
 
-- 首页：SgLink 品牌图标（`assets/brand/png/sg-120.png`）、「远程连接」主视觉卡、状态胶囊、
-  「开始连接」占位按钮、4 张能力卡（设备 ID / 四级回落 / 端到端 / 跨平台）、状态与版本信息。
-- 「开始连接 / 断开占位连接」按钮会通过 Slint callback 调 Rust，切换 `connected` 与状态文案，
-  证明 Rust ↔ UI 双向接线可用；**并未发起真实网络连接**。
+- **连接页**：服务器地址（默认 `10.0.2.2:9585`＝模拟器到宿主）、本机设备 ID（默认 `ANDROID01`，可编辑）、
+  对方设备 ID（默认 `RUSTHOST1`）、连接/取消连接按钮、状态胶囊（未连接 / 连接中 / 已连接 / 输入有误 / 对端已断开）、
+  四级回落提示（L2 P2P → L3 TCP 中继 → L4 TURN）；设备 ID 校验（9 位 `[A-Z0-9]`）。
+- **连接**：Rust 侧 `Endpoint::new(server, local_id).connect()` →
+  `connect_peer_as_offerer(remote_id)`（`sglink-flow`：L1→L2→L3→L4 自动回落，L2 约 5s 超时后落 L3）→
+  `ControllerSession`（`sglink-stream`）。
+- **远程画面**：`ControllerSession::recv_frame_timeout` 收 H.264 → `sglink-media` 解码 → YUV420→RGBA（BT.601）→
+  `slint::Image::from_rgba8` → Slint `Image` 显示（等比 contain）；状态条显示 `已连接：<层级>` 与 fps/分辨率。
+- **触摸输入**：远程画面 `TouchArea` → 归一化坐标 → `InputEvent::Tap`（点击）/`Swipe`（拖动）→
+  `ControllerSession::send_input`；底部「返回键 / 主页键 / 断开连接」（`Key{code,down}` 成对）。
+- **断开/取消**：取消连接、对端断开 → 回到连接页并可重新连接；清理会话/输入通道。
+- 依赖：`sglink-flow` / `sglink-stream` / `sglink-media` / `sglink-interconnect`（workspace 路径），
+  交叉编译 `x86_64-linux-android` 实测通过（含 webrtc-rs / openh264 / opus 等）。
+- 截图：`apps/android/screenshots/03-connect-page.png`、`04-remote-video.png`、`05-remote-input.png`
+  （另有 `docs/design/live/64–66`）。
 
-## 未做
+### S10 验证（2026-12-25 晚，本机）
 
-- 未接 `sglink-flow` / 连接码握手 / 四级回落；未接 `sglink-stream` 视频解码与输入；
-- 未做 Android 被控端（MediaProjection / MediaCodec / Accessibility）；
-- 仅验证 x86_64 模拟器；arm64-v8a 真机未在本机实测；
-- 未处理刘海/状态栏安全区（Android 15 强制 edge-to-edge 时需再调）。
+- `./scripts/build-android-rust.sh`（NDK r30）→ APK 成功（含 `libsglink_android.so` + `libc++_shared.so`）
+- 模拟器 Pixel_3a_API_34 安装启动 → 连接页截图
+- **L3 端到端**（宿主 `sglink-server` 127.0.0.1:9585 + `cargo run -p sglink-flow --example web_host_stream -- --l3-only --device-id RUSTHOST1 --frames 1000 --width 640 --height 360 --fps 10`，模拟器经 `10.0.2.2:9585`）：
+  - host 日志：`ACCEPTED peer_id=ANDROID01 level=TcpRelay transport=TCP 中继` → `frames_sent=1000`；
+  - App：`已连接：TCP 中继`、`8.6 fps · 640×360`，远程 test pattern 正常显示；
+  - 点画面中心 → host `input_events=1 desktop_events=3`：`mouse_move (320,170)` + left down/up（Tap 0.5,0.472）。
+- 未测 L2 真 STUN / L4 TURN / 公网；tap 后 Slint 输入框（IME）删除再填可能出现字段与校验不同步的小问题（见下）。
 
+## 未做 / 已知问题
+
+- 未做 Android 被控端（MediaProjection / MediaCodec / Accessibility）——手机当被控端；
+- 未做连接码握手（flow 的 L2/L3/L4 尚未接 6 位码；LAN L1 才用码）；
+- 仅验证 x86_64 模拟器；arm64-v8a 真机未实测；
+- UI 小问题：远程画面到达后底部占位文案「正在等待远程画面…」未隐藏；IME 编辑后字段校验偶发读到空值；
+- 未处理刘海/状态栏安全区（edge-to-edge）；未接音频/麦克风。
 ## 许可
 
 AGPL-3.0-or-later。Slint 采用 `GPL-3.0-only OR LicenseRef-Slint-Royalty-free-2.0 OR

@@ -969,7 +969,10 @@ fn p2p_token(room: &str, device_id: &str) -> [u8; 16] {
 }
 
 /// 推断本机局域网地址（连不上外部时退回 127.0.0.1）。
-fn local_lan_ip() -> String {
+///
+/// 供 IP 页显示 `本机IP:9587`（L1 局域网直连地址）复用；只做 UDP `connect`
+/// 取路由选出的本地地址，不发送任何数据。
+pub fn local_lan_ip() -> String {
     use std::net::UdpSocket;
     UdpSocket::bind("0.0.0.0:0")
         .and_then(|socket| {

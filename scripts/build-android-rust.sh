@@ -106,6 +106,15 @@ for ABI in "${ABIS[@]}"; do
   export "AR_${UPPER}=$TC/llvm-ar"
   export "RANLIB_${UPPER}=$TC/llvm-ranlib"
   export "CARGO_TARGET_${UPPER}_LINKER=$TC/$CLANG"
+  # cc-rs（ring / aws-lc 等 C 依赖的 build.rs）按「target triple 小写 + 下划线」查找
+  # CC_<triple> / CXX_<triple> / AR_<triple>：x86_64-linux-android → CC_x86_64_linux_android。
+  # 只导出大写版本会被 cc-rs 忽略（报 `failed to find tool "x86_64-linux-android-clang"`），
+  # 所以大小写两套都导出；cargo 的 link 变量仍用大写。
+  LOWER="$(echo "$TARGET" | tr '-' '_')"
+  export "CC_${LOWER}=$TC/$CLANG"
+  export "CXX_${LOWER}=$TC/${CLANG}++"
+  export "AR_${LOWER}=$TC/llvm-ar"
+  export "RANLIB_${LOWER}=$TC/llvm-ranlib"
 
   cargo build --manifest-path "$CRATE_MANIFEST" -p sglink-android \
     --target "$TARGET" --release --lib
@@ -115,6 +124,18 @@ for ABI in "${ABIS[@]}"; do
   cp "$CARGO_TARGET_DIR/$TARGET/release/libsglink_android.so" \
      "$GRADLE_PROJECT/src/main/jniLibs/$ABI/libsglink_android.so"
   ls -lh "$GRADLE_PROJECT/src/main/jniLibs/$ABI/libsglink_android.so"
+  # C++ 运行时：openh264（C++）等静态库会引用 libc++_shared 的符号（例如
+  # std::__ndk1::__hash_memory）；不打包时启动会 dlopen 失败：
+  #   cannot locate symbol "_ZNSt6__ndk113__hash_memoryEPKvm"
+  # 从 NDK sysroot 复制与 ABI 对应的 libc++_shared.so 到 jniLibs（随 APK 打包）。
+  LIBCXX_SHARED="$TC/../sysroot/usr/lib/$TARGET/libc++_shared.so"
+  if [[ -f "$LIBCXX_SHARED" ]]; then
+    cp "$LIBCXX_SHARED" "$GRADLE_PROJECT/src/main/jniLibs/$ABI/libc++_shared.so"
+    ls -lh "$GRADLE_PROJECT/src/main/jniLibs/$ABI/libc++_shared.so"
+  else
+    echo "!! 找不到 $LIBCXX_SHARED（NDK sysroot 缺 libc++_shared.so）" >&2
+    exit 1
+  fi
 done
 
 echo ">> [3/3] ./gradlew $GRADLE_TASK"

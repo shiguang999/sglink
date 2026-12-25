@@ -588,10 +588,10 @@ export component MainWindow inherits Window {
     // ---- 远程页 v4 新增：IP 本机地址 / 近期 IP 记录 / 屏幕墙 / 我的设备 ----
     // IP 地址 / 近期记录 / 屏幕墙仍是示例数据；「我的设备」由 Rust 侧从
     // sglink-devices 的真实档案填充（WP5b，见 src/devices.rs）。
-    in-out property <string> local-address: "192.168.1.238:19222";
+    in-out property <string> local-address: "192.168.1.238:9587";
     in-out property <[IpRecentCard]> ip-recent-cards: [
-        { address: "192.168.1.20:19222", place: "家里", time-label: "昨天", online: true, tint: #DBEAFE },
-        { address: "office.example.net:19222", place: "办公室", time-label: "3 天前", online: false, tint: #E2E8F0 }
+        { address: "192.168.1.20:9587", place: "家里", time-label: "昨天", online: true, tint: #DBEAFE },
+        { address: "office.example.net:9587", place: "办公室", time-label: "3 天前", online: false, tint: #E2E8F0 }
     ];
     in-out property <[ScreenWallTile]> screen-wall-tiles: [
         { name: "我的手机 · Pixel 8", device-id: "621 359 144", online: true, read-only: false, link: "P2P 直连", quality: "1080p30 · 12 ms", kind: 0, tint: #DBEAFE },
@@ -886,7 +886,7 @@ export component MainWindow inherits Window {
                                 Text {
                                     text: root.remote-tab == 0
                                         ? "输入对方 9 位设备 ID（字母或数字）与 6 位连接码；自动尝试 局域网 → P2P → TCP 中继 → TURN 中继。"
-                                        : "输入远端 IP 或域名（可带端口），例如 192.168.1.20:19222 · home.example.net:19222。";
+                                        : "输入远端 IP 或域名（可带端口），例如 192.168.1.20:9587 · home.example.net:9587；需填写对方的 6 位连接码。";
                                     font-size: 11.5px; color: Theme.muted; wrap: word-wrap;
                                 }
                                 Text {
@@ -897,7 +897,7 @@ export component MainWindow inherits Window {
                                     height: 46px; border-radius: 12px; background: Theme.field;
                                     if root.remote-id-input == "": Text {
                                         x: 14px; width: parent.width - 28px;
-                                        text: root.remote-tab == 0 ? "请输入 9 位设备 ID（字母或数字）" : "例如 192.168.1.20:19222";
+                                        text: root.remote-tab == 0 ? "请输入 9 位设备 ID（字母或数字）" : "例如 192.168.1.20:9587";
                                         font-size: 13px; color: Theme.faint;
                                         vertical-alignment: TextVerticalAlignment.center;
                                     }

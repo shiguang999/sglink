@@ -1,3 +1,4 @@
+# SPDX-License-Identifier: AGPL-3.0-or-later
 # SgLink Android APK 构建（Windows PowerShell 版，对应 scripts/build-android-apk.sh）
 #
 # 依赖：Android SDK（build-tools 34 / platform android-34）、NDK 26.x、JDK 17+、

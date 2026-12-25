@@ -92,3 +92,37 @@ export PATH="$HOME/.cargo/bin:$PATH" CARGO_HOME=/tmp/cargo-home
 - **只验证了 x86_64 模拟器**；arm64 真机、不同厂商 ROM、Android 15 edge-to-edge 未验证。
 - 构建产物（APK、`.so`、target）均未入库；`scripts/build-android-rust.sh` 可重建。
 - 骨架未接网络/媒体，不能当作「Android 控制端已完成」。
+
+---
+
+## 6. S10 进展（2026-12-25 晚）与 NDK r30 修订
+
+### 6.1 NDK r30 是硬要求（2026-12-25 实测修订）
+
+- 接入 `sglink-flow`/`stream` 后，重编 APK 在模拟器启动时 `dlopen` 失败：
+  `cannot locate symbol "_ZNSt6__ndk113__hash_memoryEPKvm" referenced by libsglink_android.so`。
+- 原因：**Skia 预编译库（skia-bindings 0.157.0）按 NDK r30 的 libc++ 构建**；
+  NDK r28 的 `libc++_static.a`/`libc++_shared.so` 没有 `std::__ndk1::__hash_memory`。
+  （上游：[rust-skia#1375](https://github.com/rust-skia/rust-skia/issues/1375)、[slint#14824](https://github.com/slint-ui/slint/issues/14824)；
+  Slint 文档：预编译 Skia 需要 NDK r30+，老 NDK 可用 `FORCE_SKIA_BUILD=1` 从源码编 Skia。）
+- 解决：`sdkmanager "ndk;30.0.16248370"` 安装 NDK r30；`scripts/build-android-rust.sh` 取 SDK 最新 NDK（r30）；
+  重编后 APK 启动正常。**`apps/android/gradle/build.gradle.kts` 的 `ndkVersion` 也已改 30.0.16248370**。
+- 之前「骨架阶段」（只 Slint 首页）用 r28 可运行，是因为当时没有代码路径拉起引用该符号的 Skia 对象；
+  接上媒体/图像解码后才会暴露 → 不要再用 r28 构建。
+- 另一个坑：`openh264`（C++）→ 需要把 NDK 的 `libc++_shared.so` 打进 APK（脚本已自动复制）；
+  `cc-rs`（ring）只认小写 `CC_x86_64_linux_android`（脚本已同时导出大小写）。
+
+### 6.2 S10 Android 控制端（WP10b）
+
+- 连接页：服务器地址 / 本机设备 ID / 对方设备 ID / 连接·取消 / 状态（未连接、连接中、已连接、输入有误、对端已断开）；
+- Rust：`Endpoint::connect()` → `connect_peer_as_offerer()` → `ControllerSession` → 收 H.264 → `sglink-media` 解码 →
+  YUV420→RGBA → `slint::Image::from_rgba8`；触摸 → `InputEvent::Tap/Swipe` → `send_input`；返回/主页键 → `Key`。
+- 验证：`./scripts/build-android-rust.sh` → APK；模拟器安装启动；
+  **L3 端到端**：宿主 `sglink-server` + `web_host_stream --l3-only`（640×360@10fps, 1000 帧）↔ Android `10.0.2.2:9585`：
+  - host：`ACCEPTED peer_id=ANDROID01 level=TcpRelay transport=TCP 中继`、`frames_sent=1000`；
+  - App：`已连接：TCP 中继`、`8.6 fps · 640×360`、远程画面可见；
+  - 点画面中心：`input_events=1 desktop_events=3`（`mouse_move 320,170` + left down/up）。
+- 截图：`apps/android/screenshots/03-connect-page.png`（连接页）、`04-remote-video.png`（远程画面）、
+  `05-remote-input.png`；`docs/design/live/64–66`。
+- 未做：Android 被控端、L2 真 STUN / L4 TURN、音频、arm64 真机、公网。
+- 已知小问题：远程画面到达后底部占位文案「正在等待远程画面…」仍未隐藏；IME 编辑后字段校验偶发读到空值。

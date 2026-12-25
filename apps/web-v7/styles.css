@@ -405,6 +405,19 @@ input:disabled, textarea:disabled { background: #f1f5f9; color: #94a3b8; cursor:
 .hint[data-kind="info"] { color: var(--accent-strong); }
 .hint[data-kind="active"] { color: #15803d; font-weight: 600; }
 
+.l3-toggle {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  margin-top: 10px;
+  color: var(--muted);
+  font-size: 11.5px;
+  line-height: 1.55;
+  cursor: pointer;
+}
+.l3-toggle input { flex: 0 0 auto; width: 14px; height: 14px; margin: 0; accent-color: var(--accent); cursor: pointer; }
+.l3-toggle code { font-size: 11px; }
+
 /* ---------- auth & devices ---------- */
 
 .seg {

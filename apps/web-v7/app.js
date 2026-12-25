@@ -21,12 +21,21 @@
 //        `iceTransportPolicy: "relay"` + temporary credentials from
 //        `POST /api/turn-credentials`;
 //      * the DataChannel label is `sglink`.
-// 4. Shows text / binary DataChannel frames and sends text (and an 8-byte
-//    binary sample) over the open DataChannel.
+// 4. Shows text / binary transport frames and sends text (and an 8-byte
+//    binary sample) over the open transport.
 //
-// Browser WebRTC has no L1 (9587) or L3 (self-hosted TCP relay). The page
-// therefore only runs the shared ICE attempt (host + srflx candidates = L1/L2)
-// and then, if that fails and the server enabled TURN, the L4 relay attempt.
+// Transport fallback (WP9c): L2 P2P (WebRTC DataChannel) → L3 self-hosted
+// relay (`POST /api/relay-token` → `relay_token` signal → `WebSocket
+// /relay?token=…`) → L4 TURN (WebRTC with relay-only ICE). `?l3=1` (or the
+// 「强制走 TCP 中继」 checkbox) skips L2 and goes straight to L3.
+//
+// The browser has no L1 (9587 LanDirect); the shared ICE attempt covers the
+// host/srflx candidates (L1-ish) as part of L2.
+//
+// L3 framing mirrors sglink-flow's `Connection::Relay`: every relay WebSocket
+// frame is `tag || payload` with `0x01` = UTF-8 text and `0x02` = binary.
+// The DataChannel path is untagged. `sendTransportBinary` / `sendTransportText`
+// and `handleRelayBinary` are the only places that add/remove the tag.
 
 (() => {
   'use strict';
@@ -47,6 +56,14 @@
   const GATHER_TIMEOUT_MS = 3000;
   const DC_OPEN_TIMEOUT_MS = 15000;
   const TURN_CREDS_TIMEOUT_MS = 8000;
+  const RELAY_TOKEN_TIMEOUT_MS = 8000;
+  // Extra time on top of the server's pair_timeout_secs before we stop waiting
+  // for the first relay frame and treat the (already open) /relay WS as paired.
+  const RELAY_PAIR_SLACK_MS = 2000;
+  const RELAY_PAIR_TIMEOUT_FALLBACK_SECS = 15;
+  // sglink-flow `Connection::Relay` framing tags (crates/sglink-flow/src/connection.rs).
+  const RELAY_TEXT_TAG = 0x01;
+  const RELAY_BYTES_TAG = 0x02;
   const PENDING_OFFER_TTL_MS = 60000;
   const PENDING_OFFER_LIMIT = 8;
   const LOG_LIMIT = 300;
@@ -172,6 +189,7 @@
     remoteVideo: $('remote-video'),
     remoteTextInput: $('remote-text-input'),
     btnSendRemoteText: $('btn-send-remote-text'),
+    forceL3: $('force-l3'),
   };
 
   // -------------------------------------------------------------------------
@@ -183,7 +201,10 @@
     apiBase: '',
     wsUrl: '',
     stunUrl: '',
+    relayBase: '',
     apiHost: '',
+    // `?l3=1` (or the UI checkbox) skips L2 and goes straight to L3.
+    forceRelay: false,
 
     // Signaling socket + in-flight request FIFO + bridge to the RTC engine.
     ws: null,
@@ -293,7 +314,9 @@
   }
 
   function levelLabel(level) {
-    return level === 'turn' ? 'L4 TURN 中继' : 'L2 P2P 直连';
+    if (level === 'relay') return 'L3 TCP 中继（WebSocket）';
+    if (level === 'turn') return 'L4 TURN 中继';
+    return 'L2 P2P 直连';
   }
 
   function formatClock() {
@@ -377,7 +400,11 @@
     state.apiHost = hostPart;
     state.apiBase = `${secure ? 'https' : 'http'}://${hostPart}:${port}`;
     state.wsUrl = `${secure ? 'wss' : 'ws'}://${hostPart}:${port}/ws`;
+    state.relayBase = `${secure ? 'wss' : 'ws'}://${hostPart}:${port}`;
     state.stunUrl = `stun:${hostPart}:${STUN_PORT}`;
+
+    const l3Param = (params.get('l3') || '').trim().toLowerCase();
+    state.forceRelay = l3Param === '1' || l3Param === 'true' || l3Param === 'yes' || l3Param === 'on';
   }
 
   /** Turn URLs from the server may omit the host (default `turn:9585?...`, the TURN control port). */
@@ -607,7 +634,7 @@
         addLog('error', '连接尝试中止：信令连接已断开');
         renderConn();
       } else if (state.activeAttempt) {
-        addLog('system', '信令断开不影响已建立的 DataChannel 会话；重连信令后可继续新建连接。');
+        addLog('system', '信令断开不影响已建立的会话（DataChannel / L3 /relay）；重连信令后可继续新建连接。');
       }
     }
     renderIdentity();
@@ -777,6 +804,13 @@
       return;
     }
     const kind = data.type;
+    if (kind === 'relay_token') {
+      addLog(
+        'system',
+        `收到来自 ${from} 的非 SDP 信令（type=relay_token）；本页只作为发起方发放 relay_token，忽略该入站 token（不被动接入 /relay）。`,
+      );
+      return;
+    }
     if (kind !== 'rtc_offer' && kind !== 'rtc_answer') {
       addLog('system', `忽略来自 ${from} 的非 SDP 信令（type=${String(kind)}）。`);
       return;
@@ -1000,6 +1034,10 @@
 
   function closePeer(ctx) {
     ctx.closing = true;
+    if (ctx.relayGraceTimer) {
+      clearTimeout(ctx.relayGraceTimer);
+      ctx.relayGraceTimer = null;
+    }
     const dc = ctx.dc;
     ctx.dc = null;
     if (dc) {
@@ -1009,6 +1047,19 @@
       dc.onerror = null;
       try {
         dc.close();
+      } catch (_) {
+        // ignore
+      }
+    }
+    const relay = ctx.relay;
+    ctx.relay = null;
+    if (relay) {
+      relay.onopen = null;
+      relay.onmessage = null;
+      relay.onclose = null;
+      relay.onerror = null;
+      try {
+        relay.close();
       } catch (_) {
         // ignore
       }
@@ -1044,6 +1095,7 @@
     const ctx = {
       peerId: target,
       level,
+      transport: 'dc',
       role,
       state: 'connecting',
       pc: null,
@@ -1157,6 +1209,370 @@
     }
   }
 
+  // -------------------------------------------------------------------------
+  // Transport abstraction: DataChannel (L2/L4) vs relay WebSocket (L3)
+  // -------------------------------------------------------------------------
+
+  /** True when the current session may send: DataChannel open, or /relay WS open. */
+  function transportReady(ctx) {
+    if (!ctx || ctx.state !== 'connected') return false;
+    if (ctx.transport === 'relay') {
+      return Boolean(ctx.relay && ctx.relay.readyState === WebSocket.OPEN);
+    }
+    return Boolean(ctx.dc && ctx.dc.readyState === 'open');
+  }
+
+  /** Human-readable WebSocket.readyState (0..3) for the UI. */
+  function socketStateLabel(socket) {
+    if (!socket) return '—';
+    switch (socket.readyState) {
+      case 0:
+        return 'connecting';
+      case 1:
+        return 'open';
+      case 2:
+        return 'closing';
+      case 3:
+        return 'closed';
+      default:
+        return String(socket.readyState);
+    }
+  }
+
+  /**
+   * Send one already-framed binary payload (`encodeLinkFrame` output) on the
+   * active transport. DataChannel: untagged. L3: `0x02 || bytes` (matches
+   * `Connection::Relay::send_bytes` in crates/sglink-flow/src/connection.rs).
+   */
+  function sendTransportBinary(ctx, bytes) {
+    if (ctx.transport === 'relay') {
+      if (!ctx.relay || ctx.relay.readyState !== WebSocket.OPEN) {
+        throw new Error('L3 /relay 尚未连接');
+      }
+      const frame = new Uint8Array(bytes.length + 1);
+      frame[0] = RELAY_BYTES_TAG;
+      frame.set(bytes, 1);
+      ctx.relay.send(frame);
+      return;
+    }
+    if (!ctx.dc || ctx.dc.readyState !== 'open') throw new Error('DataChannel 尚未打开');
+    ctx.dc.send(bytes);
+  }
+
+  /**
+   * Send a text message. DataChannel: native text frame. L3: `0x01 || UTF-8`
+   * as one binary WebSocket frame (the Rust relay client sends its text the
+   * same way via `Connection::Relay::send_text`).
+   */
+  function sendTransportText(ctx, text) {
+    if (ctx.transport === 'relay') {
+      if (!ctx.relay || ctx.relay.readyState !== WebSocket.OPEN) {
+        throw new Error('L3 /relay 尚未连接');
+      }
+      const utf8 = textEncoder.encode(text);
+      const frame = new Uint8Array(utf8.length + 1);
+      frame[0] = RELAY_TEXT_TAG;
+      frame.set(utf8, 1);
+      ctx.relay.send(frame);
+      return;
+    }
+    if (!ctx.dc || ctx.dc.readyState !== 'open') throw new Error('DataChannel 尚未打开');
+    ctx.dc.send(text);
+  }
+
+  /**
+   * Decode one `/relay` binary WebSocket frame (tag || payload).
+   *  - 0x02: strip the tag and hand the rest to the shared LinkMessage parser;
+   *  - 0x01: strip the tag and log the UTF-8 text (peer `send_text`);
+   *  - anything else: tolerate as a bare payload (no tag).
+   */
+  function handleRelayBinary(ctx, bytes) {
+    if (!bytes || bytes.length === 0) {
+      addLog('in-binary', '[0 字节]');
+      return;
+    }
+    const tag = bytes[0];
+    if (tag === RELAY_TEXT_TAG) {
+      addLog('in', textDecoder.decode(bytes.subarray(1)));
+      return;
+    }
+    if (tag === RELAY_BYTES_TAG) {
+      handleBinaryFrame(ctx, bytes.subarray(1));
+      return;
+    }
+    handleBinaryFrame(ctx, bytes);
+  }
+
+  async function fetchRelayToken() {
+    const payload = await apiFetch('/api/relay-token', {
+      method: 'POST',
+      body: { device_id: state.ownId },
+      auth: false,
+      timeoutMs: RELAY_TOKEN_TIMEOUT_MS,
+    });
+    if (!payload || typeof payload.token !== 'string' || payload.token.length === 0) {
+      throw new Error('POST /api/relay-token 响应无效（缺少 token）');
+    }
+    return payload;
+  }
+
+  /**
+   * Wire a `/relay` WebSocket for one L3 attempt.
+   *
+   * Returns two promises:
+   *  - `opened`: the WebSocket upgrade completed (the token was claimed);
+   *  - `paired`: the relay is actually carrying traffic (first peer frame /
+   *    text), or the server reported an error / the socket closed first. If the
+   *    peer stays silent for `pairTimeoutMs`, it resolves with "timeout" and the
+   *    session is kept open (the server's own pair timeout usually closes us
+   *    first, which rejects `paired` and lets connectPeer fall through to L4).
+   */
+  function attachRelaySocket(ctx, socket, pairTimeoutMs) {
+    let openedResolve;
+    let openedReject;
+    let pairedResolve;
+    let pairedReject;
+    const opened = new Promise((resolve, reject) => {
+      openedResolve = resolve;
+      openedReject = reject;
+    });
+    const paired = new Promise((resolve, reject) => {
+      pairedResolve = resolve;
+      pairedReject = reject;
+    });
+    opened.catch(() => {});
+    paired.catch(() => {});
+    let openedDone = false;
+    let pairedDone = false;
+
+    const clearGrace = () => {
+      if (ctx.relayGraceTimer) {
+        clearTimeout(ctx.relayGraceTimer);
+        ctx.relayGraceTimer = null;
+      }
+    };
+    const fail = (error) => {
+      clearGrace();
+      if (!openedDone) {
+        openedDone = true;
+        openedReject(error);
+      }
+      if (!pairedDone) {
+        pairedDone = true;
+        pairedReject(error);
+      }
+    };
+    const markPaired = (via) => {
+      if (pairedDone) return;
+      clearGrace();
+      pairedDone = true;
+      ctx.relayPaired = via;
+      pairedResolve(via);
+    };
+    const errorFromState = (fallback) => {
+      return new Error(
+        ctx.relayError ? `L3 /relay 服务端错误（${ctx.relayError}）` : fallback,
+      );
+    };
+
+    socket.onopen = () => {
+      if (ctx.closing || openedDone) return;
+      openedDone = true;
+      openedResolve();
+      ctx.relayGraceTimer = setTimeout(() => {
+        if (pairedDone) return;
+        addLog(
+          'warn',
+          `L3 /relay 已打开但 ${Math.round(pairTimeoutMs / 1000)} 秒内未收到对端首帧；继续等待配对（对端可能尚未加入）。`,
+        );
+        markPaired('timeout');
+      }, pairTimeoutMs);
+    };
+    socket.onerror = () => {
+      if (ctx.closing) return;
+      addLog('warn', 'L3 /relay WebSocket 报告错误');
+      fail(errorFromState('L3 /relay WebSocket 连接错误'));
+    };
+    socket.onclose = (event) => {
+      if (ctx.closing) return;
+      const detail = ctx.relayError || (event && event.reason ? String(event.reason) : '');
+      const code = event && typeof event.code === 'number' ? event.code : 0;
+      const error = new Error(
+        `L3 /relay 连接已关闭${detail ? '：' + detail : code ? `（code=${code}）` : ''}`,
+      );
+      if (!pairedDone) {
+        fail(error);
+        return;
+      }
+      if (state.activeAttempt === ctx) endSession(ctx, error.message);
+    };
+    socket.onmessage = (event) => {
+      if (ctx.closing) return;
+      const data = event.data;
+      if (typeof data === 'string') {
+        // The server reports relay_token_invalid / relay_token_expired /
+        // relay_pair_timeout as a JSON text frame right before closing.
+        let parsed = null;
+        try {
+          parsed = JSON.parse(data);
+        } catch (_) {
+          parsed = null;
+        }
+        if (parsed && parsed.type === 'error') {
+          const code = parsed.code ? String(parsed.code) : 'relay_error';
+          const message = parsed.message ? String(parsed.message) : '';
+          ctx.relayError = message ? `${code}: ${message}` : code;
+          addLog('error', `L3 /relay 服务端错误：${ctx.relayError}`);
+          fail(errorFromState('L3 /relay 服务端错误'));
+          return;
+        }
+        addLog('in', data);
+        markPaired('text');
+        return;
+      }
+      if (typeof Blob !== 'undefined' && data instanceof Blob) {
+        data
+          .arrayBuffer()
+          .then((buffer) => {
+            if (ctx.closing) return;
+            handleRelayBinary(ctx, new Uint8Array(buffer));
+            markPaired('binary');
+          })
+          .catch((error) => addLog('warn', '读取 L3 /relay 二进制消息失败：' + describeError(error)));
+        return;
+      }
+      let bytes;
+      if (data instanceof ArrayBuffer) {
+        bytes = new Uint8Array(data);
+      } else if (ArrayBuffer.isView(data)) {
+        bytes = new Uint8Array(data.buffer, data.byteOffset, data.byteLength);
+      } else {
+        addLog('in', String(data));
+        markPaired('other');
+        return;
+      }
+      handleRelayBinary(ctx, bytes);
+      markPaired('binary');
+    };
+    return { opened, paired };
+  }
+
+  /**
+   * One L3 attempt (browser is the offerer; no SDP):
+   *   POST /api/relay-token → signal {type:"relay_token",...} → WS /relay?token=…
+   * Resolves once the relay is open AND carrying peer traffic (or the pair
+   * grace expires); rejects on token/HTTP errors, relay error frames, WS close,
+   * or user cancellation so connectPeer can fall through to L4.
+   */
+  async function performRelayAttempt(target) {
+    const levelText = levelLabel('relay');
+    const ctx = {
+      peerId: target,
+      level: 'relay',
+      transport: 'relay',
+      role: 'offerer',
+      state: 'connecting',
+      pc: null,
+      dc: null,
+      channelOpen: false,
+      dcOpenResolve: null,
+      aborted: false,
+      closing: false,
+      abortPromise: null,
+      rejectAbort: null,
+      abort: null,
+      relay: null,
+      relayError: '',
+      relayPaired: null,
+      relayGraceTimer: null,
+    };
+    ctx.abortPromise = new Promise((_, reject) => {
+      ctx.rejectAbort = reject;
+    });
+    ctx.abortPromise.catch(() => {});
+    ctx.abort = (error) => abortAttempt(ctx, error);
+
+    state.activeAttempt = ctx;
+    renderConn();
+
+    const race = (promise) => Promise.race([promise, ctx.abortPromise]);
+    const phase = (text) => {
+      state.phase = `${levelText} · ${text}`;
+      renderConn();
+    };
+
+    try {
+      phase('正在申请一次性 relay token…');
+      const offer = await race(fetchRelayToken());
+      const token = offer && typeof offer.token === 'string' ? offer.token : '';
+      if (!token) throw new Error('POST /api/relay-token 响应缺少 token');
+      const relayPath =
+        offer && typeof offer.relay_path === 'string' && offer.relay_path.startsWith('/')
+          ? offer.relay_path
+          : `/relay?token=${encodeURIComponent(token)}`;
+      const pairTimeoutSecs =
+        Number.isFinite(Number(offer.pair_timeout_secs)) && Number(offer.pair_timeout_secs) > 0
+          ? Number(offer.pair_timeout_secs)
+          : RELAY_PAIR_TIMEOUT_FALLBACK_SECS;
+      const expiresInSecs = Number.isFinite(Number(offer.expires_in_secs))
+        ? Number(offer.expires_in_secs)
+        : null;
+      const data = {
+        type: 'relay_token',
+        token,
+        relay_path: relayPath,
+        expires_in_secs: expiresInSecs,
+        pair_timeout_secs: pairTimeoutSecs,
+        device_id: offer.device_id || state.ownId,
+      };
+      addLog(
+        'system',
+        `已申请 L3 relay token（有效期 ${expiresInSecs == null ? '?' : expiresInSecs} 秒，配对超时 ${pairTimeoutSecs} 秒，relay_path ${relayPath.replace(/token=[^&]+/, 'token=<redacted>')}）`,
+      );
+      phase('正在发送 relay_token 并连接 /relay…');
+      await race(wsRequest({ type: 'signal', to: target, data }));
+      addLog(
+        'system',
+        `已发送 relay_token → ${target}（RelayTokenOffer，type=relay_token；等待对端加入同一 token 的 /relay 配对）`,
+      );
+      if (ctx.aborted || ctx.closing) throw cancelledError('连接已取消');
+      if (state.activeAttempt !== ctx) throw cancelledError('连接已被新的尝试替换');
+
+      const url = `${state.relayBase}${relayPath}`;
+      addLog('system', `正在连接 L3 中继 ${url.replace(/token=[^&]+/, 'token=<redacted>')} …`);
+      const socket = new WebSocket(url);
+      socket.binaryType = 'arraybuffer';
+      ctx.relay = socket;
+      const { opened, paired } = attachRelaySocket(
+        ctx,
+        socket,
+        pairTimeoutSecs * 1000 + RELAY_PAIR_SLACK_MS,
+      );
+      await race(opened);
+      addLog(
+        'system',
+        'L3 /relay WebSocket 已打开；等待对端加入配对（收到首个对端帧或服务端报错/关闭）…',
+      );
+      phase('已打开 /relay，等待对端加入配对…');
+      await race(paired);
+
+      ctx.state = 'connected';
+      state.phase = '';
+      state.connError = '';
+      state.connNote = '';
+      addLog(
+        'system',
+        `已连接 ${target} · ${levelText} · 本机发放 relay_token 并通过 /relay WebSocket 双向转发（tag 0x02=二进制 / 0x01=文本）`,
+      );
+      renderConn();
+      return ctx;
+    } catch (error) {
+      if (state.activeAttempt === ctx) state.activeAttempt = null;
+      closePeer(ctx);
+      throw error;
+    }
+  }
+
   function endSession(ctx, reason) {
     if (state.activeAttempt !== ctx) return;
     state.runToken += 1;
@@ -1218,7 +1634,10 @@
     }
   }
 
-  /** Connect to `rawTarget`: L2 P2P first, then L4 TURN if credentials exist. */
+  /**
+   * Connect to `rawTarget`: L2 P2P → L3 self-hosted relay (WebSocket /relay)
+   * → L4 TURN. `?l3=1` / the UI checkbox skips L2; L4 stays the last fallback.
+   */
   async function connectPeer(rawTarget) {
     const target = normalizeDeviceId(rawTarget);
     const validation = validateDeviceId(target);
@@ -1266,7 +1685,7 @@
 
     addLog(
       'system',
-      `开始连接 ${target}（本机 ${state.ownId}；${attemptRole === 'offerer' ? '本机发起 → offerer（发 rtc_offer）' : '应答暂存 offer → answerer（回 rtc_answer）'}）`,
+      `开始连接 ${target}（本机 ${state.ownId}；${attemptRole === 'offerer' ? '本机发起 → offerer（发 rtc_offer）' : '应答暂存 offer → answerer（回 rtc_answer）'}${state.forceRelay ? '；已强制走 L3 TCP 中继，跳过 L2' : ''}）`,
     );
     renderConn();
 
@@ -1292,23 +1711,50 @@
       addLog('system', `对方 ${target} 在线（${lookup.connections} 个信令连接）`);
 
       // 3. L2 P2P: STUN 9585 + host candidates, plain rtc_offer/rtc_answer.
-      state.phase = 'L2 P2P：正在建立 WebRTC 连接…';
-      renderConn();
       let l2Error = null;
+      if (state.forceRelay) {
+        addLog('system', '已启用「强制走 L3 TCP 中继」（?l3=1 / UI 复选框）：跳过 L2 P2P。');
+      } else {
+        state.phase = 'L2 P2P：正在建立 WebRTC 连接…';
+        renderConn();
+        try {
+          await performRtcAttempt(
+            target,
+            'p2p',
+            { iceServers: [{ urls: [state.stunUrl] }] },
+            attemptRole,
+          );
+          return;
+        } catch (error) {
+          if (isCancelled(error) || runId !== state.runToken) return;
+          l2Error = error;
+          addLog('error', `L2 P2P 失败：${describeError(error)}`);
+        }
+      }
+      if (runId !== state.runToken) return;
+
+      // 3.5. L3 TCP relay over WebSocket: always as the offerer (no SDP).
+      //   POST /api/relay-token → signal {type:"relay_token",...} → WS /relay?token=…
+      // `accept_incoming` hosts take the relay_token directly and join /relay.
+      state.phase = 'L3 TCP 中继（WebSocket）：正在申请 relay token…';
+      renderConn();
+      let l3Error = null;
       try {
-        await performRtcAttempt(
-          target,
-          'p2p',
-          { iceServers: [{ urls: [state.stunUrl] }] },
-          attemptRole,
-        );
+        await performRelayAttempt(target);
         return;
       } catch (error) {
         if (isCancelled(error) || runId !== state.runToken) return;
-        l2Error = error;
-        addLog('error', `L2 P2P 失败：${describeError(error)}`);
+        l3Error = error;
+        addLog('error', `L3 TCP 中继（WebSocket）失败：${describeError(error)}`);
       }
       if (runId !== state.runToken) return;
+
+      const priorFailures = [
+        l2Error ? `L2 P2P 未连通（${describeError(l2Error)}）` : null,
+        l3Error ? `L3 TCP 中继（WebSocket）未连通（${describeError(l3Error)}）` : null,
+      ]
+        .filter(Boolean)
+        .join('；');
 
       // 4. L4 TURN: temporary credentials, relay-only ICE, "level":"turn" tags.
       state.phase = 'L4 TURN：正在获取临时凭据…';
@@ -1319,7 +1765,7 @@
       } catch (error) {
         if (isCancelled(error) || runId !== state.runToken) return;
         throw new Error(
-          `L2 P2P 未连通（${describeError(l2Error)}）；L4 TURN 不可用（${describeError(error)}）`,
+          `${priorFailures ? priorFailures + '；' : ''}L4 TURN 不可用（${describeError(error)}）`,
         );
       }
       if (runId !== state.runToken) return;
@@ -1349,7 +1795,7 @@
       } catch (error) {
         if (isCancelled(error) || runId !== state.runToken) return;
         throw new Error(
-          `L2 P2P 未连通（${describeError(l2Error)}）；L4 TURN 未连通（${describeError(error)}）`,
+          `${priorFailures ? priorFailures + '；' : ''}L4 TURN 未连通（${describeError(error)}）`,
         );
       }
     } catch (error) {
@@ -1383,23 +1829,29 @@
 
   function updateComposer() {
     const ctx = state.activeAttempt;
-    const ready = Boolean(
-      ctx && ctx.state === 'connected' && ctx.dc && ctx.dc.readyState === 'open',
-    );
+    const ready = transportReady(ctx);
     els.messageInput.disabled = !ready;
     els.btnSend.disabled = !ready || els.messageInput.value.length === 0;
     els.btnSendBinary.disabled = !ready;
     els.remoteTextInput.disabled = !ready;
     els.btnSendRemoteText.disabled = !ready || els.remoteTextInput.value.length === 0;
     els.pillDc.className = 'pill' + (ready ? ' on' : '');
-    els.pillDcText.textContent = ready
-      ? 'DataChannel 已打开'
-      : ctx && ctx.dc
-        ? `DataChannel ${ctx.dc.readyState}`
-        : 'DataChannel 未打开';
+    if (ctx && ctx.transport === 'relay') {
+      els.pillDcText.textContent = ready
+        ? 'L3 /relay 已连接'
+        : ctx.relay
+          ? `/relay ${socketStateLabel(ctx.relay)}`
+          : '/relay 未连接';
+    } else {
+      els.pillDcText.textContent = ready
+        ? 'DataChannel 已打开'
+        : ctx && ctx.dc
+          ? `DataChannel ${ctx.dc.readyState}`
+          : 'DataChannel 未打开';
+    }
     els.composerHint.textContent = ready
       ? 'Enter 发送文本消息 · Shift+Enter 换行 · 画面：点击=Tap、拖动=Swipe、聚焦后按键=Key/Text'
-      : '连接建立并打开 DataChannel 后才能收发消息与发送输入。';
+      : '连接建立并打开传输通道（DataChannel 或 L3 /relay）后才能收发消息与发送输入。';
   }
 
   function updateDeviceButtons() {
@@ -1420,7 +1872,10 @@
     const raw = normalizeDeviceId(els.peerId.value);
     const hint = els.roleHint;
     if (state.activeAttempt) {
-      hint.textContent = `当前会话：${state.activeAttempt.role === 'offerer' ? '本机为 offerer（发 rtc_offer）' : '本机为 answerer（回 rtc_answer）'} · 对方 ${state.activeAttempt.peerId}`;
+      hint.textContent =
+        state.activeAttempt.level === 'relay'
+          ? `当前会话：L3 TCP 中继（WebSocket）· 本机作为发起方发放 relay_token 并连接 /relay · 对方 ${state.activeAttempt.peerId}`
+          : `当前会话：${state.activeAttempt.role === 'offerer' ? '本机为 offerer（发 rtc_offer）' : '本机为 answerer（回 rtc_answer）'} · 对方 ${state.activeAttempt.peerId}`;
       hint.dataset.kind = 'active';
       return;
     }
@@ -1431,7 +1886,7 @@
         hint.textContent = `待应答的 offer：${offers.map((offer) => offer.from).join('、')}（已暂存 60 秒）；填入对方设备 ID 后点击「连接」即以 answerer 应答。`;
         hint.dataset.kind = 'info';
       } else {
-        hint.textContent = '填写对方设备 ID 后点击「连接」：本机是发起方，作为 offerer 发 rtc_offer（L2/L4 同一套 offer/answer）。';
+        hint.textContent = '填写对方设备 ID 后点击「连接」：本机是发起方，先 L2 P2P（发 rtc_offer），失败后走 L3 TCP 中继（relay_token → WebSocket /relay），再走 L4 TURN。';
         hint.dataset.kind = '';
       }
       return;
@@ -1453,7 +1908,9 @@
       hint.dataset.kind = 'info';
       return;
     }
-    hint.textContent = `本机发起连接 → 本机作为 offerer（发 rtc_offer）；不再按 device_id 字典序决定角色（L2/L4 同一套 offer/answer）。`;
+    hint.textContent = state.forceRelay
+      ? '本机发起连接 → 已强制走 L3 TCP 中继（WebSocket /relay），跳过 L2；L3 不需要 offer/answer（relay_token 经 /ws 发给对端）。'
+      : '本机发起连接 → 本机作为 offerer（发 rtc_offer）；L2 失败后自动尝试 L3 TCP 中继（WebSocket /relay）；不再按 device_id 字典序决定角色。';
     hint.dataset.kind = 'info';
   }
 
@@ -1466,7 +1923,7 @@
     let pillText = '未连接';
     if (connected) {
       pillClass = 'pill on';
-      pillText = `已连接 · ${ctx.level === 'turn' ? 'TURN' : 'P2P'}`;
+      pillText = `已连接 · ${ctx.level === 'turn' ? 'TURN' : ctx.level === 'relay' ? 'L3 中继' : 'P2P'}`;
     } else if (busy) {
       pillClass = 'pill busy';
       pillText = '连接中…';
@@ -1482,9 +1939,12 @@
     let panelState;
     if (connected) {
       title = `已连接 ${ctx.peerId}`;
-      sub = `${levelLabel(ctx.level)} · ${
-        ctx.role === 'offerer' ? 'offerer（本机发起）' : 'answerer（应答对端 offer）'
-      }`;
+      sub =
+        ctx.level === 'relay'
+          ? `${levelLabel(ctx.level)} · 本机发起（relay_token → /relay 配对）`
+          : `${levelLabel(ctx.level)} · ${
+              ctx.role === 'offerer' ? 'offerer（本机发起）' : 'answerer（应答对端 offer）'
+            }`;
       if (ctx.pc && ctx.pc.connectionState === 'disconnected') {
         sub += ' · 连接暂时中断，等待恢复…';
       }
@@ -1508,16 +1968,29 @@
 
     const factCtx = ctx && (connected || busy) ? ctx : null;
     els.factRole.textContent = factCtx
-      ? factCtx.role === 'offerer'
-        ? 'offerer（发 offer）'
-        : 'answerer（回 answer）'
+      ? factCtx.transport === 'relay'
+        ? '发起方（relay_token）'
+        : factCtx.role === 'offerer'
+          ? 'offerer（发 offer）'
+          : 'answerer（回 answer）'
       : '—';
     els.factLevel.textContent = factCtx
       ? levelLabel(factCtx.level) + (factCtx.state === 'connecting' ? '（进行中）' : '')
       : '—';
-    els.factIce.textContent = factCtx && factCtx.pc ? factCtx.pc.iceConnectionState || '—' : '—';
+    els.factIce.textContent =
+      factCtx && factCtx.transport === 'relay'
+        ? '—（WebSocket，无需 ICE）'
+        : factCtx && factCtx.pc
+          ? factCtx.pc.iceConnectionState || '—'
+          : '—';
     els.factDc.textContent =
-      factCtx && factCtx.dc ? `${factCtx.dc.readyState} · ${factCtx.dc.label || 'sglink'}` : '—';
+      factCtx && factCtx.transport === 'relay'
+        ? factCtx.relay
+          ? `${socketStateLabel(factCtx.relay)} · /relay`
+          : '—'
+        : factCtx && factCtx.dc
+          ? `${factCtx.dc.readyState} · ${factCtx.dc.label || 'sglink'}`
+          : '—';
 
     els.btnConnect.disabled = busy || Boolean(ctx);
     els.btnDisconnect.disabled = !(busy || ctx);
@@ -1577,6 +2050,7 @@
 
   const CBOR_MAX_DEPTH = 16;
   const textEncoder = new TextEncoder();
+  const textDecoder = new TextDecoder();
 
   function decodeFloat16(half) {
     const sign = half & 0x8000 ? -1 : 1;
@@ -1997,8 +2471,7 @@
   }
 
   function channelReady() {
-    const ctx = state.activeAttempt;
-    return Boolean(ctx && ctx.state === 'connected' && ctx.dc && ctx.dc.readyState === 'open');
+    return transportReady(state.activeAttempt);
   }
 
   function closeVideoDecoder() {
@@ -2381,13 +2854,18 @@
 
   function sendInputEvent(event, description) {
     const ctx = state.activeAttempt;
-    if (!ctx || ctx.state !== 'connected' || !ctx.dc || ctx.dc.readyState !== 'open') {
-      addLog('warn', 'DataChannel 尚未打开，输入事件未发送。');
+    if (!transportReady(ctx)) {
+      addLog(
+        'warn',
+        ctx && ctx.transport === 'relay'
+          ? 'L3 /relay 尚未连接，输入事件未发送。'
+          : 'DataChannel 尚未打开，输入事件未发送。',
+      );
       return false;
     }
     try {
       const frame = encodeLinkFrame({ t: 'Input', b: event });
-      ctx.dc.send(frame.buffer);
+      sendTransportBinary(ctx, frame);
       addLog('out-input', description || describeInputEvent(event));
       return true;
     } catch (error) {
@@ -2495,14 +2973,19 @@
 
   function sendText() {
     const ctx = state.activeAttempt;
-    if (!ctx || ctx.state !== 'connected' || !ctx.dc || ctx.dc.readyState !== 'open') {
-      addLog('warn', 'DataChannel 尚未打开，消息未发送。');
+    if (!transportReady(ctx)) {
+      addLog(
+        'warn',
+        ctx && ctx.transport === 'relay'
+          ? 'L3 /relay 尚未连接，消息未发送。'
+          : 'DataChannel 尚未打开，消息未发送。',
+      );
       return;
     }
     const text = els.messageInput.value;
     if (text.length === 0) return;
     try {
-      ctx.dc.send(text);
+      sendTransportText(ctx, text);
       addLog('out', text);
       els.messageInput.value = '';
       updateComposer();
@@ -2514,13 +2997,18 @@
 
   function sendBinarySample() {
     const ctx = state.activeAttempt;
-    if (!ctx || ctx.state !== 'connected' || !ctx.dc || ctx.dc.readyState !== 'open') {
-      addLog('warn', 'DataChannel 尚未打开，二进制帧未发送。');
+    if (!transportReady(ctx)) {
+      addLog(
+        'warn',
+        ctx && ctx.transport === 'relay'
+          ? 'L3 /relay 尚未连接，二进制帧未发送。'
+          : 'DataChannel 尚未打开，二进制帧未发送。',
+      );
       return;
     }
     const payload = new Uint8Array(BINARY_SAMPLE);
     try {
-      ctx.dc.send(payload.buffer);
+      sendTransportBinary(ctx, payload);
       addLog('out-binary', bytesSummary(payload));
     } catch (error) {
       addLog('error', '发送二进制帧失败：' + describeError(error));
@@ -2980,6 +3468,18 @@
     els.btnDisconnect.addEventListener('click', () => {
       disconnect('用户断开连接');
     });
+    if (els.forceL3) {
+      els.forceL3.addEventListener('change', () => {
+        state.forceRelay = Boolean(els.forceL3.checked);
+        addLog(
+          'system',
+          state.forceRelay
+            ? '已勾选「强制走 TCP 中继」：下次连接将跳过 L2 P2P，直接尝试 L3 WebSocket /relay。'
+            : '已取消「强制走 TCP 中继」：下次连接恢复 L2 P2P → L3 → L4 TURN 顺序。',
+        );
+        renderRoleHint();
+      });
+    }
 
     els.btnSend.addEventListener('click', sendText);
     els.btnSendBinary.addEventListener('click', sendBinarySample);
@@ -3023,13 +3523,17 @@
     detectEndpoints();
     state.ownId = loadOrCreateDeviceId();
     els.deviceId.value = state.ownId;
+    if (els.forceL3) els.forceL3.checked = state.forceRelay;
     wireEvents();
     renderAuth();
     renderDevices();
     renderIdentity();
     resetVideo();
     renderConn();
-    addLog('system', `SgLink Web 客户端已加载（API ${state.apiBase} · 信令 ${state.wsUrl}）。`);
+    addLog(
+      'system',
+      `SgLink Web 客户端已加载（API ${state.apiBase} · 信令 ${state.wsUrl} · L3 中继 ${state.relayBase}/relay${state.forceRelay ? ' · 已强制走 L3' : ''}）。`,
+    );
     addLog('system', `本机设备 ID：${state.ownId}；正在自动注册信令（无需登录）…`);
     if (typeof console !== 'undefined' && typeof console.info === 'function') {
       console.info('[SgLink Web] loaded', state.apiBase, state.wsUrl);
