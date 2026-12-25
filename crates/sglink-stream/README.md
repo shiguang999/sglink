@@ -2,13 +2,13 @@
 
 # sglink-stream
 
-> SgLink 屏幕流（S5 / WP7j + S6 / WP7n + S8 / **WP8b 音频帧**）：把**视频帧**（H.264 Annex-B）、
+> SgLink 屏幕流（S5 / WP7j + S6 / WP7n + S8 / **WP8b 音频帧** + S9 / **WP8c 音频会话**）：把**视频帧**（H.264 Annex-B）、
 > **Opus 音频帧**（`MediaPacket.codec = 2`）与**输入事件**经
 > [`sglink-flow::Connection`](../sglink-flow/README.md)（WebRTC DataChannel；也兼容
 > L3 中继的 `send_bytes` 语义）端到端传输，并提供把
 > `帧源 → 编码 → 发送` / `接收 → 解码` / `输入 → 映射 → 注入` 串起来的**会话循环**
 > （`HostSession` / `ControllerSession`，见 §3.5）。
-> 对应 [实施计划 v8 · §15 S5 WP7j / §17 S6 WP7n / §21 S8 WP8b](../../docs/计划-v8-实施计划.md)、
+> 对应 [实施计划 v8 · §15 S5 WP7j / §17 S6 WP7n / §21 S8 WP8b / §23 S9 WP8c](../../docs/计划-v8-实施计划.md)、
 > [连接与端口方案 v7 · 四级回落](../../docs/连接与端口方案-v7-四级回落.md)。
 > 许可：AGPL-3.0-or-later。
 
@@ -28,11 +28,14 @@
        ├─ Input  ────────────────────────────────▶ InputEvent
         └─ 其它   ────────────────────────────────▶ Incoming::Other(LinkMessage)
 
-会话（WP7n）：
+会话（WP7n + WP8c）：
 HostSession：FrameSource ──▶ YuvFrame ──StreamSender──▶ Connection
+              AudioSource ──▶ PcmFrame ──AudioPipe::encode_frame──▶ Opus 包
+                          ──StreamSender::send_audio──▶ Connection
               Connection ──Incoming::Input──▶ InputEvent
                         ──map_interconnect_event──▶ DesktopInput ──InputInjector──▶ 桌面
-ControllerSession：Connection ──StreamReceiver──▶ DecodedFrame
+ControllerSession：Connection ──StreamReceiver──▶ DecodedFrame / OpusFrame
+                   OpusFrame ──AudioPipe::decode──▶ PcmFrame（可选解码）
                    InputEvent ──send_input──▶ Connection
 
 音频（WP8b）：sglink_audio::OpusEncoder → StreamSender::send_audio ──▶ MediaPacket codec=2
@@ -64,8 +67,12 @@ ControllerSession：Connection ──StreamReceiver──▶ DecodedFrame
 | **会话循环（WP7n）** | `FrameSource`（`TestPatternSource` N 帧测试图案 / `XcapFrameSource` xcap 屏幕采集 / `Box<dyn FrameSource>`）；`HostSession::{new, with_config, run}`；`ControllerSession::{new, recv_frame*, send_input}` |
 | Host 循环 | 按编码器 fps 节奏取帧 → 编码 → 发送；每个帧间隔用 `recv_input_timeout` 读 `InputEvent` → `map_interconnect_event(event, w, h)` → `InputInjector::inject_all`；帧源耗尽 / `max_frames` / 连接关闭 / 调用方取消 时结束 |
 | Controller 循环 | `recv_frame_timeout(timeout)` → `DecodedFrame`（`Ok(None)`=对端关闭，超时 `StreamError::Timeout`）；`send_input(&InputEvent)` / `send_link_message` 与收帧 `&mut self` 串行交替；`next_message*` / `recv_input*` 可取回缓存 |
-| 会话统计 | `HostStats` / `HostSummary`（`stop_reason`、帧/输入计数、`MediaStats`、`ReceiverStats`、`connection_closed`），可 serde JSON；`HostSession::stats()` 取消后仍可读 |
+| **音频源（WP8c）** | `AudioSource`（`next_audio() -> Result<Option<PcmFrame>, StreamError>`）/ `SineToneSource` / 别名 `TestToneSource`：48 kHz 2ch 16-bit PCM 连续相位正弦，可配置帧数 / 频率 / 振幅 / 帧格式；`Box<dyn AudioSource>` 也可用 |
+| **Host 音频循环（WP8c）** | `HostSession::with_audio_source(...)` + `HostSessionConfig::audio: Option<HostAudioConfig>`；与视频/输入共用同一循环：视频按 fps、音频按帧长（默认 20 ms）取 `PcmFrame` → `AudioPipe::encode_frame` → `StreamSender::send_audio`（自动音频 PTS 0/20/40…）；8 帧视频 + 10–20 帧音频都能发完（谁先到点谁先发）；`HostStats.audio_frames_taken/audio_frames_sent`、`HostSummary.audio`（`AudioStats`）、`HostSession::audio_stats()` |
+| **Controller 音频（WP8c）** | `recv_audio()` / `recv_audio_timeout(timeout)` / `next_audio()` → `OpusFrame`（原始包 + `pts_ms`/`config`/`sequence`）；`recv_audio_pcm(pipe)` / `recv_audio_pcm_timeout(timeout, pipe)` → `AudioPipe::decode` 后 `PcmFrame`（调用方可选解码）；`audio_frames_received()`；期间视频/输入被缓存不丢 |
+| 会话统计 | `HostStats` / `HostSummary`（`stop_reason`、视频/音频/输入计数、`MediaStats`、`AudioStats`、`ReceiverStats`、`connection_closed`），可 serde JSON；`HostSession::stats()` 取消后仍可读 |
 | 会话 e2e 测试 | `tests/session_e2e.rs`：`HostSession`（8 帧 320×240 + `MockInjector`）↔ `ControllerSession`：解码 8 帧 + 收帧中交错发 `Tap`/`Swipe`/`Key`/`Tap` → Host 按序注入 18 条 `DesktopInput`；另含 `tokio::time::timeout` 取消 + `ConnectionClosed` 与 `max_frames=3` 结束条件用例 |
+| **音频会话 e2e 测试（WP8c）** | `tests/audio_session_e2e.rs`：`HostSession`（8 帧视频 + 20 帧 48 kHz 立体声 440 Hz 正弦 + `MockInjector`）↔ `ControllerSession`：先收 20 帧音频（视频缓存不丢）再取 8 帧视频，解码 corr / SNR 校验，收完媒体后发 `Tap` → Host 注入；另含 0 视频 + 10 帧单声道音频的 `next_audio`/`recv_audio_pcm_timeout` 用例与 `audio` 无音频源报错用例 |
 
 **运行时依赖**：同仓库 `sglink-input`（`InputInjector` / `map_interconnect_event`；传递引入的
 `enigo 0.6` 已在 workspace 锁定）、**`sglink-audio`（WP8b：`AudioConfig` / `OpusEncoder` 类型复用；
@@ -78,6 +85,12 @@ ControllerSession：Connection ──StreamReceiver──▶ DecodedFrame
 > **WP8b 音频增量**：`sglink-stream` 只做 **Opus 原始包**的分发（`MediaPacket{codec:2}` → `OpusFrame`），
 > 不内置编解码器；编码 / 解码由 `sglink-audio` 负责。`CODEC_H264` / `Incoming::Video` / 会话循环
 > 行为**未改动**（原有 35 个测试全绿）。
+>
+> **WP8c 音频会话增量**：`HostSession` 新增可选音频源路径（`SineToneSource`/自定义
+> `AudioSource` → `sglink-audio::AudioPipe` 编码 → `send_audio`），`ControllerSession` 新增
+> `recv_audio*` / `next_audio` / 可选 `recv_audio_pcm*`；纯视频会话（未设置音频源）行为与
+> 统计字段兼容（新增的 `HostStats.audio_*` / `HostSummary.audio*` 默认 0）。仍**不做**
+> AEC / NS / AGC、抖动缓冲、A/V 同步（见 §6）。
 
 ## 2. 线上协议
 
@@ -361,10 +374,48 @@ impl XcapFrameSource {
   （不自动缩放/改配置）。`FrameSource` 是**同步** trait；异步节奏与输入处理由 `HostSession`
   负责。
 
+**音频源（WP8c）**：
+
+```rust
+pub trait AudioSource: Send {
+    /// 下一帧 16-bit 交错 PCM；`Ok(None)` = 音频源耗尽。
+    fn next_audio(&mut self) -> Result<Option<PcmFrame>, StreamError>;
+}
+impl<T: AudioSource + ?Sized> AudioSource for Box<T> { /* 委托 */ }
+
+pub struct SineToneSource { /* config, frames, produced, next_sample, tone_hz, amplitude */ }
+pub type TestToneSource = SineToneSource; // 别名
+impl SineToneSource {
+    pub fn new(frames: u32) -> Result<Self, StreamError>; // 48 kHz / 2ch / 20 ms、440 Hz、振幅 0.4
+    pub fn with_config(config: AudioConfig, frames: u32) -> Result<Self, StreamError>;
+    pub fn tone(config: AudioConfig, frames: u32, frequency_hz: f32, amplitude: f32)
+        -> Result<Self, StreamError>;
+    pub const fn config(&self) -> AudioConfig;
+    pub const fn frame_count(&self) -> u32;
+    pub const fn produced(&self) -> u32;
+    pub const fn remaining(&self) -> u32;
+    pub const fn is_exhausted(&self) -> bool;
+    pub const fn frequency_hz(&self) -> f32;
+    pub const fn amplitude(&self) -> f32;
+}
+```
+
+- `SineToneSource`（别名 `TestToneSource`）产出**连续相位**的正弦 PCM：第 `i` 帧覆盖全局
+  样本 `i × samples_per_frame ..`，不会在每帧开头重置相位，因此对端解码后可与源 PCM
+  直接做相关性 / SNR 校验（`tests/audio_session_e2e.rs`：`corr=0.9998`、`SNR=33.49 dB`）。
+  默认 `AudioConfig::stereo()`（48 kHz / 2ch / 20 ms = 1920 个 `i16`/帧）、440 Hz、振幅 0.4；
+  `with_config` 可改单声道 / 帧长，`tone` 可改频率（`(0, Nyquist)`）与振幅（`(0, 1]`）。
+  两个声道样本相同。产出 `frames` 帧后 `next_audio` 返回 `Ok(None)`；`frames = 0` 立即耗尽。
+- 非法帧格式 / 频率 / 振幅 → `StreamError::Source`（不 panic）。`AudioSource` 是**同步**
+  trait；音频编码（`sglink-audio::AudioPipe`）、20 ms 节奏与发送由 `HostSession::run` 负责。
+- 真实麦克风（`sglink_audio::MicCapture`）**尚未**接入会话（它是阻塞式 cpal 采集，需
+  权限/阻塞桥接；见 §6）；需要时可用自定义 `AudioSource` 包装 `MicCapture::recv_frame`。
+  `Box<dyn AudioSource>` 可直接传给 `HostSession::with_audio_source`。
+
 #### 3.5.2 `HostSession`（被控端）
 
 ```rust
-pub struct HostSession<S, I> { /* conn, sender, receiver, source, injector, screen_size, config, stats */ }
+pub struct HostSession<S, I> { /* conn, sender, receiver, source, injector, screen_size, config, stats, audio_source/audio */ }
 
 impl<S: FrameSource, I: InputInjector> HostSession<S, I> {
     pub fn new(
@@ -375,11 +426,15 @@ impl<S: FrameSource, I: InputInjector> HostSession<S, I> {
         screen_size: (u32, u32),
     ) -> Result<Self, StreamError>; // Err 仅来自 StreamReceiver（OpenH264 解码器）初始化
     pub fn with_config(self, config: HostSessionConfig) -> Self;
+    /// 设置音频源（链式；A: AudioSource + 'static）。设置后 run 按帧长（20ms）发 Opus。
+    pub fn with_audio_source<A: AudioSource + 'static>(self, source: A) -> Self;
     pub async fn run(&mut self) -> Result<HostSummary, StreamError>;
 }
 
 impl<S, I> HostSession<S, I> {
     pub const fn stats(&self) -> HostStats;
+    pub fn audio_config(&self) -> Option<AudioConfig>;
+    pub const fn audio_stats(&self) -> AudioStats;       // sender.audio_stats()
     pub const fn media_stats(&self) -> MediaStats;       // sender.stats()
     pub const fn receiver_stats(&self) -> ReceiverStats; // 入站（主机侧通常只有 input_events）
     pub fn pending(&self) -> usize;
@@ -395,6 +450,35 @@ impl<S, I> HostSession<S, I> {
     pub async fn send_link_message(&mut self, message: &LinkMessage) -> Result<usize, StreamError>;
 }
 ```
+
+音频配置（`HostSessionConfig.audio`，WP8c）：
+
+```rust
+pub struct HostSessionConfig {
+    pub max_frames: Option<u64>,
+    pub input_grace: Duration,
+    pub audio: Option<HostAudioConfig>, // None = 未通过配置启用；有音频源时用默认 HostAudioConfig
+}
+impl HostSessionConfig {
+    pub const fn with_audio(self, audio: HostAudioConfig) -> Self;
+    pub fn with_audio_config(self, config: AudioConfig) -> Self; // 默认 Opus 参数
+}
+
+pub struct HostAudioConfig {
+    pub config: AudioConfig, // 48 kHz、1/2 声道、5–60 ms；默认立体声 20 ms
+    pub opus: OpusConfig,    // 默认 64 kbps / Voip / FEC
+}
+impl HostAudioConfig {
+    pub fn new(config: AudioConfig) -> Self;
+    pub const fn with_opus(self, opus: OpusConfig) -> Self;
+}
+```
+
+音频启用规则：**设置音频源即启用音频**（`HostSession::with_audio_source`）；此时
+`config.audio = None` 表示用默认 `HostAudioConfig`，`Some(...)` 覆盖帧格式 / Opus 参数
+（音频源第一帧的 `PcmFrame::config()` 必须与 `config.audio.config` 一致，否则 `run` 报
+`StreamError::Source`）。只设 `config.audio = Some(...)` 而未设置音频源 → `run()` 返回
+`StreamError::Source`（不取任何帧、不关闭连接）。纯视频会话不设两者，行为与 WP7n 相同。
 
 `S` 是帧源（`TestPatternSource` / `XcapFrameSource` / `Box<dyn FrameSource>` / 自定义），
 `I` 是 `sglink_input::InputInjector`（真实 `EnigoInjector` 或测试 `MockInjector`）。
@@ -414,16 +498,26 @@ impl<S, I> HostSession<S, I> {
    继续读并注入迟到输入，到点或连接关闭即结束，返回 `HostSummary`。
 4. 不追帧：下一帧从本次 `send_video` 完成后开始计时；慢编码/慢网络只会降低实际 fps
    （没有发送队列/丢帧策略/背压）。
+5. **音频（WP8c）**：设置音频源后，同一循环里还维护一条音频时间线——首帧立即发，之后
+   每帧间隔 `PcmFrame::config().frame_duration()`（默认 20 ms）。到点则取
+   `AudioSource::next_audio` → `AudioPipe::encode_frame`（Opus）→
+   `StreamSender::send_audio`（自动音频 PTS `0, 20, 40, …`，与视频 PTS 独立）。
+   等待时取「下一个视频截止时间 / 下一个音频截止时间」中较早者，并在空隙里继续
+   `recv_input_timeout` 读输入。视频先到点就先发视频、音频先到点就先发音频——**谁都不
+   会饿死**：8 帧 30fps 视频（~231 ms）与 20 帧 20 ms 音频（~400 ms）会在同一次 `run`
+   里全部发完。音频源耗尽只停音频；视频源耗尽 / `max_frames` 只停视频；两者都结束才
+   进入 `input_grace`。音频编码/源错误 → `StreamError::{Audio, Source}`（连接已关闭导致
+   的 `send_audio` 失败按 `ConnectionClosed` 正常结束）。
 
 **结束条件 / `HostStopReason`**：
 
 | 条件 | 行为 |
 |---|---|
-| `SourceExhausted` | `FrameSource::next_frame` 返回 `Ok(None)`；随后处理 `input_grace` |
-| `MaxFrames` | 已从帧源取 `max_frames` 帧（**计入被编码器跳过的帧**：`frames_taken`，不是 `frames_sent`）；随后处理 `input_grace`。`max_frames = 0` 不取帧，但仍会等 `input_grace` 的输入 |
-| `ConnectionClosed` | 读输入返回 `Ok(None)`、循环检查 `conn.is_closed()` 为真，或 `send_video` 失败时连接已关闭（**按正常结束**，不再上抛 `FlowError`）。`HostSummary.connection_closed = true` |
+| `SourceExhausted` | 视频 `FrameSource::next_frame` 返回 `Ok(None)`（配置了音频源时音频源也已耗尽）；随后处理 `input_grace` |
+| `MaxFrames` | 已从视频帧源取 `max_frames` 帧（**计入被编码器跳过的帧**：`frames_taken`，不是 `frames_sent`）；配置了音频源时**音频仍继续发到音频源耗尽**，随后处理 `input_grace`。`max_frames = 0` 不取视频帧，但仍会发完音频源并等 `input_grace` 的输入 |
+| `ConnectionClosed` | 读输入返回 `Ok(None)`、循环检查 `conn.is_closed()` 为真，或 `send_video` / `send_audio` 失败时连接已关闭（**按正常结束**，不再上抛 `FlowError`）。`HostSummary.connection_closed = true` |
 | 调用方取消 | 把 `run()` 的 future 放进 `tokio::select!` / `tokio::time::timeout` 并 drop。**不返回 summary**；`stats()` / `media_stats()` / `receiver_stats()` 仍可读。`Connection::recv*` 取消安全；被取消的那次 `send_video` 至多丢当前帧或不确定是否已发出。取消后可显式 `close().await` 或继续 `next_message*` |
-| 错误 | 帧源/采集/编码/帧过大/输入注入/flow（连接未关闭）错误以 `StreamError` 上抛并结束 `run`（注入失败经 `StreamError::Input` 快速失败，`inject_all` 不回滚已注入事件） |
+| 错误 | 帧源/音频源/采集/编码/帧过大/输入注入/flow（连接未关闭）错误以 `StreamError` 上抛并结束 `run`（音频编解码 → `StreamError::Audio`；注入失败经 `StreamError::Input` 快速失败，`inject_all` 不回滚已注入事件） |
 
 - `input_grace`：宽限期间连接关闭会提前结束并令 `connection_closed = true`，但
   `stop_reason` 保留 `SourceExhausted`/`MaxFrames`（主因是帧源结束）。
@@ -435,6 +529,11 @@ impl<S, I> HostSession<S, I> {
   在 `pending()`，长期运行需要自行取走。
 - `HostSession` 在 `S`/`I`/`Connection` 满足 `Send` 时可 `tokio::spawn`（标准实现均满足；
   测试锁定 `HostSession<TestPatternSource, MockInjector>: Send`）。
+- **音频统计（WP8c）**：`HostStats.{audio_frames_taken, audio_frames_sent}`（实时；取消后
+  仍可读）、`HostSummary.{audio_frames_taken, audio_frames_sent, audio: AudioStats}`、
+  `HostSession::audio_stats()`；`AudioStats` 含 `frames_sent`、`payload_bytes_sent`、
+  `wire_bytes_sent`、`last_payload_bytes`、`last_pts_ms`。`HostSummary.audio_frames_sent`
+  取 `sender.audio_stats().frames_sent`，与 `summary.audio.frames_sent` 一致。
 
 #### 3.5.3 `ControllerSession`（控制端）
 
@@ -447,6 +546,15 @@ impl ControllerSession {
     pub async fn recv_frame(&mut self) -> Result<Option<DecodedFrame>, StreamError>;
     pub async fn recv_frame_timeout(&mut self, timeout: Duration)
         -> Result<Option<DecodedFrame>, StreamError>;
+    pub async fn recv_audio(&mut self) -> Result<Option<OpusFrame>, StreamError>;
+    pub async fn next_audio(&mut self) -> Result<Option<OpusFrame>, StreamError>; // recv_audio 别名
+    pub async fn recv_audio_timeout(&mut self, timeout: Duration)
+        -> Result<Option<OpusFrame>, StreamError>;
+    pub async fn recv_audio_pcm(&mut self, pipe: &mut AudioPipe)
+        -> Result<Option<PcmFrame>, StreamError>;
+    pub async fn recv_audio_pcm_timeout(&mut self, timeout: Duration, pipe: &mut AudioPipe)
+        -> Result<Option<PcmFrame>, StreamError>;
+    pub const fn audio_frames_received(&self) -> u64;
     pub async fn next_message(&mut self) -> Result<Option<Incoming>, StreamError>;
     pub async fn next_message_timeout(&mut self, timeout: Duration)
         -> Result<Option<Incoming>, StreamError>;
@@ -467,6 +575,15 @@ impl ControllerSession {
   其它解码/协议/flow 错误同 `StreamReceiver`。**期间读到的 `Input`/`Other` 进入接收端内存
   缓存，不丢**；`pending()` 可观察，`next_message*` / `recv_input*` 按到达顺序取回（与
   `recv_frame*` 二选一或交替）。
+- **音频（WP8c）**：`recv_audio` / `recv_audio_timeout` / `next_audio`（别名）只等 Opus
+  音频，返回未解码的 `OpusFrame { packet, pts_ms, config, sequence }`（`sequence` 按音频
+  到达顺序 0 起）；期间到达的视频帧 / 输入 / 其它消息进入接收端缓存不丢，之后
+  `recv_frame*` / `next_message*` 按到达顺序取回（e2e 正是先收 20 帧音频、再取回 8 帧
+  视频）。**可选解码**：`recv_audio_pcm[_timeout]` 用调用方持有的
+  `sglink_audio::AudioPipe` 解码为 `PcmFrame`（帧格式不一致 → `StreamError::Protocol`，
+  libopus 失败 → `StreamError::Audio`）；需要 PLC / FEC 时用 `recv_audio` 后自行驱动
+  `sglink_audio::OpusDecoder`。音频帧统计为 `stats().audio_frames_received`（不计入
+  `frames_received`），`audio_frames_received()` 是便捷入口。
 - `send_input(&InputEvent)` = 自由函数 `send_input` 的会话版：`LinkMessage::Input` →
   `to_frame` → `send_bytes`，返回整帧字节数（Tap ≈ 29 B）。`send_link_message` 可发 `Chat` 等。
 - 所有方法 `&mut self` 串行，所以“收到一帧 → 发 Tap/Swipe”的交替调用不会与接收争用连接；
@@ -540,8 +657,8 @@ use sglink_input::MockInjector;
 use sglink_interconnect::channel::InputEvent;
 use sglink_media::VideoEncoderConfig;
 use sglink_stream::{
-    ControllerSession, HostSession, HostSessionConfig, StreamError, StreamSender,
-    TestPatternSource,
+    ControllerSession, HostAudioConfig, HostSession, HostSessionConfig, SineToneSource,
+    StreamError, StreamSender, TestPatternSource,
 };
 
 // `a` = 控制端（alice）的连接，`b` = 被控端（bob）的连接（建连见 §4.1 / tests/session_e2e.rs）。
@@ -556,7 +673,13 @@ async fn run_sessions(a: Connection, b: Connection) -> Result<(), StreamError> {
         MockInjector::new(), // 真实注入用 EnigoInjector::without_prompt()?（macOS 需辅助功能权限）
         (320, 240),          // 输入映射用的桌面像素尺寸
     )?
-    .with_config(HostSessionConfig::default().with_input_grace(Duration::from_secs(2)));
+    // 可选音频：20 帧 48 kHz 立体声 20 ms 正弦（400 ms；比 8 帧视频长，会继续发完）。
+    .with_audio_source(SineToneSource::new(20)?)
+    .with_config(
+        HostSessionConfig::default()
+            .with_input_grace(Duration::from_secs(2))
+            .with_audio(HostAudioConfig::default()),
+    );
 
     // ── alice：控制端 ──
     let mut controller = ControllerSession::new(a)?;
@@ -576,12 +699,25 @@ async fn run_sessions(a: Connection, b: Connection) -> Result<(), StreamError> {
         }
     }
 
+    // 收音频：视频收帧期间到达的音频被 StreamReceiver 缓存，这里逐帧取回；
+    // 需要 PCM 时用 recv_audio_pcm_timeout(timeout, &mut AudioPipe)。
+    for index in 0..20usize {
+        let audio = controller
+            .recv_audio_timeout(Duration::from_secs(15))
+            .await?
+            .expect("connection closed before audio");
+        assert_eq!(audio.sequence, index as u64);
+        assert_eq!(audio.pts_ms, index as u64 * 20); // 自动音频 PTS
+    }
+
     let summary = tokio::time::timeout(Duration::from_secs(20), host_task)
         .await
         .expect("host run timed out")
         .expect("host task join")
         .expect("host run");
     assert_eq!(summary.frames_sent, 8);
+    assert_eq!(summary.audio_frames_sent, 20);
+    assert_eq!(summary.audio.frames_sent, 20);
 
     controller.close().await?;
     Ok(())
@@ -597,6 +733,10 @@ async fn run_sessions(a: Connection, b: Connection) -> Result<(), StreamError> {
 - 取消：`let result = tokio::time::timeout(Duration::from_secs(30), host.run()).await;`
   ——超时会 drop `run()` future（无 summary；`host.stats()` 仍可读；随后 `host.close().await`）。
 - 完整可运行版本见 `tests/session_e2e.rs`（含交错输入与取消/关闭断言）。
+- 音频会话完整版本见 `tests/audio_session_e2e.rs`：Host 8 帧视频 + 20 帧立体声正弦；
+  Controller 先 `recv_audio_timeout` 收 20 帧（视频被缓存），再 `recv_frame_timeout` 取回
+  8 帧，`AudioPipe::decode` 解码后与参考正弦做 corr/SNR 校验，媒体收完后发 Tap → Host
+  在 `input_grace` 注入；另含音频专用会话与 `audio` 无源报错用例。
 
 ## 5. 测试
 
@@ -633,7 +773,7 @@ bob.connect_peer("alice"))`，断言 `Connection::Rtc`、`Level::P2p`、`transpo
 超时：每个用例整体 20s 截止（`tokio::time::timeout`），单次接收 15s（`recv_*_timeout`）；
 本机通常 < 1s。失败信息带 phase/已收帧数，便于 CI 复跑定位。
 
-### 5.2 单元测试（`src/**`，28 个）
+### 5.2 单元测试（`src/**`，37 个）
 
 - `protocol`：`EncodedFrame` → `MediaPacket` 的 codec/flags/宽高/PTS/payload 映射
   （首帧关键帧、后续出现 flags=0 的增量帧）；`MediaPacket` / 4 种 `InputEvent` / `Chat`
@@ -653,11 +793,20 @@ bob.connect_peer("alice"))`，断言 `Connection::Rtc`、`Level::P2p`、`transpo
   `audio_frames_received=2` 且 `frames_received=0`；3ch / 25 ms / 空负载 → `Protocol` 且
   `audio_frames_received` 仍为 0。
 - `error`：`FlowError::Timeout` → `StreamError::Timeout` 映射；`Protocol` 的 Display。
+  **WP8c**：`AudioError` → `StreamError::Audio`（`#[from]`）。
 - `source`（5 个）：`TestPatternSource` 恰好 N 帧、phase 递增、逐帧等于
   `test_pattern(phase)`、耗尽后恒 `Ok(None)` 且不前进；`frames=0` 立即耗尽；
   0/奇数宽高 → `StreamError::Source`（不 panic，消息含尺寸）；`Box<dyn FrameSource>`
   委托；`XcapFrameSource` 的显示器下标/目标尺寸/奇数目标拒绝（**不触发真实采集**）。
-- `session`（5 个）：`HostSessionConfig` 默认值（`None` / `500ms`）与 builder；
+- `audio_source`（7 个，WP8c）：`SineToneSource` 恰好 N 帧、每帧 48 kHz/2ch/20 ms = 1920
+  `i16`、峰值约 0.4×32767、`produced/remaining/is_exhausted`、耗尽后恒 `Ok(None)` 且不前进；
+  跨帧相位连续（拼接处跳变 < 900）、L/R 相同；`frames=0` 立即耗尽；自定义 mono 10 ms /
+  stereo 40 ms + 频率/振幅（峰值 0.25×32767）；非法频率（0/负/Nyquist/NAN/Inf）、振幅
+  （0/负/>1/NAN/Inf）与非法帧格式 → `StreamError::Source`；`Box<dyn AudioSource>` 委托；
+  `TestToneSource` 别名。
+- `session`（7 个）：`HostSessionConfig` 默认值（`None` / `500ms` / `audio=None`）与 builder；
+  `HostAudioConfig` 默认值 / `new` / `with_opus` / `with_audio` / `with_audio_config`；
+  `decode_audio_frame` 的 `AudioPipe` 帧格式不一致 → `Protocol`；
   `HostSummary` / `HostStats` serde 往返与缺省字段；`HostStopReason` 的 snake_case
   序列化；`HostSession<TestPatternSource, MockInjector>: Send`、`ControllerSession: Send`
   （可 `tokio::spawn` 的编译期断言）。
@@ -701,6 +850,21 @@ bob.connect_peer("alice"))`，断言 `Connection::Rtc`、`Level::P2p`、`transpo
 
 超时：整体 20s、单次接收 15s（同 §5.1）；本机实测 0.18 s。失败信息带帧序号。
 
+### 5.5 音频会话 e2e（`tests/audio_session_e2e.rs`，3 个；真实 `sglink-server` + L2 loopback，WP8c）
+
+夹具与 §5.3 相同（helper 在测试文件内复制一份）：`RunningServer`（`:memory:`、随机端口）+
+`alice` / `bob` 两个 `FlowClient`，`RtcConfig::loopback()` + 并发 `connect_peer`；`HostSession`
+自带 `StreamSender` + `TestPatternSource` + `SineToneSource` + `MockInjector`。
+
+| 测试 | 覆盖 / 实测 |
+|---|---|
+| `host_session_streams_video_and_opus_audio_with_interleaved_input` | Host：8 帧 320×240 @30fps 视频（`TestPatternSource`）+ **20 帧** 48 kHz 立体声 20 ms、440 Hz、振幅 0.4 正弦（`SineToneSource::tone`）+ `HostAudioConfig::default()` + `input_grace=2s`。Controller：先 `recv_audio_timeout(15s)` 收满 20 帧（`config=stereo/48k/20ms`、`sequence=0..19`、PTS `0,20,…,380`、Opus 包 1..<400 B；期间 8 帧视频被 `StreamReceiver` 缓存），再 `recv_frame_timeout` 取回 8 帧并逐帧校验（尺寸/I420/`codec=1`/`sequence`/PTS `0,33,…,231`/首帧关键帧+有增量帧/亮度范围/MAE<20）。`AudioPipe` 顺序解码 20 帧 → 左声道 vs 参考 440 Hz 正弦：**lag=306、corr=0.9998、SNR=33.49 dB**（断言 lag≤384、corr>0.9、SNR>8）。媒体收完后 `send_input(Tap{0.5,0.5})` → Host 在 `input_grace` 读取并注入 3 条 `DesktopInput`（`MouseMove(160,120)` + 左键 down/up）。计数自洽：`stop_reason=SourceExhausted`、`frames_taken=frames_sent=8`、`frames_skipped=0`、`audio_frames_taken=audio_frames_sent=20`、`summary.audio.frames_sent=20`、`audio.payload_bytes_sent == Σ 收到的 Opus 包字节`、`wire_bytes_sent > payload_bytes_sent`、`last_pts_ms=380`、`host.audio_stats()==summary.audio`、`summary.media.keyframes_sent==decoded_keyframes`；`summary.receiver`: `input_events=1`、`wire_bytes_received == Tap 整帧字节`、其余 0；controller：8 视频 / 20 音频 / `keyframes_received==decoded_keyframes`、`pending()==0`、`wire_bytes_received == media.wire_bytes_sent + audio.wire_bytes_sent` |
+| `audio_only_host_uses_next_audio_and_pcm_decode_path` | Host：`TestPatternSource(…,0)`（0 视频帧）+ 10 帧单声道 48 kHz/20 ms 正弦 + `with_audio_config(AudioConfig::mono())` + `input_grace=0`；Controller 前 5 帧 `next_audio()` 取原始 `OpusFrame`（config/sequence/PTS 校验）后 `AudioPipe::decode`，后 5 帧 `recv_audio_pcm_timeout(15s, &mut pipe)` 直接拿 `PcmFrame`（config/长度/20 ms）。解码 vs 参考单声道：**lag=306、corr=0.9996、SNR=31.47 dB**。`stop_reason=SourceExhausted`、`frames_taken=frames_sent=0`、`audio_frames_taken=audio_frames_sent=10`、`audio.last_pts_ms=180`、`media` 为空；`recv_stats.frames_received=frames_decoded=0`、`audio_frames_received=10`、`wire_bytes_received == audio.wire_bytes_sent`、`pending()==0` |
+| `host_audio_config_without_source_is_rejected` | `HostSessionConfig::default().with_audio_config(AudioConfig::stereo())` 但未 `with_audio_source`：`host.run().await` 立即返回 `StreamError::Source`（消息指向 `with_audio_source`）；`host.stats()==HostStats::default()`、帧源 `produced()==0`、`media_stats`/`audio_stats` 为空、连接未关闭；随后正常 `shutdown` |
+
+超时：每个用例整体 20s 截止、单次接收 15s；本机三用例并行 ~2.8 s（主用例 = 8×33ms 视频 +
+20×20ms 音频 + 2s `input_grace`）。失败信息带帧序号 / 错误。
+
 ## 6. 限制 / 遗留 / 未验证
 
 1. **大帧 / 分片未实现**：整帧受 `MAX_INTERCONNECT_FRAME = 256 KiB` 限制（CBOR body，
@@ -709,9 +873,10 @@ bob.connect_peer("alice"))`，断言 `Connection::Rtc`、`Level::P2p`、`transpo
    1080p/4K 高码率关键帧可能超限并得到 `StreamError::Frame`。没有把 `MediaPacket`
    拆成多片/重组的协议；后续可在 `LinkMessage` 外另加分片层，或改用 RTP/媒体轨。
 2. **视频 codec 1 + 音频 codec 2（WP8b 增量）**：视频为 H.264 Annex-B（OpenH264 软件编解码，无
-   H.265/AV1、无硬编）；音频为 **Opus 原始包**（`MediaPacket.codec = 2`）——本 crate **只透传**，
-   不内置 Opus 编解码器（编码 / 解码由 `sglink-audio` 完成），不做 jitter buffer / 乱序重排 /
-   丢包隐藏 / 音画同步（PLC / FEC 由调用方用 `sglink_audio` 手工驱动）；`width=channels`、
+   H.265/AV1、无硬编）；音频为 **Opus 原始包**（`MediaPacket.codec = 2`）——底层收发只透传，
+   不内置 Opus 编解码器；WP8c 会话层用 `sglink-audio::AudioPipe` 做编码与可选解码。不做
+   jitter buffer / 乱序重排 / 丢包隐藏 / 音画同步（PLC / FEC 由调用方用 `sglink_audio`
+   手工驱动）；`width=channels`、
    `height=frame_duration_ms` 是本项目内部约定（不是标准 RTP 布局）；`Incoming::Audio` 是新增变体，
    下游穷举 `match` 需补分支。未知 codec 的入站帧报 `StreamError::Protocol`。
 3. **无重传/丢包恢复/QoS 反馈**：依赖 DataChannel（SCTP）的可靠有序传输；没有
@@ -756,7 +921,9 @@ bob.connect_peer("alice"))`，断言 `Connection::Rtc`、`Level::P2p`、`transpo
     降低实际 fps（并占用帧间隔里的输入等待时间）。`max_frames` 按**取自帧源的帧数**
     `frames_taken` 计数（含被编码器跳过的帧）；fps 固定取 `sender.encoder().config().fps`
     （`run` 期间不能改；可在两次 `run` 之间用 `sender_mut()` 调整，重建后下一帧为关键帧、
-    PTS 保留）。没有接入 `QosController` 的自动码率/帧率调节（见 #3）。
+    PTS 保留）。**音频同样无发送队列/背压**：`run` 每次先发到点的视频或音频再计时，
+    慢视频发送会推迟同轮的音频发送（e2e 在回环下不受影响）；`max_frames` 只管视频，
+    音频源耗尽才停音频。没有接入 `QosController` 的自动码率/帧率调节（见 #3）。
 14. **真实注入未联调**：e2e 用 `MockInjector`；真实 `EnigoInjector` 需 macOS 辅助功能
     权限（本机未授予）。缺权限时 `inject_all` 返回 `InputError::PermissionDenied`，会话在
     首条输入处以 `StreamError::Input` **结束**（不回滚、不跳过）；`inject_all` 同步执行、
@@ -787,6 +954,35 @@ bob.connect_peer("alice"))`，断言 `Connection::Rtc`、`Level::P2p`、`transpo
     `sglink-input` 的外部 trait，Rust orphan 规则不允许为 `Box<dyn InputInjector>` 直接
     实现，需要 trait object 时请在调用方自定义 newtype（委托 `inject`）或直接用
     `EnigoInjector` / `MockInjector` 具体类型。
+19. **音频会话（WP8c）的限制 / 未做**：
+    - **无 AEC / NS / AGC / 回声消除**，无降噪/自动增益；无系统声音 loopback；**无抖动缓冲 /
+      乱序重排 / 丢包隐藏 / A/V 同步**。音频 PTS 是发送端按帧长推导的独立时间线（0, 20,
+      40, …；与视频 0, 33, 66, … 互不关联），`pts_ms` 只透传；**没有**用墙钟对齐音画，
+      也没有播放端定时/缓冲，UI 若直接播放需自建抖动缓冲。
+    - **音源只有合成正弦**（`SineToneSource`）；`sglink_audio::MicCapture`（cpal 真实麦克风）
+      **未接入** `HostSession`：它是阻塞式 `recv_frame`/`recv_frame_timeout`，且需设备权限
+      与阻塞→异步桥接；可用自定义 `AudioSource` 包装 `MicCapture` 的帧（同样未在真机联调）。
+      播放侧 `SpeakerPlayback` 也未接入 `ControllerSession`（`recv_audio_pcm*` 只返回
+      `PcmFrame`，入队/播放由调用方完成）。
+    - **无重采样/混声道**：音频源必须直接产出与 `AudioConfig` 一致的 48 kHz / 1–2 声道 /
+      5–60 ms 帧（`PcmFrame::new` 校验）；`HostSessionConfig.audio` 指定的帧格式与音频源
+      不一致 → `StreamError::Source`。`HostSession` 的音频帧格式在首次 `run` 取到第一帧后
+      固定，两次 `run` 之间不能改（改 → `StreamError::Source`）；Opus 参数只能整段会话
+      固定（`HostAudioConfig.opus`，没有运行中 `set_bitrate` 会话入口；`HostSession` 没有
+      暴露 Opus encoder，需要动态码率时用底层 `StreamSender::send_audio*`）。
+    - **无音频优先级/拥塞处理**：一条可靠有序 DataChannel 上视频/音频/输入/其它共用 FIFO，
+      大视频关键帧会阻塞后续音频（SCTP 队头阻塞）；音频与视频均逐帧 `await`，慢网络下会
+      拉长实际帧间隔；没有 Opus 包聚合 / 每包多帧 / RTP 时间戳。
+    - **`max_frames` 只约束视频**：`Some(n)` 时音频仍会发到音频源耗尽；若音频源无限
+      （例如自定义麦克风源）而视频被 `max_frames` 限制，`run` 不会自行结束，需要连接关闭 /
+      取消 / 调用方停止。`HostSessionConfig.audio = Some` 但无音频源时 `run` 返回
+      `StreamError::Source`。
+    - **统计口径**：`audio_frames_taken` 含已取但编码/发送失败的那一帧；`audio_frames_sent`
+      只计成功 `send_audio` 的帧（`summary.audio.frames_sent` 同值）；`ReceiverStats.audio_frames_received`
+      计收到的合法 codec=2 帧（与视频 `frames_received` 分开）。`ControllerSession` 只
+      `recv_frame*` 而音频持续到达时，音频会堆在接收端缓存（`pending()` 增长）。
+    - **未验证真实网络/设备**：e2e 只验证本机 L2 loopback + 合成正弦；真实麦克风/扬声器、
+      AEC、系统声音采集、跨机/弱网音频质量均**未验证**。
 
 ## 7. 文件结构
 
@@ -801,17 +997,20 @@ crates/sglink-stream/
 │   ├── sender.rs    # StreamSender、MediaStats / AudioStats、send_video* / send_audio*、send_input、send_link_message、send_opus_frame
 │   ├── receiver.rs  # StreamReceiver、ReceiverStats（含 audio_frames_received）、缓存队列、recv_video / recv_audio / recv_input、超时接收
 │   ├── source.rs    # FrameSource、TestPatternSource、XcapFrameSource
-│   └── session.rs   # HostSession（取帧→编码→发 + 输入→映射→注入）、ControllerSession、HostSummary
+│   ├── audio_source.rs # AudioSource、SineToneSource / TestToneSource（连续相位 48k 2ch 正弦测试音）
+│   └── session.rs   # HostSession（视频帧→编码→发 + 音频 PCM→Opus→发 + 输入→映射→注入）、ControllerSession（视频/音频/输入）、HostAudioConfig、HostSummary
 └── tests/
     ├── e2e.rs       # RunningServer + 两个 FlowClient：L2 视频/输入/其它、交错缓存、L3 中继
     ├── session_e2e.rs # 会话循环：HostSession↔ControllerSession 8 帧 + 交错 Tap/Swipe/Key/Tap；取消/关闭
-    └── audio_e2e.rs # WP8b：L2 音频 13 帧（MediaPacket codec=2）→ recv_audio → OpusDecoder 校验
+    ├── audio_e2e.rs # WP8b：L2 音频 13 帧（MediaPacket codec=2）→ recv_audio → OpusDecoder 校验
+    └── audio_session_e2e.rs # WP8c：HostSession 8 视频帧 + 20 音频帧 ↔ ControllerSession（先音频后视频/缓存）+ Tap 注入 + corr/SNR；音频专用会话；audio 无源报错
 ```
 
 ## 8. 依赖与许可
 
 - 许可：**AGPL-3.0-or-later**（所有源文件首行带 SPDX 头）。
-- 运行时依赖：`sglink-audio`（WP8b：`AudioConfig`、`OpusEncoder` 等；传递引入 `cpal` 0.18.2 等，
+- 运行时依赖：`sglink-audio`（WP8b：`AudioConfig`、`OpusEncoder` 等；**WP8c**：会话层新增使用
+  `AudioPipe` / `OpusConfig` / `PcmFrame` / `AudioError`；传递引入 `cpal` 0.18.2 等，
   见 `crates/sglink-audio/README.md`）、`sglink-flow`（`Connection` / `Message` / `FlowError`）、
   `sglink-input`（`InputInjector` / `MockInjector` / `EnigoInjector` / `map_interconnect_event` /
   `InputError`；传递引入已锁定的 `enigo 0.6`——这是本 crate 唯一新增的直接依赖）、

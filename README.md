@@ -2,7 +2,7 @@
 
 **跨平台设备互联 + 远程控制**（Rust 为主）。
 
-> **当前阶段（2026-12-25，goal round 3）**：**只做远程控制**（Windows / macOS / Linux / Android + Web 客户端），**互联下一期**。开发中（**S0–S8 已完成**，S9 待继续）。
+> **当前阶段（2026-12-25，goal round 9）**：**只做远程控制**（Windows / macOS / Linux / Android + Web 客户端），**互联下一期**。开发中（**S0–S9 已完成**，S10 待继续）。
 > 权威设计：[连接与端口方案 v7](docs/连接与端口方案-v7-四级回落.md) · [技术框架选型 v5](docs/技术框架选型-v5-全平台与音视频.md) · [开发计划 v8](docs/计划-v8-实施计划.md) · [远程页 v4 原型](docs/design/proto/remote-v4.html) · [文档索引](docs/README.md)
 
 许可证：**AGPL-3.0-or-later**（见 [LICENSE](LICENSE)）。第三方许可见 [ATTRIBUTION](third_party/ATTRIBUTION.md)；参考项目许可审计见 [参考-许可审计](docs/参考-许可审计-desk-gitea-demo.md)。
@@ -25,13 +25,13 @@
 
 ---
 
-## 技术栈（截至 S2）
+## 技术栈（截至 S9）
 
 | 层 | 选型 |
 |---|---|
-| 核心 | **Rust** workspace（20 crates，edition 2024） |
+| 核心 | **Rust** workspace（24 个共享 crate + `apps/android/rust`，edition 2024；见 [crates/README.md](crates/README.md)） |
 | 桌面 UI | **Slint**（`crates/sglink-ui`，远程页 4 Tab：ID 连接 / IP 连接 / 屏幕墙 / 我的设备） |
-| Android | Kotlin + Jetpack Compose + Rust core（规划；现有 Java shell 过渡） |
+| Android | **Rust + Slint**（`apps/android/`，android-activity NativeActivity + Skia；Gradle 只打包；旧 Java shell 冻结 legacy）；ADR-0004 |
 | Web | 浏览器原生 WebRTC + DataChannel（规划） |
 | WebRTC | **webrtc 0.21.5（webrtc-rs）**：DataChannel、H.264/Opus track、STUN/TURN（`crates/sglink-rtc`） |
 | 媒体质量 | `crates/sglink-media`：码率表（对齐 CrossDesk）、质量偏好、QoS 自适应、OpenH264 封装 |
@@ -74,9 +74,14 @@
 | **TLS/HTTPS**（`wss://`/`https://`，rustls + `SGLINK_TLS_EXTRA_CA`） | ✅ wss signal/relay + https token/turn creds 测试（rcgen 自签 CA + TLS 代理） |
 | **音频 I/O**（cpal 0.18 采集/播放 + Opus 音频帧） | ✅ 4 输入/5 输出枚举；真实采集 300ms 14 帧；stream Opus 13 帧 corr 0.998 |
 | **我的设备真实档案**（`sglink-devices` → UI 列表/筛选/搜索/连接/最近连接） | ✅ 36 unit + 7 integration；截图 `design/live/55–58` |
-| Android 控制端、AEC/NS/AGC、真实帧率/硬编、L1 9587、公网 TLS 实测 | ⏳ S9+ |
+| **L1 局域网直连 9587**（`sglink-flow::lan`：连接码握手 + `LanListener`/`lan_connect` + L1 probe） | ✅ flow 61 tests（4 个 lan e2e） |
+| **音频会话**（HostSession/ControllerSession + Opus 音频帧） | ✅ stream 53 tests；stereo 20 帧 corr 0.9998 |
+| **采集性能**（`to_yuv420` 快路径 + Q8 定点 resize + bench） | ✅ 2560×1440 **12.8ms**（release）；xcap 73.7ms 成瓶颈；1280×720 target 10.3fps |
+| **Android Rust 化**（Slint + android-activity；APK + 模拟器截图） | ✅ APK 17.1MB；`apps/android/screenshots/01-home.png`；ADR-0004 |
+| **架构与目录规范**（分层/命名/决策树 + 清理清单 + 检查脚本） | ✅ `docs/架构总览与目录规范.md`、ADR-0005、`scripts/check-conventions.sh` |
+| Android 接 flow/stream、UI IP 接 LAN、AEC/硬编、公网 TLS 实测 | ⏳ S10+ |
 
-**验证**：`cargo test --workspace` → **659 passed, 0 failed**（S8 末）；新/改 crate clippy 干净；fmt。
+**验证**：`cargo test --workspace` → **680 passed, 0 failed**（S9 末）；新/改 crate clippy 干净；fmt。
 
 ---
 

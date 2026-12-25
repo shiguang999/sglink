@@ -1,0 +1,30 @@
+[package]
+name = "sglink-android"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+description = "SgLink Android 客户端（Rust + Slint，android-activity NativeActivity）"
+
+[lib]
+name = "sglink_android"
+crate-type = ["cdylib"]
+
+[dependencies]
+# 与桌面 sglink-ui 同一条 Slint 1.19 线；Android 后端走 android-activity + Skia。
+# 官方说明该 feature 可无条件启用（非 Android 目标上不产生后端依赖）。
+slint = { version = "1.19.1", default-features = false, features = [
+    "compat-1-2",
+    "std",
+    "backend-android-activity-06",
+] }
+
+[build-dependencies]
+slint-build = "1.19.1"
+
+# 不继承 workspace lints：workspace 的 `unsafe_code = "deny"` 会以 `-D unsafe-code` 传给
+# rustc，命令行级别高于 `#[allow]`，会阻止 `#[unsafe(no_mangle)]` 的 NativeActivity 入口
+# （与 egui 官方 Android 示例的处理一致）。本 crate 改为 crate 级 deny + 入口处定点 allow：
+# 见 src/lib.rs 的 `#![deny(unsafe_code)]` / `#[allow(unsafe_code)]`。
+[lints.clippy]
+all = { level = "warn", priority = -1 }

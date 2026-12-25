@@ -1,28 +1,68 @@
-# crates/ — SgLink Rust 业务核心（M1 起）
+# crates/ — SgLink Rust 工作区（24 个库/应用 crate + `apps/android/rust`）
 
-> 定位：协议 / 身份 / 授权 / 互联 / 会话 / FFI 的跨平台核心；媒体与平台能力由 C++（CrossDesk/MiniRTC）负责，通过 C ABI/UniFFI/NAPI 接入各端壳。
+> 分层、依赖方向、命名与「新代码放哪」见 [docs/架构总览与目录规范.md](../docs/架构总览与目录规范.md)
+> （ADR：[0005](../docs/adr/0005-工作区目录与命名规范.md)）。本文件只做速查表。
+> 24 个共享 crate 的 `[lints] workspace = true`；`apps/android/rust`（`sglink-android`）因 NativeActivity
+> `#[unsafe(no_mangle)]` 入口为 L4 例外（crate 级 `#![deny(unsafe_code)]` + 入口定点 allow）。
 
-| crate | 职责 | 来源 | 许可 |
-|---|---|---|---|
-| `sglink-proto` | 分帧、CBOR 信封、消息类型、能力协商、配对 URI、视频包格式 | 复制自 NectarLink protocol 并重命名（ALPN/URI/包名 → sglink） | MPL-2.0（文件级义务） |
-| `sglink-identity` | Ed25519 设备身份、DeviceId、配对记录、信任库、签名/验签 | 新写（参考 NectarLink identity 设计） | AGPL-3.0-or-later |
-| `sglink-authz` | 宿端签名限时票据、Scope、会话授权、审计记录 | 新写 | AGPL-3.0-or-later |
-| `sglink-session` | 会话状态机、流多路复用、抽象 Transport、请求号 | 新写 | AGPL-3.0-or-later |
-| `sglink-interconnect` | 互联模式事件（剪贴板/文件/通知/消息/通话）与能力开关 | 新写（参考 NectarLink core） | AGPL-3.0-or-later |
-| `sglink-ffi` | C ABI（设备身份/版本），供 Flutter/Java/ArkTS 调用 | 新写 | AGPL-3.0-or-later |
-| `sglink-cli` | 命令行：身份、邀请票据签发/验签、控制面注册/票据提交/审计 | 新写 | AGPL-3.0-or-later |
-| `sglink-control` | 控制面服务：设备注册、票据记录/撤销、审计（HTTP/JSON） | 新写 | AGPL-3.0-or-later |
+## L0 · 核心（无平台/网络传输依赖）
 
-构建与测试：
+| crate | 职责 |
+|---|---|
+| `sglink-identity` | Ed25519 设备身份、DeviceId、配对记录、6 位连接码 challenge-response（BLAKE3） |
+| `sglink-proto` | 分帧、CBOR 信封、消息类型、能力协商、配对 URI（MPL-2.0 派生，文件级） |
+| `sglink-authz` | 宿端签名限时票据、Scope、会话授权、审计 |
+| `sglink-session` | 会话状态机、流多路复用、抽象 Transport |
+| `sglink-interconnect` | 互联/远程消息（`LinkMessage`/`MediaPacket`/`InputEvent`/`ChatMessage`）、`Link` 握手、连接码握手 |
+| `sglink-devices` | 「我的设备」档案：别名/分组/信任/最近连接，原子 JSON 持久化 |
+| `sglink-transport` | 传输抽象（旧 M1 基础，主实现已迁移到 `sglink-rtc`/`sglink-flow`） |
+
+## L1 · 连接与传输
+
+| crate | 职责 |
+|---|---|
+| `sglink-connect` | 四级回落引擎（L1 LanDirect → L2 P2p → L3 TcpRelay → L4 Turn）：超时/降级/重连/强制/禁用/Web 预设 |
+| `sglink-rtc` | WebRTC（webrtc-rs 0.21.5）：ICE/STUN/TURN、DataChannel、H.264/Opus `SampleTrack`（L2/L4 主实现） |
+| `sglink-link` | 信令客户端（WS `/ws`）、自研 TCP 中继客户端（`/relay`）、relay token、连接码握手、TLS |
+| `sglink-flow` | 端到端连接编排：`connect_peer` / `connect_peer_as_offerer` / `accept_incoming` / `lan_connect`（L1 LAN 9587） |
+| `sglink-p2p` | 旧 QUIC+ICE 打洞（**冻结**，不再新增运行时引用；L2 主实现已改 WebRTC） |
+| `sglink-relay` | 旧 HTTP 目录 + 旧 relay 客户端（**冻结**，`sglink-ui` legacy 路径仍引用，只减不增） |
+| `sglink-ble` | 蓝牙发现/传输（旧，未接主流程） |
+
+## L2 · 媒体 / 输入
+
+| crate | 职责 |
+|---|---|
+| `sglink-media` | 画质档位/CrossDesk 码率表、QoS 自适应、OpenH264 编解码、xcap 屏幕采集（RGBA→I420） |
+| `sglink-audio` | Opus 编解码（libopus）、cpal 采集/播放、重采样/队列/AudioPipe |
+| `sglink-input` | 桌面输入模型 + enigo 注入 + `InputEvent` 映射（Tap/Swipe/Key/Text） |
+| `sglink-stream` | 媒体/音频/输入帧经 flow `Connection` 传输；`HostSession` / `ControllerSession` 会话循环 |
+
+## L3 · 应用 / 服务
+
+| crate | 职责 |
+|---|---|
+| `sglink-server` | Rust 服务端：9585 信令 WS + `/relay` + 账号/SQLite/设备 + 9588 管理台 + 9589 Web 客户端 + TURN 凭据 |
+| `sglink-ui` | Slint 桌面客户端（4 Tab 远程页 / 镜像窗口 / 我的设备档案 / 远程控制接线） |
+| `sglink-ffi` | C ABI（旧 M1：身份/版本/会话），Android 旧 shell 用；新 Android 直接 Rust 不依赖它 |
+| `sglink-napi` | Node/NAPI 绑定（旧 M1） |
+| `sglink-cli` | 命令行：身份、邀请票据、控制面 |
+| `sglink-control` | 控制面 HTTP/JSON（M1 旧） |
+
+## L4 · 平台应用（`apps/`，不在 `crates/`）
+
+- `apps/android/rust` — `sglink-android`：**Rust + Slint** Android 客户端（android-activity NativeActivity；Gradle 只打包）。见 [apps/android/README.md](../apps/android/README.md)、[ADR-0004](../docs/adr/0004-Android-Rust路线.md)。
+- `apps/web-v7/` — 9589 Web 客户端（原生 JS + WebCodecs）。
+- legacy：`apps/android-shell/`（Java 旧壳）、`apps/web/`（旧 CrossDesk Web）— 冻结，见 [目录清理清单](../docs/调研-目录清理清单.md)。
+
+## 构建 / 测试
 
 ```bash
-cargo build --workspace
-cargo test --workspace
+export PATH="$HOME/.cargo/bin:$PATH" CARGO_HOME=/tmp/cargo-home
+cargo test --workspace          # 全部 Rust 测试
+cargo build -p sglink-ui --bins # 桌面 UI
+cargo run -p sglink-server      # 服务端
+./scripts/check-conventions.sh  # 目录/命名/SPDX 等规范检查（只读）
 ```
 
-后续（M1 剩余项）：
-
-1. 把 `sglink-proto` 与 `sglink-authz` 接通：票据/能力协商进入握手。
-2. `sglink-session` 增加与 C++ 客户端的 C ABI 适配（帧收发、会话生命周期）。
-3. `sglink-ffi` 增加 UniFFI（Kotlin/Swift）与 NAPI（ArkTS）生成配置。
-4. 与 `services/server` 对接：设备注册/票据撤销/审计上报。
+> `cargo test --workspace` 不构建 Android 交叉目标（需 `./scripts/build-android-rust.sh` + NDK）。

@@ -1,0 +1,11 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- SPDX-License-Identifier: AGPL-3.0-or-later -->
+<resources>
+    <!-- 启动首帧之前也保持深色，避免白闪。 -->
+    <style name="AppTheme" parent="@android:style/Theme.Material.NoActionBar">
+        <item name="android:windowBackground">@color/sglink_bg</item>
+        <item name="android:statusBarColor">@color/sglink_bg</item>
+        <item name="android:navigationBarColor">@color/sglink_bg</item>
+        <item name="android:windowLightStatusBar">false</item>
+    </style>
+</resources>

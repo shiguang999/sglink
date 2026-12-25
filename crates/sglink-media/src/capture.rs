@@ -455,6 +455,14 @@ impl CapturedFrame {
     /// 奇数宽高会向右/向下复制最后一行/列补成偶数尺寸；返回的 [`YuvFrame`] 尺寸为
     /// `(width + width % 2, height + height % 2)`（偶数尺寸时不变）。alpha 忽略。
     ///
+    /// # 性能
+    ///
+    /// 屏幕/视频帧宽高几乎都是偶数：该路径按行处理（`chunks_exact` 固定步长），
+    /// 没有逐像素 `min`/边界检查；Y 用 `u16`、U/V 用 `i16` 定点（不会溢出，
+    /// 结果天然落在 limited range，省去恒不触发的 clamp）。全程安全 Rust，
+    /// 不依赖 intrinsics，便于 LLVM 自动向量化。奇数宽高走通用补边路径。
+    /// 数值与旧实现逐字节一致（见单测 `bt601_arithmetic_matches_reference_over_full_rgb_cube`）。
+    ///
     /// # Panics
     ///
     /// 仅当通过结构体字面量绕过 [`CapturedFrame::from_rgba`] 构造出非法帧（0 尺寸或
@@ -473,42 +481,13 @@ impl CapturedFrame {
         let chroma_h = out_h / 2;
 
         let mut y = vec![0u8; out_w * out_h];
-        // 亮度：逐像素（越界坐标 clamp 到最后一列/行即“复制边缘”）。
-        for out_y in 0..out_h {
-            let sy = out_y.min(src_h - 1);
-            let out_row = out_y * out_w;
-            let src_row = sy * src_w;
-            for out_x in 0..out_w {
-                let sx = out_x.min(src_w - 1);
-                let i = (src_row + sx) * 4;
-                y[out_row + out_x] = rgb_to_y(self.rgba[i], self.rgba[i + 1], self.rgba[i + 2]);
-            }
-        }
-
-        // 色度：每个 2×2 源块（补边部分同样复制边缘）先平均 RGB 再套公式。
         let mut u = vec![0u8; chroma_w * chroma_h];
         let mut v = vec![0u8; chroma_w * chroma_h];
-        for cy in 0..chroma_h {
-            for cx in 0..chroma_w {
-                let (mut r_sum, mut g_sum, mut b_sum) = (0u32, 0u32, 0u32);
-                for dy in 0..2 {
-                    let sy = (cy * 2 + dy).min(src_h - 1);
-                    for dx in 0..2 {
-                        let sx = (cx * 2 + dx).min(src_w - 1);
-                        let i = (sy * src_w + sx) * 4;
-                        r_sum += u32::from(self.rgba[i]);
-                        g_sum += u32::from(self.rgba[i + 1]);
-                        b_sum += u32::from(self.rgba[i + 2]);
-                    }
-                }
-                // 四舍五入的 2×2 平均（(sum + 2) / 4）。
-                let r = ((r_sum + 2) / 4) as u8;
-                let g = ((g_sum + 2) / 4) as u8;
-                let b = ((b_sum + 2) / 4) as u8;
-                let ci = cy * chroma_w + cx;
-                u[ci] = rgb_to_u(r, g, b);
-                v[ci] = rgb_to_v(r, g, b);
-            }
+
+        if out_w == src_w && out_h == src_h {
+            yuv420_even(&self.rgba, src_w, src_h, &mut y, &mut u, &mut v);
+        } else {
+            yuv420_odd(&self.rgba, src_w, src_h, &mut y, &mut u, &mut v);
         }
 
         YuvFrame {
@@ -519,6 +498,123 @@ impl CapturedFrame {
             v,
         }
     }
+}
+
+/// 偶数宽高（真实屏幕/视频帧的常态）的快速转换：无补边、无逐像素 `min`/边界检查。
+///
+/// 单独成函数（`#[inline(never)]`）让 LLVM 只为这一条路径生成循环：按 2 像素
+/// （8 字节）成组 + `as_chunks` 固定步长，自动向量化；与奇数补边路径分开后实测
+/// 比合在一个函数里快 ~1.5×。数值与旧实现逐字节一致。
+#[inline(never)]
+fn yuv420_even(rgba: &[u8], src_w: usize, src_h: usize, y: &mut [u8], u: &mut [u8], v: &mut [u8]) {
+    let chroma_w = src_w / 2;
+    let chroma_h = src_h / 2;
+
+    // 亮度：每行 2 像素一组（`[u8; 8]`），目标 2 字节一组。
+    for (src_row, y_row) in rgba.chunks_exact(src_w * 4).zip(y.chunks_exact_mut(src_w)) {
+        let (src_px, _) = src_row.as_chunks::<8>();
+        let (y_px, _) = y_row.as_chunks_mut::<2>();
+        for (px, out) in src_px.iter().zip(y_px.iter_mut()) {
+            out[0] = rgb_to_y(px[0], px[1], px[2]);
+            out[1] = rgb_to_y(px[4], px[5], px[6]);
+        }
+    }
+
+    // 色度：每个 2×2 块 = 上下两行各 8 字节（2 像素）。
+    for cy in 0..chroma_h {
+        let top = &rgba[cy * 2 * src_w * 4..(cy * 2 + 1) * src_w * 4];
+        let bottom = &rgba[(cy * 2 + 1) * src_w * 4..(cy * 2 + 2) * src_w * 4];
+        let u_row = &mut u[cy * chroma_w..(cy + 1) * chroma_w];
+        let v_row = &mut v[cy * chroma_w..(cy + 1) * chroma_w];
+        let (top_px, _) = top.as_chunks::<8>();
+        let (bottom_px, _) = bottom.as_chunks::<8>();
+        for (((t, b), u_out), v_out) in top_px
+            .iter()
+            .zip(bottom_px.iter())
+            .zip(u_row.iter_mut())
+            .zip(v_row.iter_mut())
+        {
+            let (r, g, b) = average_rgb_2x2(t, b);
+            *u_out = rgb_to_u(r, g, b);
+            *v_out = rgb_to_v(r, g, b);
+        }
+    }
+}
+
+/// 奇数宽高的补边路径：向右/向下复制最后一行/列补成偶数尺寸，不丢像素、不裁剪。
+///
+/// 仍按行处理（每行一次 `min`），偶数宽高不会走这里。数值与原实现逐字节一致。
+#[inline(never)]
+fn yuv420_odd(rgba: &[u8], src_w: usize, src_h: usize, y: &mut [u8], u: &mut [u8], v: &mut [u8]) {
+    let out_w = src_w + (src_w & 1);
+    let out_h = src_h + (src_h & 1);
+    let chroma_w = out_w / 2;
+    let chroma_h = out_h / 2;
+
+    for out_y in 0..out_h {
+        let src_row = &rgba[out_y.min(src_h - 1) * src_w * 4..][..src_w * 4];
+        let y_row = &mut y[out_y * out_w..(out_y + 1) * out_w];
+        let (src_px, _) = src_row.as_chunks::<4>();
+        for (px, out) in src_px.iter().zip(y_row.iter_mut()) {
+            *out = rgb_to_y(px[0], px[1], px[2]);
+        }
+        if out_w > src_w {
+            let last = &src_row[(src_w - 1) * 4..];
+            y_row[src_w] = rgb_to_y(last[0], last[1], last[2]);
+        }
+    }
+
+    for cy in 0..chroma_h {
+        let top_y = (cy * 2).min(src_h - 1);
+        let bottom_y = (cy * 2 + 1).min(src_h - 1);
+        let top = &rgba[top_y * src_w * 4..][..src_w * 4];
+        let bottom = &rgba[bottom_y * src_w * 4..][..src_w * 4];
+        let u_row = &mut u[cy * chroma_w..(cy + 1) * chroma_w];
+        let v_row = &mut v[cy * chroma_w..(cy + 1) * chroma_w];
+        // 完整的 2×2 块：每块 2 像素（8 字节）。
+        let paired_w = (src_w / 2) * 8;
+        let (top_px, _) = top[..paired_w].as_chunks::<8>();
+        let (bottom_px, _) = bottom[..paired_w].as_chunks::<8>();
+        for (((t, b), u_out), v_out) in top_px
+            .iter()
+            .zip(bottom_px.iter())
+            .zip(u_row.iter_mut())
+            .zip(v_row.iter_mut())
+        {
+            let (r, g, b) = average_rgb_2x2(t, b);
+            *u_out = rgb_to_u(r, g, b);
+            *v_out = rgb_to_v(r, g, b);
+        }
+        if src_w & 1 == 1 {
+            // 宽为奇数：最后一列在 2×2 块里各出现两次。
+            let t = &top[(src_w - 1) * 4..];
+            let b = &bottom[(src_w - 1) * 4..];
+            let r = ((2 * (u16::from(t[0]) + u16::from(b[0])) + 2) >> 2) as u8;
+            let g = ((2 * (u16::from(t[1]) + u16::from(b[1])) + 2) >> 2) as u8;
+            let bl = ((2 * (u16::from(t[2]) + u16::from(b[2])) + 2) >> 2) as u8;
+            let ci = chroma_w - 1;
+            u_row[ci] = rgb_to_u(r, g, bl);
+            v_row[ci] = rgb_to_v(r, g, bl);
+        }
+    }
+}
+
+/// 一个 2×2 源块的四舍五入 RGB 平均（`(sum + 2) / 4`）。
+///
+/// `top`/`bottom` 各 8 字节（2 个相邻 RGB(A) 像素）；alpha 不参与。
+/// 四个 `u8` 之和 ≤ 1020，`u16` 足够。
+#[inline]
+fn average_rgb_2x2(top: &[u8], bottom: &[u8]) -> (u8, u8, u8) {
+    let r =
+        (u16::from(top[0]) + u16::from(top[4]) + u16::from(bottom[0]) + u16::from(bottom[4]) + 2)
+            >> 2;
+    let g =
+        (u16::from(top[1]) + u16::from(top[5]) + u16::from(bottom[1]) + u16::from(bottom[5]) + 2)
+            >> 2;
+    let b =
+        (u16::from(top[2]) + u16::from(top[6]) + u16::from(bottom[2]) + u16::from(bottom[6]) + 2)
+            >> 2;
+    (r as u8, g as u8, b as u8)
 }
 
 fn validate_target_size(width: u32, height: u32) -> Result<(), CaptureError> {
@@ -538,30 +634,40 @@ fn checked_rgba_len(width: u32, height: u32) -> Option<usize> {
 }
 
 /// BT.601 limited-range Y：`16 + (66R + 129G + 25B + 128) >> 8`。
+///
+/// 用 `u16`：`66·255 + 129·255 + 25·255 + 128 = 56_228 < u16::MAX`，不溢出；
+/// 结果天然落在 16..=235（任意 R/G/B ∈ 0..=255），旧实现的 `clamp` 恒不触发。
 #[inline]
 fn rgb_to_y(r: u8, g: u8, b: u8) -> u8 {
-    let (r, g, b) = (i32::from(r), i32::from(g), i32::from(b));
-    (((66 * r + 129 * g + 25 * b + 128) >> 8) + 16)
-        .clamp(i32::from(BT601_Y_MIN), i32::from(BT601_Y_MAX)) as u8
+    let (r, g, b) = (u16::from(r), u16::from(g), u16::from(b));
+    (((66 * r + 129 * g + 25 * b + 128) >> 8) + 16) as u8
 }
 
 /// BT.601 limited-range Cb：`128 + (-38R - 74G + 112B + 128) >> 8`。
+///
+/// 用 `i16`：中间值 ∈ [-28_432, 28_688]，不溢出；结果天然落在 16..=240。
 #[inline]
 fn rgb_to_u(r: u8, g: u8, b: u8) -> u8 {
-    let (r, g, b) = (i32::from(r), i32::from(g), i32::from(b));
-    (((-38 * r - 74 * g + 112 * b + 128) >> 8) + 128)
-        .clamp(i32::from(BT601_CHROMA_MIN), i32::from(BT601_CHROMA_MAX)) as u8
+    let (r, g, b) = (i16::from(r), i16::from(g), i16::from(b));
+    (((-38 * r - 74 * g + 112 * b + 128) >> 8) + 128) as u8
 }
 
 /// BT.601 limited-range Cr：`128 + (112R - 94G - 18B + 128) >> 8`。
+///
+/// 用 `i16`：中间值 ∈ [-28_432, 28_688]，不溢出；结果天然落在 16..=240。
 #[inline]
 fn rgb_to_v(r: u8, g: u8, b: u8) -> u8 {
-    let (r, g, b) = (i32::from(r), i32::from(g), i32::from(b));
-    (((112 * r - 94 * g - 18 * b + 128) >> 8) + 128)
-        .clamp(i32::from(BT601_CHROMA_MIN), i32::from(BT601_CHROMA_MAX)) as u8
+    let (r, g, b) = (i16::from(r), i16::from(g), i16::from(b));
+    (((112 * r - 94 * g - 18 * b + 128) >> 8) + 128) as u8
 }
 
 /// RGBA 双线性缩放：目的像素中心映射到源坐标（中心对齐），边缘 clamp。
+///
+/// 权重是 **Q8 定点**（`0..=256`，`wx = round(frac × 256)`）：先水平、后垂直，
+/// 每步 `(a·w0 + b·w1 + 128) >> 8`（`u16`，中间和 ≤ 255×256+128，不溢出）。
+/// 与原逐像素 f64 双线性相比单通道最大误差 ≤1（见单测
+/// `resized_matches_f64_bilinear_reference_and_is_not_nearest`），仍是双线性而非
+/// nearest；同时省去每像素的 f64 除法/取整，2560×1440→1280×720 约快 7 倍。
 fn resize_rgba_bilinear(
     src: &[u8],
     src_w: usize,
@@ -572,35 +678,42 @@ fn resize_rgba_bilinear(
     debug_assert!(src_w > 0 && src_h > 0 && dst_w > 0 && dst_h > 0);
     debug_assert_eq!(src.len(), src_w * src_h * 4);
     let mut out = vec![0u8; dst_w * dst_h * 4];
-    let max_src_x = (src_w - 1) as f64;
-    let max_src_y = (src_h - 1) as f64;
 
-    for dy in 0..dst_h {
-        let fy = (((dy as f64 + 0.5) * src_h as f64 / dst_h as f64) - 0.5).clamp(0.0, max_src_y);
+    // x 方向预计算一次（所有行共用）：源列 x0/x1 + Q8 权重。
+    let mut columns: Vec<(usize, usize, u16, u16)> = Vec::with_capacity(dst_w);
+    for dx in 0..dst_w {
+        let fx = (((dx as f64 + 0.5) * src_w as f64 / dst_w as f64) - 0.5)
+            .clamp(0.0, (src_w - 1) as f64);
+        let x0 = fx.floor() as usize;
+        let x1 = (x0 + 1).min(src_w - 1);
+        let wx1 = ((fx - x0 as f64) * 256.0).round() as u16;
+        columns.push((x0, x1, 256 - wx1, wx1));
+    }
+
+    for (dy, out_row) in out.chunks_exact_mut(dst_w * 4).enumerate() {
+        let fy = (((dy as f64 + 0.5) * src_h as f64 / dst_h as f64) - 0.5)
+            .clamp(0.0, (src_h - 1) as f64);
         let y0 = fy.floor() as usize;
         let y1 = (y0 + 1).min(src_h - 1);
-        let wy = fy - y0 as f64;
-        for dx in 0..dst_w {
-            let fx =
-                (((dx as f64 + 0.5) * src_w as f64 / dst_w as f64) - 0.5).clamp(0.0, max_src_x);
-            let x0 = fx.floor() as usize;
-            let x1 = (x0 + 1).min(src_w - 1);
-            let wx = fx - x0 as f64;
-
-            let i00 = (y0 * src_w + x0) * 4;
-            let i01 = (y0 * src_w + x1) * 4;
-            let i10 = (y1 * src_w + x0) * 4;
-            let i11 = (y1 * src_w + x1) * 4;
-            let o = (dy * dst_w + dx) * 4;
-
+        let wy1 = ((fy - y0 as f64) * 256.0).round() as u16;
+        let wy0 = 256 - wy1;
+        let row0 = &src[y0 * src_w * 4..(y0 + 1) * src_w * 4];
+        let row1 = &src[y1 * src_w * 4..(y1 + 1) * src_w * 4];
+        for (dx, &(x0, x1, wx0, wx1)) in columns.iter().enumerate() {
+            let i0 = x0 * 4;
+            let i1 = x1 * 4;
+            let o = dx * 4;
             // 四个通道（R/G/B/A）各自双线性插值并四舍五入。
             for channel in 0..4 {
-                let top =
-                    f64::from(src[i00 + channel]) * (1.0 - wx) + f64::from(src[i01 + channel]) * wx;
-                let bottom =
-                    f64::from(src[i10 + channel]) * (1.0 - wx) + f64::from(src[i11 + channel]) * wx;
-                let value = top * (1.0 - wy) + bottom * wy;
-                out[o + channel] = value.round().clamp(0.0, 255.0) as u8;
+                let top = (u16::from(row0[i0 + channel]) * wx0
+                    + u16::from(row0[i1 + channel]) * wx1
+                    + 128)
+                    >> 8;
+                let bottom = (u16::from(row1[i0 + channel]) * wx0
+                    + u16::from(row1[i1 + channel]) * wx1
+                    + 128)
+                    >> 8;
+                out_row[o + channel] = ((top * wy0 + bottom * wy1 + 128) >> 8) as u8;
             }
         }
     }
@@ -980,6 +1093,187 @@ mod tests {
                 .chain(gray_yuv.v.iter())
                 .all(|&v| v == BT601_CHROMA_NEUTRAL)
         );
+    }
+
+    /// 旧实现（i32 + clamp、逐像素 min）的逐字节参考，用于校验快速路径。
+    fn reference_to_yuv420(frame: &CapturedFrame) -> YuvFrame {
+        let src_w = frame.width as usize;
+        let src_h = frame.height as usize;
+        let out_w = src_w + (src_w & 1);
+        let out_h = src_h + (src_h & 1);
+        let chroma_w = out_w / 2;
+        let chroma_h = out_h / 2;
+        let mut y = vec![0u8; out_w * out_h];
+        for out_y in 0..out_h {
+            let sy = out_y.min(src_h - 1);
+            for out_x in 0..out_w {
+                let sx = out_x.min(src_w - 1);
+                let i = (sy * src_w + sx) * 4;
+                let (r, g, b) = (
+                    i32::from(frame.rgba[i]),
+                    i32::from(frame.rgba[i + 1]),
+                    i32::from(frame.rgba[i + 2]),
+                );
+                y[out_y * out_w + out_x] =
+                    (((66 * r + 129 * g + 25 * b + 128) >> 8) + 16).clamp(16, 235) as u8;
+            }
+        }
+        let mut u = vec![0u8; chroma_w * chroma_h];
+        let mut v = vec![0u8; chroma_w * chroma_h];
+        for cy in 0..chroma_h {
+            for cx in 0..chroma_w {
+                let (mut r_sum, mut g_sum, mut b_sum) = (0u32, 0u32, 0u32);
+                for dy in 0..2 {
+                    let sy = (cy * 2 + dy).min(src_h - 1);
+                    for dx in 0..2 {
+                        let sx = (cx * 2 + dx).min(src_w - 1);
+                        let i = (sy * src_w + sx) * 4;
+                        r_sum += u32::from(frame.rgba[i]);
+                        g_sum += u32::from(frame.rgba[i + 1]);
+                        b_sum += u32::from(frame.rgba[i + 2]);
+                    }
+                }
+                let r = i32::from(((r_sum + 2) / 4) as u8);
+                let g = i32::from(((g_sum + 2) / 4) as u8);
+                let b = i32::from(((b_sum + 2) / 4) as u8);
+                let ci = cy * chroma_w + cx;
+                u[ci] = (((-38 * r - 74 * g + 112 * b + 128) >> 8) + 128).clamp(16, 240) as u8;
+                v[ci] = (((112 * r - 94 * g - 18 * b + 128) >> 8) + 128).clamp(16, 240) as u8;
+            }
+        }
+        YuvFrame {
+            width: out_w,
+            height: out_h,
+            y,
+            u,
+            v,
+        }
+    }
+
+    #[test]
+    fn even_fast_path_matches_reference_for_various_even_sizes() {
+        // 覆盖 chunk 边界：宽 2/4/6/10/14/18（2 像素一组，含余数/整除）与多行。
+        let sizes = [
+            (2u32, 2u32),
+            (4, 4),
+            (6, 2),
+            (2, 6),
+            (6, 6),
+            (10, 4),
+            (4, 10),
+            (14, 6),
+            (18, 10),
+            (34, 18),
+        ];
+        let mut state = 0x0BAD_5EEDu32;
+        for (w, h) in sizes {
+            let mut rgba = vec![0u8; (w * h * 4) as usize];
+            for value in &mut rgba {
+                *value = xorshift32(&mut state);
+            }
+            let frame = CapturedFrame::from_rgba(w, h, rgba).expect("random frame");
+            let expected = reference_to_yuv420(&frame);
+            let actual = frame.to_yuv420();
+            assert_eq!(actual, expected, "快速路径应与旧实现逐字节一致（{w}x{h}）");
+        }
+    }
+
+    #[test]
+    fn bt601_arithmetic_matches_wide_reference_over_full_rgb_cube() {
+        // 新实现把 i32+clamp 换成 u16/i16 且省去 clamp；穷举 256^3 全部 RGB 组合，
+        // 确认与旧的 i32+clamp 公式逐值一致（debug 下也会检查 u16/i16 不溢出）。
+        let wide_y = |r: u8, g: u8, b: u8| -> u8 {
+            let (r, g, b) = (i32::from(r), i32::from(g), i32::from(b));
+            (((66 * r + 129 * g + 25 * b + 128) >> 8) + 16).clamp(16, 235) as u8
+        };
+        let wide_u = |r: u8, g: u8, b: u8| -> u8 {
+            let (r, g, b) = (i32::from(r), i32::from(g), i32::from(b));
+            (((-38 * r - 74 * g + 112 * b + 128) >> 8) + 128).clamp(16, 240) as u8
+        };
+        let wide_v = |r: u8, g: u8, b: u8| -> u8 {
+            let (r, g, b) = (i32::from(r), i32::from(g), i32::from(b));
+            (((112 * r - 94 * g - 18 * b + 128) >> 8) + 128).clamp(16, 240) as u8
+        };
+        for r in 0..=255u8 {
+            for g in 0..=255u8 {
+                for b in 0..=255u8 {
+                    assert_eq!(rgb_to_y(r, g, b), wide_y(r, g, b), "Y({r},{g},{b})");
+                    assert_eq!(rgb_to_u(r, g, b), wide_u(r, g, b), "U({r},{g},{b})");
+                    assert_eq!(rgb_to_v(r, g, b), wide_v(r, g, b), "V({r},{g},{b})");
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn resized_matches_f64_bilinear_reference_and_is_not_nearest() {
+        // 随机 RGBA（源尺寸可奇数），缩放到多个目标尺寸：与旧 f64 双线性参考逐通道
+        // 最大差 ≤1；同时与 nearest 结果明显不同（证明没有退化成最近邻）。
+        let (sw, sh) = (67usize, 43usize);
+        let (sw_f, sh_f) = (sw as f64, sh as f64);
+        let mut state = 0x9E37_79B9u32;
+        let mut rgba = vec![0u8; sw * sh * 4];
+        for value in &mut rgba {
+            *value = xorshift32(&mut state);
+        }
+        let frame =
+            CapturedFrame::from_rgba(sw as u32, sh as u32, rgba.clone()).expect("random source");
+        for (dw, dh) in [(40usize, 30usize), (64, 48), (128, 72)] {
+            let actual = frame.resized(dw as u32, dh as u32).expect("resize");
+            assert_eq!(actual.dimensions(), (dw as u32, dh as u32));
+            let mut max_diff = 0u8;
+            let mut sum_diff = 0u64;
+            let mut nearest_diff_sum = 0u64;
+            for dy in 0..dh {
+                let fy = (((dy as f64 + 0.5) * sh_f / dh as f64) - 0.5).clamp(0.0, sh_f - 1.0);
+                let y0 = fy.floor() as usize;
+                let y1 = (y0 + 1).min(sh - 1);
+                let wy = fy - y0 as f64;
+                let nearest_y =
+                    ((((dy as f64 + 0.5) * sh_f / dh as f64).floor()) as usize).min(sh - 1);
+                for dx in 0..dw {
+                    let fx = (((dx as f64 + 0.5) * sw_f / dw as f64) - 0.5).clamp(0.0, sw_f - 1.0);
+                    let x0 = fx.floor() as usize;
+                    let x1 = (x0 + 1).min(sw - 1);
+                    let wx = fx - x0 as f64;
+                    let nearest_x =
+                        ((((dx as f64 + 0.5) * sw_f / dw as f64).floor()) as usize).min(sw - 1);
+                    let o = (dy * dw + dx) * 4;
+                    for channel in 0..4 {
+                        let i00 = (y0 * sw + x0) * 4 + channel;
+                        let i01 = (y0 * sw + x1) * 4 + channel;
+                        let i10 = (y1 * sw + x0) * 4 + channel;
+                        let i11 = (y1 * sw + x1) * 4 + channel;
+                        let top = f64::from(rgba[i00]) * (1.0 - wx) + f64::from(rgba[i01]) * wx;
+                        let bottom = f64::from(rgba[i10]) * (1.0 - wx) + f64::from(rgba[i11]) * wx;
+                        let expected =
+                            (top * (1.0 - wy) + bottom * wy).round().clamp(0.0, 255.0) as u8;
+                        let diff = actual.rgba[o + channel].abs_diff(expected);
+                        max_diff = max_diff.max(diff);
+                        sum_diff += u64::from(diff);
+                        nearest_diff_sum += u64::from(
+                            actual.rgba[o + channel]
+                                .abs_diff(rgba[(nearest_y * sw + nearest_x) * 4 + channel]),
+                        );
+                    }
+                }
+            }
+            let samples = (dw * dh * 4) as f64;
+            let mean_diff = sum_diff as f64 / samples;
+            let nearest_mean_diff = nearest_diff_sum as f64 / samples;
+            assert!(
+                max_diff <= 1,
+                "Q8 双线性相对 f64 参考最大差 {max_diff} 应 ≤1（{dw}x{dh}）"
+            );
+            assert!(
+                mean_diff < 0.5,
+                "Q8 双线性相对 f64 参考平均差 {mean_diff:.4} 应 <0.5（{dw}x{dh}）"
+            );
+            assert!(
+                nearest_mean_diff > 2.0,
+                "缩放结果与 nearest 的平均差 {nearest_mean_diff:.2} 应显著 >0（{dw}x{dh}）"
+            );
+        }
     }
 
     #[test]

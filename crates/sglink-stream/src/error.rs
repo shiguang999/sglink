@@ -3,6 +3,7 @@
 
 use std::time::Duration;
 
+use sglink_audio::AudioError;
 use sglink_flow::FlowError;
 use sglink_input::InputError;
 use sglink_interconnect::channel::ChannelError;
@@ -23,13 +24,17 @@ pub enum StreamError {
     /// H.264 编解码错误（`sglink-media`）。
     #[error("media error: {0}")]
     Media(#[from] MediaError),
+    /// Opus 编解码错误（`sglink-audio`；会话音频的编码 / 解码、Opus 参数非法等）。
+    #[error("audio error: {0}")]
+    Audio(#[from] AudioError),
     /// 屏幕采集错误（[`crate::XcapFrameSource`]，`sglink-media::capture`）。
     #[error("capture error: {0}")]
     Capture(#[from] CaptureError),
     /// 输入注入错误（[`sglink_input::InputInjector`]）。
     #[error("input error: {0}")]
     Input(#[from] InputError),
-    /// 本地帧源/会话配置错误（例如 `TestPatternSource` 的宽高不是正偶数）。
+    /// 本地帧源 / 音频源 / 会话配置错误（例如 `TestPatternSource` 的宽高不是正偶数、
+    /// `SineToneSource` 的频率越界、`HostSessionConfig.audio` 已启用但未设置音频源）。
     #[error("frame source error: {0}")]
     Source(String),
     /// 收到的内容不符合本 crate 的流协议（非二进制帧、未知 codec 等）。

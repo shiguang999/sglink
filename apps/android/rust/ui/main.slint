@@ -1,0 +1,357 @@
+// SPDX-License-Identifier: AGPL-3.0-or-later
+// SgLink Android 主界面（Rust + Slint）：品牌首页 + 「远程连接」占位状态。
+// 视觉基线：assets/brand/sg-icon.svg（深色底 + 青色/紫色光晕）。
+
+export component AppWindow inherits Window {
+    title: "SgLink";
+    background: #080D1C;
+    default-font-family: "Noto Sans CJK SC";
+
+    in-out property <bool> connected: false;
+    in-out property <string> state-text: "未连接";
+    in-out property <string> status-text: "尚未发起远程连接";
+    in-out property <string> status-detail: "Android 骨架已可启动；远程连接流程将在下一阶段接入 sglink-flow。";
+    in-out property <string> local-id: "待接入 sglink-flow";
+    callback connect-clicked();
+
+    Rectangle {
+        width: 100%;
+        height: 100%;
+        background: #080D1C;
+
+        // 环境光晕（品牌青 / 紫）
+        Rectangle {
+            x: -140px; y: -120px; width: 460px; height: 460px;
+            border-radius: 230px; background: #22D3EE; opacity: 0.07;
+        }
+        Rectangle {
+            x: 200px; y: 320px; width: 320px; height: 320px;
+            border-radius: 160px; background: #8B5CF6; opacity: 0.06;
+        }
+
+        VerticalLayout {
+            x: 0; y: 0;
+            width: parent.width;
+            height: parent.height;
+            padding-left: 22px;
+            padding-right: 22px;
+            padding-top: 38px;
+            padding-bottom: 14px;
+            spacing: 12px;
+
+            // ---------- 顶部品牌栏 ----------
+            HorizontalLayout {
+                height: 54px;
+                spacing: 12px;
+                cross-axis-alignment: center;
+
+                Image {
+                    width: 52px;
+                    height: 52px;
+                    source: @image-url("../../../../assets/brand/png/sg-120.png");
+                }
+                VerticalLayout {
+                    spacing: 2px;
+                    alignment: center;
+                    Text {
+                        text: "SgLink";
+                        font-size: 24px;
+                        font-weight: 800;
+                        color: #F8FAFC;
+                    }
+                    Text {
+                        text: "远程控制 · Android";
+                        font-size: 11.5px;
+                        color: #94A3B8;
+                    }
+                }
+                Rectangle { horizontal-stretch: 1; }
+
+                Rectangle {
+                    width: 82px;
+                    height: 30px;
+                    border-radius: 15px;
+                    background: root.connected ? #052E2B : #111A2E;
+                    border-width: 1px;
+                    border-color: root.connected ? #0F766E : #1E2A44;
+                    Text {
+                        x: 0; y: 0;
+                        width: parent.width;
+                        height: parent.height;
+                        text: root.state-text;
+                        font-size: 11px;
+                        font-weight: 700;
+                        color: root.connected ? #5EEAD4 : #94A3B8;
+                        horizontal-alignment: center;
+                        vertical-alignment: center;
+                    }
+                }
+            }
+
+            // ---------- 主视觉卡：远程连接 ----------
+            Rectangle {
+                height: 216px;
+                border-radius: 26px;
+                background: #0E182E;
+                border-width: 1px;
+                border-color: #1E2A44;
+                clip: true;
+
+                Rectangle {
+                    x: 80px; y: -120px; width: 320px; height: 320px;
+                    border-radius: 160px; background: #22D3EE; opacity: 0.13;
+                }
+                Rectangle {
+                    x: 240px; y: 100px; width: 220px; height: 220px;
+                    border-radius: 110px; background: #8B5CF6; opacity: 0.16;
+                }
+
+                VerticalLayout {
+                    padding: 20px;
+                    spacing: 7px;
+
+                    Rectangle {
+                        width: 136px;
+                        height: 22px;
+                        border-radius: 11px;
+                        background: #0B2B36;
+                        Text {
+                            x: 0; y: 0;
+                            width: parent.width;
+                            height: parent.height;
+                            text: "RUST · ANDROID";
+                            font-size: 9px;
+                            font-weight: 700;
+                            color: #67E8F9;
+                            horizontal-alignment: center;
+                            vertical-alignment: center;
+                        }
+                    }
+                    Text {
+                        text: "远程连接";
+                        font-size: 28px;
+                        font-weight: 800;
+                        color: #F8FAFC;
+                    }
+                    Text {
+                        text: "连接另一台 SgLink 设备，开始远程控制。";
+                        font-size: 12.5px;
+                        color: #A5B4CB;
+                    }
+                    Rectangle { vertical-stretch: 1; }
+                    HorizontalLayout {
+                        height: 22px;
+                        spacing: 8px;
+                        cross-axis-alignment: center;
+                        Rectangle {
+                            width: 8px; height: 8px;
+                            border-radius: 4px;
+                            background: root.connected ? #34D399 : #64748B;
+                        }
+                        Text {
+                            text: root.status-text;
+                            font-size: 12px;
+                            color: root.connected ? #6EE7B7 : #94A3B8;
+                            vertical-alignment: center;
+                        }
+                    }
+                }
+            }
+
+            // ---------- 主操作按钮（占位）----------
+            Rectangle {
+                height: 52px;
+                border-radius: 16px;
+                background: root.connected ? #111A2E : #22D3EE;
+                border-width: 1px;
+                border-color: root.connected ? #334155 : #67E8F9;
+
+                Text {
+                    x: 0; y: 0;
+                    width: parent.width;
+                    height: parent.height;
+                    text: root.connected ? "断开占位连接" : "开始连接";
+                    font-size: 16px;
+                    font-weight: 800;
+                    color: root.connected ? #E2E8F0 : #06202A;
+                    horizontal-alignment: center;
+                    vertical-alignment: center;
+                }
+                TouchArea {
+                    clicked => { root.connect-clicked(); }
+                }
+            }
+
+            // ---------- 能力占位区 ----------
+            Text {
+                text: "连接能力 · 规划中";
+                font-size: 12px;
+                font-weight: 700;
+                color: #94A3B8;
+            }
+
+            HorizontalLayout {
+                spacing: 10px;
+                height: 64px;
+                Rectangle {
+                    horizontal-stretch: 1;
+                    height: 64px;
+                    border-radius: 16px;
+                    background: #0E182E;
+                    border-width: 1px;
+                    border-color: #1E2A44;
+                    HorizontalLayout {
+                        padding-left: 12px; padding-right: 10px;
+                        spacing: 10px;
+                        cross-axis-alignment: center;
+                        Rectangle {
+                            width: 32px; height: 32px; border-radius: 10px;
+                            background: #0B2B36;
+                            Text {
+                                x: 0; y: 0; width: parent.width; height: parent.height;
+                                text: "ID"; font-size: 11px; font-weight: 800; color: #67E8F9;
+                                horizontal-alignment: center; vertical-alignment: center;
+                            }
+                        }
+                        VerticalLayout {
+                            spacing: 2px;
+                            alignment: center;
+                            Text { text: "设备 ID"; font-size: 12.5px; font-weight: 700; color: #E2E8F0; }
+                            Text { text: "9 位 ID + 连接码"; font-size: 9.5px; color: #64748B; }
+                        }
+                    }
+                }
+                Rectangle {
+                    horizontal-stretch: 1;
+                    height: 64px;
+                    border-radius: 16px;
+                    background: #0E182E;
+                    border-width: 1px;
+                    border-color: #1E2A44;
+                    HorizontalLayout {
+                        padding-left: 12px; padding-right: 10px;
+                        spacing: 10px;
+                        cross-axis-alignment: center;
+                        Rectangle {
+                            width: 32px; height: 32px; border-radius: 10px;
+                            background: #19153A;
+                            Text {
+                                x: 0; y: 0; width: parent.width; height: parent.height;
+                                text: "L1"; font-size: 11px; font-weight: 800; color: #C4B5FD;
+                                horizontal-alignment: center; vertical-alignment: center;
+                            }
+                        }
+                        VerticalLayout {
+                            spacing: 2px;
+                            alignment: center;
+                            Text { text: "四级回落"; font-size: 12.5px; font-weight: 700; color: #E2E8F0; }
+                            Text { text: "局域网 → TURN"; font-size: 9.5px; color: #64748B; }
+                        }
+                    }
+                }
+            }
+
+            HorizontalLayout {
+                spacing: 10px;
+                height: 64px;
+                Rectangle {
+                    horizontal-stretch: 1;
+                    height: 64px;
+                    border-radius: 16px;
+                    background: #0E182E;
+                    border-width: 1px;
+                    border-color: #1E2A44;
+                    HorizontalLayout {
+                        padding-left: 12px; padding-right: 10px;
+                        spacing: 10px;
+                        cross-axis-alignment: center;
+                        Rectangle {
+                            width: 32px; height: 32px; border-radius: 10px;
+                            background: #052E2B;
+                            Text {
+                                x: 0; y: 0; width: parent.width; height: parent.height;
+                                text: "TLS"; font-size: 10px; font-weight: 800; color: #5EEAD4;
+                                horizontal-alignment: center; vertical-alignment: center;
+                            }
+                        }
+                        VerticalLayout {
+                            spacing: 2px;
+                            alignment: center;
+                            Text { text: "端到端"; font-size: 12.5px; font-weight: 700; color: #E2E8F0; }
+                            Text { text: "TLS + 身份校验"; font-size: 9.5px; color: #64748B; }
+                        }
+                    }
+                }
+                Rectangle {
+                    horizontal-stretch: 1;
+                    height: 64px;
+                    border-radius: 16px;
+                    background: #0E182E;
+                    border-width: 1px;
+                    border-color: #1E2A44;
+                    HorizontalLayout {
+                        padding-left: 12px; padding-right: 10px;
+                        spacing: 10px;
+                        cross-axis-alignment: center;
+                        Rectangle {
+                            width: 32px; height: 32px; border-radius: 10px;
+                            background: #1E293B;
+                            Text {
+                                x: 0; y: 0; width: parent.width; height: parent.height;
+                                text: "OS"; font-size: 10px; font-weight: 800; color: #CBD5E1;
+                                horizontal-alignment: center; vertical-alignment: center;
+                            }
+                        }
+                        VerticalLayout {
+                            spacing: 2px;
+                            alignment: center;
+                            Text { text: "跨平台"; font-size: 12.5px; font-weight: 700; color: #E2E8F0; }
+                            Text { text: "Win / macOS / Linux"; font-size: 9px; color: #64748B; }
+                        }
+                    }
+                }
+            }
+
+            // ---------- 状态 / 本机信息卡 ----------
+            Rectangle {
+                height: 92px;
+                border-radius: 16px;
+                background: #0E182E;
+                border-width: 1px;
+                border-color: #1E2A44;
+                VerticalLayout {
+                    padding-left: 14px; padding-right: 14px;
+                    padding-top: 11px; padding-bottom: 10px;
+                    spacing: 4px;
+                    Text {
+                        text: root.status-detail;
+                        font-size: 10.5px;
+                        color: #94A3B8;
+                        wrap: word-wrap;
+                        max-height: 34px;
+                        overflow: elide;
+                    }
+                    Rectangle { vertical-stretch: 1; }
+                    HorizontalLayout {
+                        height: 16px;
+                        spacing: 6px;
+                        cross-axis-alignment: center;
+                        Text { text: "本机 ID"; font-size: 10px; color: #64748B; }
+                        Text { text: root.local-id; font-size: 10px; font-weight: 700; color: #CBD5E1; }
+                        Rectangle { horizontal-stretch: 1; }
+                        Text { text: "v0.1.0 · 骨架"; font-size: 10px; color: #475569; }
+                    }
+                }
+            }
+
+            Rectangle { vertical-stretch: 1; }
+
+            Text {
+                text: "SgLink Android · Rust + Slint · AGPL-3.0-or-later";
+                font-size: 9.5px;
+                color: #475569;
+                horizontal-alignment: center;
+            }
+        }
+    }
+}

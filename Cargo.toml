@@ -25,6 +25,7 @@ members = [
     "crates/sglink-server",
     "crates/sglink-stream",
     "crates/sglink-ui",
+    "apps/android/rust",
 ]
 
 [workspace.package]

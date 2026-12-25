@@ -467,6 +467,10 @@ V = 128 + (112·R -  94·G -  18·B + 128) >> 8     ∈ [16, 240]
 - 宽高为奇数时向**右/向下复制最后一行/列**补 1 像素后按偶数尺寸输出
   `(w + w%2, h + h%2)`（`YuvFrame` 要求正偶数；不丢像素、不裁剪）；`CapturedFrame`
   保留原始尺寸。1×1 → 2×2 也成立。即使宽高为偶数，也不裁剪/填充。
+- **快速路径（WP7t，2026-12-25）**：偶数宽高走 `yuv420_even`（`as_chunks` 定长 2 像素、
+  `u16`/`i16` 定点、无逐像素 `min`/clamp，LLVM 自动向量化）；奇数宽高仍走补边通用路径
+  `yuv420_odd`。数值与旧实现**逐字节一致**（单测 `reference_to_yuv420` 全 RGB 立方对照）。
+  `resized` 改为 Q8 定点双线性（误差 ≤1，仍非 nearest）。
 - **未做** dithering、sRGB/BT.709 矩阵转换、full-range、alpha 合成；后续接硬编/浏览器
   需要统一色彩矩阵与范围（见 §8 遗留）。
 
@@ -525,6 +529,25 @@ cargo run -p sglink-media --example capture_once -- --monitor 0 --target 1280x72
   弹一次授权提示，测试本身仍容错通过。不想触发时加 `SGLINK_CAPTURE_SKIP=1`。
 - 本机在 `SGLINK_CAPTURE_REQUIRE=1` 下 4 个 smoke 全部真实通过（capture 2560×1440
   约 560 ms；320×180 缩放约 589 ms；越界下标 2 / available=1 返回 `MonitorNotFound`）。
+
+
+### 6.5 性能（WP7t，2026-12-25）
+
+基准：`cargo run -p sglink-media --release --example capture_bench -- --frames 12 --warmup 2`
+（macOS，2560×1440 显示器；详见 [docs/调研-采集性能.md](../../docs/调研-采集性能.md)）。
+
+| 场景 | median ms/帧 | fps |
+|---|---:|---:|
+| `to_yuv420` 2560×1440（合成） | **12.78** | 78.2 |
+| `to_yuv420` 1280×720（合成） | 3.15 | 317.8 |
+| `resized` 2560×1440→1280×720 | 19.24 | 52.0 |
+| xcap `capture` 2560×1440 | **73.70** | 13.6 |
+| xcap `capture_yuv` target 1280×720 | **96.98** | **10.3** |
+
+- 之前（S5/debug 记录）：`to_yuv420` 2560×1440 786 ms、capture 524 ms；S7 UI 1280×720 约 1–3 fps。
+- 优化后 **采集（xcap 73.7 ms）成为瓶颈**；转换已不是。
+- 口径：旧数字是 debug 构建、新数字是 release 构建（含 profile 与算法优化，不能逐项归因）。
+- 未做：ScreenCaptureKit 连续流/异步、`spawn_blocking`、硬编、Windows/Linux 实测（见调研 §4）。
 
 ## 7. 验证
 

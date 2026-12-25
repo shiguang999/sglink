@@ -6,8 +6,8 @@
 //!
 //! | 会话 | 角色 | 拥有 | 主要方法 |
 //! |---|---|---|---|
-//! | [`HostSession`]（被控端） | 发视频、收输入 | `Connection` + [`StreamSender`] + [`StreamReceiver`]（读输入）+ 帧源 + 注入器 | [`HostSession::run`]（按 fps 发帧 + 处理输入） |
-//! | [`ControllerSession`]（控制端） | 收视频、发输入 | `Connection` + [`StreamReceiver`] | [`ControllerSession::recv_frame_timeout`] / [`ControllerSession::send_input`] |
+//! | [`HostSession`]（被控端） | 发视频 + 音频、收输入 | `Connection` + [`StreamSender`] + [`StreamReceiver`]（读输入）+ 帧源 + 可选音频源 + 注入器 | [`HostSession::run`]（按 fps 发视频、按帧长发 Opus 音频、处理输入） |
+//! | [`ControllerSession`]（控制端） | 收视频 + 音频、发输入 | `Connection` + [`StreamReceiver`] | [`ControllerSession::recv_frame_timeout`] / [`recv_audio_timeout`](ControllerSession::recv_audio_timeout) / [`ControllerSession::send_input`] |
 //!
 //! **所有权与借用**：两个会话都**拥有**自己的 [`Connection`]；所有网络操作在
 //! `&mut self` 方法里串行执行，因此不会出现 `Connection` 与 `StreamReceiver` /
@@ -20,13 +20,16 @@
 //!
 //! ```text
 //! 循环：
-//!   1. 取帧（FrameSource::next_frame）→ 按编码器 fps 的节奏等待
+//!   1. 取视频帧（FrameSource::next_frame）→ 按编码器 fps 的节奏等待
 //!   2. 发送第一帧立即执行；此后每帧间隔 interval = max(1, 1000/fps) ms
-//!   3. 在「等待下一帧」的间隔里用 recv_input_timeout(剩余时间) 读 InputEvent：
+//!   3. 若配置了音频源（HostSession::with_audio_source）：按 20ms（帧长）节奏
+//!      取 PcmFrame → AudioPipe::encode_frame → StreamSender::send_audio
+//!      （与视频共用同一循环：谁先到点谁先发，互不饿死）
+//!   4. 在「等待下一个视频/音频截止时间」的空隙里用 recv_input_timeout(剩余时间) 读 InputEvent：
 //!      InputEvent ──map_interconnect_event(event, w, h)──▶ Vec<DesktopInput>
 //!                 ──InputInjector::inject_all──▶ 桌面
-//!   4. 帧源耗尽 / 达到 max_frames / 连接关闭 → 停止发帧；
-//!      再等最多 input_grace 处理迟到输入，然后返回 HostSummary
+//!   5. 视频源耗尽 / 达到 max_frames 只停视频；音频源耗尽只停音频；
+//!      两者都结束（或连接关闭）→ 再等最多 input_grace 处理迟到输入，然后返回 HostSummary
 //! ```
 //!
 //! - **节奏与 PTS**：两者都取 `sender.encoder().config().fps`（30fps → 33ms
@@ -37,9 +40,11 @@
 //!   每帧间隔内会持续读输入直到间隔截止，收到一条立即映射/注入后继续等；
 //!   帧源耗尽后的 `input_grace` 宽限再兜底处理最后到达的输入。
 //! - **结束条件**（[`HostStopReason`]）：
-//!   - [`HostStopReason::SourceExhausted`]：`FrameSource::next_frame` 返回 `Ok(None)`；
+//!   - [`HostStopReason::SourceExhausted`]：视频 `FrameSource::next_frame` 返回 `Ok(None)`
+//!     （若同时配置了音频源，则音频源也已耗尽）；
 //!   - [`HostStopReason::MaxFrames`]：已从帧源取 [`HostSessionConfig::max_frames`] 帧
-//!     （无论编码器是否跳过；跳过的帧只计 `frames_skipped`）；
+//!     （无论编码器是否跳过；跳过的帧只计 `frames_skipped`）；若配置了音频源，
+//!     音频仍会继续发送到音频源耗尽（保证 8 帧视频 + 10–20 帧音频都能发完）；
 //!   - [`HostStopReason::ConnectionClosed`]：读输入时收到关闭（`Ok(None)`）、
 //!     `Connection::is_closed()` 为真，或发送失败时连接已关闭（此时不再上抛
 //!     `FlowError`）；
@@ -54,15 +59,23 @@
 //! - **无背压**：每帧 `send_video` 依次 `.await`（DataChannel 发送）；帧慢于
 //!   fps 时不补帧、不追帧（下一帧从本次发送完成后再计时）。没有发送队列 /
 //!   丢帧策略；编码器自身的 skip_frames 行为见 `sglink-media`。
+//! - **音频**：仅当用 [`HostSession::with_audio_source`] 设置了 [`AudioSource`] 时
+//!   才发送音频（`HostSessionConfig::audio` 可覆盖帧格式 / Opus 参数；未设置时取
+//!   第一帧 PCM 的 `AudioConfig` + 默认 `OpusConfig`）。音频帧按 `PcmFrame` 的帧长
+//!   （默认 20 ms）节奏发送，PTS 由 `StreamSender::send_audio` 自动推进
+//!   （0, 20, 40, …；与视频 PTS 独立）；没有发送缓冲 / 重采样 / 抖动缓冲 / AEC /
+//!   音画同步。音频编码失败 → [`StreamError::Audio`]。
 //!
 //! # Controller 循环（[`ControllerSession`]）
 //!
 //! ```text
 //! recv_frame_timeout(conn, timeout) ──StreamReceiver::recv_video_timeout──▶ DecodedFrame
+//! recv_audio_timeout(conn, timeout) ──StreamReceiver::recv_audio_timeout──▶ OpusFrame
+//! recv_audio_pcm_timeout(..., &mut AudioPipe) ──OpusDecoder──▶ PcmFrame（可选解码）
 //! send_input(&InputEvent)           ──LinkMessage::Input::to_frame──▶ send_bytes
 //! ```
 //!
-//! - `recv_frame*` 只等视频：期间读到的输入/其它消息被 [`StreamReceiver`]
+//! - `recv_frame*` 只等视频、`recv_audio*` 只等音频：期间读到的不匹配消息被 [`StreamReceiver`]
 //!   缓存（`pending()` 可观察），之后用 `next_message*` / `recv_input*` 按到达顺序
 //!   取回，**不会丢**；缓存里已有视频帧时 `recv_frame*` 立即返回。
 //! - `send_input` / `send_link_message` 与 `recv_frame*` 交替调用（`&mut self`
@@ -76,14 +89,18 @@ use std::fmt;
 use std::time::{Duration, Instant};
 
 use serde::{Deserialize, Serialize};
+use sglink_audio::{AudioConfig, AudioPipe, OpusConfig, PcmFrame};
 use sglink_flow::Connection;
 use sglink_input::{InputInjector, map_interconnect_event};
 use sglink_interconnect::channel::{InputEvent, LinkMessage};
 
+use crate::audio_source::AudioSource;
 use crate::error::StreamError;
-use crate::protocol::{DecodedFrame, Incoming};
+use crate::protocol::{DecodedFrame, Incoming, OpusFrame};
 use crate::receiver::{ReceiverStats, StreamReceiver};
-use crate::sender::{MediaStats, StreamSender, send_input as send_input_frame, send_link_message};
+use crate::sender::{
+    AudioStats, MediaStats, StreamSender, send_input as send_input_frame, send_link_message,
+};
 use crate::source::FrameSource;
 
 /// 被控端（Host）会话的配置。
@@ -103,6 +120,14 @@ pub struct HostSessionConfig {
     /// 发 Tap）。`Duration::ZERO` = 立即结束。默认 500ms；e2e 用更长值（2s）避免
     /// 慢机竞态。持续采集的 UI Host 不会触发这一阶段（帧源不会耗尽）。
     pub input_grace: Duration,
+    /// 音频编码选项（`None` = 未通过配置启用；若同时用
+    /// [`HostSession::with_audio_source`] 设置了音频源，则使用默认
+    /// [`HostAudioConfig`]：48 kHz / 2ch / 20 ms + 默认 `OpusConfig`）。
+    ///
+    /// 设为 `Some` 且设置了音频源时：音频帧格式必须与 `config` 一致，Opus 参数取
+    /// `opus`。设为 `Some` 但**没有**设置音频源时，`HostSession::run` 返回
+    /// [`StreamError::Source`]（避免“以为开了音频其实没发”）。
+    pub audio: Option<HostAudioConfig>,
 }
 
 impl Default for HostSessionConfig {
@@ -110,6 +135,7 @@ impl Default for HostSessionConfig {
         Self {
             max_frames: None,
             input_grace: Duration::from_millis(500),
+            audio: None,
         }
     }
 }
@@ -126,6 +152,69 @@ impl HostSessionConfig {
     #[must_use]
     pub const fn with_input_grace(mut self, input_grace: Duration) -> Self {
         self.input_grace = input_grace;
+        self
+    }
+
+    /// 设置 [`Self::audio`]（音频编码选项 + 启用音频）。
+    ///
+    /// 需配合 [`HostSession::with_audio_source`] 使用；`Some` 但无音频源时
+    /// `run()` 返回 [`StreamError::Source`]。
+    #[must_use]
+    pub const fn with_audio(mut self, audio: HostAudioConfig) -> Self {
+        self.audio = Some(audio);
+        self
+    }
+
+    /// 设置音频帧格式（48 kHz、1/2 声道、5–60 ms；Opus 参数用默认值）。
+    ///
+    /// 等价于 `with_audio(HostAudioConfig::new(config))`。
+    #[must_use]
+    pub fn with_audio_config(self, config: AudioConfig) -> Self {
+        self.with_audio(HostAudioConfig::new(config))
+    }
+}
+
+/// 被控端会话的音频选项（[`HostSessionConfig::audio`]）。
+///
+/// - [`AudioConfig`]：PCM 帧格式（48 kHz、1/2 声道、5–60 ms；默认立体声 20 ms）；
+/// - [`OpusConfig`]：Opus 码率 / FEC / DTX / complexity 等（默认 64 kbps、Voip）。
+///
+/// `AudioPipe` 会用这两个值各创建一个 `OpusEncoder` / `OpusDecoder`；编码结果经
+/// `StreamSender::send_audio` 以 `MediaPacket{codec:2}` 发送。
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct HostAudioConfig {
+    /// PCM 帧格式（也是 Opus 编码器格式）。
+    pub config: AudioConfig,
+    /// Opus 编码参数。
+    pub opus: OpusConfig,
+}
+
+impl Default for HostAudioConfig {
+    fn default() -> Self {
+        Self {
+            config: AudioConfig::stereo(),
+            opus: OpusConfig::default(),
+        }
+    }
+}
+
+impl HostAudioConfig {
+    /// 用默认 Opus 参数（64 kbps / Voip）为给定帧格式创建音频选项。
+    ///
+    /// 帧格式在创建 `AudioPipe`（`HostSession::run` 首帧）时校验；非法 →
+    /// [`StreamError::Audio`]。
+    #[must_use]
+    pub fn new(config: AudioConfig) -> Self {
+        Self {
+            config,
+            opus: OpusConfig::default(),
+        }
+    }
+
+    /// 覆盖 Opus 编码参数。
+    #[must_use]
+    pub const fn with_opus(mut self, opus: OpusConfig) -> Self {
+        self.opus = opus;
         self
     }
 }
@@ -146,15 +235,21 @@ pub struct HostStats {
     pub input_events: u64,
     /// 实际交给注入器的 `DesktopInput` 条数（Tap=3、Swipe=11、Key/Text=1、未知键=0）。
     pub desktop_events: u64,
+    /// 已从音频源取出的 PCM 帧数（未设置音频源时恒为 0）。
+    pub audio_frames_taken: u64,
+    /// 已成功发送的 Opus 音频帧数（`StreamSender::audio_stats().frames_sent`）。
+    pub audio_frames_sent: u64,
 }
 
 /// [`HostSession::run`] 的结束原因。
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum HostStopReason {
-    /// 帧源耗尽（`FrameSource::next_frame` 返回 `Ok(None)`）。
+    /// 视频帧源耗尽（`FrameSource::next_frame` 返回 `Ok(None)`；若配置了音频源，
+    /// 则音频源也已耗尽）。
     SourceExhausted,
-    /// 已从帧源取满 [`HostSessionConfig::max_frames`] 帧。
+    /// 已从视频帧源取满 [`HostSessionConfig::max_frames`] 帧（若配置了音频源，
+    /// 音频仍继续发送到音频源耗尽）。
     MaxFrames,
     /// 连接已关闭（读输入得到 `Ok(None)`、`is_closed()` 或发送时连接已关闭）。
     ConnectionClosed,
@@ -175,8 +270,14 @@ pub struct HostSummary {
     pub input_events: u64,
     /// 交给注入器的 `DesktopInput` 条数。
     pub desktop_events: u64,
+    /// 已从音频源取出的 PCM 帧数。
+    pub audio_frames_taken: u64,
+    /// 已成功发送的 Opus 音频帧数。
+    pub audio_frames_sent: u64,
     /// 发端累计统计（`StreamSender::stats()`）。
     pub media: MediaStats,
+    /// 发端累计音频统计（`StreamSender::audio_stats()`；含负载/整帧字节数）。
+    pub audio: AudioStats,
     /// 入站累计统计（`StreamReceiver::stats()`；主机侧通常只有 input_events）。
     pub receiver: ReceiverStats,
     /// 结束时连接是否处于关闭状态（含输入宽限期间被对端关闭）。
@@ -232,6 +333,10 @@ pub struct HostSession<S, I> {
     screen_size: (u32, u32),
     config: HostSessionConfig,
     stats: HostStats,
+    /// 尚未移入 [`HostSession::audio`] 的音频源（`run` 首次启动时初始化 AudioPipe）。
+    audio_source: Option<Box<dyn AudioSource>>,
+    /// 音频运行时（首次 `run` 时由 `audio_source` + 配置创建；取消后可继续）。
+    audio: Option<HostAudioRuntime>,
 }
 
 impl<S, I> fmt::Debug for HostSession<S, I> {
@@ -281,6 +386,8 @@ impl<S: FrameSource, I: InputInjector> HostSession<S, I> {
             screen_size,
             config: HostSessionConfig::default(),
             stats: HostStats::default(),
+            audio_source: None,
+            audio: None,
         })
     }
 
@@ -291,9 +398,30 @@ impl<S: FrameSource, I: InputInjector> HostSession<S, I> {
         self
     }
 
-    /// 运行会话循环，直到帧源耗尽、达到 `max_frames` 或连接关闭。
+    /// 设置会话的音频源（链式；需在 `run` 之前）。
+    ///
+    /// 设置后 `run` 会按音频帧的帧长（默认 20 ms）节奏发送 Opus 音频，与视频/输入
+    /// 共用同一循环。音频编码配置取 [`HostSessionConfig::audio`]（未设置时取第一帧
+    /// PCM 的 [`AudioConfig`] + 默认 [`OpusConfig`]）；可重复调用，后者覆盖前者。
+    ///
+    /// 音频源可以是 [`SineToneSource`](crate::SineToneSource) /
+    /// [`TestToneSource`](crate::TestToneSource)（同义），或自定义
+    /// [`AudioSource`]（例如包装 `sglink_audio::MicCapture` 的麦克风源）。
+    #[must_use]
+    pub fn with_audio_source<A>(mut self, source: A) -> Self
+    where
+        A: AudioSource + 'static,
+    {
+        self.audio_source = Some(Box::new(source));
+        self
+    }
+
+    /// 运行会话循环，直到**视频帧源与音频源都耗尽**、达到 `max_frames`（仅视频）或
+    /// 连接关闭。
     ///
     /// 细节、节奏、输入处理与结束条件见本文件顶部模块文档与 README §5.3。
+    /// 视频按编码器 fps 节奏发送；设置音频源后，音频按帧长（默认 20 ms）节奏发送，
+    /// 二者谁先到点谁先发（同一循环内交替 `send_video` / `send_audio`），互不饿死。
     ///
     /// **取消**：`run` 借用 `&mut self`；调用方用 `tokio::time::timeout` 或
     /// `tokio::select!` 包住它并在取消时 drop future。取消后会话仍持有连接与统计
@@ -301,26 +429,52 @@ impl<S: FrameSource, I: InputInjector> HostSession<S, I> {
     ///
     /// # Errors
     ///
-    /// 帧源错误、编码/帧过大错误、输入注入错误（[`StreamError::Input`]）、
-    /// flow 读/发送错误（连接已关闭导致的发送失败会转为正常结束而非错误）等。
+    /// 帧源 / 音频源错误、音频编解码错误（[`StreamError::Audio`]）、视频编码/帧过大
+    /// 错误、输入注入错误（[`StreamError::Input`]）、flow 读/发送错误（连接已关闭导致
+    /// 的发送失败会转为正常结束而非错误）等。`HostSessionConfig.audio` 为 `Some` 但
+    /// 未设置音频源 → [`StreamError::Source`]。
     pub async fn run(&mut self) -> Result<HostSummary, StreamError> {
+        self.prepare_audio()?;
         let fps = self.sender.encoder().config().fps.max(1);
         let interval = Duration::from_millis(u64::from((1000 / fps).max(1)));
-        let mut next_frame_at = Instant::now();
+        let mut next_video_at = Instant::now();
+        let mut next_audio_at = Instant::now();
+        // `max_frames == 0`：不取视频；若配置了音频源，音频仍会发送到音频源耗尽。
+        let mut video_done = self.config.max_frames == Some(0);
+        let mut video_capped = video_done;
+        let mut audio_done = self.audio.is_none();
 
         let stop_reason = loop {
-            if let Some(max_frames) = self.config.max_frames
-                && self.stats.frames_taken >= max_frames
-            {
-                break HostStopReason::MaxFrames;
-            }
             if self.conn.is_closed() {
                 break HostStopReason::ConnectionClosed;
             }
+            if let Some(max_frames) = self.config.max_frames
+                && !video_done
+                && self.stats.frames_taken >= max_frames
+            {
+                video_done = true;
+                video_capped = true;
+            }
+            if video_done && audio_done {
+                break if video_capped {
+                    HostStopReason::MaxFrames
+                } else {
+                    HostStopReason::SourceExhausted
+                };
+            }
 
-            // 第一帧立即发送；之后在「等下一帧」的间隔内持续读输入。
-            if self.stats.frames_taken > 0 {
-                match self.wait_until_or_closed(next_frame_at).await? {
+            let now = Instant::now();
+            let video_due = !video_done && now >= next_video_at;
+            let audio_due = !audio_done && now >= next_audio_at;
+
+            if !video_due && !audio_due {
+                // 等最近的下一个截止时间；期间持续读输入（不丢、不阻塞节奏）。
+                let deadline = match (video_done, audio_done) {
+                    (true, false) => next_audio_at,
+                    (false, true) => next_video_at,
+                    _ => next_video_at.min(next_audio_at),
+                };
+                match self.wait_until_or_closed(deadline).await? {
                     WaitOutcome::Closed => {
                         break HostStopReason::ConnectionClosed;
                     }
@@ -330,26 +484,61 @@ impl<S: FrameSource, I: InputInjector> HostSession<S, I> {
                 if self.conn.is_closed() {
                     break HostStopReason::ConnectionClosed;
                 }
+                continue;
             }
 
-            let Some(frame) = self.source.next_frame()? else {
-                break HostStopReason::SourceExhausted;
-            };
-            self.stats.frames_taken += 1;
-
-            match self.sender.send_video(&mut self.conn, &frame).await {
-                Ok(stats) => {
-                    self.stats.frames_sent = stats.frames_sent;
-                    self.stats.frames_skipped = stats.frames_skipped;
+            if video_due {
+                match self.source.next_frame()? {
+                    Some(frame) => {
+                        self.stats.frames_taken += 1;
+                        match self.sender.send_video(&mut self.conn, &frame).await {
+                            Ok(stats) => {
+                                self.stats.frames_sent = stats.frames_sent;
+                                self.stats.frames_skipped = stats.frames_skipped;
+                            }
+                            // 关闭导致的发送失败按「连接关闭」正常结束，不把 Flow 错误抛给 UI。
+                            Err(_error) if self.conn.is_closed() => {
+                                break HostStopReason::ConnectionClosed;
+                            }
+                            Err(error) => return Err(error),
+                        }
+                        // 不追帧：下一帧从本次发送完成后开始计时；慢编码/慢网络只会降低实际 fps。
+                        next_video_at = Instant::now() + interval;
+                    }
+                    // 视频源耗尽只结束视频；若配置了音频源，音频继续发到音频源耗尽。
+                    None => video_done = true,
                 }
-                // 关闭导致的发送失败按「连接关闭」正常结束，不把 Flow 错误抛给 UI。
-                Err(_error) if self.conn.is_closed() => {
-                    break HostStopReason::ConnectionClosed;
-                }
-                Err(error) => return Err(error),
             }
-            // 不追帧：下一帧从本次发送完成后开始计时；慢编码/慢网络只会降低实际 fps。
-            next_frame_at = Instant::now() + interval;
+
+            if audio_due {
+                // 取 PCM → AudioPipe 编码为 Opus → send_audio；音频源耗尽只停音频。
+                let Some(audio) = self.audio.as_mut() else {
+                    audio_done = true;
+                    continue;
+                };
+                let Some(frame) = audio.next_pcm()? else {
+                    audio_done = true;
+                    continue;
+                };
+                self.stats.audio_frames_taken += 1;
+                let packet = audio.encode(&frame)?;
+                let audio_config = audio.config().unwrap_or_else(|| frame.config());
+                match self
+                    .sender
+                    .send_audio(&mut self.conn, &packet, audio_config)
+                    .await
+                {
+                    Ok(stats) => {
+                        self.stats.audio_frames_sent = stats.frames_sent;
+                    }
+                    Err(_error) if self.conn.is_closed() => {
+                        break HostStopReason::ConnectionClosed;
+                    }
+                    Err(error) => return Err(error),
+                }
+                // 不追帧：下一音频帧从本次发送完成后按帧长（默认 20 ms）计时。
+                next_audio_at = Instant::now() + frame.config().frame_duration();
+            }
         };
 
         let mut connection_closed =
@@ -372,6 +561,7 @@ impl<S: FrameSource, I: InputInjector> HostSession<S, I> {
         }
 
         let media = self.sender.stats();
+        let audio = self.sender.audio_stats();
         let receiver = self.receiver.stats();
         Ok(HostSummary {
             stop_reason,
@@ -380,10 +570,54 @@ impl<S: FrameSource, I: InputInjector> HostSession<S, I> {
             frames_skipped: media.frames_skipped,
             input_events: self.stats.input_events,
             desktop_events: self.stats.desktop_events,
+            audio_frames_taken: self.stats.audio_frames_taken,
+            audio_frames_sent: audio.frames_sent,
             media,
+            audio,
             receiver,
             connection_closed,
         })
+    }
+
+    /// 首次 `run` 时把 `audio_source` + 配置（+ 首帧 PCM 格式）初始化成
+    /// [`HostAudioRuntime`]；已有运行时时校验配置未变。
+    fn prepare_audio(&mut self) -> Result<(), StreamError> {
+        if self.audio.is_none() {
+            if let Some(source) = self.audio_source.take() {
+                let (requested_config, opus) = match self.config.audio {
+                    Some(audio) => (Some(audio.config), audio.opus),
+                    None => (None, OpusConfig::default()),
+                };
+                self.audio = Some(HostAudioRuntime {
+                    source,
+                    pipe: None,
+                    config: None,
+                    requested_config,
+                    opus,
+                });
+            } else if self.config.audio.is_some() {
+                return Err(StreamError::Source(
+                    "HostSessionConfig.audio 已启用但未设置音频源；请用 HostSession::with_audio_source(...) 设置"
+                        .to_owned(),
+                ));
+            }
+            return Ok(());
+        }
+        // 同会话第二次 run（取消后继续 / 重复调用）：音频帧格式不可在两次 run 之间改变。
+        if let (Some(audio), Some(requested)) = (self.audio.as_mut(), self.config.audio) {
+            if audio.pipe.is_some() {
+                if audio.config != Some(requested.config) {
+                    return Err(StreamError::Source(format!(
+                        "HostSession 已在音频帧格式 {:?} 上启动，不能改为 {:?}",
+                        audio.config, requested.config
+                    )));
+                }
+            } else {
+                audio.requested_config = Some(requested.config);
+                audio.opus = requested.opus;
+            }
+        }
+        Ok(())
     }
 
     /// 等待到 `deadline`，期间不断读输入事件并映射/注入；到点或连接关闭时返回。
@@ -418,6 +652,57 @@ impl<S: FrameSource, I: InputInjector> HostSession<S, I> {
         self.injector.inject_all(&mapped)?;
         self.stats.desktop_events += mapped.len() as u64;
         Ok(())
+    }
+}
+
+/// 被控端音频运行时：`AudioSource` + 按需创建的 `AudioPipe`（首帧确定帧格式）。
+struct HostAudioRuntime {
+    source: Box<dyn AudioSource>,
+    /// 第一帧 PCM 到达时创建（帧格式取第一帧；需与 `requested_config` 一致）。
+    pipe: Option<AudioPipe>,
+    /// 实际使用的帧格式（`pipe` 创建后为 `Some`）。
+    config: Option<AudioConfig>,
+    /// [`HostSessionConfig::audio`] 指定的帧格式（`Some` 时必须与音频源一致）。
+    requested_config: Option<AudioConfig>,
+    /// Opus 编码参数（[`HostSessionConfig::audio`] 或默认 `OpusConfig`）。
+    opus: OpusConfig,
+}
+
+impl HostAudioRuntime {
+    /// 当前生效（或配置请求）的音频帧格式。
+    fn config(&self) -> Option<AudioConfig> {
+        self.config.or(self.requested_config)
+    }
+
+    /// 取下一帧 PCM；第一帧到达时校验帧格式并创建 `AudioPipe`。
+    fn next_pcm(&mut self) -> Result<Option<PcmFrame>, StreamError> {
+        let Some(frame) = self.source.next_audio()? else {
+            return Ok(None);
+        };
+        let actual = frame.config();
+        if let Some(requested) = self.requested_config
+            && requested != actual
+        {
+            return Err(StreamError::Source(format!(
+                "音频源帧格式 {actual:?} 与 HostSessionConfig.audio 配置 {requested:?} 不一致"
+            )));
+        }
+        if self.pipe.is_none() {
+            let pipe = AudioPipe::new(actual, self.opus).map_err(StreamError::Audio)?;
+            self.pipe = Some(pipe);
+            self.config = Some(actual);
+        }
+        Ok(Some(frame))
+    }
+
+    /// 用 `AudioPipe`（Opus 编码器）编码一帧 PCM。
+    fn encode(&mut self, frame: &PcmFrame) -> Result<Vec<u8>, StreamError> {
+        let Some(pipe) = self.pipe.as_mut() else {
+            return Err(StreamError::Source(
+                "HostSession 音频编码器尚未初始化（需要至少一帧 PCM）".to_owned(),
+            ));
+        };
+        pipe.encode_frame(frame).map_err(StreamError::Audio)
     }
 }
 
@@ -488,6 +773,24 @@ impl<S, I> HostSession<S, I> {
     #[must_use]
     pub const fn stats(&self) -> HostStats {
         self.stats
+    }
+
+    /// 当前生效的音频帧格式；`None` = 未启用音频（既未设置音频源，也未配置
+    /// `HostSessionConfig.audio`）。首次 `run` 取到第一帧 PCM 后返回实际格式。
+    #[must_use]
+    pub fn audio_config(&self) -> Option<AudioConfig> {
+        match &self.audio {
+            Some(audio) => audio
+                .config()
+                .or(self.config.audio.map(|audio| audio.config)),
+            None => self.config.audio.map(|audio| audio.config),
+        }
+    }
+
+    /// 发端音频累计统计（即 `sender.audio_stats()`）。
+    #[must_use]
+    pub const fn audio_stats(&self) -> AudioStats {
+        self.sender.audio_stats()
     }
 
     /// 发端累计统计（即 `sender.stats()`）。
@@ -688,6 +991,88 @@ impl ControllerSession {
             .await
     }
 
+    /// 等待下一帧 Opus 音频（无限等待；对端关闭返回 `Ok(None)`）。
+    ///
+    /// 期间读到的视频帧 / 输入 / 其它消息进入内部缓存，不会丢；音频帧按到达顺序
+    /// 交付，`sequence` 从 0 起递增。返回的是**未解码**的 [`OpusFrame`]（原始包 +
+    /// 时间戳 + 帧格式）；需要 PCM 时用 [`ControllerSession::recv_audio_pcm`] /
+    /// [`ControllerSession::recv_audio_pcm_timeout`] 或自行 `OpusDecoder::decode`。
+    ///
+    /// # Errors
+    ///
+    /// 同 [`StreamReceiver::recv_audio`]。
+    pub async fn recv_audio(&mut self) -> Result<Option<OpusFrame>, StreamError> {
+        self.receiver.recv_audio(&mut self.conn).await
+    }
+
+    /// 同 [`ControllerSession::recv_audio`] 的别名（会话风格 `next_*`）。
+    ///
+    /// # Errors
+    ///
+    /// 同 [`StreamReceiver::recv_audio`]。
+    pub async fn next_audio(&mut self) -> Result<Option<OpusFrame>, StreamError> {
+        self.recv_audio().await
+    }
+
+    /// 同 [`ControllerSession::recv_audio`]，但整个等待过程最多 `timeout`。
+    ///
+    /// 超时返回 [`StreamError::Timeout`]；其它同 [`StreamReceiver::recv_audio_timeout`]。
+    ///
+    /// # Errors
+    ///
+    /// 超时返回 [`StreamError::Timeout`]；其它同 [`StreamReceiver::recv_audio_timeout`]。
+    pub async fn recv_audio_timeout(
+        &mut self,
+        timeout: Duration,
+    ) -> Result<Option<OpusFrame>, StreamError> {
+        self.receiver
+            .recv_audio_timeout(&mut self.conn, timeout)
+            .await
+    }
+
+    /// 等待下一帧音频并**解码为 PCM**（无限等待；对端关闭返回 `Ok(None)`）。
+    ///
+    /// `pipe` 由调用方持有（`sglink_audio::AudioPipe`，其 `config()` 必须与该帧的
+    /// `OpusFrame::config` 一致，否则 [`StreamError::Protocol`]）；解码错误 →
+    /// [`StreamError::Audio`]。需要 PLC / FEC 等高级解码时用 `recv_audio` 取原始包
+    /// 后自行驱动 `sglink_audio::OpusDecoder`。
+    ///
+    /// # Errors
+    ///
+    /// 同 [`ControllerSession::recv_audio`]；解码失败 → [`StreamError::Audio`]；
+    /// 帧格式与 `pipe` 不一致 → [`StreamError::Protocol`]。
+    pub async fn recv_audio_pcm(
+        &mut self,
+        pipe: &mut AudioPipe,
+    ) -> Result<Option<PcmFrame>, StreamError> {
+        let Some(frame) = self.recv_audio().await? else {
+            return Ok(None);
+        };
+        decode_audio_frame(pipe, &frame).map(Some)
+    }
+
+    /// 同 [`ControllerSession::recv_audio_pcm`]，但整个等待过程最多 `timeout`。
+    ///
+    /// # Errors
+    ///
+    /// 超时返回 [`StreamError::Timeout`]；其它同 [`ControllerSession::recv_audio_pcm`]。
+    pub async fn recv_audio_pcm_timeout(
+        &mut self,
+        timeout: Duration,
+        pipe: &mut AudioPipe,
+    ) -> Result<Option<PcmFrame>, StreamError> {
+        let Some(frame) = self.recv_audio_timeout(timeout).await? else {
+            return Ok(None);
+        };
+        decode_audio_frame(pipe, &frame).map(Some)
+    }
+
+    /// 已收到的 Opus 音频帧数（`stats().audio_frames_received` 的便捷入口）。
+    #[must_use]
+    pub const fn audio_frames_received(&self) -> u64 {
+        self.receiver.stats().audio_frames_received
+    }
+
     /// 按到达顺序取下一帧已解码视频（含期间缓存的输入/其它消息时先交付它们）。
     ///
     /// 与 `recv_frame*` 二选一使用；适合要严格按到达顺序处理所有消息的调用方。
@@ -760,9 +1145,23 @@ impl ControllerSession {
     }
 }
 
+/// 用调用方的 `AudioPipe` 解码一帧 `OpusFrame`（校验帧格式一致）。
+fn decode_audio_frame(pipe: &mut AudioPipe, frame: &OpusFrame) -> Result<PcmFrame, StreamError> {
+    if frame.config != pipe.config() {
+        return Err(StreamError::Protocol(format!(
+            "音频帧格式 {:?} 与 AudioPipe 解码配置 {:?} 不一致",
+            frame.config,
+            pipe.config()
+        )));
+    }
+    pipe.decode_packet(&frame.packet)
+        .map_err(StreamError::Audio)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+    use sglink_audio::{AudioConfig, OpusConfig};
     use sglink_input::MockInjector;
 
     #[test]
@@ -770,12 +1169,52 @@ mod tests {
         let config = HostSessionConfig::default();
         assert_eq!(config.max_frames, None);
         assert_eq!(config.input_grace, Duration::from_millis(500));
+        assert_eq!(config.audio, None);
 
         let config = config
             .with_max_frames(8)
             .with_input_grace(Duration::from_millis(1500));
         assert_eq!(config.max_frames, Some(8));
         assert_eq!(config.input_grace, Duration::from_millis(1500));
+        assert_eq!(config.audio, None);
+    }
+
+    #[test]
+    fn host_audio_config_and_builders() {
+        let default = HostAudioConfig::default();
+        assert_eq!(default.config, AudioConfig::stereo());
+        assert_eq!(default.opus, OpusConfig::default());
+
+        let mono = HostAudioConfig::new(AudioConfig::mono());
+        assert_eq!(mono.config, AudioConfig::mono());
+        let tuned = mono.with_opus(OpusConfig {
+            bitrate: 32_000,
+            ..OpusConfig::default()
+        });
+        assert_eq!(tuned.opus.bitrate, 32_000);
+        assert_eq!(tuned.config, AudioConfig::mono());
+
+        let config = HostSessionConfig::default().with_audio(tuned);
+        assert_eq!(config.audio, Some(tuned));
+        let config = HostSessionConfig::default().with_audio_config(AudioConfig::mono());
+        assert_eq!(
+            config.audio,
+            Some(HostAudioConfig::new(AudioConfig::mono()))
+        );
+    }
+
+    #[test]
+    fn audio_decode_rejects_pipe_config_mismatch() {
+        let mut pipe =
+            AudioPipe::new(AudioConfig::stereo(), OpusConfig::default()).expect("create AudioPipe");
+        let frame = OpusFrame {
+            packet: vec![0x78, 0x01, 0x02],
+            pts_ms: 0,
+            config: AudioConfig::mono(),
+            sequence: 0,
+        };
+        let error = decode_audio_frame(&mut pipe, &frame).expect_err("config mismatch must fail");
+        assert!(matches!(error, StreamError::Protocol(_)), "{error:?}");
     }
 
     #[test]
@@ -787,11 +1226,20 @@ mod tests {
             frames_skipped: 1,
             input_events: 2,
             desktop_events: 14,
+            audio_frames_taken: 20,
+            audio_frames_sent: 20,
             media: MediaStats {
                 frames_sent: 7,
                 frames_skipped: 1,
                 keyframes_sent: 1,
                 ..Default::default()
+            },
+            audio: AudioStats {
+                frames_sent: 20,
+                payload_bytes_sent: 3_000,
+                wire_bytes_sent: 3_500,
+                last_payload_bytes: 150,
+                last_pts_ms: 380,
             },
             receiver: ReceiverStats {
                 input_events: 2,
@@ -820,6 +1268,8 @@ mod tests {
             frames_skipped: 1,
             input_events: 2,
             desktop_events: 14,
+            audio_frames_taken: 20,
+            audio_frames_sent: 20,
         };
         let json = serde_json::to_string(&stats).expect("serialize stats");
         let decoded: HostStats = serde_json::from_str(&json).expect("deserialize stats");

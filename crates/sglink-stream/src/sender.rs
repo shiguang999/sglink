@@ -44,7 +44,7 @@ pub struct MediaStats {
     pub last_was_keyframe: bool,
 }
 
-/// 音频发送统计（[`StreamSender::send_audio*`] 累计；与视频的 [`MediaStats`] 独立）。
+/// 音频发送统计（[`StreamSender::send_audio`] / [`StreamSender::send_audio_at`] 累计；与视频的 [`MediaStats`] 独立）。
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(default)]
 pub struct AudioStats {
@@ -120,7 +120,7 @@ impl StreamSender {
         self.stats
     }
 
-    /// 当前累计音频统计（[`StreamSender::send_audio*`]）。
+    /// 当前累计音频统计（[`StreamSender::send_audio`] / [`StreamSender::send_audio_at`]）。
     #[must_use]
     pub const fn audio_stats(&self) -> AudioStats {
         self.audio_stats

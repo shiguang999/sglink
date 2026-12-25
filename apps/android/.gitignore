@@ -1,0 +1,6 @@
+# 构建产物（Rust target / Gradle / 拷贝进 jniLibs 的 .so）不入库
+rust/target/
+gradle/.gradle/
+gradle/build/
+gradle/local.properties
+gradle/src/main/jniLibs/

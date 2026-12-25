@@ -1,8 +1,17 @@
 # SgLink 文档索引
 
-> 2026-12-22 整理 · **当前只做「远程控制」**（Windows / macOS / Linux / Android），**互联下一期**。
+> 2026-12-25 整理 · **当前只做「远程控制」**（Windows / macOS / Linux / Android），**互联下一期**。
 > 从下面的「★ 当前权威」看起；历史文档在 `docs/archive/`。
-> **2026-12-24 最新**：连接/端口 = [连接与端口方案-v7-四级回落.md](连接与端口方案-v7-四级回落.md)（局域网 → P2P → 自研 TCP 中继 9585 → TURN 9586）。
+> **连接/端口（2026-12-24 定稿，v7.1 修订）**：[连接与端口方案-v7-四级回落.md](连接与端口方案-v7-四级回落.md)（局域网 → P2P → 自研 TCP 中继 9585 → TURN 9586）。
+> **2026-12-25 新增**：架构/目录/命名 = [架构总览与目录规范.md](架构总览与目录规范.md) + [ADR-0005](adr/0005-工作区目录与命名规范.md)；legacy 清理盘点 = [调研-目录清理清单.md](调研-目录清理清单.md)。自检：`./scripts/check-conventions.sh`。
+
+## ★ 架构与规范（2026-12-25 新增）
+
+| 文档 | 内容 |
+|---|---|
+| [架构总览与目录规范.md](架构总览与目录规范.md) | **分层与依赖方向（L0–L4）、目录规范、命名规范、新代码决策树、本次盘点与整改优先级** |
+| [adr/0005-工作区目录与命名规范.md](adr/0005-工作区目录与命名规范.md) | ADR：工作区目录与命名规范（已接受）；0000 模板与 0001–0004 见 `adr/` |
+| [调研-目录清理清单.md](调研-目录清理清单.md) | **只读盘点**：legacy 目录 / 脚本 / 文档 / 截图现状 + 归档/移动/删除建议 + 迁移顺序（本次未移动文件） |
 
 ## ★ 当前权威（远程控制）
 
@@ -10,10 +19,12 @@
 |---|---|
 | [调研-真实STUN-TURN-联调.md](调研-真实STUN-TURN-联调.md) | **真实 coturn ↔ webrtc-rs 联调**：L2 STUN / L4 TURN 成功；F1 TURN URL 9585；F2 multiplex-peer 双 relay 冲突 → relay-threads=2 / 单边 TURN；v7.1 修订 |
 | [调研-coturn-multiplex-peer-实测.md](调研-coturn-multiplex-peer-实测.md) | **coturn multiplex-peer 同号实测**：补丁（4.19.2）、Linux 容器验证（v4+v6 同 19586/UDP）、turnutils 5/5 中转、部署注意（Linux only） |
+| [调研-Android-Rust方案.md](调研-Android-Rust方案.md) | **Android 改为 Rust 开发**：Slint 1.19 + android-activity NativeActivity；candidate 对比、本机工具链、Gradle 打包 APK、模拟器截图；旧 Java shell 冻结 legacy |
+| [调研-采集性能.md](调研-采集性能.md) | **采集→YUV420 性能优化**：to_yuv420 2560×1440 **12.8ms**（原 debug 786ms）、xcap 抓帧 73.7ms 成瓶颈；1280×720 target 10.3fps；逐字节一致单测 |
 | [调研-WebRTC-spike.md](调研-WebRTC-spike.md) | **WebRTC 选型 spike + S2 实施**：webrtc 0.21.5（已落地 `sglink-rtc`，含 mock TURN/媒体 smoke）vs str0m（已移除）vs datachannel；构建耗时/能力/建议 |
-| [计划-v8-实施计划.md](计划-v8-实施计划.md) | **2026-12-24 开发计划（实施）**：WP1–WP10 工作流 + S0 本轮 Sprint（connect/auth/devices/server/ui）+ 质量门 |
+| [计划-v8-实施计划.md](计划-v8-实施计划.md) | **开发计划（实施）+ S0–S9 进展**：WP1–WP10 工作流、每轮 Sprint 的 owner/写入范围/验收/遗留 + 质量门 |
 | [技术方案-v4-远程控制.md](技术方案-v4-远程控制.md) | **基于 `desk-gitea-demo` 7 个参考项目重新生成的技术方案**：范围 / 平台角色 / 参考项目盘点 / 技术选型 / 架构 / 流程 / 平台差异 / 安全 / 许可 / 风险 |
-| [计划-v4-远程控制.md](计划-v4-远程控制.md) | **开发计划**：现状基线 → M0 地基 → M1 Win 控 Android → M2 桌面被控 + Android 控制端 → M3 屏幕墙 + 我的设备 → M4 全组合；含验收与排期 |
+| [计划-v4-远程控制.md](计划-v4-远程控制.md) | **历史开发计划**（已被 v8 取代，保留作 M0–M4 里程碑）：现状基线 → M0 地基 → M1 Win 控 Android → M2 桌面被控 + Android 控制端 → M3 屏幕墙 + 我的设备 → M4 全组合 |
 | [技术框架选型-v5-全平台与音视频.md](技术框架选型-v5-全平台与音视频.md) | **2026-12-23 新增需求后的全景选型**：服务端（Rust 自托管+管理台）/ Web 客户端 / Win·mac·Linux·Android / 音视频通话与麦克风 / 清晰·流畅·跟手；含 U01–U06 待确认（建议媒体层改 WebRTC） |
 | [技术选型确认-v4.md](技术选型确认-v4.md) | **T01–T14 已确认（2026-12-23，全部按建议）**：UI / 采集 / 编码 / 注入 / 传输 / Android / 屏幕墙 / 我的设备 / 安全 / 画质 / 旧壳 / 账号 |
 | [调研-T05-传输方案对比与端口.md](调研-T05-传输方案对比与端口.md) | **T05 追加调研**：需要开放的端口（最少 443 + 19090，可选 3480/UDP）；MiniRTC / WebRTC / sglink-p2p 对比 |
@@ -21,7 +32,7 @@
 | [design/proto/remote-v4.html](design/proto/remote-v4.html) | **远程页 v4 原型**（HTML，可点击切换 4 个 Tab）：ID 连接 / IP 连接 / 屏幕墙 / 我的设备 |
 | 原型截图 | HTML 原型：`design/live/42-…-id.png`、`43-…-ip.png`、`44-…-wall.png`、`45-…-devices.png`；**Slint 落地（2026-12-24）**：`46-slint-remote-v4-id.png`、`47-…-ip.png`、`48-…-wall.png`、`49-…-devices.png` |
 
-> 2026-12-23：**T01–T14 已全部确认**（全部按建议）；T05/T06 追加调研见上。**目前按你要求「先确认，不执行开发」**，等发话后从 M0 开工。
+> 2026-12-25：**T01–T14 已确认**；开发已进入 S9（进行中），当前进度/遗留以《计划-v8》与根 README 为准；架构/目录/命名以上方「架构与规范」为准。
 
 ## 需求与决策记录（已确认）
 
@@ -36,19 +47,19 @@
 |---|---|
 | [参考项目.md](参考项目.md) | 参考项目清单（参考来源、版本、借鉴点） |
 | [参考-DD-Remote-功能分析.md](参考-DD-Remote-功能分析.md) | DD-Remote 架构 / 功能分析 + 门槛复核（虚拟屏需 shell，不参考） |
-| [参考-服务端端口与中继设计.md](参考-服务端端口与中继设计.md) | 端口与中继设计（443 信令 / 19090 中继 / 3480 STUN；RustDesk 双 TCP 端口） |
-| [端口映射清单.md](端口映射清单.md) | 当前机器端口与对外映射建议 |
-| [部署-nginx-中继配置.md](部署-nginx-中继配置.md) | nginx 配置模板与验证命令 |
-| [自建服务器部署.md](自建服务器部署.md) | 信令服务部署 / TLS / 反代 |
-| [远程与信令配置.md](远程与信令配置.md) | 客户端服务器地址、端口、证书 |
-| [开发规范.md](开发规范.md) | 构建 / 测试 / CI / 提交规范 |
+| [参考-服务端端口与中继设计.md](参考-服务端端口与中继设计.md) | **（旧端口：443 / 19090 / 3480，历史参考）** 端口与中继设计；当前以 v7 为准 |
+| [端口映射清单.md](端口映射清单.md) | **（旧端口，历史）** 当前机器端口与对外映射建议；新端口见 v7 |
+| [部署-nginx-中继配置.md](部署-nginx-中继配置.md) | **（旧 443/9090/19090 部署，历史）** nginx 配置模板与验证命令；新部署见 v7 + `deploy/coturn/` |
+| [自建服务器部署.md](自建服务器部署.md) | **（旧 443/9090/3480 部署，历史）** 信令服务部署 / TLS / 反代 |
+| [远程与信令配置.md](远程与信令配置.md) | **（旧 `services/server` 信令，历史）** 客户端服务器地址、端口、证书 |
+| [开发规范.md](开发规范.md) | 构建 / 测试 / CI / 提交规范（v1.0 通用规则有效；架构/目录以《架构总览与目录规范》为准） |
 | [参考-许可审计-desk-gitea-demo.md](参考-许可审计-desk-gitea-demo.md) | `desk-gitea-demo` 许可审计（逐项目许可矩阵 / 义务 / 红线） |
 | [参考-实测问题-CrossDesk模糊与mxpyrd内网IP.md](参考-实测问题-CrossDesk模糊与mxpyrd内网IP.md) | 实测问题排查：CrossDesk 内网画面糊（中继/已知 bug/默认码率）、mxpyrd 内网 IP 连不上（防火墙 9527/IP 填错） |
 | [调研-CrossDesk-vs-mxpyrd-画质与框架对比.md](调研-CrossDesk-vs-mxpyrd-画质与框架对比.md) | 画质差异原因（默认码率策略）+ 两者技术框架/优缺点对比 + 对 SgLink 的借鉴 |
 | [连接与端口方案-v7-四级回落.md](连接与端口方案-v7-四级回落.md) | **最新：四级回落 + 端口定稿（2026-12-24）**：局域网直连 → P2P 直连 → **自研 TCP 中继（9585/TCP）** → TURN 中继（9586/UDP 默认；按需 50000–60000）；Web 端跳过 L3；含状态机与实现要点 |
-| [apps/web-v7/README.md](../apps/web-v7/README.md) | **Web 客户端（9589）**：登录/设备列表/WebRTC（flow 协议）、Chrome 测试；截图 `design/live/50–51` |
+| [apps/web-v7/README.md](../apps/web-v7/README.md) | **Web 客户端（9589）**：登录/设备列表/WebRTC（flow 协议）、Chrome 测试；截图 `design/live/50–54` |
 | [deploy/coturn/README.md](../deploy/coturn/README.md) | coturn v7 配置模板（9585 STUN/TURN 控制 + 9586 multiplex-peer 中继 + `--no-tcp`；IPv4+IPv6 同号补丁） |
-| [端口规划-v6-9585-简化方案.md](端口规划-v6-9585-简化方案.md) | **（已被 v7 取代，细节仍有效）** 端口定稿（2026-12-24 C 方案）：服务端 **9585 TCP+UDP**（信令/STUN/TURN控制）· **9586/UDP**（TURN 中继，IPv4+IPv6 同号，coturn multiplex-peer 补丁）· **9588 管理台** · **9589 Web 客户端**；客户端 9587 TCP+UDP（局域网直连）。含 §9 multiplex-peer、§10 IPv4/IPv6 同号、§11 补丁实现 |
+| [端口规划-v6-9585-简化方案.md](端口规划-v6-9585-简化方案.md) | **（已被 v7 取代，细节仍有效；归档候选）** 端口定稿（2026-12-24 C 方案）：服务端 **9585 TCP+UDP**（信令/STUN/TURN控制）· **9586/UDP**（TURN 中继，IPv4+IPv6 同号，coturn multiplex-peer 补丁）· **9588 管理台** · **9589 Web 客户端**；客户端 9587 TCP+UDP（局域网直连）。含 §9 multiplex-peer、§10 IPv4/IPv6 同号、§11 补丁实现 |
 | [调研-端口对比-三家与SgLink.md](调研-端口对比-三家与SgLink.md) | **端口对比（供你确定）**：CrossDesk / RustDesk / mxpyrd / SgLink 要放开的端口；SgLink 三个套餐 P1 WebRTC（推荐）/ P2 保守 / P3 混合 |
 | [调研-三项目技术框架与优先级.md](调研-三项目技术框架与优先级.md) | **CrossDesk / RustDesk / mxpyrd / SgLink 推荐方案 四方技术框架总表** + 「哪个好 / 优先用哪个」+ SgLink 逐项来源与现状差距：优先 RustDesk（Rust 核心+WebRTC+音视频），CrossDesk 做功能/Web，mxpyrd 做画质/QoS/运维 |
 
@@ -62,9 +73,10 @@
 |---|---|
 | `design/proto/` | **v4 原型**（`remote-v4.html`） |
 | `design/mockups/` | v1/v2 UI 设计稿（9 张 SVG + HTML 预览，历史） |
-| `design/live/` | 运行截图 45 张（`42–45` 为 v4 原型；`41` 为 v3 远程页；其余为历史实测） |
+| `design/live/` | 运行截图 53 张（编号 05–39、41–58；**40 为历史缺号**，01–04 在 `mockups/`；`42–45` 为 v4 原型；`41` 为 v3 远程页；`46–58` 为 Slint/Web/设备页实测；**下一张 59**） |
 | `archive/` | 归档文档 |
-| `adr/`、`protocol/`、`upstream/` | 架构决策 / 协议 / 上游资料 |
+| `adr/` | 架构决策（0000 模板；0001–0005，含 0004 Android Rust 路线） |
+| `protocol/`、`upstream/` | 线协议 + golden 向量 / 上游 README、LICENSE 参考 |
 | `images/` | 其他截图 |
 
 ## 文档维护规则
@@ -73,3 +85,5 @@
 2. 旧文档一旦被取代 → 移入 `docs/archive/` 并在 `archive/README.md` 登记。
 3. 不要新增「第 N 版方案」——直接改权威文档（历史交给 git）。
 4. 截图放 `docs/design/live/`（`NN-描述.png`）；原型放 `docs/design/proto/`；设计稿放 `docs/design/mockups/`。
+5. 架构分层、目录、命名、新代码放置以 [架构总览与目录规范.md](架构总览与目录规范.md) + [ADR-0005](adr/0005-工作区目录与命名规范.md) 为准；提交前跑 `./scripts/check-conventions.sh`（只读；`--strict` 将 WARN 视为失败，清理后接入 CI）。
+6. 旧端口/旧服务端文档（`端口映射清单`、`部署-nginx-中继配置`、`自建服务器部署`、`远程与信令配置`、`端口规划-v6`）仅作历史参考，**当前一律以《连接与端口方案 v7》为准**；归档动作见清理清单 P1/P2。
