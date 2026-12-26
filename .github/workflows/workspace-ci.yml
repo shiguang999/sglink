@@ -92,3 +92,62 @@ jobs:
       - name: check conventions (strict)
         run: ./scripts/check-conventions.sh --strict
 
+  # 跨平台门禁：Windows / macOS 也跑同一套 fmt → clippy → test → conventions。
+  # 这两个 job 只验证「能构建 + 单测」，不跑 GUI / 采集 / 注入的实机冒烟。
+  # Windows 需要 nasm（openh264 汇编）、cmake（opus bundled）；macOS 自带 clang。
+  workspace-gate-cross:
+    name: workspace gate (${{ matrix.os }}, rust 1.100.1)
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - os: windows-latest
+            shell: pwsh
+            deps: |
+              choco install nasm cmake --no-progress -y
+              echo "C:\Program Files\NASM" | Out-File -FilePath $env:GITHUB_PATH -Encoding utf8 -Append
+          - os: macos-latest
+            shell: bash
+            deps: ""
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 150
+    defaults:
+      run:
+        shell: ${{ matrix.shell }}
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: "Rust toolchain (rust-toolchain.toml: 1.100.1 + rustfmt/clippy)"
+        run: |
+          rustup show
+          rustc --version
+          cargo --version
+
+      - name: Cache cargo
+        uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: ". -> target"
+          cache-on-failure: false
+
+      - name: System dependencies
+        if: matrix.deps != ''
+        run: ${{ matrix.deps }}
+
+      - name: Ensure CI scripts are executable
+        shell: bash
+        run: |
+          chmod +x scripts/check-conventions.sh scripts/verify-all.sh
+          bash -n scripts/check-conventions.sh scripts/verify-all.sh
+
+      - name: cargo fmt
+        run: cargo fmt --all -- --check
+
+      - name: cargo clippy
+        run: cargo clippy --workspace --all-targets -- -D warnings
+
+      - name: cargo test
+        run: cargo test --workspace
+
+      - name: check conventions (strict)
+        shell: bash
+        run: ./scripts/check-conventions.sh --strict
