@@ -18,11 +18,20 @@
 //!
 //! 网络与解码全部在后台线程；UI 线程只做 Slint 属性更新（`invoke_from_event_loop`）。
 //! 帧向 UI 投递带「上一帧未消费则丢弃」的背压，避免慢 UI 时帧在事件队列里堆积。
-//! 被控端（Host）不在本 crate 范围；本地端到端用 `sglink-flow` 的
-//! `web_host_stream` 示例（`--relay-only` 可走 L3 中继）。
+//! 本地端到端用 `sglink-flow` 的 `web_host_stream` 示例（`--relay-only` 可走 L3 中继）。
+//!
+//! WP10d：被控端（Host）目前只有 `android_host` 模块里的 JNI 可行性探针（类加载 /
+//! MediaProjection 授权 Intent / 无障碍只读查询），UI 上是连接页的「被控端探针」卡；
+//! 不含采集管线与输入注入实现（见 docs/调研-Android被控端.md）。
 
 #![cfg_attr(not(target_os = "android"), allow(dead_code))]
 #![deny(unsafe_code)]
+
+// WP10d：Android 被控端（Host）探针（仅 Android 目标编译；不改控制端现有逻辑）。
+#[cfg(target_os = "android")]
+#[allow(unsafe_code)]
+// JNI 探针（apps/android/rust/src/android_host.rs）：JNI 调用/FFI 必须 unsafe，已集中在模块内。
+mod android_host;
 
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
@@ -797,6 +806,8 @@ fn install_ui_handlers(ui: &AppWindow) -> Option<mpsc::UnboundedSender<Command>>
 #[allow(improper_ctypes_definitions)] // Slint 官方约定：android_main(AndroidApp)，类型来自 android-activity
 #[unsafe(no_mangle)]
 pub extern "C" fn android_main(app: slint::android::AndroidApp) {
+    // init 拿走 app 的所有权；clone 一份留给被控端探针回调（AndroidApp 是 Arc 句柄）。
+    let host_app = app.clone();
     slint::android::init(app).expect("Slint Android 后端初始化失败");
 
     let ui = AppWindow::new().expect("创建主窗口失败");
@@ -805,8 +816,82 @@ pub extern "C" fn android_main(app: slint::android::AndroidApp) {
     ui.set_peer_id("RUSTHOST1".into());
     // 后台 worker 的 sender 必须在整个 UI 生命周期里存活（回调里各持有一份 clone）。
     let worker = install_ui_handlers(&ui);
+    install_host_probe_handlers(&ui, &host_app);
     ui.run().expect("Slint 事件循环异常退出");
     drop(worker);
+}
+
+/// WP10d：把连接页的「被控端探针」按钮接到 `android_host`（JNI，仅 Android 目标）。
+#[cfg(target_os = "android")]
+fn install_host_probe_handlers(ui: &AppWindow, app: &slint::android::AndroidApp) {
+    // 每个按钮各持有一份 Weak（与 install_ui_handlers 一样按块 clone）。
+    let weak = ui.as_weak();
+    {
+        let app = app.clone();
+        let weak = weak.clone();
+        ui.on_host_probe_clicked(move || {
+            let Some(ui) = weak.upgrade() else { return };
+            ui.set_host_probe_status("探测中：加载 HostProbe DEX…".into());
+            let app = app.clone();
+            let weak_for_result = weak.clone();
+            // JNI 调用放到短命线程，避免占用 Slint 事件循环线程（attach_current_thread）。
+            if std::thread::Builder::new()
+                .name("host-probe".into())
+                .spawn(move || {
+                    let result = android_host::run_class_loader_probe(&app);
+                    let text = match result {
+                        Ok(()) => "类加载 OK：HostProbe → android.media.projection.MediaProjectionManager（Logcat: SgLinkHostProbe）".to_string(),
+                        Err(e) => format!("类加载失败：{e}"),
+                    };
+                    set_ui(&weak_for_result, move |ui| ui.set_host_probe_status(text.into()));
+                })
+                .is_err()
+            {
+                ui.set_host_probe_status("无法创建探针线程（资源不足）".into());
+            }
+        });
+    }
+    {
+        let app = app.clone();
+        let weak = weak.clone();
+        ui.on_host_capture_clicked(move || {
+            let Some(ui) = weak.upgrade() else { return };
+            ui.set_host_probe_status("调用 createScreenCaptureIntent → startActivityForResult…".into());
+            let app = app.clone();
+            let weak_for_result = weak.clone();
+            let _ = std::thread::Builder::new()
+                .name("host-capture".into())
+                .spawn(move || {
+                    let result = android_host::request_screen_capture(&app);
+                    let text = match result {
+                        Ok(()) => "已请求系统录屏授权（startActivityForResult）。结果回调需要 onActivityResult —— android-activity 0.6 未提供，授权后无法继续采集。".to_string(),
+                        Err(e) => format!("请求录屏授权失败：{e}"),
+                    };
+                    set_ui(&weak_for_result, move |ui| ui.set_host_probe_status(text.into()));
+                });
+        });
+    }
+    {
+        let app = app.clone();
+        ui.on_host_a11y_clicked(move || {
+            let Some(ui) = weak.upgrade() else { return };
+            ui.set_host_probe_status("查询已启用的无障碍服务…".into());
+            let app = app.clone();
+            let weak_for_result = weak.clone();
+            let _ = std::thread::Builder::new()
+                .name("host-a11y".into())
+                .spawn(move || {
+                    let text = match android_host::enabled_accessibility_services(&app) {
+                        Ok(list) if list.is_empty() => {
+                            "本应用没有启用的 AccessibilityService（未声明无障碍服务；注入需要 Java Service + manifest）。".to_string()
+                        }
+                        Ok(list) => format!("已启用：{list}"),
+                        Err(e) => format!("无障碍服务查询失败：{e}"),
+                    };
+                    set_ui(&weak_for_result, move |ui| ui.set_host_probe_status(text.into()));
+                });
+        });
+    }
 }
 
 /// 应用版本（宿主测试可见，不依赖 Android 后端）。

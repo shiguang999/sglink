@@ -34,6 +34,7 @@ WP7g 起，crate 额外带有与 `sglink-rtc` 的联动集成测试（`sglink-rt
 | `src/error.rs` | `MediaError`（`Encode` / `Decode` / `InvalidFrame` / `InvalidConfig`） |
 | `src/lib.rs` | 模块导出与 crate 文档示例 |
 | `examples/capture_once.rs` | 真实枚举显示器并抓 1 帧，打印尺寸/耗时/结果，可选保存 P6 PPM（WP7l） |
+| `examples/encode_bench.rs` | H.264 编码性能基准（封装路径 + OpenH264 原始 API 复杂度/用途/线程，WP7y；见 §4.3） |
 | `tests/rtc_loopback.rs` | 媒体 ↔ WebRTC 回环集成测试（编码 → H.264 SampleTrack → RTP → 解码，WP7g） |
 | `tests/qos_apply.rs` | QoS observe → `apply_qos_target` → 编码器重建/关键帧/解码（WP7g） |
 | `tests/capture_smoke.rs` | 真实采集容错 smoke（成功断言尺寸/BT.601 范围；失败/无权限打印并跳过，WP7l） |
@@ -309,7 +310,40 @@ assert_eq!(decoded.dimensions(), (320, 240));
 6. 测试中 OpenH264 会往 stderr 打自身告警（如 `skip_frames=false` 的码率告警），
    不影响测试结果；`cargo test` 默认捕获，失败时可见。
 
-### 4.3 与 QoS 的接入
+### 4.3 性能（WP7y，2026-12-26）
+
+基准：`cargo run -p sglink-media --release --example encode_bench -- --frames 90 --warmup 20 --rounds 2`
+（macOS 12，Intel Xeon E5645 ×2 / 24 逻辑核；详见 [docs/调研-编码性能.md](../../docs/调研-编码性能.md)）。
+
+| 场景（封装 `VideoEncoder::encode`，含校验 + `to_vec`；除注明 1M 外均 4 Mbps） | median ms/帧 | p95 ms | fps (=1000/median) | 跳过帧 / 180 |
+|---|---:|---:|---:|---:|
+| 1280×720 `test_pattern` @30（默认 High/skip=true/GOP0） | **8.76** | 15.93 | **114.1** | 0 |
+| 1280×720 `test_pattern` 1 Mbps @30 | 8.70 | 13.42 | 114.9 | 0 |
+| 640×360 `test_pattern` @30 | **1.88** | 3.29 | **531.8** | 0 |
+| 1280×720 `noise_pattern` @30，skip=true（快速返回假象，`Skipped` 帧不计吞吐） | 0.75 | 1.58 | 1327 | 172 |
+| 1280×720 `noise_pattern` @30，**skip=false** | **48.76** | 61.58 | **20.5** | 0（码率失控 ~168 Mbps） |
+| 1280×720 `noise_pattern` **1 Mbps** @30，**skip=false** | 49.13 | 65.25 | 20.4 | 0（~159 Mbps） |
+
+- **结论**：低熵画面 720p 编码 median 8.5–9.3 ms（~110–117 fps 能力，30 fps 一个周期只占 ~26%），640×360
+  1.8–1.9 ms（~530 fps）。`4.3` 里列的 `noise_pattern` skip=false 两行是不同码率（1M/4M），不是重复。`HostSession` 远端 10–14 fps 是 macOS xcap 采集上限（见 §6.5 与
+  [调研-采集吞吐.md](../../docs/调研-采集吞吐.md)），编码不是限速项。
+- **跳帧注意**：`skip_frames=true` 时 OpenH264 在低码率/高熵内容下大量返回 `Skipped`（720p 180 帧只真编 ~4–12 帧），
+  `encode` 的 0.5–0.9 ms 中位数是快速返回，不是吞吐；关掉 skip 才是真实编码成本（~49 ms，20 fps，且
+  `RC_BITRATE_MODE` 下不控码）。极端内容下软件编码不够 30 fps。
+- **参数**：`encode_bench` 的原始 API 组穷举 `ComplexityMode::{Low,Medium,High}` ×
+  `UsageType::{ScreenContentRealTime,CameraVideoRealTime}` × `num_threads ∈ {1,0,2,3}`；
+  screen 用途三种复杂度在 7.3/7.5/6.3 ms 间（无单调收益），多线程无收益（720p 单 slice 不并行），
+  `CameraVideoRealTime` 略快但改变输出/码控结构；`*NonRealTime` 被 OpenH264 校验直接拒绝。
+  **默认保持 `ScreenContentRealTime + ComplexityMode::Medium + num_threads(1)`，未新增 `complexity`/`usage` 字段。**
+- **真实感运动内容**（临时补测，见调研 §3）：720p 4M@30 在 screen 模式下 `skip=true` 只编 24/150 帧（126 跳过，
+  且 24 个全 I 帧），`skip=false` 时 150 个全 IDR、median 27.6 ms、输出 ~24–26 Mbps；`CameraVideoRealTime`
+  能出 P 帧（117–120 个）且只跳 22–25 帧，但每帧真实编码 15.7–17.8 ms。高动态桌面下「每帧编码 + 控码」
+  在 screen 模式下不能同时满足——后续可选 camera 用途或硬编（需画质评估）。
+- **硬编选型（未接入）**：macOS VideoToolbox 的候选 crate 是 `videotoolbox 0.23.0`（MIT/Apache，输入
+  `IOSurface`、输出 AVCC 长度前缀，需转 Annex-B + 像素格式转换；macOS 12+，本机 Xeon 是否支持硬编未验证）；
+  本机无 x264/ffmpeg，`x264 0.5.0`（2022，GPL 需系统 libx264）不引入。详见调研 §6。
+
+### 4.4 与 QoS 的接入
 
 ```rust
 let resolved = sglink_media::VideoSettings::default().resolve();
@@ -623,6 +657,10 @@ SGLINK_CAPTURE_SKIP=1 cargo test -p sglink-media
   约 0.53s，转换约 0.79s，仅用于功能/转换验证，**不是实时帧率**）；实时路径后续应评估
   xcap `video_recorder`/平台原生流与增量编码。macOS 未授权/黑屏的自动检测也未实现。
 - **运行时参数切换不重建**：等 openh264 提供安全 `SetOption` 接口（或改用硬编后天然支持）。
+- **编码性能与硬编（WP7y）**：[调研-编码性能.md](../../docs/调研-编码性能.md) 给出 OpenH264 720p/360p 的
+  median/p95/跳过帧数据与复杂度/用途穷举结论（默认参数不改）。遗留：高动态桌面 screen 模式大量跳帧/全 I 帧
+  （可选评估 `CameraVideoRealTime` 或每 2–3 帧编码的节奏）；macOS VideoToolbox（`videotoolbox 0.23`）只做
+  选型、未接 `VideoEncoder`；x264 本机未装不引入。
 - **RTP 打包/关键帧请求/NACK/FEC**：在 `sglink-rtc` / 传输层；本 crate 只输出 Annex-B。
 - **自定义分辨率**：目前 `Resolution` 为 CrossDesk 表内 8 档；`nearest_at_most` 可先映射。
 - **QoS 与真实反馈的联调**：`sglink-rtc` 尚未暴露 RTT/丢包/接收估计/帧耗时采样，

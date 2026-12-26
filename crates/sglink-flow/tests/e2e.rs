@@ -722,8 +722,13 @@ async fn accept_incoming_reports_last_answer_error_after_timeout() {
     let mut bob = register(addr, "bob", bob_config).await;
 
     let started = std::time::Instant::now();
+    // 先让 bob 进入 accept 等待（否则 300ms 的 alice 单级超时可能在 bob 开始等待前就
+    // 失败并关闭信令，bob 看不到任何 offer → 偶发 Ok(None)）。join 两者并发运行。
     let (a, incoming) = tokio::join!(
-        alice.connect_peer("bob"),
+        async {
+            tokio::time::sleep(Duration::from_millis(80)).await;
+            alice.connect_peer("bob").await
+        },
         bob.accept_incoming(Duration::from_millis(1000))
     );
     let elapsed = started.elapsed();

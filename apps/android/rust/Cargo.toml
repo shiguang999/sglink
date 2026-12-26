@@ -31,6 +31,11 @@ sglink-identity = { path = "../../../crates/sglink-identity" }
 # current_thread runtime（后台线程）+ tokio::select! 驱动「连接 / 收帧 / 输入 / 断开」。
 tokio = { workspace = true, features = ["rt", "net", "sync", "time"] }
 
+# WP10d：Android 被控端探针（src/android_host.rs）用 jni 0.22（与 android-activity 0.6.1 / Slint 后端
+# 同一条依赖线，Cargo.lock 已解析）；仅 Android 目标。非 Android 目标不编译该模块。
+[target.'cfg(target_os = "android")'.dependencies]
+jni = { version = "0.22.4", default-features = false }
+
 [build-dependencies]
 slint-build = "1.19.1"
 

@@ -6112,6 +6112,7 @@ name = "sglink-android"
 version = "0.1.0"
 dependencies = [
  "i-slint-core",
+ "jni 0.22.4",
  "sglink-flow",
  "sglink-identity",
  "sglink-interconnect",

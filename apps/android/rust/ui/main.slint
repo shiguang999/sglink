@@ -31,6 +31,8 @@ export component AppWindow inherits Window {
     in-out property <bool> has-frame: false;
     in-out property <float> frame-aspect: 1.3333;
     in-out property <string> fps-text: "等待画面";
+    /// 被控端（Host）探针状态：Logcat 标签 SgLinkHostProbe 有对应日志。
+    in-out property <string> host-probe-status: "尚未探测";
 
     callback connect-clicked();
     callback disconnect-clicked();
@@ -39,6 +41,10 @@ export component AppWindow inherits Window {
     callback swipe(from-x: float, from-y: float, to-x: float, to-y: float, duration-ms: int);
     // Android keycode（如 4=BACK、3=HOME）；down=true 按下，down=false 抬起。
     callback key-event(code: int, down: bool);
+    // 被控端探针：类加载 / 调起 MediaProjection 授权 / 查询无障碍服务（只读）。
+    callback host-probe-clicked();
+    callback host-capture-clicked();
+    callback host-a11y-clicked();
 
     // 状态胶囊配色：已连接（青绿）/ 连接中（琥珀）/ 未连接（灰蓝）。
     property <color> state-ink: root.connected ? #5EEAD4 : (root.busy ? #FCD34D : #94A3B8);
@@ -125,9 +131,10 @@ export component AppWindow inherits Window {
                     }
                 }
 
-                // ---------- 连接表单卡（品牌 hero + 3 个字段 + 连接按钮） ----------
+                // ---------- 连接表单卡（品牌 hero + 4 个字段 + 连接按钮） ----------
+                // WP10d 调高到 412：4 个输入框 + 连接按钮在 386 下会被卡片底边裁掉几像素。
                 Rectangle {
-                    height: 386px;
+                    height: 412px;
                     border-radius: 26px;
                     background: #0E182E;
                     border-width: 1px;
@@ -330,6 +337,74 @@ export component AppWindow inherits Window {
                             }
                             TouchArea {
                                 clicked => { root.connect-clicked(); }
+                            }
+                        }
+                    }
+                }
+
+                // ---------- 被控端（Host）探针卡：MediaProjection 授权路径可行性 ----------
+                Rectangle {
+                    height: 112px;
+                    border-radius: 18px;
+                    background: #0E182E;
+                    border-width: 1px;
+                    border-color: #1E2A44;
+                    clip: true;
+
+                    VerticalLayout {
+                        x: 14px;
+                        y: 9px;
+                        width: parent.width - 28px;
+                        height: parent.height - 18px;
+                        spacing: 4px;
+
+                        Text {
+                            text: "被控端探针 · ScreenCapture（可行性骨架）";
+                            font-size: 10px;
+                            font-weight: 700;
+                            color: #99F6E4;
+                        }
+                        Text {
+                            text: root.host-probe-status;
+                            font-size: 8.5px;
+                            color: #94A3B8;
+                            wrap: word-wrap;
+                            max-height: 30px;
+                            overflow: elide;
+                        }
+                        Rectangle { vertical-stretch: 1; }
+                        HorizontalLayout {
+                            height: 24px;
+                            spacing: 8px;
+                            Rectangle {
+                                horizontal-stretch: 1;
+                                height: 24px;
+                                border-radius: 8px;
+                                background: #0B2B36;
+                                border-width: 1px;
+                                border-color: #124B5C;
+                                Text { x: 0; y: 0; width: parent.width; height: parent.height; text: "类加载探测"; font-size: 9px; font-weight: 700; color: #67E8F9; horizontal-alignment: center; vertical-alignment: center; }
+                                TouchArea { clicked => { root.host-probe-clicked(); } }
+                            }
+                            Rectangle {
+                                horizontal-stretch: 1;
+                                height: 24px;
+                                border-radius: 8px;
+                                background: #0B2B36;
+                                border-width: 1px;
+                                border-color: #124B5C;
+                                Text { x: 0; y: 0; width: parent.width; height: parent.height; text: "请求录屏授权"; font-size: 9px; font-weight: 700; color: #67E8F9; horizontal-alignment: center; vertical-alignment: center; }
+                                TouchArea { clicked => { root.host-capture-clicked(); } }
+                            }
+                            Rectangle {
+                                horizontal-stretch: 1;
+                                height: 24px;
+                                border-radius: 8px;
+                                background: #0F172A;
+                                border-width: 1px;
+                                border-color: #22314F;
+                                Text { x: 0; y: 0; width: parent.width; height: parent.height; text: "无障碍查询"; font-size: 9px; font-weight: 700; color: #94A3B8; horizontal-alignment: center; vertical-alignment: center; }
+                                TouchArea { clicked => { root.host-a11y-clicked(); } }
                             }
                         }
                     }

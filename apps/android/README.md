@@ -149,3 +149,38 @@ cp "$CARGO_TARGET_DIR/x86_64-linux-android/release/libsglink_android.so" \
 
 AGPL-3.0-or-later。Slint 采用 `GPL-3.0-only OR LicenseRef-Slint-Royalty-free-2.0 OR
 LicenseRef-Slint-Software-3.0` 三选一许可，与桌面 `sglink-ui` 同一条依赖线（见 ADR 0004 的风险说明）。
+
+## WP10d：被控端（Host）可行性骨架（2026-12-26）
+
+> 详细调研：[docs/调研-Android被控端.md](../../docs/调研-Android被控端.md)。结论先行：**授权前的 JNI 路径已实测打通
+> （类加载 + 弹出系统录屏授权框）；授权结果回调（`onActivityResult`）在 `android-activity` 0.6 缺失，
+> 因此还拿不到 `MediaProjection` 令牌，VirtualDisplay / ImageReader / MediaCodec 采集与 Accessibility 注入均未实现。**
+
+- 新增 `apps/android/host/src/com/sglink/hostprobe/HostProbe.java`（小 Java 辅助类：`probe()` /
+  `captureIntent(Context)` 经 Parcel 序列化授权 Intent / `requestedSetup(Activity)` 只读查无障碍服务）。
+- `scripts/android-host-probe.sh`：`javac`（android-36 的 android.jar）→ `d8 --min-api 26` → `apps/android/host/build/android-host-probe.dex`；
+  Rust 侧 `include_bytes!` 内嵌进 `.so`，运行时 `InMemoryDexClassLoader`（parent 为 activity 的 ClassLoader）加载。
+  APK 仍 `hasCode=false`，Manifest / Gradle 未改。
+- `apps/android/rust/src/android_host.rs`（仅 `target_os = "android"` 编译，`jni 0.22.4` 与 Slint 后端同一依赖线）：
+  `run_class_loader_probe` / `request_screen_capture` / `enabled_accessibility_services`。
+- 连接页新增「被控端探针 · ScreenCapture（可行性骨架）」卡（Slint 属性 `host-probe-status` + 3 个回调：
+  类加载探测 / 请求录屏授权 / 无障碍查询），结果写 Logcat（tag `SgLinkHostProbe`）。
+- UI 微调：连接表单卡 386→412px（4 个输入框 + 连接按钮不再被底边裁切）。
+
+### WP10d 验证（emulator-5554，Android 14 / API 34，2026-12-26）
+
+- `./scripts/build-android-rust.sh` → `BUILD SUCCESSFUL`；`adb install -r` 成功。
+- 类加载探测：Logcat `SgLinkHostProbe: probe= android.media.projection.MediaProjectionManager`；
+  UI 显示「类加载 OK：HostProbe → android.media.projection.MediaProjectionManager」。截图 `docs/design/live/72-android-host-probe-classloader.png`。
+- 请求录屏授权：Logcat `createScreenCaptureIntent -> Intent marshalled 228 bytes` → `Intent unmarshalled` →
+  `startActivityForResult(MediaProjection consent intent, requestCode=20807) dispatched`；系统弹出
+  「Start recording or casting with SgLink?」对话框（`topResumedActivity=com.android.systemui/.media.MediaProjectionPermissionActivity`）。
+  截图 `docs/design/live/73-android-host-mediacapture-consent.png`。
+- 点 Cancel / Start now 后都回到 `com.sglink.android/android.app.NativeActivity`、App 不崩溃，但没有 `onActivityResult`
+  日志 → 令牌拿不回来、无法继续采集。截图 `docs/design/live/74-android-host-after-allow.png`。
+- 无障碍查询：`enabled_accessibility_services` 为 `null` → UI 显示「本应用没有启用的 AccessibilityService…」
+  （截图 `docs/design/live/75-android-host-a11y-query.png`，为 412px 表单修复后的最终 APK 实拍）。
+- 截屏后补了 412px 表单修复并重新构建安装，`71–74` 为最终 APK 实拍；`cargo test -p sglink-android` 8 通过；
+  宿主 `cargo clippy -p sglink-android` 仅既有 1 处 `redundant_locals` 警告（既有代码）。
+- **未验证**：授权 `Start now` 后的真实采集；VirtualDisplay/ImageReader/MediaCodec（H.264 硬编）输出；
+  AccessibilityService 声明与手势注入；arm64 真机；控制端连接 L3 e2e 未在本次复跑（仅保证编译/单元测试）。

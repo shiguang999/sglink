@@ -56,3 +56,10 @@
   - APK 体积或启动性能不达标；
   - 许可合规结论不接受 GPL-3.0-only 选项；
   - Slint Android 后端停止维护或与桌面 Slint 版本无法对齐。
+
+## 修订（2026-12-26，WP10d：被控端可行性）
+
+- 评估结论：被控端（手机当被控设备）与 ADR 原选型存在**硬边界**——`android-activity 0.6.1` 没有 `onActivityResult` 桥，MediaProjection 授权结果无法交回 Rust，VirtualDisplay/ImageReader/MediaCodec 采集无法从当前 NativeActivity 架构直接启动；AccessibilityService 注入还需要 Java 服务类 + Manifest 声明（`hasCode=false` 架构不含）。
+- 已落地可复核的最小探针（不改 Gradle/Manifest）：`apps/android/host`（`HostProbe.java` → DEX，`InMemoryDexClassLoader` 加载）+ `apps/android/rust/src/android_host.rs`（JNI 调 `createScreenCaptureIntent` → `startActivityForResult`）+ 连接页「被控端探针」卡；系统授权对话框在模拟器上可真实弹出，但无结果回调。
+- 尚未改变本 ADR 的决策：**控制端仍走 Rust + Slint NativeActivity**。若要把 Android 被控端产品化，需要重新评估并另立 ADR：优先 vendor/补丁 `android-activity` 增 `onActivityResult` 回调（保持 Rust 主逻辑），否则考虑 Gradle 编 Java 的自定义 Activity/Service 壳（接近 legacy `android-shell`）。
+- 详见 `docs/调研-Android被控端.md`。

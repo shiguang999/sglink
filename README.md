@@ -2,7 +2,7 @@
 
 **跨平台设备互联 + 远程控制**（Rust 为主）。
 
-> **当前阶段（2026-12-26，goal round 24）**：**只做远程控制**（Windows / macOS / Linux / Android + Web 客户端），**互联下一期**。开发中（**S0–S12 已完成**，S13 待继续）。
+> **当前阶段（2026-12-26，goal round 26）**：**只做远程控制**（Windows / macOS / Linux / Android + Web 客户端），**互联下一期**。开发中（**S0–S13 已完成**，S14 待继续）。
 > 权威设计：[连接与端口方案 v7](docs/连接与端口方案-v7-四级回落.md) · [技术框架选型 v5](docs/技术框架选型-v5-全平台与音视频.md) · [开发计划 v8](docs/计划-v8-实施计划.md) · [远程页 v4 原型](docs/design/proto/remote-v4.html) · [文档索引](docs/README.md)
 
 许可证：**AGPL-3.0-or-later**（见 [LICENSE](LICENSE)）。第三方许可见 [ATTRIBUTION](third_party/ATTRIBUTION.md)；参考项目许可审计见 [参考-许可审计](docs/参考-许可审计-desk-gitea-demo.md)。
@@ -88,9 +88,12 @@
 | **采集吞吐**（后台连续抓帧 + 只留最新帧；HostSession 非阻塞） | ✅ 1280×720 7→11 fps、540p 8→13、360p 9→14；会话每秒服务音频/输入 374–433 次 |
 | **规范 WARN→0** | ✅ `check-conventions --strict` ERROR 0 / WARN 0；调研重命名；tests/common |
 | **Android S12**：连接码字段 + 首帧状态文案 + 重编截图 67–69 | ✅ L3 e2e 复跑 800 帧 8.7fps；Ndk r30 |
-| 公网 nginx TLS 实测、硬编/连续流、Android 音频/被控端/LAN、IME 校验 | ⏳ S13+ |
+| **真实 nginx TLS 反代**（Docker nginx:alpine + 自签 CA） | ✅ wss 信令 + wss `/relay` L3 + https API；Chrome 经 nginx L3 + WebCodecs 6 帧（15/15）；截图 70 |
+| **Android 被控端可行性 + 探针**（JNI MediaProjection） | ✅ 授权 Intent + 系统授权框实测；⛔ `android-activity` 0.6 无 `onActivityResult` → 令牌/采集未做；截图 71–75 |
+| **H.264 编码性能**（OpenH264 基准 + 参数穷举） | ✅ 720p 8.8ms/114fps（低熵）、噪声 48.8ms；瓶颈采集；硬编选型未接 |
+| 公网真实 CA、Android 被控采集（需补 patch）、硬编接入、Android 音频、IME 校验、Windows/Linux 验证 | ⏳ S14+ |
 
-**验证**：`cargo test --workspace` → **708 passed, 0 failed**（S12 末）；clippy 干净；fmt；`check-conventions --strict` 通过。
+**验证**：`cargo test --workspace` → **708 passed, 0 failed**（S13 末）；clippy 干净；fmt；`check-conventions --strict` 通过。
 
 ---
 
