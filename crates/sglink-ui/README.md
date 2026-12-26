@@ -183,19 +183,51 @@ SgLink 桌面界面（Rust + Slint）：远程 / 互联 / 镜像 / 设置。
   最小记录）+ `save()` 原子写；随后 `invoke_from_event_loop` → `refresh_devices`
   重排列表（刚连的排最前）。写盘失败只记日志（`[设备] …`），不影响已建立的连接。
   **仅本地发起的 ID 连接**会记录；被控端入站会话、IP 直连不写档案。
-- **`device-more(i)` / `add-device`**：暂未做管理菜单/添加表单——写入
-  `device-notice`（页内提示）并 `service.log("[设备] …")`；重命名/分组/信任/新增
-  仍由本机 `devices.json` 维护（store 的 CRUD API 已具备，UI 表单后续接）。
+- **`device-more(i)`**（WP7ab）：单击切换该设备的 `trusted`（`DeviceArchive::toggle_trusted`
+  → `DeviceStore::set_trusted` + 原子 `save()`；保存失败回滚内存标记并提示）→ `refresh_devices`
+  同时刷新「我的设备」与「屏幕墙」→ `device-notice` + 日志。重命名 / 分组 / 新增表单仍未接。
+- **`add-device`**：仍只写页内提示 + 日志（添加表单后续接）。
 - **列表滚动与空态**：真实档案可能超过 4 台，设备列表用 `Flickable` 滚动；空档案
   显示「还没有设备档案」+ 路径，命中为空显示「没有匹配的设备」；档案路径动态显示
-  `device-store-path`（`$HOME` 下缩成 `~/…`）。相对时间每 30s 重算一次（「我的设备」
-  页可见时），筛选/搜索/连接成功也会立即重算。
-- **自动化**：`SGLINK_OPEN_DEVICES=1` 启动即打开「远程 → 我的设备」（截图/冒烟用）。
+  `device-store-path`（`$HOME` 下缩成 `~/…`）。相对时间每 30s 重算一次（「我的设备」或
+  「屏幕墙」页可见时），筛选/搜索/连接成功/信任切换也会立即重算。
+- **自动化**：`SGLINK_OPEN_DEVICES=1` 启动即打开「远程 → 我的设备」；`SGLINK_OPEN_WALL=1`
+  （或 `2` = 只看已信任）启动即打开「远程 → 屏幕墙」（截图/冒烟用）。
 
-**遗留 / 边界**：档案只在启动时加载一次（外部手改 `devices.json` 需重启生效）；
-自定义分组不属于「办公 / 家里 / 未分组」时只在「全部」chip 里显示；本页暂不提供
-重命名 / 分组 / 信任切换 / 新增表单（`device-more`、`add-device` 目前只写页内提示 +
-日志）；仅本地发起的 ID 连接写最近连接（被控端入站会话、IP 模式不写）。
+## 「屏幕墙」真实设备档案驱动（WP7ab）
+
+- **模型**：`screen-wall-tiles` 默认 `[]`（不再是 5 条静态 demo）；启动与每次
+  `refresh_devices` 都经 `refresh_screen_wall` 由 `DeviceArchive::wall(filter, now)` 生成
+  `VecModel<ScreenWallTile>`。字段映射（`devices::wall_tile_view`）：
+  `name` = 档案名称；`device-id` = 展示 ID（`621 359 144`）；`group` = 分组标签（空 → `未分组`）；
+  `trusted` = 档案信任标记；`kind` = `infer_kind(name)`（手机 0 / 桌面 1 / 笔记本 2 / 平板 3）；
+  `tint` = 按 `kind` 的占位画面色调（手机浅黄 / 桌面浅蓝 / 笔记本浅紫 / 平板浅绿）。
+  排序沿用 store 的最近连接降序。
+- **不伪造会话字段**：档案里没有在线 / 链路 / 时延 / 只读，`ScreenWallTile` 已去掉
+  `online/read-only/link/quality`；卡片只显示「已信任 / 未信任」「档案设备 · 未建立会话」
+  「档案预览」占位画面，不宣称在线，也没有「N 台只读」。
+- **指标**：`screen-wall-status` = `N 台档案 · M 台已信任`（顶部胶囊，绿色只表示档案已加载，
+  不表示在线）；`screen-wall-metrics` = `N 台档案 · M 台已信任 · K 台从未连接`（K =
+  `last_connected == None` 的档案数）；`screen-wall-readonly-count` 已删除。
+- **筛选**：`screen-wall-filter(int)` 由工具栏「全部设备 ▾ / 已信任 ▾」循环切换 0 ↔ 1；
+  `screen-wall-tiles` 只含命中设备，指标始终是整份档案的数。未知值按全部处理。
+- **打开设备**：`screen-wall-tile-open(i)` 从**当前模型**第 i 行取 `device-id`（不缓存索引）→
+  `canonical_device_id`（去空格/大写；`BD9 360 3B6` → `BD93603B6`）→ 写入 `remote-id-input`、
+  切到「ID 连接」tab、`screen-wall-notice` 提示 → 调用与「连接」按钮 / 「我的设备 → 连接」
+  同一份 `connect_from_input`。缺 6 位连接码时同样停在 ID 连接页提示补码；填码后点「连接」。
+- **空态**：档案为空 → 「还没有设备 · 去「我的设备」添加」+ 档案路径 + 右侧「添加设备」卡；
+  加载失败 → 「设备档案读取失败」+ 错误原因（不覆盖原文件）；「已信任」筛选无命中有独立文案。
+- **网格**：每行 3 张（固定 322×196、列步进 334、行步进 208）。最多显示 6 台；超过 6 台在网格
+  下方提示「还有 N 台档案未在屏幕墙展示 · 全部 M 台可在「我的设备」查看」。档案 ≤ 5 台时在
+  网格下方给出行内「＋ 添加设备」入口。工具栏另有「＋ 添加设备」主按钮。
+- **占位工具**：`screen-wall-compact` / `screen-wall-fullscreen` / `screen-wall-select` 只写
+  `screen-wall-notice` 提示（暂无实时会话可精简/全屏/多选）。
+- **状态胶囊**：顶部胶囊从「已连接 N 台 · M 台只读」改为档案数（不宣称在线）。
+
+**遗留 / 边界**：档案只在启动时加载一次（外部手改 `devices.json` 需重启生效）；本页暂不提供
+重命名 / 分组 / 新增表单（`add-device` 只写页内提示 + 日志）；仅本地发起的 ID 连接写最近连接
+（被控端入站会话、IP 模式不写）；屏幕墙前 6 台之外的设备不在网格显示（有提示条）；
+精简 / 全屏 / 选择 / 卡片右上「…」只是占位；不展示实时画面 / 在线状态 / 链路 / 时延。
 
 ## 验证
 
@@ -214,6 +246,23 @@ passed, 0 failed**（unit 在 WP5b 的 36 个基础上新增 `remote_flow` 4 个
 `lan_listener_handle_updates_the_code_for_rebinding`）；`cargo build -p sglink-ui --bins`
 通过；`cargo clippy -p sglink-ui --all-targets -- -D warnings` 干净（仅既有 slint `padding`
 build-script 警告）；`cargo fmt -p sglink-ui -- --check` 干净。
+
+WP7ab（2026-12-26，屏幕墙真实档案驱动）：`cargo test -p sglink-ui` → **45 unit + 7 integration
+passed, 0 failed**（unit 在 40 个基础上新增 `devices` 5 个屏幕墙单测：
+`wall_tiles_map_real_archive_records_to_screen_wall_fields`、
+`wall_page_is_empty_for_missing_archive_and_metrics_stay_zero`、
+`wall_page_counts_and_filters_real_records_without_fake_link_metrics`、
+`toggle_trusted_flips_persists_and_drives_wall_counts`、
+`toggle_trusted_refuses_corrupt_archive_without_overwriting_it`）；
+`cargo build -p sglink-ui --bins` 通过；`cargo clippy -p sglink-ui --all-targets -- -D warnings`
+干净；`cargo fmt -p sglink-ui -- --check` 干净。屏幕墙用 TestingBackend 探针
+（`/tmp/ui-wall-shot`，复用 `sglink_ui::devices::DeviceArchive::wall` + 与 `main.rs`
+同形的模型映射，完整 `MainWindow` 软件渲染 1280×800）验证：7 台 / 4 已信任档案 → 6 张卡片 +
+「还有 1 台档案未在屏幕墙展示」提示 + 胶囊「7 台档案 · 4 台已信任」+ 指标「… · 2 台从未连接」；
+`filter=1` → 4 张已信任卡片；空档案 → 「还没有设备 · 去「我的设备」添加」；损坏档案 → 错误原因；
+5 台 → 5 张卡片 + 行内「＋ 添加设备」；`toggle_trusted` 两次落盘后 `trusted` 由 4 → 6 且
+`devices.json` 重新加载后一致。**未验证**：真实 GUI 进程里鼠标点击卡片/筛选/信任切换的端到端
+（回调层仅编译 + 纯函数单测 + 渲染探针覆盖）。
 
 「我的设备」页面用 TestingBackend（软件渲染、mock time；`/tmp` 下临时 harness）验证：
 真实 `devices.json`（7 台 / 4 已信任）→ 页头「7 台 · 4 已信任」、chip「全部 7 /

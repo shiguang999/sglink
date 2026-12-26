@@ -1,4 +1,6 @@
-# SgLink macOS/iOS（macos runner：iOS 静态库 + xcframework + Swift 模拟器编译）
+# LEGACY / 已停用：旧 CrossDesk / M1 时代 macOS/iOS 打包（macos runner：iOS 静态库 + xcframework + Swift 模拟器编译）。
+# 不再维护；当前 workspace 门禁见 workspace-ci.yml（说明：docs/调研-CI门禁现状.md）。
+# 保留历史不删除：job 级 `if: false` 永不运行（即使手动 workflow_dispatch 也不跑）。
 name: macos-ios
 
 on:
@@ -8,6 +10,7 @@ on:
 
 jobs:
   ios-xcframework:
+    if: false # LEGACY：旧 CrossDesk client，不再维护；当前门禁见 workspace-ci.yml
     runs-on: macos-13
     steps:
       - uses: actions/checkout@v4

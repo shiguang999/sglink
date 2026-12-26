@@ -1,7 +1,8 @@
-# SgLink Windows 构建（参考 RustDesk：Windows 客户端用 Windows runner 构建，Docker 只做 Linux）
+# LEGACY / 已停用：旧 CrossDesk Windows 构建（xmake 打 client/ + 旧 SgLink-Legacy.exe 壳）。
+# 不再维护；当前 workspace 门禁见 workspace-ci.yml（说明：docs/调研-CI门禁现状.md）。
+# 保留历史不删除：job 级 `if: false` 永不运行（即使手动 workflow_dispatch 也不跑）。
 #
-# 触发：手动（workflow_dispatch）或推送 tag v*
-# 说明：本仓库主仓库在 Gitee；若需要 CI 构建 Windows 包，可在 GitHub 建镜像仓库并启用本 workflow。
+# 原触发：手动（workflow_dispatch）或推送 tag v*。本仓库主仓库在 Gitee。
 name: windows-build
 
 on:
@@ -12,6 +13,7 @@ on:
 jobs:
   build-windows:
     name: windows-x64
+    if: false # LEGACY：旧 CrossDesk client，不再维护；当前门禁见 workspace-ci.yml
     runs-on: windows-2022
     steps:
       - uses: actions/checkout@v4

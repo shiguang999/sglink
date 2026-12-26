@@ -212,3 +212,14 @@ LicenseRef-Slint-Software-3.0` 三选一许可，与桌面 `sglink-ui` 同一条
 - 截图：`apps/android/screenshots/09-host-frame.png`（抓到的帧）、`10-host-result-ui.png`（结果 UI）；`docs/design/live/76-android-host-consent-s14.png`、`77-android-host-frame.png`、`78-android-host-result-ui.png`、`79-android-host-agent-card.png`。
 - `cargo test -p sglink-android` → **9 passed**；`cargo fmt -p sglink-android -- --check` 通过；`cargo clippy -p sglink-android --all-targets` 仅既有 1 处 `redundant_locals` 警告。
 - **未做/未验证**：仅抓一帧（无连续流、无 MediaCodec H.264、无网络推流、无 AccessibilityService 注入）；`CaptureService` 只在抓帧期间存活；`POST_NOTIFICATIONS` 未运行时请求；仅 x86_64 模拟器 API 34，arm64 真机/厂商 ROM 未测；控制端 L3 e2e 本次未复跑。
+
+
+## WP10g（task-58）：多帧探针 + MediaCodec H.264 探针（2026-12-26 实测）
+
+> 详细数据与踩坑：[docs/调研-Android被控端.md](../../docs/调研-Android被控端.md) §9。结论先行：**MediaCodec 探针跑通**（`VirtualDisplay` → `MediaCodec.createInputSurface()`（`video/avc`, `COLOR_FormatSurface`）→ drain：3s 11 帧 / 120746 B / 321 kbps，1 关键帧 50KB，`c2.android.avc.encoder hw=false`）；**多帧探针**能连续取帧 + 统计 fps/耗时，但模拟器静态页面 `VirtualDisplay` 产帧很慢，10 帧只收到 4 帧（尽快/异步模式，9.87 fps，304ms 内 4 张同画面突发帧）+ 限速 80ms 模式 2–3 帧（1.24–3.89 fps）——均 `completion: partial`，未达 10/10。
+
+- **AgentActivity**：Intent extras `frames`(1..120, 默认 1)/`interval_ms`(0..5000, 默认 80)/`save_all`(1=全部存 `files/host_frames/frame_XX.png`)/`encoder=avc`(MediaCodec 探针)/`bitrate`/`fps`/`duration_ms`/`width`/`height`。`host_capture.json` 新增 `mode`/`frames`/`requested_frames`/`fps`/`fps_moving`/`moving_frames`/`span_ms`/`frame_times_ms`/`frame_arrival_ms`/`inter_arrival_ms`/`pixels_ms`/`compress_ms`/`write_ms`/`completed_ms`/`png_bytes_per_frame`/`checksums`/`duplicate_frames`/`burst_frames`/`completion`/`async`；MediaCodec 模式写 `codec`/`encoded_frames`/`key_frames`/`config_packets`/`total_bytes`/`kbps`/`frames_per_sec`。
+- **Rust**：`android_host.rs` 拆为纯函数 + `jni` 子模块（`android_host_jni.rs`，`include!`）；新增 `start_host_sequence(app, frames, interval_ms, save_all)` / `start_host_encoder_probe(app, duration_ms)`；`summarize_capture_state` 支持多帧（「多帧抓取成功：… 4/10 帧（未收齐） · 9.87 fps …」）与 `mode=avc`（「MediaCodec H.264 探针：11 帧 · 3.66 fps · 321 kbps …」）。单测 11 个（+`host_capture_multi_frame_and_codec_summaries_are_readable`）。
+- **UI**：HostAgent 卡三按钮「抓一帧 / 抓 10 帧 / H.264 探针」+「读取抓帧结果」。截图：`apps/android/screenshots/11-host-multiframe-result.png`、`12-host-codec-result.png`、`13-host-frame-multiframe.png`；`docs/design/live/84-android-host-agent-card-s15.png`、`85-android-host-consent-s15.png`、`86-android-host-multiframe-result.png`、`87-android-host-codec-result.png`。
+- **回归**：`cargo test -p sglink-android` 11 passed；`./scripts/android-host-probe.sh` 0 错；`./scripts/build-android-rust.sh` BUILD SUCCESSFUL；`adb install -r` 成功；模拟器点击流程实测（授权框 `Start now` ≈ (843,1434)；卡按钮坐标 (285,1998)/(540,1998)/(882,1998)；读取结果 (540,2052)）。
+- **未做/未验证**：编码输出→Rust→`sglink-stream` 网络发送；真机硬编（`hw=true`）与 arm64；静态页面补齐 30fps；10/10 帧完整收齐；控制端 L3 e2e 未复跑。

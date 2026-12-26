@@ -57,8 +57,10 @@ export component AppWindow inherits Window {
     callback host-probe-clicked();
     callback host-capture-clicked();
     callback host-a11y-clicked();
-    // 被控端 HostAgent：拉起透明 AgentActivity（授权 → 抓一帧）/ 读取抓帧结果。
+    // 被控端 HostAgent：拉起透明 AgentActivity（授权 → 抓一帧 / 抓 10 帧 / MediaCodec 探针）/ 读取抓帧结果。
     callback host-frame-clicked();
+    callback host-sequence-clicked();
+    callback host-codec-clicked();
     callback host-result-clicked();
 
     // 状态胶囊配色：已连接（青绿）/ 连接中（琥珀）/ 未连接（灰蓝）。
@@ -436,9 +438,9 @@ export component AppWindow inherits Window {
                     }
                 }
 
-                // ---------- 被控端 HostAgent 卡（WP10e / task-53）：授权 → 抓一帧 ----------
+                // ---------- 被控端 HostAgent 卡（WP10e / task-53 抓一帧 → WP10g / task-58 多帧 + MediaCodec 探针） ----------
                 Rectangle {
-                    height: 112px;
+                    height: 138px;
                     border-radius: 18px;
                     background: #0E182E;
                     border-width: 1px;
@@ -453,7 +455,7 @@ export component AppWindow inherits Window {
                         spacing: 4px;
 
                         Text {
-                            text: "被控端 HostAgent · 授权 → 抓一帧（MediaProjection）";
+                            text: "被控端 HostAgent · 抓 1 / 10 帧 · H.264 探针";
                             font-size: 10px;
                             font-weight: 700;
                             color: #C4B5FD;
@@ -463,33 +465,52 @@ export component AppWindow inherits Window {
                             font-size: 8.5px;
                             color: #94A3B8;
                             wrap: word-wrap;
-                            max-height: 30px;
+                            max-height: 46px;
                             overflow: elide;
                         }
                         Rectangle { vertical-stretch: 1; }
                         HorizontalLayout {
-                            height: 24px;
-                            spacing: 8px;
+                            height: 26px;
+                            spacing: 6px;
                             Rectangle {
                                 horizontal-stretch: 1;
-                                height: 24px;
+                                height: 26px;
                                 border-radius: 8px;
                                 background: #231A4A;
                                 border-width: 1px;
                                 border-color: #4C3B8F;
-                                Text { x: 0; y: 0; width: parent.width; height: parent.height; text: "抓一帧（被控）"; font-size: 9px; font-weight: 700; color: #DDD6FE; horizontal-alignment: center; vertical-alignment: center; }
+                                Text { x: 0; y: 0; width: parent.width; height: parent.height; text: "抓一帧"; font-size: 9px; font-weight: 700; color: #DDD6FE; horizontal-alignment: center; vertical-alignment: center; }
                                 TouchArea { clicked => { root.host-frame-clicked(); } }
                             }
                             Rectangle {
                                 horizontal-stretch: 1;
-                                height: 24px;
+                                height: 26px;
                                 border-radius: 8px;
-                                background: #0F172A;
+                                background: #231A4A;
                                 border-width: 1px;
-                                border-color: #22314F;
-                                Text { x: 0; y: 0; width: parent.width; height: parent.height; text: "读取抓帧结果"; font-size: 9px; font-weight: 700; color: #94A3B8; horizontal-alignment: center; vertical-alignment: center; }
-                                TouchArea { clicked => { root.host-result-clicked(); } }
+                                border-color: #4C3B8F;
+                                Text { x: 0; y: 0; width: parent.width; height: parent.height; text: "抓 10 帧"; font-size: 9px; font-weight: 700; color: #DDD6FE; horizontal-alignment: center; vertical-alignment: center; }
+                                TouchArea { clicked => { root.host-sequence-clicked(); } }
                             }
+                            Rectangle {
+                                horizontal-stretch: 1;
+                                height: 26px;
+                                border-radius: 8px;
+                                background: #0E2A33;
+                                border-width: 1px;
+                                border-color: #124B5C;
+                                Text { x: 0; y: 0; width: parent.width; height: parent.height; text: "H.264 探针"; font-size: 9px; font-weight: 700; color: #67E8F9; horizontal-alignment: center; vertical-alignment: center; }
+                                TouchArea { clicked => { root.host-codec-clicked(); } }
+                            }
+                        }
+                        Rectangle {
+                            height: 26px;
+                            border-radius: 8px;
+                            background: #0F172A;
+                            border-width: 1px;
+                            border-color: #22314F;
+                            Text { x: 0; y: 0; width: parent.width; height: parent.height; text: "读取抓帧结果"; font-size: 9px; font-weight: 700; color: #94A3B8; horizontal-alignment: center; vertical-alignment: center; }
+                            TouchArea { clicked => { root.host-result-clicked(); } }
                         }
                     }
                 }

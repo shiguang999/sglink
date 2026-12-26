@@ -1,4 +1,6 @@
-# SgLink macOS 桌面客户端（macos runner：xmake + Xcode 工具链）
+# LEGACY / 已停用：旧 CrossDesk macOS 桌面客户端构建（macos runner：xmake + Xcode 工具链）。
+# 不再维护；当前 workspace 门禁见 workspace-ci.yml（说明：docs/调研-CI门禁现状.md）。
+# 保留历史不删除：job 级 `if: false` 永不运行（即使手动 workflow_dispatch 也不跑）。
 name: macos-app
 
 on:
@@ -8,6 +10,7 @@ on:
 
 jobs:
   build-macos:
+    if: false # LEGACY：旧 CrossDesk client，不再维护；当前门禁见 workspace-ci.yml
     runs-on: macos-14
     steps:
       - uses: actions/checkout@v4

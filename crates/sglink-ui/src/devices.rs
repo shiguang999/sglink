@@ -196,9 +196,174 @@ impl DeviceArchive {
             .map_err(|error| format!("保存设备档案失败：{error}"))
     }
 
+    /// 切换一条已有设备的信任标记并原子保存（WP7ab 屏幕墙搜索 `screen-wall-filter`）。
+    ///
+    /// 返回切换后的 `(canonical 设备 ID, 是否已信任)`。加载失败的档案拒绝写入；
+    /// 保存失败时回滚内存标记，保证界面不显示未落盘的信任状态。
+    pub fn toggle_trusted(&self, id: &str) -> Result<(String, bool), String> {
+        let mut store = self.lock();
+        if store.path().is_none() {
+            return Err(format!(
+                "设备档案未加载（{}），未切换信任",
+                self.load_error.as_deref().unwrap_or("路径未知")
+            ));
+        }
+        let Some(current) = store.get(id) else {
+            return Err(format!("档案里没有设备 {id}，未切换信任"));
+        };
+        let canonical = current.id.clone();
+        let next = !current.trusted;
+        store
+            .set_trusted(&canonical, next)
+            .map_err(|error| format!("切换信任失败：{error}"))?;
+        if let Err(error) = store.save() {
+            let _ = store.set_trusted(&canonical, !next);
+            return Err(format!("保存设备档案失败：{error}"));
+        }
+        Ok((canonical, next))
+    }
+
+    /// 屏幕墙快照（WP7ab）：由真实档案生成卡片列表 + 筛选 + 页面文案。
+    ///
+    /// - `tiles` 只含当前 `filter` 命中的设备；`total` / `trusted` 始终是整份档案的数。
+    /// - `status` / `metrics` 为顶部胶囊与指标文案；空档案显示同口径的 0 计数，
+    ///   由界面切换到空态。
+    pub fn wall(&self, filter: i32, now: u64) -> ScreenWallPage {
+        let _ = now;
+        let store = self.lock();
+        let records = store.list();
+        wall_page(&records, filter)
+    }
+
     fn lock(&self) -> std::sync::MutexGuard<'_, DeviceStore> {
         self.inner.lock().unwrap_or_else(PoisonError::into_inner)
     }
+}
+
+/// 档案里「从未连接」（`last_connected == None`）的台数。与
+/// [`format_last_seen`] 的「从未连接」口径一致（时间戳存在即算连过）。
+pub fn wall_never_connected(records: &[&StoreRecord]) -> usize {
+    records
+        .iter()
+        .filter(|record| record.last_connected.is_none())
+        .count()
+}
+
+/// 在 Rust 侧与 `main.slint` 的 `ScreenWallTile` 一一对应的展示字段（纯数据，便于单测）。
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ScreenWallTileView {
+    /// 档案名称。
+    pub name: String,
+    /// 展示用设备 ID（`621 359 144`）。
+    pub display_id: String,
+    /// 档案里的原始分组（空 = 未分组）。
+    pub group: String,
+    /// 分组展示标签（空 → `未分组`）。
+    pub group_label: String,
+    /// 是否已信任（档案标记；不代表在线/可控制）。
+    pub trusted: bool,
+    /// 头像类型（[`infer_kind`]）。
+    pub kind: i32,
+    /// 色调档位 0..=3（由 `kind` 决定；`main.rs` 映射为 Slint `color`）。
+    pub tint: i32,
+}
+
+/// 屏幕墙顶部筛选（与 `main.slint` 的 `screen-wall-filter` 对应）。
+pub const WALL_FILTER_ALL: i32 = 0;
+/// 只看已信任设备。
+pub const WALL_FILTER_TRUSTED: i32 = 1;
+
+/// 屏幕墙筛选值的展示标签。
+pub const WALL_FILTER_LABELS: [&str; 2] = ["全部设备", "已信任"];
+
+/// 一次屏幕墙快照（真实档案派生；**不**包含在线/时延/链路等会话字段）。
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ScreenWallPage {
+    /// 当前筛选命中的设备（保持 store 的最近连接排序）。
+    pub tiles: Vec<ScreenWallTileView>,
+    /// 整份档案的设备总数（不受筛选影响）。
+    pub total: usize,
+    /// 整份档案的已信任数（不受筛选影响）。
+    pub trusted: usize,
+    /// 当前筛选（未知值按全部处理）。
+    pub filter: i32,
+    /// 状态胶囊文案（例如 `6 台档案 · 3 台已信任`）。
+    pub status: String,
+    /// 指标区文案（例如 `6 台档案 · 3 台已信任 · 1 台从未连接`）。
+    pub metrics: String,
+}
+
+/// 按头像类型给出屏幕墙占位画面色调档位：0 手机 / 1 桌面 / 2 笔记本 / 3 平板。
+pub fn tint_for_kind(kind: i32) -> i32 {
+    match kind {
+        0..=3 => kind,
+        _ => 0,
+    }
+}
+
+/// 屏幕墙筛选是否命中某条记录；未知值按「全部」容错。
+pub fn wall_filter_matches(record: &StoreRecord, filter: i32) -> bool {
+    match filter {
+        WALL_FILTER_TRUSTED => record.trusted,
+        _ => true,
+    }
+}
+
+/// 屏幕墙筛选值规整为已支持的取值。
+pub fn normalize_wall_filter(filter: i32) -> i32 {
+    if filter == WALL_FILTER_TRUSTED {
+        WALL_FILTER_TRUSTED
+    } else {
+        WALL_FILTER_ALL
+    }
+}
+
+/// 把一条档案记录映射为屏幕墙卡片字段。
+///
+/// - `device_id` = [`sglink_devices::format_device_id`] 的展示形；连接时再用
+///   [`crate::remote_flow::canonical_device_id`] 归一化（见 `main.rs`）。
+/// - `kind`/`tint` 仅由名称推断的头像，不代表真实设备平台。
+pub fn wall_tile_view(record: &StoreRecord) -> ScreenWallTileView {
+    let kind = infer_kind(&record.name);
+    ScreenWallTileView {
+        name: record.name.clone(),
+        display_id: record.display_id(),
+        group: record.group.clone(),
+        group_label: group_label(&record.group),
+        trusted: record.trusted,
+        kind,
+        tint: tint_for_kind(kind),
+    }
+}
+
+/// 从档案记录列表生成屏幕墙页快照（不依赖 Slint / 系统时钟）。
+pub fn wall_page(records: &[&StoreRecord], filter: i32) -> ScreenWallPage {
+    let filter = normalize_wall_filter(filter);
+    let total = records.len();
+    let trusted = records.iter().filter(|record| record.trusted).count();
+    let tiles = records
+        .iter()
+        .filter(|record| wall_filter_matches(record, filter))
+        .map(|record| wall_tile_view(record))
+        .collect();
+    ScreenWallPage {
+        tiles,
+        total,
+        trusted,
+        filter,
+        status: wall_status_label(total, trusted),
+        metrics: wall_metrics(total, trusted, wall_never_connected(records)),
+    }
+}
+
+/// 屏幕墙指标文案：全部为档案事实（台数 / 已信任数 / 从未连接数）。
+pub fn wall_metrics(total: usize, trusted: usize, never_connected: usize) -> String {
+    format!("{total} 台档案 · {trusted} 台已信任 · {never_connected} 台从未连接")
+}
+
+/// 屏幕墙状态胶囊文案（只陈述档案数，不宣称「已连接」）。
+pub fn wall_status_label(total: usize, trusted: usize) -> String {
+    format!("{total} 台档案 · {trusted} 台已信任")
 }
 
 /// 当前筛选 chip 是否命中某条记录。
@@ -675,5 +840,178 @@ mod tests {
         assert_eq!(infer_kind("iPad Air"), 3);
         assert_eq!(group_label("  "), UNGROUPED_LABEL);
         assert_eq!(group_label("办公"), "办公");
+    }
+
+    #[test]
+    fn wall_tiles_map_real_archive_records_to_screen_wall_fields() {
+        let record = StoreRecord::new("621 359 144", "我的手机 · Pixel 8")
+            .with_group("办公")
+            .with_trusted(true);
+        let tile = wall_tile_view(&record);
+        assert_eq!(tile.name, "我的手机 · Pixel 8");
+        assert_eq!(tile.display_id, "621 359 144");
+        assert_eq!(tile.group, "办公");
+        assert_eq!(tile.group_label, "办公");
+        assert!(tile.trusted);
+        assert_eq!(tile.kind, 0, "手机头像");
+        assert_eq!(tile.tint, 0);
+        // 连接用的 canonical ID 与展示 ID 等价（空格可去）。
+        assert_eq!(
+            crate::remote_flow::canonical_device_id(&tile.display_id).as_deref(),
+            Some("621359144")
+        );
+
+        let laptop = wall_tile_view(&StoreRecord::new("246813579", "MacBook Pro"));
+        assert_eq!(laptop.kind, 2);
+        assert_eq!(laptop.tint, 2, "色调档位跟随头像类型");
+        assert_eq!(laptop.group_label, "未分组");
+        assert!(!laptop.trusted, "未信任 ≠ 只读；信任标记来自档案");
+        let desktop =
+            wall_tile_view(&StoreRecord::new("870123456", "办公室电脑").with_trusted(true));
+        assert_eq!(desktop.kind, 1);
+        assert_eq!(desktop.tint, 1);
+        let tablet = wall_tile_view(&StoreRecord::new("512908337", "iPad Air"));
+        assert_eq!(tablet.kind, 3);
+        assert_eq!(tablet.tint, 3);
+        // 未知头像类型回退到手机色。
+        assert_eq!(tint_for_kind(99), 0);
+    }
+
+    #[test]
+    fn wall_page_is_empty_for_missing_archive_and_metrics_stay_zero() {
+        let dir = temp_dir("wall-empty");
+        let archive = DeviceArchive::load_from_dir(&dir);
+        let now = 1_800_000_000;
+        let page = archive.wall(WALL_FILTER_ALL, now);
+        assert!(page.tiles.is_empty(), "空档案不得注入 demo 卡片");
+        assert_eq!(page.total, 0);
+        assert_eq!(page.trusted, 0);
+        assert_eq!(page.status, "0 台档案 · 0 台已信任");
+        assert_eq!(page.metrics, "0 台档案 · 0 台已信任 · 0 台从未连接");
+        // 空档案上「已信任」筛选同样为空（空态）。
+        assert!(archive.wall(WALL_FILTER_TRUSTED, now).tiles.is_empty());
+        // 只读加载不创建 devices.json。
+        assert!(!dir.join("devices.json").exists());
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn wall_page_counts_and_filters_real_records_without_fake_link_metrics() {
+        let dir = temp_dir("wall-real");
+        let _store = seeded_store(&dir);
+        let archive = DeviceArchive::load_from_dir(&dir);
+        let now = 1_800_000_100;
+
+        let all = archive.wall(WALL_FILTER_ALL, now);
+        assert_eq!(all.total, 6);
+        assert_eq!(all.trusted, 3);
+        assert_eq!(all.tiles.len(), 6);
+        // 最近连接降序；从未连接（书房主机、备用手机）排最后。
+        assert_eq!(
+            all.tiles
+                .iter()
+                .map(|tile| tile.name.as_str())
+                .collect::<Vec<_>>(),
+            [
+                "我的手机 · Pixel 8",
+                "办公室电脑",
+                "MacBook Pro",
+                "客厅平板",
+                "书房主机",
+                "备用手机"
+            ]
+        );
+        assert_eq!(all.tiles[0].display_id, "621 359 144");
+        assert_eq!(all.tiles[0].kind, 0);
+        assert_eq!(all.tiles[1].kind, 1);
+        assert_eq!(all.tiles[2].kind, 2, "MacBook → 笔记本头像");
+        assert_eq!(all.tiles[3].kind, 3, "平板头像");
+        assert!(all.tiles[0].trusted, "Pixel 8 已信任");
+        assert!(all.tiles[1].trusted);
+        assert!(!all.tiles[2].trusted, "MacBook Pro 未信任");
+        assert!(!all.tiles[3].trusted);
+        assert!(all.tiles[4].trusted, "书房主机已信任");
+        assert!(!all.tiles[5].trusted, "备用手机未信任");
+        assert_eq!(all.status, "6 台档案 · 3 台已信任");
+        assert_eq!(all.metrics, "6 台档案 · 3 台已信任 · 2 台从未连接");
+        assert!(
+            !all.metrics.contains("直连")
+                && !all.metrics.contains("中继")
+                && !all.metrics.contains("ms"),
+            "屏幕墙指标不得再写死链路/时延：{}",
+            all.metrics
+        );
+
+        let trusted = archive.wall(WALL_FILTER_TRUSTED, now);
+        assert_eq!(trusted.tiles.len(), 3);
+        assert!(trusted.tiles.iter().all(|tile| tile.trusted));
+        assert_eq!(trusted.total, 6, "筛选后总数仍是整份档案");
+        assert_eq!(trusted.trusted, 3);
+        assert_eq!(trusted.metrics, "6 台档案 · 3 台已信任 · 2 台从未连接");
+
+        // 未知筛选值按全部处理。
+        assert_eq!(archive.wall(7, now).tiles.len(), 6);
+        assert_eq!(archive.wall(7, now).filter, WALL_FILTER_ALL);
+        assert_eq!(normalize_wall_filter(99), WALL_FILTER_ALL);
+        assert_eq!(
+            normalize_wall_filter(WALL_FILTER_TRUSTED),
+            WALL_FILTER_TRUSTED
+        );
+        assert_eq!(WALL_FILTER_LABELS, ["全部设备", "已信任"]);
+
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn toggle_trusted_flips_persists_and_drives_wall_counts() {
+        let dir = temp_dir("wall-trust");
+        let _store = seeded_store(&dir);
+        let archive = DeviceArchive::load_from_dir(&dir);
+        let now = 1_800_000_100;
+        // 「备用手机」初始未信任。
+        assert!(!archive.wall(WALL_FILTER_ALL, now).tiles[5].trusted);
+
+        let (id, trusted) = archive.toggle_trusted("335 700 218").expect("toggle");
+        assert_eq!(id, "335700218");
+        assert!(trusted);
+        let after = archive.wall(WALL_FILTER_TRUSTED, now);
+        assert_eq!(after.trusted, 4);
+        assert_eq!(after.tiles.len(), 4);
+        assert!(after.tiles.iter().any(|tile| tile.name == "备用手机"));
+        assert_eq!(after.status, "6 台档案 · 4 台已信任");
+
+        // 落盘：重新加载后信任标记保留，其它字段不变。
+        let reloaded = DeviceStore::load_from_dir(&dir).expect("reload");
+        let record = reloaded.get("335700218").expect("device present");
+        assert!(record.trusted);
+        assert_eq!(record.name, "备用手机");
+        assert_eq!(record.group, "备用");
+        assert_eq!(record.last_connected, None, "最近连接时间保持不变");
+
+        // 再切一次恢复未信任。
+        let (_, trusted) = archive.toggle_trusted("335700218").expect("toggle back");
+        assert!(!trusted);
+        assert_eq!(archive.trusted_count(), 3);
+        let reloaded = DeviceStore::load_from_dir(&dir).expect("reload again");
+        assert!(!reloaded.get("335700218").expect("present").trusted);
+
+        // 不存在的设备报错，不写盘。
+        assert!(archive.toggle_trusted("000000000").is_err());
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn toggle_trusted_refuses_corrupt_archive_without_overwriting_it() {
+        let dir = temp_dir("wall-corrupt");
+        let path = dir.join("devices.json");
+        let broken = "{ not devices json";
+        std::fs::write(&path, broken).expect("write corrupt archive");
+        let archive = DeviceArchive::load_from_dir(&dir);
+        let error = archive
+            .toggle_trusted("621359144")
+            .expect_err("must refuse");
+        assert!(error.contains("未切换信任"), "{error}");
+        assert_eq!(std::fs::read_to_string(&path).unwrap(), broken);
+        let _ = std::fs::remove_dir_all(&dir);
     }
 }

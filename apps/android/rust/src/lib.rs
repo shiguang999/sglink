@@ -27,10 +27,9 @@
 #![cfg_attr(not(target_os = "android"), allow(dead_code))]
 #![deny(unsafe_code)]
 
-// WP10d：Android 被控端（Host）探针（仅 Android 目标编译；不改控制端现有逻辑）。
-#[cfg(target_os = "android")]
-#[allow(unsafe_code)]
-// JNI 探针（apps/android/rust/src/android_host.rs）：JNI 调用/FFI 必须 unsafe，已集中在模块内。
+// WP10d：Android 被控端（Host）探针（不改控制端现有逻辑）。
+// WP10g：拆成 `android_host`（纯函数：状态 JSON → UI 摘要，宿主测试也编译）与
+// `android_host::jni`（JNI 探针，仅 Android 目标编译；`android_host.rs` 末尾 `#[cfg(target_os = "android")] pub mod jni`）。
 mod android_host;
 
 use std::sync::Arc;
@@ -814,70 +813,11 @@ fn install_ui_handlers(ui: &AppWindow) -> Option<mpsc::UnboundedSender<Command>>
 // Android 入口
 // ---------------------------------------------------------------------------
 
-/// WP10e：把 HostAgent 的 `files/host_capture.json` 转成 UI 摘要（与 `android_host::read_host_capture`
-/// 在 Android 目标上的实现同格式；宿主侧放一份纯函数供测试）。平铺 JSON 字段：不做嵌套解析、不引 serde。
+/// WP10e / WP10g：把 HostAgent 的 `files/host_capture.json` 转成 UI 摘要（与 `android_host::summarize_capture_state`
+/// 同一实现；宿主测试直接调它）。
 #[cfg_attr(target_os = "android", allow(dead_code))]
 fn host_capture_summary(json: &str, frame_present: bool) -> String {
-    fn field(json: &str, key: &str) -> Option<String> {
-        let needle = format!("\"{key}\":");
-        let rest = &json[json.find(&needle)? + needle.len()..];
-        if let Some(stripped) = rest.strip_prefix('"') {
-            let mut out = String::new();
-            let mut chars = stripped.chars();
-            while let Some(c) = chars.next() {
-                match c {
-                    '\\' => {
-                        if let Some(n) = chars.next() {
-                            out.push(n);
-                        }
-                    }
-                    '"' => return Some(out),
-                    other => out.push(other),
-                }
-            }
-            None
-        } else {
-            let end = rest
-                .find(|c: char| !(c.is_ascii_digit() || c == '-'))
-                .unwrap_or(rest.len());
-            Some(rest[..end].to_string())
-        }
-    }
-    let json = json.trim();
-    let status = field(json, "status").unwrap_or_default();
-    if status != "ok" {
-        let detail = field(json, "detail").unwrap_or_default();
-        if status.is_empty() {
-            return format!("状态文件格式异常：{json}");
-        }
-        return if detail.is_empty() {
-            format!("HostAgent 状态={status}")
-        } else {
-            format!("HostAgent 状态={status}：{detail}")
-        };
-    }
-    let num = |k: &str| {
-        field(json, k)
-            .and_then(|v| v.parse::<i64>().ok())
-            .unwrap_or(0)
-    };
-    let (w, h, bytes, non_black) = (
-        num("width"),
-        num("height"),
-        num("png_bytes"),
-        num("non_black"),
-    );
-    let pct = if w > 0 && h > 0 {
-        100.0 * non_black as f64 / (w as f64 * h as f64)
-    } else {
-        0.0
-    };
-    let frame_note = if frame_present {
-        " · host_frame.png 已落盘"
-    } else {
-        " · host_frame.png 缺失或大小不符"
-    };
-    format!("抓帧成功：{w}×{h} · PNG {bytes} 字节 · 非黑像素 {non_black}（{pct:.1}%）{frame_note}")
+    android_host::summarize_capture_state(json, frame_present)
 }
 
 /// Android 入口，由 NativeActivity 调用（`android.app.lib_name = sglink_android`）。
@@ -920,7 +860,7 @@ fn install_host_probe_handlers(ui: &AppWindow, app: &slint::android::AndroidApp)
             if std::thread::Builder::new()
                 .name("host-probe".into())
                 .spawn(move || {
-                    let result = android_host::run_class_loader_probe(&app);
+                    let result = android_host::jni::run_class_loader_probe(&app);
                     let text = match result {
                         Ok(()) => "类加载 OK：HostProbe → android.media.projection.MediaProjectionManager（Logcat: SgLinkHostProbe）".to_string(),
                         Err(e) => format!("类加载失败：{e}"),
@@ -944,7 +884,7 @@ fn install_host_probe_handlers(ui: &AppWindow, app: &slint::android::AndroidApp)
             let _ = std::thread::Builder::new()
                 .name("host-capture".into())
                 .spawn(move || {
-                    let result = android_host::request_screen_capture(&app);
+                    let result = android_host::jni::request_screen_capture(&app);
                     let text = match result {
                         Ok(()) => "已请求系统录屏授权（startActivityForResult）。结果回调需要 onActivityResult —— android-activity 0.6 未提供，授权后无法继续采集。".to_string(),
                         Err(e) => format!("请求录屏授权失败：{e}"),
@@ -958,14 +898,71 @@ fn install_host_probe_handlers(ui: &AppWindow, app: &slint::android::AndroidApp)
         let weak = weak.clone();
         ui.on_host_frame_clicked(move || {
             let Some(ui) = weak.upgrade() else { return };
-            ui.set_host_agent_status("拉起 HostAgent（AgentActivity → 系统录屏授权 → 抓一帧）…".into());
+            ui.set_host_agent_status("拉起 HostAgent（AgentActivity → 系统录屏授权 → 抓 1 帧）…".into());
             let app = app.clone();
             let weak_for_result = weak.clone();
             let _ = std::thread::Builder::new()
                 .name("host-frame".into())
                 .spawn(move || {
-                    let text = match android_host::start_host_capture(&app) {
-                        Ok(()) => "已拉起 HostAgent：请在弹出的系统框点「Start now」。授权后自动抓一帧，再点「读取抓帧结果」。".to_string(),
+                    let text = match android_host::jni::start_host_capture(&app) {
+                        Ok(()) => "已拉起 HostAgent：请在弹出的系统框点「Start now」。授权后自动抓 1 帧（存 host_frame.png），再点「读取抓帧结果」。".to_string(),
+                        Err(e) => format!("拉起 HostAgent 失败：{e}"),
+                    };
+                    set_ui(&weak_for_result, move |ui| ui.set_host_agent_status(text.into()));
+                });
+        });
+    }
+    {
+        // WP10g（task-58）：抓 10 帧帧率探针——interval=0 = 「尽快」：异步 PNG + 尽快 acquire（测真实帧到达率）。
+        const SEQUENCE_FRAMES: i32 = 10;
+        const SEQUENCE_INTERVAL_MS: i32 = 0;
+        let app = app.clone();
+        let weak = weak.clone();
+        ui.on_host_sequence_clicked(move || {
+            let Some(ui) = weak.upgrade() else { return };
+            ui.set_host_agent_status(
+                format!(
+                    "拉起 HostAgent（AgentActivity → 系统录屏授权 → 抓 {SEQUENCE_FRAMES} 帧，尽快/异步 PNG）…"
+                )
+                .into(),
+            );
+            let app = app.clone();
+            let weak_for_result = weak.clone();
+            let _ = std::thread::Builder::new()
+                .name("host-sequence".into())
+                .spawn(move || {
+                    let text = match android_host::jni::start_host_sequence(
+                        &app,
+                        SEQUENCE_FRAMES,
+                        SEQUENCE_INTERVAL_MS,
+                        false,
+                    ) {
+                        Ok(()) => format!(
+                            "已拉起 HostAgent：请在弹出的系统框点「Start now」。授权后尽快抓 {SEQUENCE_FRAMES} 帧（异步 PNG，只存首帧），完成后再点「读取抓帧结果」。"
+                        ),
+                        Err(e) => format!("拉起 HostAgent 失败：{e}"),
+                    };
+                    set_ui(&weak_for_result, move |ui| ui.set_host_agent_status(text.into()));
+                });
+        });
+    }
+    {
+        // WP10g（task-58）：MediaCodec H.264 探针（VirtualDisplay → encoder input surface → drain）。
+        const CODEC_PROBE_MS: i32 = 3000;
+        let app = app.clone();
+        let weak = weak.clone();
+        ui.on_host_codec_clicked(move || {
+            let Some(ui) = weak.upgrade() else { return };
+            ui.set_host_agent_status(
+                format!("拉起 HostAgent（MediaCodec video/avc 探针，{CODEC_PROBE_MS}ms）…").into(),
+            );
+            let app = app.clone();
+            let weak_for_result = weak.clone();
+            let _ = std::thread::Builder::new()
+                .name("host-codec".into())
+                .spawn(move || {
+                    let text = match android_host::jni::start_host_encoder_probe(&app, CODEC_PROBE_MS) {
+                        Ok(()) => "已拉起 HostAgent（encoder=avc）：请在弹出的系统框点「Start now」。授权后自动编码 3 秒，完成后再点「读取抓帧结果」看帧数/码率。".to_string(),
                         Err(e) => format!("拉起 HostAgent 失败：{e}"),
                     };
                     set_ui(&weak_for_result, move |ui| ui.set_host_agent_status(text.into()));
@@ -983,7 +980,7 @@ fn install_host_probe_handlers(ui: &AppWindow, app: &slint::android::AndroidApp)
             let _ = std::thread::Builder::new()
                 .name("host-result".into())
                 .spawn(move || {
-                    let text = match android_host::read_host_capture(&app) {
+                    let text = match android_host::jni::read_host_capture(&app) {
                         Ok(t) => t,
                         Err(e) => format!("读取抓帧结果失败：{e}"),
                     };
@@ -1003,7 +1000,7 @@ fn install_host_probe_handlers(ui: &AppWindow, app: &slint::android::AndroidApp)
             let _ = std::thread::Builder::new()
                 .name("host-a11y".into())
                 .spawn(move || {
-                    let text = match android_host::enabled_accessibility_services(&app) {
+                    let text = match android_host::jni::enabled_accessibility_services(&app) {
                         Ok(list) if list.is_empty() => {
                             "本应用没有启用的 AccessibilityService（未声明无障碍服务；注入需要 Java Service + manifest）。".to_string()
                         }
@@ -1143,6 +1140,26 @@ mod tests {
             "{text}"
         );
         assert!(host_capture_summary("not json", false).contains("格式异常"));
+    }
+
+    #[test]
+    fn host_capture_multi_frame_and_codec_summaries_are_readable() {
+        let multi = r#"{"status":"ok","mode":"image","width":1080,"height":2220,"png_bytes":271000,"non_black":2264000,"frames":10,"requested_frames":10,"interval_ms":80,"fps":11.79,"fps_moving":0.00,"span_ms":763.0,"duplicate_frames":[1,2,3,4,5,6,7,8,9],"checksums":[7,7,7,7,7,7,7,7,7,7]}"#;
+        let summary = host_capture_summary(multi, true);
+        assert!(summary.contains("多帧抓取成功：1080×2220"), "{summary}");
+        assert!(summary.contains("10/10 帧 · 11.79 fps"), "{summary}");
+        assert!(summary.contains("画面变化 0.00 fps"), "{summary}");
+        assert!(summary.contains("首帧 PNG 271000 字节"), "{summary}");
+        assert!(summary.contains("重复帧 [1,2,3,4,5,6,7,8,9]"), "{summary}");
+        assert!(host_capture_summary(multi, false).contains("缺失"));
+        let codec = r#"{"status":"ok","mode":"avc","codec":"c2.android.avc.encoder hw=false","width":1280,"height":1280,"target_bitrate":4000000,"encoded_frames":18,"key_frames":2,"total_bytes":300000,"kbps":800.0,"frames_per_sec":6.0}"#;
+        let text = host_capture_summary(codec, false);
+        assert!(
+            text.contains("MediaCodec H.264 探针：18 帧 · 6.00 fps · 800 kbps"),
+            "{text}"
+        );
+        assert!(text.contains("关键帧 2"), "{text}");
+        assert!(text.contains("c2.android.avc.encoder"), "{text}");
     }
 
     #[test]

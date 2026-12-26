@@ -1,4 +1,6 @@
-# SgLink Linux CI：fmt/clippy/测试 + 控制面 + NAPI 冒烟（ubuntu runner，Docker 可用）
+# LEGACY / 已停用：旧 M1/CrossDesk Linux CI（fmt/clippy/测试 + 控制面 + NAPI 冒烟 + Docker 构建 client/）。
+# 不再维护；当前 workspace 门禁（fmt/clippy/test + check-conventions --strict）见 workspace-ci.yml
+# （说明：docs/调研-CI门禁现状.md）。保留历史不删除：job 级 `if: false` 永不运行。
 name: linux-ci
 
 on:
@@ -9,6 +11,7 @@ on:
 
 jobs:
   rust-and-web:
+    if: false # LEGACY：旧 CrossDesk client，不再维护；当前门禁见 workspace-ci.yml
     runs-on: ubuntu-22.04
     steps:
       - uses: actions/checkout@v4

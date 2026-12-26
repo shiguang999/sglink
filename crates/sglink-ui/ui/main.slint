@@ -24,16 +24,14 @@ export struct ChatBubble {
     meta: string,
 }
 
-// 远程页 v4：「屏幕墙」设备卡片（示例数据，后续由 Rust 侧填充真实会话）
+// 远程页 v4：「屏幕墙」设备卡片（WP7ab：由真实设备档案生成；占位画面，非真实会话）
 export struct ScreenWallTile {
     name: string,
     device-id: string,
-    online: bool,
-    read-only: bool,
-    link: string,          // "P2P 直连" / "中继" / "局域网直连"
-    quality: string,       // "1080p30 · 12 ms"
-    kind: int,             // 0 = 手机, 1 = 桌面, 2 = 平板（仅用于示例画面）
-    tint: color,
+    group: string,         // 办公 / 家里 / 未分组
+    trusted: bool,         // 档案里的信任标记（不代表在线）
+    kind: int,             // 0 = 手机, 1 = 桌面, 2 = 笔记本, 3 = 平板（由名称推断，仅用于占位画面）
+    tint: color,           // 占位画面色调（由 kind 决定）
 }
 
 // 远程页 v4：「我的设备」本机设备档案
@@ -367,11 +365,11 @@ component ScreenWallTileCard inherits Rectangle {
                 Rectangle { x: 68px; y: 92px; width: parent.width - 84px; height: 18px; border-radius: 7px; background: rgba(255, 255, 255, 0.65); }
             }
 
-            // 状态标签：在线 / 只读 / 离线
+            // 状态标签：档案信任标记（不是在线/连接状态）—— 已信任 / 未信任
             Rectangle {
                 x: 8px;
                 y: 8px;
-                width: 48px;
+                width: 60px;
                 height: 22px;
                 border-radius: 11px;
                 background: rgba(255, 255, 255, 0.94);
@@ -383,18 +381,36 @@ component ScreenWallTileCard inherits Rectangle {
                         width: 6px;
                         height: 6px;
                         border-radius: 3px;
-                        background: root.tile.online && !root.tile.read-only ? Theme.success : #94A3B8;
+                        background: root.tile.trusted ? Theme.success : #94A3B8;
                     }
                     Text {
-                        text: !root.tile.online ? "离线" : root.tile.read-only ? "只读" : "在线";
+                        text: root.tile.trusted ? "已信任" : "未信任";
                         font-size: 10px;
                         font-weight: 700;
-                        color: root.tile.online && !root.tile.read-only ? #15803D : #64748B;
+                        color: root.tile.trusted ? #15803D : #64748B;
                     }
                 }
             }
 
-            // 更多按钮（示例）
+            // 占位提示角标：这不是实时画面
+            Rectangle {
+                x: parent.width - 64px;
+                y: parent.height - 28px;
+                width: 56px;
+                height: 20px;
+                border-radius: 10px;
+                background: rgba(15, 23, 42, 0.55);
+                Text {
+                    text: "档案预览";
+                    font-size: 9.5px;
+                    font-weight: 600;
+                    color: rgba(255, 255, 255, 0.86);
+                    horizontal-alignment: TextHorizontalAlignment.center;
+                    vertical-alignment: TextVerticalAlignment.center;
+                }
+            }
+
+            // 更多按钮（占位）
             Rectangle {
                 x: parent.width - 32px;
                 y: 8px;
@@ -412,38 +428,22 @@ component ScreenWallTileCard inherits Rectangle {
                 }
             }
 
-            // hover：接管操控 / 放大（只读设备只提供放大）
+            // hover：连接后才会接管操控；这里只提示点击后的行为
             Rectangle {
                 visible: tile-touch.has-hover;
                 background: rgba(15, 23, 42, 0.52);
-                if !root.tile.read-only: Rectangle {
-                    x: (parent.width - 132px) / 2;
+                Rectangle {
+                    x: (parent.width - 112px) / 2;
                     y: (parent.height - 28px) / 2;
-                    width: 76px;
+                    width: 112px;
                     height: 28px;
                     border-radius: 9px;
                     background: Theme.accent;
                     Text {
-                        text: "接管操控";
+                        text: "去连接 →";
                         font-size: 11px;
                         font-weight: 700;
                         color: white;
-                        horizontal-alignment: TextHorizontalAlignment.center;
-                        vertical-alignment: TextVerticalAlignment.center;
-                    }
-                }
-                Rectangle {
-                    x: root.tile.read-only ? (parent.width - 48px) / 2 : (parent.width - 132px) / 2 + 84px;
-                    y: (parent.height - 28px) / 2;
-                    width: 48px;
-                    height: 28px;
-                    border-radius: 9px;
-                    background: white;
-                    Text {
-                        text: "放大";
-                        font-size: 11px;
-                        font-weight: 700;
-                        color: #0F172A;
                         horizontal-alignment: TextHorizontalAlignment.center;
                         vertical-alignment: TextVerticalAlignment.center;
                     }
@@ -477,13 +477,13 @@ component ScreenWallTileCard inherits Rectangle {
             VerticalLayout {
                 spacing: 2px;
                 Text {
-                    text: root.tile.link;
+                    text: "档案设备";
                     font-size: 10px;
                     color: #64748B;
                     horizontal-alignment: TextHorizontalAlignment.right;
                 }
                 Text {
-                    text: root.tile.quality;
+                    text: "未建立会话";
                     font-size: 10px;
                     color: #64748B;
                     horizontal-alignment: TextHorizontalAlignment.right;
@@ -534,6 +534,66 @@ component AddWallTileCard inherits Rectangle {
     TouchArea {
         mouse-cursor: pointer;
         clicked => { root.clicked(); }
+    }
+}
+
+// 屏幕墙空态（WP7ab）：左=状态说明，右=添加入口。显式坐标，避免软件渲染下布局错位。
+component EmptyWallState inherits Rectangle {
+    // 档案数（device-total-count）：0 → 「还没有设备」；>0 且屏幕墙为空 → 「没有已信任的设备」
+    in property <int> total-count: 0;
+    in property <string> load-error: "";
+    in property <string> store-path: "";
+    callback add-device();
+
+    width: 992px;
+    height: 442px;
+    background: transparent;
+
+    // 左卡：空态说明
+    Rectangle {
+        x: 0px; y: 0px; width: 658px; height: 442px;
+        border-radius: 14px; background: white;
+        border-width: 1px; border-color: Theme.border;
+        // 图标：2×2 小方格组成的屏幕墙符号（纯 Rectangle，不依赖特殊字形）
+        Rectangle {
+            x: (parent.width - 48px) / 2;
+            y: 118px; width: 48px; height: 48px; border-radius: 24px;
+            background: #EFF6FF;
+            Rectangle { x: 12px; y: 12px; width: 10px; height: 10px; border-radius: 3px; background: Theme.accent; }
+            Rectangle { x: 26px; y: 12px; width: 10px; height: 10px; border-radius: 3px; background: Theme.accent; }
+            Rectangle { x: 12px; y: 26px; width: 10px; height: 10px; border-radius: 3px; background: Theme.accent; }
+            Rectangle { x: 26px; y: 26px; width: 10px; height: 10px; border-radius: 3px; background: Theme.accent; }
+        }
+        Text {
+            x: 24px; y: 184px; width: parent.width - 48px;
+            text: root.total-count == 0
+                ? "还没有设备 · 去「我的设备」添加"
+                : (root.load-error != "" ? "设备档案读取失败" : "没有已信任的设备");
+            font-size: 14px; font-weight: 700; color: Theme.text;
+            horizontal-alignment: TextHorizontalAlignment.center;
+        }
+        Text {
+            x: 24px; y: 212px; width: parent.width - 48px;
+            text: root.total-count == 0
+                ? (root.load-error != ""
+                    ? "读取设备档案失败：" + root.load-error
+                    : "连接一次设备后会自动记录到本机档案 · 档案保存在 " + root.store-path)
+                : "在「我的设备」里点设备行的「…」切换信任，或切回「全部设备」";
+            font-size: 11.5px; color: Theme.faint;
+            horizontal-alignment: TextHorizontalAlignment.center;
+            overflow: elide;
+        }
+    }
+
+    // 右卡：添加入口（与网格里的 AddWallTileCard 同款）
+    Rectangle {
+        x: 670px; y: 0px; width: 322px; height: 196px;
+        border-radius: 14px; background: #F8FAFC;
+        border-width: 1px; border-color: #CBD5E1;
+        AddWallTileCard {
+            x: 0px; y: 0px; width: parent.width; height: parent.height;
+            clicked => { root.add-device(); }
+        }
     }
 }
 
@@ -593,15 +653,14 @@ export component MainWindow inherits Window {
         { address: "192.168.1.20:9587", place: "家里", time-label: "昨天", online: true, tint: #DBEAFE },
         { address: "office.example.net:9587", place: "办公室", time-label: "3 天前", online: false, tint: #E2E8F0 }
     ];
-    in-out property <[ScreenWallTile]> screen-wall-tiles: [
-        { name: "我的手机 · Pixel 8", device-id: "621 359 144", online: true, read-only: false, link: "P2P 直连", quality: "1080p30 · 12 ms", kind: 0, tint: #DBEAFE },
-        { name: "办公室电脑", device-id: "870 123 456", online: true, read-only: false, link: "P2P 直连", quality: "1080p30 · 20 ms", kind: 1, tint: #DBEAFE },
-        { name: "MacBook Pro", device-id: "246 813 579", online: true, read-only: true, link: "中继", quality: "1080p30 · 48 ms", kind: 1, tint: #E0E7FF },
-        { name: "客厅平板", device-id: "512 908 337", online: true, read-only: false, link: "P2P 直连", quality: "1080p30 · 16 ms", kind: 2, tint: #D1FAE5 },
-        { name: "备用手机", device-id: "335 700 218", online: true, read-only: true, link: "中继", quality: "720p30 · 60 ms", kind: 0, tint: #FEF3C7 }
-    ];
-    in-out property <int> screen-wall-readonly-count: 2;
-    in-out property <string> screen-wall-metrics: "3 直连 / 2 中继 · 下行 3.2 MB/s · 平均 26 ms";
+    // 屏幕墙（WP7ab）：默认空 → 空态；由 Rust `refresh_devices` 从真实档案填充（无 demo 数据）。
+    // screen-wall-tiles 只含当前筛选（全部 / 已信任）命中的设备；总数/已信任数始终是整份档案。
+    in-out property <[ScreenWallTile]> screen-wall-tiles: [];
+    in-out property <int> screen-wall-filter-index: 0;    // 0 全部设备 / 1 已信任
+    in-out property <string> screen-wall-filter-label: "全部设备";
+    in-out property <string> screen-wall-status: "0 台档案 · 0 台已信任";
+    in-out property <string> screen-wall-metrics: "0 台档案 · 0 台已信任 · 0 台从未连接";
+    in-out property <string> screen-wall-notice: "";
     // 真实档案数据：device-records 只含当前过滤/搜索命中的设备（Rust 计算）；
     // device-total-count / trusted-device-count 是档案总数/已信任数，不受过滤影响。
     // 空档案由 Rust 清空为 [] → 页面显示空态（不注入 demo 数据）。
@@ -614,7 +673,7 @@ export component MainWindow inherits Window {
     in-out property <string> device-load-error: "";
     in-out property <string> device-notice: "";
     callback add-device();
-    callback screen-wall-filter();
+    callback screen-wall-filter(int);       // 0 全部设备 → 1 已信任 → 0（循环切换）
     callback screen-wall-compact();
     callback screen-wall-fullscreen();
     callback screen-wall-select();
@@ -1183,19 +1242,20 @@ export component MainWindow inherits Window {
                 }
 
                 // ============================================================ 屏幕墙 ============================================================
+                // WP7ab：真实设备档案驱动（空态 = 无档案；卡片 = 档案条目 + 占位画面，非实时会话）。
                 if root.remote-tab == 2: VerticalLayout {
                     spacing: 10px;
 
-                    // ---------- 顶部工具栏：标题 + 状态胶囊 + 网络指标 + 操作 ----------
+                    // ---------- 顶部工具栏：标题 + 档案状态胶囊 + 指标 + 操作 ----------
                     HorizontalLayout {
                         spacing: 8px;
                         cross-axis-alignment: center;
                         Text {
                             text: "屏幕墙"; font-size: 15px; font-weight: 700; color: Theme.text;
                         }
-                        // 绿色状态胶囊
+                        // 档案状态胶囊（只陈述档案事实：台数 / 已信任数；不宣称在线）
                         Rectangle {
-                            width: 176px; height: 28px; border-radius: 14px; background: #ECFDF5;
+                            height: 28px; border-radius: 14px; background: #ECFDF5;
                             HorizontalLayout {
                                 padding-left: 11px; padding-right: 11px; spacing: 5px;
                                 cross-axis-alignment: center;
@@ -1203,7 +1263,7 @@ export component MainWindow inherits Window {
                                     width: 7px; height: 7px; border-radius: 3.5px; background: Theme.success;
                                 }
                                 Text {
-                                    text: "已连接 " + root.screen-wall-tiles.length + " 台 · " + root.screen-wall-readonly-count + " 台只读";
+                                    text: root.screen-wall-status;
                                     font-size: 12px; font-weight: 700; color: #15803D;
                                 }
                             }
@@ -1214,8 +1274,10 @@ export component MainWindow inherits Window {
                         }
                         Rectangle { horizontal-stretch: 1; }
                         ToolButton {
-                            width: 86px; label: "全部设备 ▾";
-                            clicked => { root.screen-wall-filter(); }
+                            width: 92px; label: root.screen-wall-filter-label + " ▾";
+                            clicked => {
+                                root.screen-wall-filter(root.screen-wall-filter-index == 0 ? 1 : 0);
+                            }
                         }
                         ToolButton {
                             width: 82px; label: "精简模式";
@@ -1235,56 +1297,64 @@ export component MainWindow inherits Window {
                         }
                     }
 
-                    // ---------- 网格：3 列 × 2 行（5 张设备卡 + 添加设备卡） ----------
-                    // 说明：Slint 中 visible:false 的布局子项仍会占位，所以这里按固定槽位用 `if`
-                    // 条件渲染，保证「添加设备」卡紧跟在实际设备卡之后（默认 5 台 = 3 + 2 + 添加）。
-                    HorizontalLayout {
-                        spacing: 12px;
-                        if root.screen-wall-tiles.length > 0: ScreenWallTileCard {
-                            horizontal-stretch: 1;
-                            tile: root.screen-wall-tiles[0];
-                            clicked => { root.screen-wall-tile-open(0); }
+                    // ---------- 有空档案时：网格（每行 3 张；超过 6 台显示页内提示） ----------
+                    // 说明：不改用 `Flickable` + 嵌套 `for` 的 `HorizontalLayout`（软件渲染下约束
+                    // 不稳），这里用显式行列坐标：每格 322×196（与 ScreenWallTileCard 同高），列步进
+                    // 334（3 × 322 + 2 × 12 = 990，主区 1040 − 两侧 24 内边距 = 992），行步进 208（+12 间距）。
+                    // 第 6 格之后的档案仍计入指标，但不在本页卡片区出现（见下方提示条）。
+                    if root.screen-wall-tiles.length > 0: VerticalLayout {
+                        spacing: 0px;
+                        Rectangle {
+                            width: 100%;
+                            height: 404px;
+                            background: transparent;
+                            for index in Math.min(6, root.screen-wall-tiles.length): ScreenWallTileCard {
+                                x: Math.mod(index, 3) * 334px;
+                                y: Math.floor(index / 3) * 208px;
+                                width: 322px;
+                                tile: root.screen-wall-tiles[index];
+                                clicked => { root.screen-wall-tile-open(index); }
+                            }
                         }
-                        if root.screen-wall-tiles.length > 1: ScreenWallTileCard {
-                            horizontal-stretch: 1;
-                            tile: root.screen-wall-tiles[1];
-                            clicked => { root.screen-wall-tile-open(1); }
-                        }
-                        if root.screen-wall-tiles.length > 2: ScreenWallTileCard {
-                            horizontal-stretch: 1;
-                            tile: root.screen-wall-tiles[2];
-                            clicked => { root.screen-wall-tile-open(2); }
-                        }
-                        if root.screen-wall-tiles.length < 3: AddWallTileCard {
-                            horizontal-stretch: 1;
-                            clicked => { root.add-device(); }
+                        // 超过 6 台：提示未在本页展示的台数（不静默截断）。
+                        if root.screen-wall-tiles.length > 6: Text {
+                            text: "还有 " + (root.screen-wall-tiles.length - 6) + " 台档案未在屏幕墙展示（屏幕墙最多显示 6 台）· 全部 " + root.screen-wall-tiles.length + " 台可在「我的设备」查看";
+                            font-size: 11px; color: Theme.muted; overflow: elide;
                         }
                     }
-                    HorizontalLayout {
-                        spacing: 12px;
-                        if root.screen-wall-tiles.length > 3: ScreenWallTileCard {
-                            horizontal-stretch: 1;
-                            tile: root.screen-wall-tiles[3];
-                            clicked => { root.screen-wall-tile-open(3); }
-                        }
-                        if root.screen-wall-tiles.length > 4: ScreenWallTileCard {
-                            horizontal-stretch: 1;
-                            tile: root.screen-wall-tiles[4];
-                            clicked => { root.screen-wall-tile-open(4); }
-                        }
-                        if root.screen-wall-tiles.length > 5: ScreenWallTileCard {
-                            horizontal-stretch: 1;
-                            tile: root.screen-wall-tiles[5];
-                            clicked => { root.screen-wall-tile-open(5); }
-                        }
-                        if root.screen-wall-tiles.length >= 3 && root.screen-wall-tiles.length < 6: AddWallTileCard {
-                            horizontal-stretch: 1;
+
+                    // 档案 ≤ 5 台时（未满 3×2 六格）：行内添加入口 + 档案来源说明。
+                    if root.screen-wall-tiles.length > 0 && root.screen-wall-tiles.length < 6: HorizontalLayout {
+                        padding-left: 2px;
+                        spacing: 8px;
+                        cross-axis-alignment: center;
+                        ToolButton {
+                            width: 124px; label: "＋ 添加设备"; primary: true;
                             clicked => { root.add-device(); }
                         }
+                        Text {
+                            text: "连接成功后会写入最近连接时间并刷新屏幕墙；名称 / 分组 / 信任在「我的设备」管理。";
+                            font-size: 11px; color: Theme.muted; overflow: elide;
+                        }
+                    }
+
+                    // ---------- 空态：无档案 / 已信任筛选无命中 / 加载失败 ----------
+                    if root.screen-wall-tiles.length == 0: EmptyWallState {
+                        total-count: root.device-total-count;
+                        load-error: root.device-load-error;
+                        store-path: root.device-store-path;
+                        add-device => { root.add-device(); }
+                    }
+
+                    // ---------- 页内提示（连接 / 信任切换 / 工具占位） ----------
+                    if root.screen-wall-notice != "": Text {
+                        text: root.screen-wall-notice;
+                        font-size: 11px; color: Theme.accent; overflow: elide;
                     }
 
                     Rectangle { vertical-stretch: 1; }
                 }
+
 
                 // ============================================================ 我的设备 ============================================================
                 if root.remote-tab == 3: VerticalLayout {

@@ -377,11 +377,19 @@ fn main() -> Result<(), slint::PlatformError> {
             let Some(record) = ui.get_device_records().row_data(row) else {
                 return;
             };
-            let notice = format!(
-                "「{}」：重命名 / 分组 / 信任请在 {} 维护（管理菜单后续接入）",
-                record.name,
-                archive.display_path()
-            );
+            let name = record.name.to_string();
+            // WP7ab：⋯ 单击切换信任标记（DeviceStore::set_trusted + 原子保存），
+            // 随后同时刷新「我的设备」与「屏幕墙」。保存失败时 store 已回滚，只提示。
+            let notice = match archive.toggle_trusted(&record.device_id) {
+                Ok((id, trusted)) => {
+                    refresh_devices(&ui, &archive);
+                    format!(
+                        "「{name}」（{id}）已{} · 信任标记不影响连接码校验",
+                        if trusted { "信任" } else { "取消信任" }
+                    )
+                }
+                Err(error) => format!("「{name}」信任切换失败：{error}"),
+            };
             ui.set_device_notice(notice.clone().into());
             service.log(format!("[设备] {notice}"));
         });
@@ -400,6 +408,84 @@ fn main() -> Result<(), slint::PlatformError> {
             );
             ui.set_device_notice(notice.clone().into());
             service.log(format!("[设备] {notice}"));
+        });
+    }
+
+    // 屏幕墙（WP7ab）：真实档案卡片 → 点击填入 ID 并复用 `connect_from_input`；
+    // 筛选（全部 / 已信任）由 Rust 重算 `screen-wall-tiles`；其余工具按钮先做提示。
+    {
+        let window_weak = window.as_weak();
+        let connect_context = connect_context.clone();
+        window.on_screen_wall_tile_open(move |index| {
+            let Some(ui) = window_weak.upgrade() else {
+                return;
+            };
+            let Ok(row) = usize::try_from(index) else {
+                return;
+            };
+            let Some(tile) = ui.get_screen_wall_tiles().row_data(row) else {
+                return;
+            };
+            let Some(device_id) = remote_flow::canonical_device_id(&tile.device_id) else {
+                ui.set_screen_wall_notice(
+                    format!(
+                        "设备「{}」的 ID 无法用于连接（{}）",
+                        tile.name, tile.device_id
+                    )
+                    .into(),
+                );
+                return;
+            };
+            ui.set_remote_id_input(device_id.as_str().into());
+            ui.set_remote_tab(0);
+            ui.set_screen_wall_notice(
+                format!("已填入设备 ID：{device_id}（{}）", tile.name).into(),
+            );
+            // 与「我的设备 → 连接」「连接」按钮完全相同的流程：缺 6 位连接码时切到 ID
+            // 连接页并提示补码，用户填写后点「连接」即可继续。
+            connect_from_input(&ui, &connect_context);
+        });
+    }
+    {
+        let window_weak = window.as_weak();
+        let archive = device_archive.clone();
+        window.on_screen_wall_filter(move |filter| {
+            let Some(ui) = window_weak.upgrade() else {
+                return;
+            };
+            let filter = devices::normalize_wall_filter(filter);
+            ui.set_screen_wall_filter_index(filter);
+            refresh_devices(&ui, &archive);
+        });
+    }
+    {
+        let window_weak = window.as_weak();
+        window.on_screen_wall_compact(move || {
+            if let Some(ui) = window_weak.upgrade() {
+                ui.set_screen_wall_notice(
+                    "精简模式：屏幕墙目前只显示档案卡片，暂不支持切换（会话列表接入后生效）".into(),
+                );
+            }
+        });
+    }
+    {
+        let window_weak = window.as_weak();
+        window.on_screen_wall_fullscreen(move || {
+            if let Some(ui) = window_weak.upgrade() {
+                ui.set_screen_wall_notice(
+                    "全屏：屏幕墙暂无实时会话可全屏（连接设备后生效）".into(),
+                );
+            }
+        });
+    }
+    {
+        let window_weak = window.as_weak();
+        window.on_screen_wall_select(move || {
+            if let Some(ui) = window_weak.upgrade() {
+                ui.set_screen_wall_notice(
+                    "多选：屏幕墙暂不支持批量操作；点击卡片可直接填写设备 ID 并发起连接".into(),
+                );
+            }
         });
     }
 
@@ -758,6 +844,18 @@ fn main() -> Result<(), slint::PlatformError> {
 
     if std::env::var("SGLINK_OPEN_PROFILE").as_deref() == Ok("1") {
         window.set_page(4);
+    }
+
+    // 自动化/截图用：SGLINK_OPEN_WALL=1（或 2 = 只看已信任）启动即打开「远程 → 屏幕墙」。
+    if let Ok(open_wall) = std::env::var("SGLINK_OPEN_WALL")
+        && !open_wall.trim().is_empty()
+    {
+        window.set_page(0);
+        window.set_remote_tab(2);
+        if open_wall.trim() == "2" {
+            window.set_screen_wall_filter_index(devices::WALL_FILTER_TRUSTED);
+            refresh_devices(&window, &device_archive);
+        }
     }
 
     window.set_battery("86%".into());
@@ -1340,7 +1438,8 @@ fn refresh(ui: &MainWindow, service: &LinkService, remote: &RemoteFlowState) {
 }
 
 /// 用真实设备档案重算「我的设备」列表：过滤/搜索 → Slint `DeviceRecord` 模型，
-/// 同时更新档案总数、已信任数、档案路径与加载错误（空态显示用）。
+/// 同时更新档案总数、已信任数、档案路径与加载错误（空态显示用），并联动刷新
+/// 「屏幕墙」（[`refresh_screen_wall`]）。
 ///
 /// `device-records` 只是当前过滤/搜索的命中结果；`device-total-count` 与
 /// `trusted-device-count` 始终来自整份档案（不受过滤影响）。
@@ -1365,4 +1464,45 @@ fn refresh_devices(ui: &MainWindow, archive: &DeviceArchive) {
     ui.set_trusted_device_count(i32::try_from(page.trusted).unwrap_or(i32::MAX));
     ui.set_device_store_path(archive.display_path().into());
     ui.set_device_load_error(archive.load_error().unwrap_or("").into());
+    refresh_screen_wall(ui, archive);
+}
+
+/// 用真实设备档案重算「屏幕墙」模型与文案（WP7ab）：筛选后的卡片 → Slint
+/// `ScreenWallTile` 模型，指标只陈述档案事实（台数 / 已信任 / 从未连接）。
+///
+/// 在线 / 链路 / 时延 / 只读等会话字段不在档案里，因此不写入模型：卡片只显示
+/// 档案名称、展示 ID、分组、信任标记与占位画面（`tint` 由头像类型决定）。
+fn refresh_screen_wall(ui: &MainWindow, archive: &DeviceArchive) {
+    let filter = devices::normalize_wall_filter(ui.get_screen_wall_filter_index());
+    let page = archive.wall(filter, devices::current_unix());
+    let tiles: Vec<ScreenWallTile> = page
+        .tiles
+        .iter()
+        .map(|tile| ScreenWallTile {
+            name: tile.name.as_str().into(),
+            device_id: tile.display_id.as_str().into(),
+            group: tile.group_label.as_str().into(),
+            trusted: tile.trusted,
+            kind: tile.kind,
+            tint: wall_tint(tile.tint),
+        })
+        .collect();
+    ui.set_screen_wall_tiles(std::rc::Rc::new(slint::VecModel::from(tiles)).into());
+    ui.set_screen_wall_filter_index(page.filter);
+    ui.set_screen_wall_filter_label(
+        devices::WALL_FILTER_LABELS[usize::from(page.filter == devices::WALL_FILTER_TRUSTED)]
+            .into(),
+    );
+    ui.set_screen_wall_status(page.status.as_str().into());
+    ui.set_screen_wall_metrics(page.metrics.as_str().into());
+}
+
+/// 屏幕墙占位画面色调（按头像类型）：手机 / 桌面 / 笔记本 / 平板。
+fn wall_tint(tint: i32) -> slint::Color {
+    match tint {
+        1 => slint::Color::from_rgb_u8(0xDB, 0xEA, 0xFE),
+        2 => slint::Color::from_rgb_u8(0xE0, 0xE7, 0xFF),
+        3 => slint::Color::from_rgb_u8(0xD1, 0xFA, 0xE5),
+        _ => slint::Color::from_rgb_u8(0xFE, 0xF3, 0xC7),
+    }
 }

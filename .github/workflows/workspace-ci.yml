@@ -1,0 +1,94 @@
+# SPDX-License-Identifier: AGPL-3.0-or-later
+#
+# SgLink 当前 workspace 门禁（与 scripts/verify-all.sh --strict 等价）。
+# 旧 M1/CrossDesk workflow（linux-ci / android-apk / macos-app / macos-ios / windows-build）
+# 已用 job 级 `if: false` 停用并保留历史；说明见 docs/调研-CI门禁现状.md。
+#
+# 触发：push（dsh-1.0 / main）、pull_request（任意分支）、workflow_dispatch。
+# 注意：主仓库在 Gitee；本文件只在 GitHub 镜像仓库 / 启用 GitHub Actions 时运行。
+name: workspace-ci
+
+on:
+  push:
+    branches: [dsh-1.0, main]
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+# 同一 PR/分支的新推送取消上一轮未完成的运行；push/main 不互相取消。
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+env:
+  CARGO_TERM_COLOR: always
+  # 仓库 rust-toolchain.toml 固定 1.100.1；CI 不覆盖它（rustup 自动按它装工具链）。
+  RUST_BACKTRACE: 1
+
+jobs:
+  # 唯一的门禁 job：fmt → clippy → test → conventions --strict。
+  # 不依赖显示器 / 声卡 / GPU / dbus 会话：只跑构建与单测，headless 即可。
+  # 步骤与 scripts/verify-all.sh --strict 一致，但拆成独立 step 便于一眼看出哪一步失败。
+  workspace-gate:
+    name: workspace gate (ubuntu, rust 1.100.1)
+    runs-on: ubuntu-latest
+    timeout-minutes: 120
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: "Rust toolchain (rust-toolchain.toml: 1.100.1 + rustfmt/clippy)"
+        # 不用 dtolnay@stable：仓库 rust-toolchain.toml 钉了 1.100.1；rustup 自动按它安装。
+        run: |
+          rustup show
+          rustc --version
+          cargo --version
+
+      - name: Cache cargo
+        uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: ". -> target"
+          cache-on-failure: false
+
+      - name: Linux system dependencies
+        # 依赖来源（按 Cargo.lock 在本机 cargo tree 静态核对，未在 Linux 实跑）：
+        #   - openh264-sys2 0.9.10（source）：C 编译器（build-essential 自带 gcc）+ nasm 汇编
+        #   - opusic-sys 0.7.9（bundled）：cmake + C 编译器
+        #   - libspa-sys / pipewire-sys 0.10.1：system-deps 找 libspa-0.2 / libpipewire-0.3，
+        #     bindgen 需要 libclang（libclang-dev）
+        #   - alsa-sys 0.4：pkg-config 找 alsa.pc（libasound2-dev）
+        #   - winit / slint femtovg：x11-dl / xkbcommon-dl / glutin（x11/glx）动态加载，运行时才需要
+        #     libX11/libxcb/libxkbcommon/libGL/libEGL；headless 下 cargo test 不需要显示器
+        #   - fontconfig / freetype：Slint 文本渲染；pkg-config 供上述 *-sys 探测
+        # 安装失败会直接让 job 失败（不用 `|| true`，避免带着缺库继续跑）。
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends \
+            build-essential pkg-config cmake nasm clang libclang-dev \
+            libasound2-dev \
+            libpipewire-0.3-dev libspa-0.2-dev \
+            libx11-dev libxcb1-dev libxkbcommon-dev libxkbcommon-x11-dev \
+            libxcursor-dev libxrandr-dev libxi-dev libxinerama-dev libxtst-dev \
+            libgl1-mesa-dev libegl1-mesa-dev libegl1 \
+            libfontconfig1-dev libfreetype6-dev libdbus-1-dev libfribidi-dev \
+            libharfbuzz-dev
+
+      - name: Ensure CI scripts are executable
+        # 仓库里脚本有可执行位；防止某些 clone/上传方式丢失可执行位。
+        run: |
+          chmod +x scripts/check-conventions.sh scripts/verify-all.sh
+          bash -n scripts/check-conventions.sh scripts/verify-all.sh
+
+      - name: cargo fmt
+        run: cargo fmt --all -- --check
+
+      - name: cargo clippy
+        run: cargo clippy --workspace --all-targets -- -D warnings
+
+      - name: cargo test
+        run: cargo test --workspace
+
+      - name: check conventions (strict)
+        run: ./scripts/check-conventions.sh --strict
+

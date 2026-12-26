@@ -2,7 +2,7 @@
 
 **跨平台设备互联 + 远程控制**（Rust 为主）。
 
-> **当前阶段（2026-12-26，goal round 28）**：**只做远程控制**（Windows / macOS / Linux / Android + Web 客户端），**互联下一期**。开发中（**S0–S14 已完成**，S15 待继续）。
+> **当前阶段（2026-12-26，goal round 29）**：**只做远程控制**（Windows / macOS / Linux / Android + Web 客户端），**互联下一期**。开发中（**S0–S15 已完成**，S16 待继续）。
 > 权威设计：[连接与端口方案 v7](docs/连接与端口方案-v7-四级回落.md) · [技术框架选型 v5](docs/技术框架选型-v5-全平台与音视频.md) · [开发计划 v8](docs/计划-v8-实施计划.md) · [远程页 v4 原型](docs/design/proto/remote-v4.html) · [文档索引](docs/README.md)
 
 许可证：**AGPL-3.0-or-later**（见 [LICENSE](LICENSE)）。第三方许可见 [ATTRIBUTION](third_party/ATTRIBUTION.md)；参考项目许可审计见 [参考-许可审计](docs/参考-许可审计-desk-gitea-demo.md)。
@@ -94,9 +94,12 @@
 | **Android 被控端抓一帧**（HostAgent 透明 Activity → MediaProjection → VirtualDisplay → ImageReader → PNG） | ✅ 实测 1080×2220 PNG 272030 字节 / 非黑 94.4%；取消路径 OK；截图 76–79 |
 | **VideoToolbox 硬编探测** | ✅ 本机 HW 编码器可用（noise 8.4ms vs 软编 48.4ms）；crate 需 Swift 5.9 被阻 → 未接入；`vt-probe` feature |
 | **Android 音频调研 + IME 竞态修复** | ✅ cpal AAudio 后端 `cargo check --target android` 通过（未进 APK）；IME 加 live 镜像（未复测） |
-| 公网真实 CA、Android 被控连续采集/编码/注入、硬编接入、Android 音频集成、IME 复测、Windows/Linux 验证 | ⏳ S15+ |
+| **屏幕墙接真实档案**（档案→tiles；空态；tile-open→连接；device-more→toggle trusted） | ✅ 45 unit + 7 integration；截图 80–83 |
+| **CI 门禁更新**（workspace-ci.yml + 旧 workflow 停用 + apt 依赖） | ✅ YAML 校验通过（未在 Actions 实跑）；调研-CI门禁现状 |
+| **Android 被控端多帧 + MediaCodec 探针** | ✅ 多帧 4/10 帧 9.87fps；**MediaCodec H.264 11 帧 / 321 kbps / 3.66 fps**（hw=false）；截图 84–87 |
+| 公网真实 CA、Android 被控→网络推流/注入、硬编接入、Android 音频集成、IME 复测、Windows/Linux 验证 | ⏳ S16+ |
 
-**验证**：`cargo test --workspace` → **710 passed, 0 failed**（S14 末）；clippy workspace 干净；fmt；`check-conventions --strict` 通过。
+**验证**：`cargo test --workspace` → **716 passed, 0 failed**（S15 末）；clippy workspace 干净；fmt；`check-conventions --strict` 通过。
 
 ---
 

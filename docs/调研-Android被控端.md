@@ -218,3 +218,68 @@ $ADB exec-out run-as com.sglink.android cat files/host_frame.png > /tmp/android-
 ```
 
 坐标备注（本机 Pixel_3a_API_34，1080×2220）：「抓一帧（被控）」≈ (310, 2010)、「读取抓帧结果」≈ (770, 2010)；授权框「Start now」≈ (843, 1434)、「Cancel」≈ (215, 1434)。不同 ROM/分辨率需重新定位。
+
+## 9. WP10g（task-58）：连续多帧探针 + MediaCodec H.264 探针（已实测，模拟器 16:38 最终一轮）
+
+> 结论先行：**MediaCodec 走通了**——`VirtualDisplay` 直接输出到 `MediaCodec.createInputSurface()`（`video/avc`，`COLOR_FormatSurface`）→ drain 出真实 H.264 包（1 个 config 33B + 1 个关键帧 50031B + 9 个 P 帧，3s 共 11 帧 / 120746B / 321 kbps）；挂的是模拟器软件编码器 `c2.android.avc.encoder hw=false`。**多帧探针**能连续取帧并统计 fps/耗时，但模拟器上静态页面（连接页无画面变化）`VirtualDisplay` 几乎不产新帧：**尽快模式实测 10 帧只拿到 4 帧（9.87 fps，时间窗 304 ms，4 帧内容相同=静态画面）**，**限速 80ms 模式实测 2–3 帧（1.24 fps，每帧处理 0.86s）**；两者都标 `completion: partial`。没拿到 10/10 —— 瓶颈是模拟器 `VirtualDisplay` 在静态 UI 下的刷新节拍（~850ms 一帧、处理期间再来的 3 张成了同内容突发帧），不是 PNG 处理或 ImageReader 容量。未做编码流→Rust→`sglink-stream` 发送。
+
+### 9.1 改动清单
+
+| 文件 | 改动 |
+|---|---|
+| `apps/android/host/src/com/sglink/hostprobe/AgentActivity.java` | Intent extras：`frames`(1..120, 默认 1)/`interval_ms`(0..5000, 默认 80)/`save_all`(1=每帧存 `files/host_frames/frame_XX.png`)/`encoder`(`avc`=MediaCodec 探针)/`bitrate`/`fps`/`duration_ms`/`width`/`height`。`ImageReader` maxImages=3 → `acquireLatestImage` 10ms 轮询；每帧 `arrival/acquire/pixels/compress/write/completed`（elapsedRealtime 基准）→ JSON 数组。多帧收尾算 `fps`（帧到达首尾跨度）、`fps_moving`/`moving_frames`（画面有变化）、`duplicate_frames`（相邻 checksum 相同且间隔≥10ms）、`burst_frames`、`checksum`/`png_bytes_per_frame`。单帧（frames=1）与 WP10e 字段完全兼容（`png_bytes`/`non_black`/`row_stride`/…）。**`interval_ms=0` → 异步模式**：acquire 循环只在捕获 HandlerThread 上跑（不碰 PNG），每帧在 3 线程池里做像素统计+PNG；收齐/到点后停投影、release display、close reader、等 PNG 线程结束 → `finishImageSession`。新增 `MediaCodec` 探针（`startCodecCapture`/`drainCodec`/`finishCodecSession`）：默认 1280 长边等比缩放、偶数对齐（1080×2220→622×1280；注：`(int)floor(src*scale)/2*2`，宽 622 非 16 对齐），`KEY_BIT_RATE`/`KEY_FRAME_RATE`/`KEY_I_FRAME_INTERVAL=1`/`KEY_REPEAT_PREVIOUS_FRAME_AFTER`，`video/avc` 失败回退 `video/hevc`，drain 统计 `encoded_frames`/`key_frames`/`config_packets`/`total_bytes`/`key_bytes`/`kbps`/`first_output_ms`/`first_key_ms`/`frames_per_sec`，只写 `host_capture.json` 不写 PNG。 |
+| `apps/android/host/src/com/sglink/hostprobe/CaptureService.java` | 先用最小通知 `startForeground(FOREGROUND_SERVICE_TYPE_MEDIA_PROJECTION)`（5 秒约束），再建通知渠道并用同一 id `notify` 成「正在抓取 N 帧」；Intent extra `frames`。 |
+| `apps/android/rust/src/android_host.rs` | 纯函数部分：`json_field` 支持 `.`（fps/avg_rgb）与 `[...]` 数组（duplicate_frames）；新增 `summarize_capture_state` 的 `mode=avc` 与多帧分支（「多帧抓取成功：W×H · n/req 帧（未收齐） · X fps（画面变化 Y fps · S ms）…」「MediaCodec H.264 探针：N 帧 · X fps · R kbps…」）。 |
+| `apps/android/rust/src/android_host_jni.rs`（新） | **JNI 与原 `android_host.rs` 的 JNI 部分拆开**：`jni 0.22.4` 只在 Android 目标启用，原文件被拆为「纯函数（宿主测试也编译）+ `#[cfg(target_os = "android")] pub mod jni { include!("android_host_jni.rs") }`」，使 `cargo test -p sglink-android`（非 Android 宿主）也能测摘要纯函数。原 WP10d/10e 函数本体未改；`start_host_capture` 改走 `launch_agent(app, extras, encoder, summary)`：`Intent.putExtra(String,int)` ×N +（可选）`putExtra("encoder","avc")`。新增 `start_host_sequence(app, frames, interval_ms, save_all)`、`start_host_encoder_probe(app, duration_ms)`、`HOST_MAX_FRAMES=120`、`HOST_DEFAULT_INTERVAL_MS=80`。 |
+| `apps/android/rust/src/lib.rs` | `mod android_host` 不再整体 `cfg(target_os="android")`（纯函数宿主可测）；`host_capture_summary` 委托 `android_host::summarize_capture_state`；`install_host_probe_handlers` 调 `android_host::jni::*`；新增 `host-sequence-clicked`（10 帧，`interval=0` 尽快/异步 PNG）与 `host-codec-clicked`（`duration_ms=3000`）回调；单测 `host_capture_multi_frame_and_codec_summaries_are_readable`（共 11 个测试）。 |
+| `apps/android/rust/ui/main.slint` | HostAgent 卡（高 138）：标题「被控端 HostAgent · 抓 1 / 10 帧 · H.264 探针」，状态文本最多 46px（3 行），按钮行「抓一帧 / 抓 10 帧 / H.264 探针」+ 独立一行「读取抓帧结果」。 |
+
+### 9.2 实测数据（emulator-5554，Pixel_3a_API_34，`x86_64`，APK 2026-12-26 16:31 安装后多轮复测，最终一轮 16:37）
+
+**A. 多帧：10 帧 · 尽快（`interval_ms=0`，异步 PNG）**（pid 13983，16:36:41 授权 → 16:36:57 收尾；另 3 轮同量级：4/10 @9.65、9.77、9.87 fps）
+```
+SgLinkHostAgent: VirtualDisplay created: 1080x2220 dpi=440 reader=RGBA_8888 maxImages=8 target_frames=10
+SgLinkHostAgent: frame 1/10 (async): arrival_ms=115.0 acquire_ms=115.0 pixels_ms=326.0 png=272747B compress_ms=348.0 write_ms=3.0 checksum=-6561058287201780397 dropped>=0 non_black=2264939 avg_rgb=39.1 rowStride=4320 pixelStride=4 path=…/host_frame.png
+SgLinkHostAgent: frame 2/10 (async): arrival_ms=215.0 … pixels_ms=58.0 png=272229B compress_ms=339.0 checksum=… (stats=checksum-only) path=(not written)
+                      frame 3/10: arrival_ms=319.0 …; frame 4/10: arrival_ms=419.0 …
+SgLinkHostAgent: acquire end: got 4/10 frames within 5500ms
+SgLinkHostAgent: frame wait timeout after 4/10 frames; finishing with received frames
+SgLinkHostAgent: frames finished: frames=4/10 fps=9.87 fps_moving=9.87 span_ms=304.0 duplicates=3 png_first=272747B size=1080x2220
+```
+`files/host_capture.json`（该轮，关键字段）：`frames=4, requested_frames=10, interval_ms=0, async=true, fps=9.87, fps_moving=9.87, moving_frames=1, span_ms=304.0, frame_arrival_ms=[115,215,319,419], inter_arrival_ms=[0.100,0.104,0.100], pixels_ms=[326,58,85,55], compress_ms=[348,339,341,346], duplicate_frames=[1,2,3], burst_frames=3, completion="partial", png_bytes=272747, non_black=2264939, avg_rgb=39.1, checksum=-6561058287201780397`。
+- 解读：4 帧在 304ms 里到达（≈9.9 fps），正是 ImageReader 队列里处理首帧（~680ms）期间 display 新画的 3 张（**同一静态连接页 → checksum 全同、PNG 只差状态栏时钟几像素**）。之后 3.4s 内 display 不再产帧（看门狗在 `acquireEndMs` 处收尾）。**`fps` 是「到达到达间隔」的队列突发速率，不是屏幕真实刷新率**；对真实屏幕（有动画/滑动）应接近模拟器 display 刷新节拍。
+- **未收齐是已知限制**：静态模拟器页面做不到 10/10；`completion=partial` 如实标注，UI 摘要显示「4/10 帧（未收齐）」。
+
+**B. 多帧：10 帧 · 限速 80ms（逐帧同步 PNG，兼容 WP10e 行为）**：pid 13464，`frames/10: fps=1.24`（2/10 帧，span 809ms；单帧像素 127–408ms + PNG 压缩 309–421ms + 写盘 0–3ms ≈ 0.86s/帧）。其它轮（修复 JSON/节拍 bug 后）：2/10 @1.24–3.89 fps。说明 80ms 目标间隔小于单帧处理成本，实测受单帧处理限制。
+
+**C. MediaCodec H.264 探针（`encoder=avc`，`duration_ms=3000`，`bitrate=4000000`，`fps=30`）**——pid 13268，16:19:38 拉起、42.8 建好：
+```
+SgLinkHostAgent: VirtualDisplay created (MediaCodec input surface): 622x1280 dpi=440 mime=video/avc codec=c2.android.avc.encoder hw=false color=COLOR_FormatSurface bitrate=4000000 fps=30 duration_ms=3000
+SgLinkHostAgent: codec output format changed: {max-bitrate=4000000, crop-right=621, level=4096, mime=video/avc, profile=65536, bitrate=4000000, intra-refresh-period=0, color-standard=1, csd-1=…[10], color-transfer=3, crop-bottom=1279, width=622, color-range=2, frame-rate=30, height=1280, csd-0=…}
+SgLinkHostAgent: codec sample #1: mime=video/avc bytes=33 pts_us=… flags(key=false,config=true) at_ms=192
+SgLinkHostAgent: codec sample #2: mime=video/avc bytes=50031 pts_us=… flags(key=true,config=false) at_ms=196
+SgLinkHostAgent: codec sample #3..: 416, 222, 692, 877, 9817, 24026, 371, 28538 … (P 帧，at_ms 200,230,266,301,335,374,405,443)
+SgLinkHostAgent: {"status":"ok","mode":"avc","encoder":"video/avc","codec":"c2.android.avc.encoder hw=false","width":622,"height":1280,"target_bitrate":4000000,"target_fps":30,"duration_ms":3000,"elapsed_ms":3009,"encoded_frames":11,"key_frames":1,"config_packets":1,"total_bytes":120746,"key_bytes":50031,"kbps":321.0,"first_output_ms":192,"first_key_ms":196,"frames_per_sec":3.66,…}
+```
+- 读法：边长比 `622×1280`（非 16 对齐，crop-right=621）；SPS/PPS（csd-0/csd-1）在 `OUTPUT_FORMAT_CHANGED` + 一个 config buffer；首帧~192ms 出包（4ms 后关键帧 50KB，可见初始画面是真实连接页、不是黑帧）；总码率 321 kbps（目标 4000 kbps 远未打满=桌面/静态页编码）；实际帧率 3.66 fps（30 目标）——这是 **VirtualDisplay 产帧节拍（~850ms 新帧）** 的限制，叠加上 `REPEAT_PREVIOUS_FRAME_AFTER` 的重复帧被编码器省略/合并。
+- UI「读取抓帧结果」→ logcat `read_host_capture: MediaCodec H.264 探针：11 帧 · 3.66 fps · 321 kbps · 120746 字节 · 关键帧 1 · 622×1280 @ 4000000 bps · c2.android.avc.encoder`；截图 `83`。
+- 同一探针连跑 2 次均成功输出（另一轮见 logcat 16:19:43 附近），未做 720p/1080p 或真机硬编（`hw=true`）验证；`duration_ms` 3000 内 `encoded_frames` 随页面变化 9–11，稳定性待真机复测。
+
+**D. 回归**：`cargo test -p sglink-android` → **11 passed**（新增多帧/MediaCodec 摘要测试）；`cargo fmt -p sglink-android -- --check` 通过；`./scripts/android-host-probe.sh` javac 0 错误；`./scripts/build-android-rust.sh` → BUILD SUCCESSFUL；`adb install -r` Success；旧「抓一帧」路径仍可（另：应用冷启动后连接页可用；本轮未重跑控制端 L3 e2e）。
+- 截图：`apps/android/screenshots/11-host-multiframe-result.png`（多帧结果 UI「4/10 帧（未收齐）· 9.87 fps」）、`12-host-codec-result.png`（MediaCodec 探针结果 UI）、`13-host-frame-multiframe.png`（该轮 `files/host_frame.png`，1080×2220 真实连接页）；`docs/design/live/84-android-host-agent-card-s15.png`（新卡初始态，3 按钮 + 读取结果）、`85-android-host-consent-s15.png`（10 帧流程系统授权框）、`86-android-host-multiframe-result.png`、`87-android-host-codec-result.png`。
+- 注：`docs/design/live/84–87`（Android 被控 S15）；`80–83` 为 UI 屏幕墙截图。
+
+### 9.3 调试踩坑（供后续复用）
+1. **模拟器 Handler 长延迟过冲/倍率**：`postDelayed(20ms)` 实测 ~75ms；按绝对目标 `postDelayed(wait)` 80ms 目标醒在 ~800ms 后。→ 节流改为 10ms 粒度短轮询；尽快模式改为 `postDelayed(…, 0)`。
+2. **ImageReader 队列 ≠ 帧间隔**：PNG 处理 ~350ms 期间 display 继续写满 `maxImages` 槽；下一张 acquire 立刻可得（间隔 0.1ms），是队列突发而非帧率。`acquireLatestImage` 会把队列里的中间帧丢掉；`maxImages=8` 时先后看到「只拿 2 张」「4 张全同 checksum」。→ 单列 `burst_frames`，`duplicate_frames` 只计间隔≥10ms 的同 checksum 相邻帧。
+3. **Image.getTimestamp() 不是 elapsedRealtime 基准**（实测相对 session 起点为负几秒）：统一用 elapsedRealtime 记时；Image 自带时间戳只用于诊断。
+4. **`MediaProjection` 的 `VirtualDisplay` 在静态页面上 ~850ms 才产一帧**（尝试过每 70ms 注入 `KEYCODE_VOLUME_MUTE`、overlay 小点，未提速且静音键会改系统音量状态），最终不改系统状态、接收该限制。
+5. 异步模式里 `frameIndex++` 先于工作线程 `processFrame`（工作线程读 `frameIndex-1` 会错位/空列表）→ 显式传 `ordinal`；finish 时把 `frameArrivalMs` 按 `arrivalUsList` 重排。
+6. 模拟器前台服务的时间窗：`startForeground` 用最小通知先满足 5s 约束，再更新通知文案。
+
+### 9.4 下一步（被控端产品化，按收益排序）
+1. **真机验证硬编**：ARM 真机上 `MediaCodec INFO` `hw=true`（如 qcom/MTK/Exynos AVC 编码器），验证 622×1280→1280×720/1080p、H.264 Annex-B 输出（关键帧+SPS/PPS 缓存），码率/帧率/延迟；接入现有 `crates/sglink-media` 的解码验证互通。
+2. **编码输出 → Rust**：JNI 回调/共享环形缓冲（或 JNI 读 Java 队列）；Rust 用 `sglink-flow` 被控端会话 + `sglink-stream` Host 会话发给控制端；替代当前「`host_capture.json` 文件交换」。
+3. **帧率驱动**：真机屏幕有变化时，`ImageReader`/编码器自然达 30fps；如需静态屏也 30fps，可在 VDisplay 上叠加无害画面变化或用编码器的 `KEY_REPEAT_PREVIOUS_FRAME_AFTER`（已设，模拟器上实测未补齐）——待真机。
+4. **对齐/颜色**：把编码尺寸向下对齐到 16（622→608/1280→1280）并配置 `KEY_COLOR_FORMAT=COLOR_FormatSurface` + crop；H.264 profile/level 适配控制端解码器（openh264 软解对 4:2:0 8bit level 4.0 兼容）。
+5. 无障碍注入（`dispatchGesture`）与前台服务常驻仍未做（同 WP10e §8.4）。

@@ -1,4 +1,6 @@
-# SgLink Android APK（ubuntu runner：SDK + NDK + Rust 双目标）
+# LEGACY / 已停用：旧 CrossDesk / M1 时代 Android APK 构建（ubuntu runner：SDK + NDK + Rust 双目标）。
+# 不再维护；当前 workspace 门禁见 workspace-ci.yml（说明：docs/调研-CI门禁现状.md）。
+# 保留历史不删除：job 级 `if: false` 永不运行（即使手动 workflow_dispatch 也不跑）。
 name: android-apk
 
 on:
@@ -8,6 +10,7 @@ on:
 
 jobs:
   build-apk:
+    if: false # LEGACY：旧 CrossDesk client，不再维护；当前门禁见 workspace-ci.yml
     runs-on: ubuntu-22.04
     steps:
       - uses: actions/checkout@v4
