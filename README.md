@@ -54,9 +54,9 @@
 
 | 平台 | 结论 | 证据（可复核） |
 |---|---|---|
-| **macOS** 12.6.9 x86_64 | **A · 已验证** | 本机 `cargo test --workspace` 全绿（716 tests）、`clippy -D warnings` / fmt 干净；Slint femtovg 真窗口多轮截图；xcap 真实抓帧 2560×1440 |
-| **Linux**（GitHub Actions `ubuntu-latest`） | **A · 已验证（CI）** | `workspace-ci` run **51925849365**（commit `9d5050f`，9m25s）：fmt / clippy / test（716）/ `check-conventions --strict` 全部 success |
-| **Windows**（`x86_64-pc-windows-msvc`） | **B · 仅交叉编译** | 本机 `cargo check --target`：**12 个纯 Rust crate 通过**；`ring`（TLS/WebRTC）、`openh264`、`opus`、SQLite、`sglink-ui`、FFI Windows ABI 因缺 Windows SDK/MSVC 交叉工具链未通过；**未在 Windows 实机运行、未跑测试、未验证采集/注入/GUI** |
+| **macOS** 12.6.9 x86_64 + `macos-latest` CI | **A · 已验证（本机 + CI）** | 本机 `cargo test --workspace` 全绿（722 tests）、clippy/fmt 干净；Slint femtovg 真窗口多轮截图；xcap 真实抓帧 2560×1440；CI run **51955535866**（macos-latest，11m52s）全绿 |
+| **Linux**（GitHub Actions `ubuntu-latest`） | **A · 已验证（CI）** | `workspace-ci` run **51955535866**（commit `7ff900c`，3m55s）：fmt / clippy / test / `check-conventions --strict` 全部 success（前次 51925849365 亦全绿）ss |
+| **Windows**（GitHub Actions `windows-latest`） | **A · 已验证（CI）** | `workspace-ci` run **51955535866**（windows-latest，10m28s，13 步全绿）：fmt / `clippy --workspace --all-targets -D warnings` / `cargo test --workspace` / `check-conventions --strict`；**窗口/采集/注入未在 Windows 实机跑**（仅构建+单测）；**GUI/采集/输入注入未在 Windows 实机验证**。历史交叉编译结论见 [跨平台验证](docs/调研-跨平台验证.md) §1 |
 | **Android**（x86_64 模拟器 API 34） | **B · 部分验证** | 控制端 L3 e2e 8.6fps·640×360 + 触摸输入；被控端 MediaProjection 抓帧 1080×2220 + MediaCodec H.264 探针；**arm64 真机未测** |
 | **Web**（Chrome） | **B · 部分验证** | Chrome↔Rust：L2 19/19、WebCodecs 30/30、L3 44/44、经 nginx TLS 15/15；**Safari / Firefox / Edge 未测** |
 | **鸿蒙** HarmonyOS | **C · 未验证（仅构建）** | OpenHarmony SDK 7.0(API 26) 交叉编译 + Node E2E + 未签名 HAP；**无远控功能、未装机、无真机** |

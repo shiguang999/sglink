@@ -34,9 +34,13 @@
 - 规范：`check-conventions.sh --strict` **ERROR 0 / WARN 0**、`verify-all.sh --strict`、SPDX 全覆盖、13 个 crate README、截图统一归档 `docs/design/live`（05–87）
 - **CI**：`.github/workflows/workspace-ci.yml`（ubuntu）**实跑全绿**（fmt/clippy/test 716/conventions --strict，9m25s，run 51925849365）
 
+### Verified — 三平台 CI（2026-12-26，S17）
+- `workspace-ci` 扩成 **ubuntu + windows + macos 三平台矩阵**；run **51955535866**（commit `7ff900c`）**三个 job 全绿**（fmt / clippy / 722 tests / conventions --strict）
+- Windows 由「仅交叉编译」提档为**全量测试通过（CI）**；期间修掉 6 个只在非 macOS 平台暴露的问题（Windows 专属 cast、0.0.0.0 打洞、固定端口、macOS bash 3.2 全角变量、CI 调度抖动）
+
 ### Verified（证据摘要）
-- macOS 本机：`cargo test --workspace` → **716 passed, 0 failed**；clippy `--workspace --all-targets -D warnings` 干净；fmt 通过
-- Ubuntu（GitHub Actions）：同上全绿（Linux 平台全量验证）
+- macOS 本机：`cargo test --workspace` → **722 passed, 0 failed**；clippy `--workspace --all-targets -D warnings` 干净；fmt 通过
+- GitHub Actions：**ubuntu / windows / macos 三平台全绿**（run 51955535866）
 - 端到端：L1 LAN（9587 码握手）、L2 P2P（loopback/真实 STUN）、L3 TCP 中继（Rust↔Rust、Chrome↔Rust、Android↔Rust）、L4 TURN（coturn mock/实机）
 - 截图：`docs/design/live/05–87`（桌面 Slint、Web L2/L3、Android 控制端/被控端、nginx TLS、屏幕墙）
 

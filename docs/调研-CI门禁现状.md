@@ -32,6 +32,24 @@
 | 步骤 | checkout ✅ → toolchain 1.100.1 ✅ → cache ✅ → Linux 系统依赖 ✅ → 脚本可执行 ✅ → **cargo fmt ✅** → **cargo clippy ✅** → **cargo test ✅**（716 tests）→ **check conventions (strict) ✅** |
 | 含义 | **Linux 平台全量验证通过**（此前只有 macOS 本机）；也验证了 `workspace-ci.yml` 的 apt 依赖清单可用 |
 
+### 1.2 三平台全绿（2026-12-26，S17）
+
+run **51955535866**（commit `7ff900c`）**macOS + Windows + Ubuntu 三个 job 全部 success**（各 13 步：fmt / clippy / test / conventions --strict）：
+
+| job | 耗时 | 结论 |
+|---|---|---|
+| workspace gate (ubuntu, rust 1.100.1) | 13:38:19Z → 13:42:14Z（3m55s） | ✅ |
+| workspace gate (windows-latest) | 13:38:15Z → 13:48:43Z（10m28s） | ✅ |
+| workspace gate (macos-latest) | 13:38:17Z → 13:50:09Z（11m52s） | ✅ |
+
+**CI 暴露并修复的真实问题**（本机 macOS 单平台看不到）：
+1. `crates/sglink-ffi` 的 `cfg(windows) win_link_abi`：`into_raw_socket() as u64` 触发 `unnecessary_cast`（Windows 上 RawSocket 就是 u64）→ 改为直接返回。
+2. `crates/sglink-p2p/tests/quic_over_punch.rs`：用 `0.0.0.0` 地址打洞，Windows 上不可路由（macOS 恰好走 loopback）→ 复用 `reachable()` 映射 127.0.0.1。
+3. `crates/sglink-p2p/tests/punch_local.rs`：CI 网络下 `send_to` 返回 HostUnreachable → 容忍发送错误（断言不变）。
+4. `crates/sglink-stream/src/source.rs` 的 `min_interval` 单测：CI 冷启动调度慢，150ms 只抓 2 帧 → 改为等 ≥3 帧或 3s 超时。
+5. 三个 `sglink-ui` LinkService 集成测试固定端口在 CI 上 TIME_WAIT/占用 → 改临时端口。
+6. `scripts/check-conventions.sh` **macOS 自带 bash 3.2** 把全角字符并入变量名（`$legacy_present（` → unbound variable）→ 12 处 `$var` 改 `${var}`。
+
 旧 `linux-ci.yml` 在停用前（commit `45719cb`/`df6c25d`/`90c127d`）连续失败，属旧 M1/CrossDesk 脚本失效，已随 `if: false` 停用。
 
 ## 2. `workspace-ci.yml` 设计
