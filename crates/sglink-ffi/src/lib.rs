@@ -3147,7 +3147,9 @@ mod win_link_abi {
             .to_string_lossy()
             .into_owned();
         match TcpStream::connect((host.as_str(), port)) {
-            Ok(stream) => stream.into_raw_socket() as u64,
+            // Windows 上 `IntoRawSocket::RawSocket = u64`，转换是恒等的；显式 cast 会触发
+            // clippy::unnecessary_cast。用 `u64::from` 在两端都成立（unix 是 u64 也兼容）。
+            Ok(stream) => u64::from(stream.into_raw_socket()),
             Err(err) => {
                 eprintln!("sglink_link_open failed: {err}");
                 0
