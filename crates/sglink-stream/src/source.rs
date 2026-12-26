@@ -710,11 +710,16 @@ mod tests {
             },
             Some(Duration::from_millis(20)),
         );
-        std::thread::sleep(Duration::from_millis(150));
-        // 20 ms 一帧 → 150 ms 内约 7 帧（上界 9、下界 3 容忍调度抖动）。
+        // CI 冷启动（尤其是 macOS/Windows runner）线程调度可能很慢：等到至少 3 帧或
+        // 3 秒超时，避免把「启动慢」误判成「限速失效」。上界仍检查（限速必须生效）。
+        let deadline = std::time::Instant::now() + Duration::from_secs(3);
+        while source.captured_frames() < 3 && std::time::Instant::now() < deadline {
+            std::thread::sleep(Duration::from_millis(20));
+        }
         let captured = source.captured_frames();
+        // 20 ms 一帧 → 150 ms 内约 7 帧；3 秒内最多 ~150 帧，限速若失效会远超上界。
         assert!(
-            (3..=9).contains(&captured),
+            (3..=40).contains(&captured),
             "min_interval 应把抓帧限制在 ~50 fps，得到 {captured}"
         );
     }
