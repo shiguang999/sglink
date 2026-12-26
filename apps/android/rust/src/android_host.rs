@@ -94,8 +94,25 @@ pub fn summarize_capture_state(json: &str, frame_present: bool) -> String {
                 .unwrap_or(0.0)
         };
         let codec = json_field(json, "codec").unwrap_or_else(|| "?".into());
+        // WP10h（task-59）：码流落盘摘要「码流 X KB / N NAL / N 帧 / SPS+PPS」。
+        let encoded_bytes = num("encoded_bytes");
+        let stream_note = if encoded_bytes > 0 {
+            format!(
+                " · 码流 {:.1} KB / {} NAL / {} 帧 / {}",
+                encoded_bytes as f64 / 1024.0,
+                num("nal_count"),
+                num("encoded_frames"),
+                if num("has_sps_pps") == 1 {
+                    "SPS+PPS"
+                } else {
+                    "缺 SPS/PPS"
+                }
+            )
+        } else {
+            String::new()
+        };
         return format!(
-            "MediaCodec H.264 探针：{frames:.0} 帧 · {fps:.2} fps · {kbps:.0} kbps · {bytes} 字节 · 关键帧 {keys} · {w}×{h} @ {br} bps · {name}",
+            "MediaCodec H.264 探针：{frames:.0} 帧 · {fps:.2} fps · {kbps:.0} kbps · {bytes} 字节 · 关键帧 {keys} · {w}×{h} @ {br} bps · {name}{stream_note}",
             frames = f("encoded_frames"),
             fps = f("frames_per_sec"),
             kbps = f("kbps"),

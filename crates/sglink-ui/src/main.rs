@@ -365,8 +365,6 @@ fn main() -> Result<(), slint::PlatformError> {
     }
     {
         let window_weak = window.as_weak();
-        let archive = device_archive.clone();
-        let service = service.clone();
         window.on_device_more(move |index| {
             let Some(ui) = window_weak.upgrade() else {
                 return;
@@ -377,37 +375,31 @@ fn main() -> Result<(), slint::PlatformError> {
             let Some(record) = ui.get_device_records().row_data(row) else {
                 return;
             };
-            let name = record.name.to_string();
-            // WP7ab：⋯ 单击切换信任标记（DeviceStore::set_trusted + 原子保存），
-            // 随后同时刷新「我的设备」与「屏幕墙」。保存失败时 store 已回滚，只提示。
-            let notice = match archive.toggle_trusted(&record.device_id) {
-                Ok((id, trusted)) => {
-                    refresh_devices(&ui, &archive);
-                    format!(
-                        "「{name}」（{id}）已{} · 信任标记不影响连接码校验",
-                        if trusted { "信任" } else { "取消信任" }
-                    )
-                }
-                Err(error) => format!("「{name}」信任切换失败：{error}"),
-            };
-            ui.set_device_notice(notice.clone().into());
-            service.log(format!("[设备] {notice}"));
+            // WP5c：⋯ 打开设备菜单（重命名 / 改分组 / 信任切换 / 删除），
+            // 具体写入由 device-more-action / device-more-submit 落到档案。
+            ui.set_device_more_name(record.name.clone());
+            ui.set_device_more_id(record.device_id.clone());
+            ui.set_device_more_group(record.group.clone());
+            ui.set_device_more_trusted(record.trusted);
+            ui.set_device_more_stage(0);
+            ui.set_device_more_draft("".into());
+            ui.set_device_more_error("".into());
+            ui.set_device_more_open(true);
         });
     }
     {
         let window_weak = window.as_weak();
-        let archive = device_archive.clone();
-        let service = service.clone();
         window.on_add_device(move || {
             let Some(ui) = window_weak.upgrade() else {
                 return;
             };
-            let notice = format!(
-                "添加设备：连接一次后会自动记录到 {}；也可手动编辑档案（添加表单后续接入）",
-                archive.display_path()
-            );
-            ui.set_device_notice(notice.clone().into());
-            service.log(format!("[设备] {notice}"));
+            // WP5c：打开「添加设备」表单（字段留空；信任默认开）。
+            ui.set_add_device_name("".into());
+            ui.set_add_device_id("".into());
+            ui.set_add_device_group("".into());
+            ui.set_add_device_trusted(devices::DEFAULT_TRUSTED);
+            ui.set_add_device_error("".into());
+            ui.set_add_device_open(true);
         });
     }
 

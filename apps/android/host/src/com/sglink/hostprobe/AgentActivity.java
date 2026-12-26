@@ -41,6 +41,7 @@
  *   bitrate      编码码率（bps，默认 4_000_000）
  *   fps          编码目标帧率（默认 30）
  *   duration_ms  编码探针最长运行时间（默认 3000）
+ *   save_stream  1 = 把编码输出落成 Annex-B 文件 files/host_encoded.h264（默认 0 = 只统计）
  *   width/height 编码分辨率（默认 1280 长边等比缩放、偶数对齐；0/缺省 = 自动）
  */
 package com.sglink.hostprobe;
@@ -93,11 +94,14 @@ public final class AgentActivity extends Activity {
     public static final String EXTRA_DURATION_MS = "duration_ms";
     public static final String EXTRA_WIDTH = "width";
     public static final String EXTRA_HEIGHT = "height";
+    public static final String EXTRA_SAVE_STREAM = "save_stream";
 
     private static final int REQ_CAPTURE = 0x5148;
     private static final String FRAME_NAME = "host_frame.png";
     private static final String FRAMES_DIR = "host_frames";
     private static final String STATE_NAME = "host_capture.json";
+    /** WP10h（task-59）：MediaCodec 编码输出落盘的 Annex-B 文件（4 字节起始码 + NAL）。 */
+    private static final String ENCODED_NAME = "host_encoded.h264";
     private static final long FIRST_FRAME_TIMEOUT_MS = 3000;
     private static final long NEXT_FRAME_TIMEOUT_MS = 1500;
     private static final long POLL_MS = 50;
@@ -116,6 +120,7 @@ public final class AgentActivity extends Activity {
     private long durationMs = 3000;
     private int requestedWidth;
     private int requestedHeight;
+    private boolean saveStream;
     private int lastResultCode = RESULT_CANCELED;
     private Intent lastResultData;
     private MediaProjection projection;
@@ -154,6 +159,14 @@ public final class AgentActivity extends Activity {
     private long codecFirstOutputMs = -1;
     private long codecFirstKeyMs = -1;
     private long codecElapsedMs = -1;
+    // WP10h（task-59）：编码码流落盘（Annex-B）统计
+    private File streamFile;
+    private FileOutputStream streamOut;
+    private long streamBytes;
+    private int streamNalCount;
+    private boolean streamHasSps;
+    private boolean streamHasPps;
+    private MediaFormat codecOutputFormat;
 
     /** 单帧统计（所有 Java 线程里的图像处理都跑在 capture HandlerThread 上，仍保守同步）。 */
     private static final class FrameStat {
@@ -193,11 +206,13 @@ public final class AgentActivity extends Activity {
             durationMs = clamp(launch.getIntExtra(EXTRA_DURATION_MS, 3000), 100, 60_000);
             requestedWidth = clamp(launch.getIntExtra(EXTRA_WIDTH, 0), 0, 4096);
             requestedHeight = clamp(launch.getIntExtra(EXTRA_HEIGHT, 0), 0, 4096);
+            saveStream = launch.getIntExtra(EXTRA_SAVE_STREAM, 0) == 1;
         }
         codecMode = "avc".equalsIgnoreCase(encoderMode);
         Log.i(TAG, "onCreate: AgentActivity (transparent) pid=" + android.os.Process.myPid()
                 + " frames=" + requestedFrames + " interval_ms=" + intervalMs + " save_all=" + saveAll
-                + " encoder=" + (encoderMode.isEmpty() ? "none(ImageReader)" : encoderMode));
+                + " encoder=" + (encoderMode.isEmpty() ? "none(ImageReader)" : encoderMode)
+                + " save_stream=" + saveStream);
         writeState("starting", codecMode ? "AgentActivity.onCreate (MediaCodec probe)" : "AgentActivity.onCreate");
         Thread t = new Thread(this::requestConsent, "sglink-host-agent-consent");
         t.start();
@@ -876,6 +891,21 @@ public final class AgentActivity extends Activity {
             }
             codecName = describeCodec(codec);
             codecSurface = codec.createInputSurface();
+            if (saveStream) {
+                try {
+                    File outFile = new File(getFilesDir(), ENCODED_NAME);
+                    if (outFile.exists()) {
+                        //noinspection ResultOfMethodCallIgnored
+                        outFile.delete();
+                    }
+                    streamOut = new FileOutputStream(outFile);
+                    streamFile = outFile;
+                    Log.i(TAG, "码流保存已开启: " + streamFile.getAbsolutePath());
+                } catch (Throwable e) {
+                    Log.w(TAG, "打开码流文件失败（本次只统计不落盘）: " + e);
+                    streamOut = null;
+                }
+            }
             codec.start();
             display = projection.createVirtualDisplay(
                     "SgLinkHostAgentAVC", width, height, density,
@@ -919,7 +949,10 @@ public final class AgentActivity extends Activity {
                 int idx = c.dequeueOutputBuffer(info, 10_000);
                 if (idx == MediaCodec.INFO_TRY_AGAIN_LATER) continue;
                 if (idx == MediaCodec.INFO_OUTPUT_FORMAT_CHANGED) {
-                    Log.i(TAG, "codec output format changed: " + c.getOutputFormat());
+                    codecOutputFormat = c.getOutputFormat();
+                    Log.i(TAG, "codec output format changed: " + codecOutputFormat);
+                    // 先把 csd-0/csd-1（SPS/PPS）写进码流开头：OpenH264 等解码器要求参数集先于 IDR。
+                    writeCsdFromFormat(codecOutputFormat);
                     continue;
                 }
                 if (idx < 0) continue;
@@ -927,6 +960,9 @@ public final class AgentActivity extends Activity {
                 boolean config = (info.flags & MediaCodec.BUFFER_FLAG_CODEC_CONFIG) != 0;
                 boolean key = (info.flags & MediaCodec.BUFFER_FLAG_KEY_FRAME) != 0;
                 if (out != null && info.size > 0) {
+                    if (streamOut != null) {
+                        appendEncodedPacket(out, info);
+                    }
                     long nowMs = SystemClock.elapsedRealtime() - sessionStartMs;
                     codecBytes += info.size;
                     if (codecFirstOutputMs < 0) codecFirstOutputMs = nowMs;
@@ -953,9 +989,131 @@ public final class AgentActivity extends Activity {
         }
     }
 
+    // ---------- WP10h（task-59）：编码输出 → Annex-B 码流文件 ----------
+
+    /** 文件路径（未开启保存/文件不存在时为空串，便于 JSON 里始终有该字段）。 */
+    private String encodedPath() {
+        return streamFile != null && streamFile.exists() ? streamFile.getAbsolutePath() : "";
+    }
+
+    /**
+     * 把一包 MediaCodec 输出写进 `host_encoded.h264`。
+     *
+     * 编码器输出格式在不同实现上不一致：多数 AVC 编码器给 Annex-B（`00 00 00 01` 起始码），
+     * 也有给 AVCC（4 字节大端长度前缀）的。这里两种都接受：以起始码开头的原样写入，否则按
+     * 长度前缀逐 NAL 转成起始码（`BUFFER_FLAG_CODEC_CONFIG` 的 SPS/PPS 同样处理）。
+     */
+    private void appendEncodedPacket(ByteBuffer buffer, MediaCodec.BufferInfo info) {
+        try {
+            int len = info.size;
+            if (len <= 0 || info.offset < 0 || info.offset + len > buffer.capacity()) return;
+            ByteBuffer dup = buffer.duplicate();
+            dup.position(info.offset);
+            dup.limit(info.offset + len);
+            byte[] raw = new byte[len];
+            dup.get(raw);
+            appendAnnexB(raw);
+        } catch (Throwable e) {
+            Log.w(TAG, "appendEncodedPacket: " + e);
+        }
+    }
+
+    /** `output format` 里的 csd-0/csd-1（SPS/PPS）：在首个样本前写入，保证参数集位于码流开头。 */
+    private void writeCsdFromFormat(MediaFormat format) {
+        if (streamOut == null || format == null || streamHasSps) return;
+        for (String key : new String[]{"csd-0", "csd-1"}) {
+            try {
+                ByteBuffer csd = format.getByteBuffer(key);
+                if (csd == null) continue;
+                ByteBuffer dup = csd.duplicate();
+                byte[] raw = new byte[dup.remaining()];
+                dup.get(raw);
+                appendAnnexB(raw);
+            } catch (Throwable e) {
+                Log.w(TAG, "writeCsdFromFormat(" + key + "): " + e);
+            }
+        }
+    }
+
+    /** 规范化成 Annex-B（必要时 AVCC → 起始码）、计数 NAL/SPS/PPS、追加写入文件。 */
+    private void appendAnnexB(byte[] data) {
+        if (data == null || data.length == 0) return;
+        byte[] annexb = toAnnexB(data);
+        if (annexb == null || annexb.length == 0) {
+            Log.w(TAG, "无法识别的编码包（既非 Annex-B 也不是合法 AVCC），跳过 " + data.length + " 字节");
+            return;
+        }
+        countNals(annexb);
+        try {
+            streamOut.write(annexb);
+            streamBytes += annexb.length;
+        } catch (Throwable e) {
+            Log.w(TAG, "写码流失败: " + e);
+            closeStream();
+        }
+    }
+
+    /** 已经是起始码的码流原样返回；否则按 4 字节长度前缀逐 NAL 加起始码。非法包返回 null。 */
+    private static byte[] toAnnexB(byte[] data) {
+        int len = data.length;
+        if (len < 4) return null;
+        if (data[0] == 0 && data[1] == 0 && (data[2] == 1 || (data[2] == 0 && data[3] == 1))) {
+            return data;
+        }
+        ByteArrayOutputStream out = new ByteArrayOutputStream(len + 32);
+        int off = 0;
+        while (off + 4 <= len) {
+            long n = ((data[off] & 0xFFL) << 24) | ((data[off + 1] & 0xFFL) << 16)
+                    | ((data[off + 2] & 0xFFL) << 8) | (data[off + 3] & 0xFFL);
+            off += 4;
+            if (n <= 0 || off + n > len) return null;
+            out.write(0);
+            out.write(0);
+            out.write(0);
+            out.write(1);
+            out.write(data, off, (int) n);
+            off += (int) n;
+        }
+        if (off != len) return null;
+        return out.toByteArray();
+    }
+
+    /** 扫描起始码统计 NAL 数与 SPS(7)/PPS(8) 是否存在（有效载荷里的 00 00 01 概率极低，足够用于探针）。 */
+    private void countNals(byte[] annexb) {
+        int i = 0;
+        while (i + 3 < annexb.length) {
+            if (annexb[i] == 0 && annexb[i + 1] == 0 && annexb[i + 2] == 1) {
+                int header = i + 3;
+                if (header < annexb.length) {
+                    int type = annexb[header] & 0x1F;
+                    streamNalCount++;
+                    if (type == 7) streamHasSps = true;
+                    else if (type == 8) streamHasPps = true;
+                }
+                i = header + 1;
+            } else {
+                i++;
+            }
+        }
+    }
+
+    /** 压盘并关闭码流文件（重复调用安全）。 */
+    private void closeStream() {
+        FileOutputStream out = streamOut;
+        streamOut = null;
+        if (out == null) return;
+        try {
+            out.flush();
+            out.close();
+        } catch (Throwable e) {
+            Log.w(TAG, "closeStream: " + e);
+        }
+    }
+
     private void finishCodecSession() {
         if (done) return;
         codecElapsedMs = SystemClock.elapsedRealtime() - sessionStartMs;
+        closeStream();
         if (codecOutputCount == 0) {
             fail("MediaCodec 已启动但 " + codecElapsedMs + "ms 内没有编码输出（config_packets=" + codecConfigCount + " total_bytes=" + codecBytes + "）");
             return;
@@ -971,6 +1129,9 @@ public final class AgentActivity extends Activity {
                 + ",\"kbps\":" + String.format(Locale.US, "%.1f", kbps)
                 + ",\"first_output_ms\":" + codecFirstOutputMs + ",\"first_key_ms\":" + codecFirstKeyMs
                 + ",\"frames_per_sec\":" + String.format(Locale.US, "%.2f", framesPerSec)
+                // WP10h（task-59）：Annex-B 码流落盘结果（未开启 save_stream 时 path 为空、字节/NAL 为 0）
+                + ",\"encoded_path\":\"" + escape(encodedPath()) + "\",\"encoded_bytes\":" + streamBytes
+                + ",\"nal_count\":" + streamNalCount + ",\"has_sps_pps\":" + (streamHasSps && streamHasPps ? 1 : 0)
                 + ",\"timestamp\":" + System.currentTimeMillis() + "}\n";
         writeRaw(json);
         Log.i(TAG, json.trim());
@@ -991,6 +1152,7 @@ public final class AgentActivity extends Activity {
     private void finishWith(String status) {
         done = true;
         captureTimeoutToken++;
+        closeStream();
         try {
             if (handler != null) handler.removeCallbacksAndMessages(null);
             if (codecHandler != null) codecHandler.removeCallbacksAndMessages(null);

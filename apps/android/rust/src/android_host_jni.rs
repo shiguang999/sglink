@@ -368,17 +368,29 @@ pub fn start_host_sequence(
 
 /// WP10g（task-58）MediaCodec 探针：`VirtualDisplay` 直接输出到 `MediaCodec.createInputSurface()`（H.264）
 /// → drain 输出统计 → `files/host_capture.json`（`mode=avc`）。`duration_ms` 到点收尾。
-pub fn start_host_encoder_probe(app: &AndroidApp, duration_ms: i32) -> Result<(), String> {
+///
+/// WP10h（task-59）：`save_stream=true` 时把每包编码输出（AVCC 长度前缀 → Annex-B 起始码）
+/// 追加写入 `files/host_encoded.h264`，状态文件增 `encoded_path`/`encoded_bytes`/`nal_count`/
+/// `has_sps_pps`，供 `adb exec-out run-as … cat` 取回宿主用 OpenH264 解码验证。
+pub fn start_host_encoder_probe(
+    app: &AndroidApp,
+    duration_ms: i32,
+    save_stream: bool,
+) -> Result<(), String> {
     let duration_ms = duration_ms.clamp(100, 60_000);
+    let save_stream = i32::from(save_stream);
     launch_agent(
         app,
         &[
             ("duration_ms", duration_ms),
             ("bitrate", 4_000_000),
             ("fps", 30),
+            ("save_stream", save_stream),
         ],
         "avc",
-        &format!("encoder=avc duration_ms={duration_ms} bitrate=4000000 fps=30"),
+        &format!(
+            "encoder=avc duration_ms={duration_ms} bitrate=4000000 fps=30 save_stream={save_stream}"
+        ),
     )
 }
 

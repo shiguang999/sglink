@@ -20,6 +20,20 @@
 
 > 主仓库在 Gitee；`.github/workflows/` 只在 GitHub 镜像仓库（启用 GitHub Actions）时才会运行。`.workflow/sglink-ci.yml` 是 Gitee 侧的另一套历史配置，本轮未改。
 
+## 1.1 已实跑（2026-12-26，重要）
+
+`workspace-ci.yml` 在 GitHub Actions **真实运行过一次并全绿**：
+
+| 项 | 值 |
+|---|---|
+| run id | **51925849365**（commit `9d5050f`，`push` 到 `dsh-1.0`） |
+| job | `workspace gate (ubuntu, rust 1.100.1)` — **completed success** |
+| 耗时 | 09:06:18Z → 09:15:43Z（**9 分 25 秒**） |
+| 步骤 | checkout ✅ → toolchain 1.100.1 ✅ → cache ✅ → Linux 系统依赖 ✅ → 脚本可执行 ✅ → **cargo fmt ✅** → **cargo clippy ✅** → **cargo test ✅**（716 tests）→ **check conventions (strict) ✅** |
+| 含义 | **Linux 平台全量验证通过**（此前只有 macOS 本机）；也验证了 `workspace-ci.yml` 的 apt 依赖清单可用 |
+
+旧 `linux-ci.yml` 在停用前（commit `45719cb`/`df6c25d`/`90c127d`）连续失败，属旧 M1/CrossDesk 脚本失效，已随 `if: false` 停用。
+
 ## 2. `workspace-ci.yml` 设计
 
 触发：`push` 到 `dsh-1.0` / `main`、任意 `pull_request`、`workflow_dispatch`。权限 `contents: read`；同 ref 的新运行取消上一轮（`concurrency`）。

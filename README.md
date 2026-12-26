@@ -1,8 +1,10 @@
 # SgLink
 
+[![workspace CI](https://github.com/shiguang999/sglink/actions/workflows/workspace-ci.yml/badge.svg?branch=dsh-1.0)](https://github.com/shiguang999/sglink/actions/workflows/workspace-ci.yml)
+
 **跨平台设备互联 + 远程控制**（Rust 为主）。
 
-> **当前阶段（2026-12-26，goal round 29）**：**只做远程控制**（Windows / macOS / Linux / Android + Web 客户端），**互联下一期**。开发中（**S0–S15 已完成**，S16 待继续）。
+> **当前阶段（2026-12-26，goal round 30）**：**只做远程控制**（Windows / macOS / Linux / Android + Web 客户端），**互联下一期**。开发中（**S0–S16 已完成**；Linux CI 实跑全绿，macOS 全量测试通过）。
 > 权威设计：[连接与端口方案 v7](docs/连接与端口方案-v7-四级回落.md) · [技术框架选型 v5](docs/技术框架选型-v5-全平台与音视频.md) · [开发计划 v8](docs/计划-v8-实施计划.md) · [远程页 v4 原型](docs/design/proto/remote-v4.html) · [文档索引](docs/README.md)
 
 许可证：**AGPL-3.0-or-later**（见 [LICENSE](LICENSE)）。第三方许可见 [ATTRIBUTION](third_party/ATTRIBUTION.md)；参考项目许可审计见 [参考-许可审计](docs/参考-许可审计-desk-gitea-demo.md)。
@@ -42,6 +44,24 @@
 | 设备档案 | `crates/sglink-devices`：别名/分组/信任/最近连接，原子 JSON |
 | 采集/硬编/注入 | 规划：RustDesk `scrap` / `enigo` / `hwcodec`（S4+） |
 | 许可 | AGPL-3.0-or-later（第三方 GPL/MPL/Apache 兼容） |
+
+---
+
+## 平台与验证（2026-12-26）
+
+> 口径：**A = 全量测试在本平台真实跑过并通过** · **B = 只验证了某个维度（交叉编译/模拟器/单浏览器）** · **C = 未验证**。
+> 证据、命令与未验证清单见 **[跨平台验证结论](docs/调研-跨平台验证.md)**。
+
+| 平台 | 结论 | 证据（可复核） |
+|---|---|---|
+| **macOS** 12.6.9 x86_64 | **A · 已验证** | 本机 `cargo test --workspace` 全绿（716 tests）、`clippy -D warnings` / fmt 干净；Slint femtovg 真窗口多轮截图；xcap 真实抓帧 2560×1440 |
+| **Linux**（GitHub Actions `ubuntu-latest`） | **A · 已验证（CI）** | `workspace-ci` run **51925849365**（commit `9d5050f`，9m25s）：fmt / clippy / test（716）/ `check-conventions --strict` 全部 success |
+| **Windows**（`x86_64-pc-windows-msvc`） | **B · 仅交叉编译** | 本机 `cargo check --target`：**12 个纯 Rust crate 通过**；`ring`（TLS/WebRTC）、`openh264`、`opus`、SQLite、`sglink-ui`、FFI Windows ABI 因缺 Windows SDK/MSVC 交叉工具链未通过；**未在 Windows 实机运行、未跑测试、未验证采集/注入/GUI** |
+| **Android**（x86_64 模拟器 API 34） | **B · 部分验证** | 控制端 L3 e2e 8.6fps·640×360 + 触摸输入；被控端 MediaProjection 抓帧 1080×2220 + MediaCodec H.264 探针；**arm64 真机未测** |
+| **Web**（Chrome） | **B · 部分验证** | Chrome↔Rust：L2 19/19、WebCodecs 30/30、L3 44/44、经 nginx TLS 15/15；**Safari / Firefox / Edge 未测** |
+| **鸿蒙** HarmonyOS | **C · 未验证（仅构建）** | OpenHarmony SDK 7.0(API 26) 交叉编译 + Node E2E + 未签名 HAP；**无远控功能、未装机、无真机** |
+
+**注意**：当前**不能**声称「全平台支持」——只有 macOS 与 Linux 有全量测试证据；Windows 尚无任何运行时证据。
 
 ---
 
@@ -97,9 +117,13 @@
 | **屏幕墙接真实档案**（档案→tiles；空态；tile-open→连接；device-more→toggle trusted） | ✅ 45 unit + 7 integration；截图 80–83 |
 | **CI 门禁更新**（workspace-ci.yml + 旧 workflow 停用 + apt 依赖） | ✅ YAML 校验通过（未在 Actions 实跑）；调研-CI门禁现状 |
 | **Android 被控端多帧 + MediaCodec 探针** | ✅ 多帧 4/10 帧 9.87fps；**MediaCodec H.264 11 帧 / 321 kbps / 3.66 fps**（hw=false）；截图 84–87 |
-| 公网真实 CA、Android 被控→网络推流/注入、硬编接入、Android 音频集成、IME 复测、Windows/Linux 验证 | ⏳ S16+ |
+| **Android 编码码流→宿主解码闭环** | ✅ `host_encoded.h264`（11 帧/121579B/15 NAL/SPS+PPS/622×1280）→ `decode_h264_file` → **11 帧全解出、首帧非黑 94.4%**；截图 88–89 |
+| **UI 添加设备表单 + device-more 菜单**（重命名/分组/信任/删除） | ✅ 51 unit + 7 integration |
+| **跨平台验证口径** | ✅ macOS/Linux=A、Windows=B（交叉 12/24 crate）、Android/Web=B、鸿蒙=C；不声称全平台 |
+| **Linux CI 实跑全绿** | ✅ run 51925849365（fmt/clippy/test 716/conventions --strict，9m25s） |
+| 公网真实 CA、Android 被控→网络推流/注入、硬编接入、Android 音频集成、Windows 全量 CI、arm64 真机 | ⏳ 后续 |
 
-**验证**：`cargo test --workspace` → **716 passed, 0 failed**（S15 末）；clippy workspace 干净；fmt；`check-conventions --strict` 通过。
+**验证**：`cargo test --workspace` → **722 passed, 0 failed**（S16 末，macOS）；GitHub Actions Ubuntu 全绿（716 时点）；clippy workspace 干净；fmt；`check-conventions --strict` WARN 0。
 
 ---
 

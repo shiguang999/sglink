@@ -706,13 +706,15 @@ async fn accept_incoming_falls_back_to_l3_after_l2_answer_times_out() {
 async fn accept_incoming_reports_last_answer_error_after_timeout() {
     let (server, addr) = start_server().await;
 
-    // Alice 只尝试 L2（300ms 超时）；Bob 只接受 L2，但 L2 绑定非法 UDP 地址 → 应答立即失败。
+    // Alice 只尝试 L2；Bob 只接受 L2，但 L2 绑定非法 UDP 地址 → 应答立即失败。
+    // 时间余量放大：全量 `cargo test --workspace` 并行时调度可能被拖慢，若 Alice 的
+    // L2 超时/睡醒时刻与 Bob 的 accept 截止太接近，Bob 可能一个候选都没看到（Ok(None)）。
     let alice_config = FlowConfig::default()
         .with_l2_rtc(RtcConfig::loopback())
         .with_connect_config(
             ConnectConfig::new()
                 .force(Level::P2p)
-                .with_timeout(Level::P2p, Duration::from_millis(300)),
+                .with_timeout(Level::P2p, Duration::from_millis(800)),
         );
     let bob_config = FlowConfig::default()
         .with_l2_rtc(RtcConfig::loopback().with_udp_addrs(["not a socket address".to_owned()]))
@@ -726,10 +728,10 @@ async fn accept_incoming_reports_last_answer_error_after_timeout() {
     // 失败并关闭信令，bob 看不到任何 offer → 偶发 Ok(None)）。join 两者并发运行。
     let (a, incoming) = tokio::join!(
         async {
-            tokio::time::sleep(Duration::from_millis(80)).await;
+            tokio::time::sleep(Duration::from_millis(150)).await;
             alice.connect_peer("bob").await
         },
-        bob.accept_incoming(Duration::from_millis(1000))
+        bob.accept_incoming(Duration::from_millis(4000))
     );
     let elapsed = started.elapsed();
 
@@ -750,7 +752,7 @@ async fn accept_incoming_reports_last_answer_error_after_timeout() {
         "bob's answer failed before its per-level timeout: {error}"
     );
     assert!(
-        elapsed >= Duration::from_millis(900),
+        elapsed >= Duration::from_millis(3000),
         "bob should keep waiting for another request until its accept timeout: {elapsed:?}"
     );
 

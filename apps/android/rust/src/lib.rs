@@ -948,21 +948,30 @@ fn install_host_probe_handlers(ui: &AppWindow, app: &slint::android::AndroidApp)
     }
     {
         // WP10g（task-58）：MediaCodec H.264 探针（VirtualDisplay → encoder input surface → drain）。
+        // WP10h（task-59）：同时把编码输出落成 Annex-B 文件 files/host_encoded.h264（save_stream=true）。
         const CODEC_PROBE_MS: i32 = 3000;
+        const CODEC_SAVE_STREAM: bool = true;
         let app = app.clone();
         let weak = weak.clone();
         ui.on_host_codec_clicked(move || {
             let Some(ui) = weak.upgrade() else { return };
             ui.set_host_agent_status(
-                format!("拉起 HostAgent（MediaCodec video/avc 探针，{CODEC_PROBE_MS}ms）…").into(),
+                format!(
+                    "拉起 HostAgent（MediaCodec video/avc 探针，{CODEC_PROBE_MS}ms，保存 Annex-B 码流）…"
+                )
+                .into(),
             );
             let app = app.clone();
             let weak_for_result = weak.clone();
             let _ = std::thread::Builder::new()
                 .name("host-codec".into())
                 .spawn(move || {
-                    let text = match android_host::jni::start_host_encoder_probe(&app, CODEC_PROBE_MS) {
-                        Ok(()) => "已拉起 HostAgent（encoder=avc）：请在弹出的系统框点「Start now」。授权后自动编码 3 秒，完成后再点「读取抓帧结果」看帧数/码率。".to_string(),
+                    let text = match android_host::jni::start_host_encoder_probe(
+                        &app,
+                        CODEC_PROBE_MS,
+                        CODEC_SAVE_STREAM,
+                    ) {
+                        Ok(()) => "已拉起 HostAgent（encoder=avc，保存码流）：请在弹出的系统框点「Start now」。授权后自动编码 3 秒并写 files/host_encoded.h264，完成后再点「读取抓帧结果」看帧数/码率/码流大小。".to_string(),
                         Err(e) => format!("拉起 HostAgent 失败：{e}"),
                     };
                     set_ui(&weak_for_result, move |ui| ui.set_host_agent_status(text.into()));
@@ -1152,7 +1161,8 @@ mod tests {
         assert!(summary.contains("首帧 PNG 271000 字节"), "{summary}");
         assert!(summary.contains("重复帧 [1,2,3,4,5,6,7,8,9]"), "{summary}");
         assert!(host_capture_summary(multi, false).contains("缺失"));
-        let codec = r#"{"status":"ok","mode":"avc","codec":"c2.android.avc.encoder hw=false","width":1280,"height":1280,"target_bitrate":4000000,"encoded_frames":18,"key_frames":2,"total_bytes":300000,"kbps":800.0,"frames_per_sec":6.0}"#;
+        // WP10h（task-59）：带码流落盘字段的 avc 结果（含 encoded_bytes/nal_count/has_sps_pps）。
+        let codec = r#"{"status":"ok","mode":"avc","codec":"c2.android.avc.encoder hw=false","width":1280,"height":1280,"target_bitrate":4000000,"encoded_frames":18,"key_frames":2,"total_bytes":300000,"kbps":800.0,"frames_per_sec":6.0,"encoded_path":"/data/user/0/com.sglink.android/files/host_encoded.h264","encoded_bytes":262144,"nal_count":22,"has_sps_pps":1}"#;
         let text = host_capture_summary(codec, false);
         assert!(
             text.contains("MediaCodec H.264 探针：18 帧 · 6.00 fps · 800 kbps"),
@@ -1160,6 +1170,14 @@ mod tests {
         );
         assert!(text.contains("关键帧 2"), "{text}");
         assert!(text.contains("c2.android.avc.encoder"), "{text}");
+        assert!(
+            text.contains("码流 256.0 KB / 22 NAL / 18 帧 / SPS+PPS"),
+            "{text}"
+        );
+        // 未开 save_stream（encoded_bytes=0）时不追加码流段。
+        let no_stream = r#"{"status":"ok","mode":"avc","codec":"c2.android.avc.encoder hw=false","width":622,"height":1280,"target_bitrate":4000000,"encoded_frames":11,"key_frames":1,"total_bytes":120746,"kbps":321.0,"frames_per_sec":3.66,"encoded_path":"","encoded_bytes":0,"nal_count":0,"has_sps_pps":0}"#;
+        let plain = host_capture_summary(no_stream, false);
+        assert!(!plain.contains("码流"), "{plain}");
     }
 
     #[test]

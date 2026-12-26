@@ -1,3 +1,50 @@
+## [Unreleased] — v8 远程控制主线 S0–S15（2026-12-25/26）
+
+> 本阶段把「远程控制」从文档/原型推进到**可运行、可验证的全栈实现**：Rust 服务端（信令 + 自研 TCP 中继 + 管理台 + Web）、
+> 四级回落连接引擎（L1 LAN / L2 P2P / L3 TCP 中继 / L4 TURN）、6 位连接码认证、H.264 屏幕传输、桌面输入注入、
+> 音频（Opus + AEC/NS/AGC）、Slint 桌面客户端、Web 客户端（WebCodecs + L3 WebSocket 兜底）、Android（Rust + Slint）控制端与被控端探针。
+> 每个阶段均提交并推送 GitHub + Gitee（`dsh-1.0`）。
+
+### Added — 服务端（`sglink-server`）
+- 7 端点信号面：`/ws` 信令（register/lookup/signal/relay_token/turn_credentials + ping）、`/relay` 自研 TCP 中继（token 配对）、
+  `/health`、`/api/relay-token`、`/api/turn-credentials`（HMAC 短期凭据）、管理台（admin token + 登录/设备/会话/审计页）、Web 客户端（9589）
+- 角色 `signal/relay/all`、SQLite 设备档案/会话/审计、TLS（`wss/https` + `SGLINK_TLS_EXTRA_CA`）
+
+### Added — 连接（`sglink-connect` / `sglink-flow` / `sglink-link` / `sglink-rtc` / `sglink-lan`）
+- 四级回落引擎（`ConnectPlan`、超时/失败原因/报告、L2 失败自动落 L3、L3 relay token 预取）
+- **D09=B 连接码认证**：L1 LAN 握手内置 6 位码；L2/L3/L4 建连后 `AuthChallenge/AuthResponse`（challenge-response、绑定双方 device_id、单次 nonce、5s 超时、错码→该级失败继续回落、无效码 `ConnectionCode`）
+- WebRTC（webrtc-rs）：DataChannel + H.264/Opus 媒体轨、loopback/真实 STUN/TURN（coturn）联调、TLS 信令、mock TURN 测试
+
+### Added — 媒体（`sglink-media` / `sglink-stream` / `sglink-audio`）
+- 采集（xcap；**后台线程连续抓帧只留最新帧**，720p 7→11 fps、会话可服务音频/输入 374–433 次/秒）、`HostSession`/`ControllerSession`
+- H.264 编解码（OpenH264）、编码基准（720p 低熵 8.8ms/114fps；噪声 48.8ms）、VideoToolbox 硬编探测（本机可用；crate 需 Swift 5.9 未接入）
+- 桌面输入注入（mouse_move/left/right、wheel、key down/up）+ `DesktopInput` 计数闭环
+- 音频：Opus 编解码/PLC/FEC、cpal 采集播放、`AudioPipe`、20ms 分帧/队列/重采样；**AEC/NS/AGC**（WebRTC APM，可选 feature `aec`，43+ 测试）
+
+### Added — 客户端
+- **Slint 桌面 UI（`sglink-ui`）**：远程页 4 Tab（ID/IP/屏幕墙/我的设备）、镜像窗口、输入、聊天、连接码展示；
+  IP 模式接 L1 LAN（9587 + 6 位码）、被控端 9587 `LanListener`；**屏幕墙接真实设备档案**（tiles/空态/筛选/toggle trusted）
+- **Web 客户端（`apps/web-v7`）**：登录/设备/WebRTC（flow 协议）、**L2 → L3（WebSocket `/relay`）→ L4 顺序回落**、WebCodecs 解码 canvas、输入（鼠标/键盘）；
+  Chrome↔Rust 端到端（L2 30/30、L3 44/44）
+- **Android（Rust + Slint）**：控制端（连接页/连接码/H.264 远控画面/触摸/返回主页断开，L3 e2e 800 帧 8.7fps）；
+  **被控端探针**（HostAgent 透明 Activity → MediaProjection → VirtualDisplay → ImageReader → PNG 帧；MediaCodec H.264 探针 11 帧/321kbps）
+
+### Added — 部署与工程
+- `deploy/`：nginx TLS 反代模板（`/ws`、`/relay` upgrade、1h 超时、不缓冲）、coturn 配置、compose；**Docker nginx 实测** wss 信令 + wss L3 中继 + https API + Chrome 页面 15/15
+- 规范：`check-conventions.sh --strict` **ERROR 0 / WARN 0**、`verify-all.sh --strict`、SPDX 全覆盖、13 个 crate README、截图统一归档 `docs/design/live`（05–87）
+- **CI**：`.github/workflows/workspace-ci.yml`（ubuntu）**实跑全绿**（fmt/clippy/test 716/conventions --strict，9m25s，run 51925849365）
+
+### Verified（证据摘要）
+- macOS 本机：`cargo test --workspace` → **716 passed, 0 failed**；clippy `--workspace --all-targets -D warnings` 干净；fmt 通过
+- Ubuntu（GitHub Actions）：同上全绿（Linux 平台全量验证）
+- 端到端：L1 LAN（9587 码握手）、L2 P2P（loopback/真实 STUN）、L3 TCP 中继（Rust↔Rust、Chrome↔Rust、Android↔Rust）、L4 TURN（coturn mock/实机）
+- 截图：`docs/design/live/05–87`（桌面 Slint、Web L2/L3、Android 控制端/被控端、nginx TLS、屏幕墙）
+
+### Known gaps（未完成，见 `docs/计划-v8-实施计划.md` §35）
+- Android 被控端**编码帧→Rust→网络推流**未接（当前 PNG 帧/MediaCodec 探针/码流文件）；无障碍注入未做
+- 硬编（VideoToolbox）未接入（工具链 Swift 5.9 门禁）；Windows 全量未验证（纯 Rust crate check 见 `docs/调研-跨平台验证.md`）
+- 公网真实 CA、arm64 真机、鸿蒙未验证
+
 ## [Unreleased] — Android P2P 失败自动回落中继（2026-12-10）
 
 ### Added

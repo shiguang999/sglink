@@ -283,3 +283,85 @@ SgLinkHostAgent: {"status":"ok","mode":"avc","encoder":"video/avc","codec":"c2.a
 3. **帧率驱动**：真机屏幕有变化时，`ImageReader`/编码器自然达 30fps；如需静态屏也 30fps，可在 VDisplay 上叠加无害画面变化或用编码器的 `KEY_REPEAT_PREVIOUS_FRAME_AFTER`（已设，模拟器上实测未补齐）——待真机。
 4. **对齐/颜色**：把编码尺寸向下对齐到 16（622→608/1280→1280）并配置 `KEY_COLOR_FORMAT=COLOR_FormatSurface` + crop；H.264 profile/level 适配控制端解码器（openh264 软解对 4:2:0 8bit level 4.0 兼容）。
 5. 无障碍注入（`dispatchGesture`）与前台服务常驻仍未做（同 WP10e §8.4）。
+
+## 10. WP10h（task-59）：编码码流落盘 → 宿主 OpenH264 解码验证（已实测，模拟器 19:22 一轮）
+
+> 结论先行：**「采集 → 编码 → 可解码」闭环打通**。MediaCodec 探针新增 `save_stream=1`，把每个输出缓冲按 Annex-B（4 字节起始码）追加写入 `files/host_encoded.h264`（SPS/PPS 先于 IDR）。3s 探针落盘 **121579 B / 15 NAL / 11 帧**（`622×1280`，`c2.android.avc.encoder hw=false`，Constrained Baseline + Level 4.0）；`adb exec-out run-as … cat` 取回宿主后，新增 example `decode_h264_file` 用 `sglink-media::VideoDecoder`（OpenH264）**解出 11 帧、尺寸 622×1280、首帧非黑 94.42%，OpenH264 0 报错**。码流里 SPS/PPS 出现 2 次（`output format` 的 `csd-0/csd-1` + 编码器 config 包各一份），解码器容忍重复参数集。
+
+### 10.1 改动清单
+
+| 文件 | 改动 |
+|---|---|
+| `apps/android/host/src/com/sglink/hostprobe/AgentActivity.java` | 新增 Intent extra `save_stream`（1=落盘）；编码模式在 `codec.start()` 前创建/截断 `filesDir/host_encoded.h264`。`INFO_OUTPUT_FORMAT_CHANGED` 时先写 `csd-0`/`csd-1`（保证 SPS/PPS 位于码流开头，且只在还没有 SPS 时写一次），随后 drain 的每个输出缓冲调 `appendEncodedPacket`：以起始码开头则原样写入，否则按 AVCC（4 字节大端长度前缀）逐 NAL 转 `00 00 00 01` + NAL。扫描起始码统计 `nal_count` 与 SPS(7)/PPS(8)（`has_sps_pps`）。`finishCodecSession` 先 `closeStream()` 再写 JSON：新增 `encoded_path`/`encoded_bytes`/`nal_count`/`has_sps_pps`（未开保存时 path 为空、字节/NAL 为 0；`encoded_frames` WP10g 已有）。`finishWith` 兜底关闭文件。 |
+| `apps/android/rust/src/android_host_jni.rs` | `start_host_encoder_probe(app, duration_ms, save_stream: bool)`：多带一个 `putExtra("save_stream", 0/1)`；日志摘要加 `save_stream=`。 |
+| `apps/android/rust/src/android_host.rs` | `mode=avc` 摘要追加码流段：`码流 118.7 KB / 15 NAL / 11 帧 / SPS+PPS`（`encoded_bytes=0` 时不追加；`has_sps_pps=0` 显示「缺 SPS/PPS」）。 |
+| `apps/android/rust/src/lib.rs` | `host-codec-clicked` 改传 `CODEC_SAVE_STREAM=true`，状态文案说明「保存 Annex-B 码流」；单测 `host_capture_multi_frame_and_codec_summaries_are_readable` 增码流断言（含 `encoded_bytes=0` 不出码流段）。 |
+| `apps/android/rust/ui/main.slint` | HostAgent 卡标题 → 「被控端 HostAgent · 抓 1 / 10 帧 · H.264 探针（存码流）」（按钮布局不变）。 |
+| `crates/sglink-media/examples/decode_h264_file.rs`（新） | 读 `.h264` Annex-B → 按 `00 00 01` 切 NAL（统计 SPS/PPS/IDR/非 IDR 切片）→ 非 VCL 参数集先喂 `VideoDecoder`、再逐 VCL NAL `decode` → 打印字节数/NAL 数/解码帧数/尺寸/首帧非黑比例/平均 Y/Y checksum；`--file`/`--max-frames`/`--dump-pgm`（首帧 Y 平面写 P5 PGM，便于肉眼确认非黑帧）。退出码 0=至少解出一帧。 |
+
+### 10.2 实测数据（emulator-5554，Pixel_3a_API_34，x86_64；APK 19:21 构建安装，19:22:26 一轮）
+
+**A. 被控端（logcat `SgLinkHostAgent`，pid 14721）**
+```
+onCreate: AgentActivity (transparent) pid=14721 frames=1 interval_ms=80 save_all=false encoder=avc save_stream=true
+码流保存已开启: /data/user/0/com.sglink.android/files/host_encoded.h264
+VirtualDisplay created (MediaCodec input surface): 622x1280 dpi=440 mime=video/avc codec=c2.android.avc.encoder hw=false color=COLOR_FormatSurface bitrate=4000000 fps=30 duration_ms=3000
+codec output format changed: {max-bitrate=4000000, crop-right=621, level=4096, profile=65536, csd-0=[pos=0 lim=23 cap=23], csd-1=[pos=0 lim=10 cap=10], width=622, height=1280, frame-rate=30, …}
+codec sample #1: bytes=33 flags(key=false,config=true) at_ms=228
+codec sample #2: bytes=53004 flags(key=true,config=false) at_ms=251
+codec sample #3..#10: 359, 218, 703, 868, 10297, 25298, 65, 1012 …（P 帧）
+{"status":"ok","mode":"avc","encoder":"video/avc","codec":"c2.android.avc.encoder hw=false","width":622,"height":1280,"target_bitrate":4000000,"target_fps":30,"duration_ms":3000,"elapsed_ms":3007,"encoded_frames":11,"key_frames":1,"config_packets":1,"total_bytes":121546,"key_bytes":53004,"kbps":323.4,"first_output_ms":228,"first_key_ms":251,"frames_per_sec":3.66,"encoded_path":"/data/user/0/com.sglink.android/files/host_encoded.h264","encoded_bytes":121579,"nal_count":15,"has_sps_pps":1,…}
+```
+- `encoded_bytes(121579) = total_bytes(121546) + 33`：多出的 33 B 正是 `csd-0`(23B) + `csd-1`(10B) 两个参数集（start code 已在原始 csd 里）。`nal_count=15 = csd 2 + config 包 2（SPS+PPS，33B）+ 11 帧各 1`。
+- `profile=65536`（`AVCProfileConstrainedBaseline`）、`level=4096`（`AVCLevel4`）；尺寸 622×1280，宽 622 非 16 对齐（`crop-right=621`）。
+
+**B. 取回宿主 + 解码（`crates/sglink-media/examples/decode_h264_file.rs`）**
+```bash
+adb exec-out run-as com.sglink.android cat files/host_encoded.h264 > /tmp/android-host-encoded.h264   # 121579 B，sha256 e291b0e8…c577
+cargo run -p sglink-media --example decode_h264_file -- --file /tmp/android-host-encoded.h264
+```
+```
+文件: /tmp/android-host-encoded.h264
+字节数: 121579
+NAL 数: 15（SPS 2 / PPS 2 / IDR 1 / 非IDR切片 10 / SEI 0 / AUD 0）
+参数集: SPS=有 PPS=有 · 首个 VCL 前已有 SPS/PPS（首个 SPS 偏移 1 B）
+首个 VCL NAL: #4（0 起）
+解码帧数: 11
+尺寸: 622×1280 · 首帧非黑 751727 px（94.42%，Y>24）· 平均 Y=47.1 · Y checksum=-7022883455520802585
+末帧: 622×1280 · 非黑 94.42% · 平均 Y=47.0 · 总亮度采样 751720
+```
+- **OpenH264 0 报错**：11 个 VCL 全部解出，首帧就是真实 SgLink 连接页（`--dump-pgm` 转 PNG 目视确认，非黑比例 94.42% 与 WP10e 抓帧的 RGBA 非黑 94.4% 一致）；尺寸与 `width/height` 一致，无 crop 偏差 → profile/level/尺寸/参数集均兼容（Constrained Baseline L4.0 是 OpenH264 软解最稳的档）。
+- 两个 SPS/PPS 重复不影响解码（H.264 允许参数集重复；OpenH264 以最新参数集为准）。若后续要省字节，可在 `writeCsdFromFormat` 后把 config 包里的参数集跳过（需解析 NAL 类型，本轮保留冗余换取「码流开头一定有参数集」的确定性）。
+
+**C. UI 摘要（「读取抓帧结果」）**
+```
+MediaCodec H.264 探针：11 帧 · 3.66 fps · 323 kbps · 121546 字节 · 关键帧 1 · 622×1280 @ 4000000 bps · c2.android.avc.encoder · 码流 118.7 KB / 15 NAL / 11 帧 / SPS+PPS
+```
+
+**D. 截图**：`docs/design/live/88-android-host-encoded-result.png`（结果 UI 含码流摘要）、`89-android-host-encoded-first-frame.png`（解出的首帧 Y 平面灰度图，622×1280，可见 SgLink 连接页）；`apps/android/screenshots/14-host-encoded-result.png`、`15-host-encoded-first-frame.png`。
+
+### 10.3 复现命令
+```bash
+./scripts/android-host-probe.sh                     # javac 检查 AgentActivity（0 错）+ 探针 DEX
+./scripts/build-android-rust.sh                     # .so + gradle assembleDebug → BUILD SUCCESSFUL
+adb install -r apps/android/gradle/build/outputs/apk/debug/sglink-android-debug.apk
+adb shell am start -n com.sglink.android/android.app.NativeActivity
+# 点「H.264 探针」（1080×2220 上约 (841,1981)）→ 系统授权框「Start now」约 (825,1386) → 等 ~9s
+adb shell input tap 540 2065                        # 「读取抓帧结果」，日志可见码流摘要
+adb exec-out run-as com.sglink.android cat files/host_encoded.h264 > /tmp/android-host-encoded.h264
+cargo run -p sglink-media --example decode_h264_file -- --file /tmp/android-host-encoded.h264 --dump-pgm /tmp/first.pgm
+```
+回归：`cargo test -p sglink-android` 11 passed；`cargo test -p sglink-media` 全绿；`./scripts/android-host-probe.sh` 0 错；`./scripts/build-android-rust.sh` BUILD SUCCESSFUL；`cargo fmt`/`cargo clippy`（android、media）干净（见下）。
+
+### 10.4 踩坑
+1. **编码器输出是 Annex-B 还是 AVCC 没有保证**：本机模拟器 `c2.android.avc.encoder` 的帧包是 Annex-B、`csd-0/csd-1` 也是 Annex-B；但厂商编码器可能给 AVCC（长度前缀）。因此 `toAnnexB()` 两种都接受：首字节是 `00 00 01`/`00 00 00 01` 原样写，否则按 4 字节大端长度切 NAL 逐个加起始码；非法包（长度越界）跳过并打日志，不写坏文件。
+2. **SPS/PPS 有两个来源**：`MediaFormat` 的 `csd-0/csd-1` 与 `BUFFER_FLAG_CODEC_CONFIG` 的 config 包内容重复。若只写后者，解码器必须等 config 包才拿到参数集（且 `INFO_OUTPUT_FORMAT_CHANGED` 先于首包，顺序上没问题，但有的实现首个 config 包可能被吞）；本轮在 format 变化时先写 csd，再做 config 包原样写入 → 码流开头必有参数集，代价是 SPS/PPS 各 2 份（33 B，可忽略）。
+3. **`encoded_bytes` 与 `total_bytes` 不等**：`total_bytes` 只统计 drain 到的编码包，`encoded_bytes` 还含额外写入的 csd（+33 B）。两者都在 JSON 里明确列出，避免误读。
+4. **`adb exec-out run-as … cat` 比 `adb pull /data/...` 可靠**（debug 包 `run-as` 可用，无需 root）；取回后先比字节数/`shasum`，再解码。
+5. **OpenH264 对 622 宽（非 16 对齐）也可解**：解码尺寸就是 SPS 里的 622×1280，无 crop 需求；若接 WebRTC/SDK 解码器（要求 16 对齐）再改编码尺寸。
+
+### 10.5 下一步
+1. **编码帧 → Rust（脱离文件交换）**：Java 侧把每个 output buffer 交给 JNI 回调（或写共享环形缓冲），Rust 收到 Annex-B 后直接 `VideoDecoder` 自检并交给 `sglink-flow` 被控端会话 + `sglink-stream` Host 会话发给控制端；`host_encoded.h264` 只保留为调试落盘开关。
+2. **真机硬编**（`hw=true`）验证 profile/level、16 对齐、码率/延迟；模拟器软编 3.66 fps 是 `VirtualDisplay` 静态页产帧节拍限制，不是编码瓶颈。
+3. 把 `nal_count`/`has_sps_pps` 之外的编码质量指标（首帧到达延迟、关键帧间隔、每帧字节分布）接到 QoS；码流落盘做成调试开关（避免常驻写盘）。
+4. 控制端解码路径复用同一 example 的 NAL 切分/解码逻辑（`sglink-media` 内可抽 `AnnexBReader`），统一宿主/Android 两端的码流校验。

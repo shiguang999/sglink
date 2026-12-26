@@ -11,6 +11,9 @@
 //!   备注）过滤，保持档案的最近连接排序。
 //! - 连接成功后写回最近连接时间（`DeviceStore::record_connection` + 原子保存）；
 //!   档案里没有该设备时由 store 自动补一条最小记录（name = 设备 ID）。
+//! - 「添加设备」表单与设备「…」菜单的写入（WP5c）：新增 / 重命名 / 改分组 /
+//!   设置信任 / 删除，全部走 `DeviceStore` 的原子保存；保存失败回滚内存，
+//!   界面不会显示未落盘的状态。
 //!
 //! 本模块不依赖 Slint：`main.rs` 只做模型/属性的搬运，逻辑都在这里可单测。
 
@@ -18,6 +21,8 @@ use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex, PoisonError};
 
 use sglink_devices::{DeviceRecord as StoreRecord, DeviceStore, devices_path, now_unix};
+
+use crate::remote_flow::canonical_device_id;
 
 /// 筛选 chip 的取值（与 `main.slint` 的 `device-filter` 一致）。
 pub const FILTER_ALL: i32 = 0;
@@ -29,6 +34,13 @@ pub const FILTER_OFFICE: i32 = 2;
 pub const FILTER_HOME: i32 = 3;
 /// 只看未分组（`group == ""`）。
 pub const FILTER_UNGROUPED: i32 = 4;
+
+/// 「添加设备」表单的名称长度上限（字符数）。
+pub const MAX_DEVICE_NAME_CHARS: usize = 48;
+/// 分组标签长度上限（字符数）。
+pub const MAX_GROUP_CHARS: usize = 16;
+/// 「添加设备」表单里「是否信任」的默认值（新设备默认信任）。
+pub const DEFAULT_TRUSTED: bool = true;
 
 const GROUP_OFFICE: &str = "办公";
 const GROUP_HOME: &str = "家里";
@@ -65,6 +77,79 @@ pub struct DevicePage {
     pub total: usize,
     /// 档案里的已信任设备数（不受过滤/搜索影响）。
     pub trusted: usize,
+}
+
+/// 「添加设备」表单的原始输入（未校验、未 trim，字段名与 Slint 属性一致）。
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct NewDevice {
+    /// 名称（必填）。
+    pub name: String,
+    /// 设备 ID（9 位字母数字，可带空格/连字符）。
+    pub id: String,
+    /// 分组（可选，空 = 未分组）。
+    pub group: String,
+    /// 是否信任（新设备默认 `true`，见 [`DEFAULT_TRUSTED`]）。
+    pub trusted: bool,
+}
+
+/// 通过校验的「添加设备」输入：设备 ID 已 canonical 化，名称/分组已 trim。
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ValidatedDevice {
+    /// trim 后的名称（非空）。
+    pub name: String,
+    /// canonical 设备 ID（大写、无空白，例如 `621359144`）。
+    pub id: String,
+    /// trim 后的分组；空串 = 未分组。
+    pub group: String,
+    /// 是否信任。
+    pub trusted: bool,
+}
+
+/// 校验「添加设备」表单：名称必填、设备 ID 必须能归一化成 9 位字母数字
+/// （[`crate::remote_flow::canonical_device_id`]，`621 359 144` / `621-359-144`
+/// 都接受）、分组可选。返回可直接写进档案的字段。
+///
+/// 错误文案直接用于表单内联提示，因此都是面向用户的中文说明。
+pub fn validate_new_device(input: &NewDevice) -> Result<ValidatedDevice, String> {
+    let name = validate_device_name(&input.name)?;
+    let id = canonical_device_id(&input.id).ok_or_else(|| {
+        let shown = input.id.trim();
+        if shown.is_empty() {
+            "设备 ID 必填：9 位字母或数字，例如 621 359 144".to_string()
+        } else {
+            format!(
+                "设备 ID「{shown}」无效：需为 9 位字母或数字（可含空格/连字符），例如 621 359 144"
+            )
+        }
+    })?;
+    let group = validate_group_label(&input.group)?;
+    Ok(ValidatedDevice {
+        name,
+        id,
+        group,
+        trusted: input.trusted,
+    })
+}
+
+/// 校验设备名称：trim 后必填、不超过 [`MAX_DEVICE_NAME_CHARS`] 个字符。
+pub fn validate_device_name(raw: &str) -> Result<String, String> {
+    let name = raw.trim();
+    if name.is_empty() {
+        return Err("设备名称必填，请输入一个可识别的名称".to_string());
+    }
+    if name.chars().count() > MAX_DEVICE_NAME_CHARS {
+        return Err(format!("设备名称过长：最多 {MAX_DEVICE_NAME_CHARS} 个字符"));
+    }
+    Ok(name.to_string())
+}
+
+/// 校验分组标签：trim 后可选，空串 = 未分组；不超过 [`MAX_GROUP_CHARS`] 个字符。
+pub fn validate_group_label(raw: &str) -> Result<String, String> {
+    let group = raw.trim();
+    if group.chars().count() > MAX_GROUP_CHARS {
+        return Err(format!("分组名过长：最多 {MAX_GROUP_CHARS} 个字符"));
+    }
+    Ok(group.to_string())
 }
 
 /// 可跨线程共享的设备档案：`Arc<Mutex<DeviceStore>>`，每次操作短暂加锁。
@@ -221,6 +306,145 @@ impl DeviceArchive {
             return Err(format!("保存设备档案失败：{error}"));
         }
         Ok((canonical, next))
+    }
+
+    /// 新增一台设备（「添加设备」表单，WP5c）：校验 → 写 store → 原子保存。
+    ///
+    /// - 名称必填；设备 ID 由 [`crate::remote_flow::canonical_device_id`] 归一化，
+    ///   因此 `621 359 144` 与 `621-359-144` 都会写成 `621359144`；
+    /// - canonical ID 已在档案里时拒绝（不静默覆盖已有名称/分组/信任）；
+    /// - 保存失败时回滚内存里的新增，界面不会显示未落盘的设备。
+    ///
+    /// 返回新增记录的展示字段（名称 / 展示 ID / 分组 / 信任）。
+    pub fn add_device(&self, input: &NewDevice) -> Result<DeviceView, String> {
+        let device = validate_new_device(input)?;
+        let mut store = self.writable("添加设备")?;
+        if let Some(existing) = store.get(&device.id) {
+            return Err(format!(
+                "设备 {}（{}）已在档案里，未重复添加",
+                existing.display_id(),
+                existing.name
+            ));
+        }
+        let snapshot = store.clone();
+        let record = StoreRecord::new(&device.id, &device.name)
+            .with_group(&device.group)
+            .with_trusted(device.trusted);
+        store
+            .add(record)
+            .map_err(|error| format!("添加设备失败：{error}"))?;
+        if let Err(error) = store.save() {
+            *store = snapshot;
+            return Err(format!("保存设备档案失败：{error}（已撤销添加）"));
+        }
+        let now = current_unix();
+        store
+            .get(&device.id)
+            .map(|record| device_view(record, now))
+            .ok_or_else(|| "添加后未能读回设备记录".to_string())
+    }
+
+    /// 重命名一条已有设备并原子保存，返回 `(canonical 设备 ID, 新名称)`。
+    ///
+    /// 名称必填（空名称会给用户「设备没名字」的错觉，这里直接拒绝而不是回退成
+    /// 设备 ID）。保存失败时回滚内存，保证界面与磁盘一致。
+    pub fn rename_device(&self, id: &str, name: &str) -> Result<(String, String), String> {
+        let name = validate_device_name(name)?;
+        let mut store = self.writable("重命名设备")?;
+        let canonical = store
+            .get(id)
+            .map(|record| record.id.clone())
+            .ok_or_else(|| format!("档案里没有设备 {id}，未重命名"))?;
+        let snapshot = store.clone();
+        store
+            .rename(&canonical, &name)
+            .map_err(|error| format!("重命名失败：{error}"))?;
+        if let Err(error) = store.save() {
+            *store = snapshot;
+            return Err(format!("保存设备档案失败：{error}（已撤销重命名）"));
+        }
+        Ok((canonical, name))
+    }
+
+    /// 修改设备分组并原子保存，返回 `(canonical 设备 ID, 新分组)`。
+    ///
+    /// 空分组 = 未分组（界面展示为 [`UNGROUPED_LABEL`]）。
+    pub fn set_device_group(&self, id: &str, group: &str) -> Result<(String, String), String> {
+        let group = validate_group_label(group)?;
+        let mut store = self.writable("修改分组")?;
+        let canonical = store
+            .get(id)
+            .map(|record| record.id.clone())
+            .ok_or_else(|| format!("档案里没有设备 {id}，未修改分组"))?;
+        let snapshot = store.clone();
+        store
+            .set_group(&canonical, &group)
+            .map_err(|error| format!("修改分组失败：{error}"))?;
+        if let Err(error) = store.save() {
+            *store = snapshot;
+            return Err(format!("保存设备档案失败：{error}（已撤销分组修改）"));
+        }
+        Ok((canonical, group))
+    }
+
+    /// 显式设置设备信任标记（不是切换）并原子保存，返回 `(canonical ID, 新标记)`。
+    ///
+    /// 与 [`Self::toggle_trusted`] 的区别：菜单里「信任 / 取消信任」按显式目标值
+    /// 写入，避免界面与档案状态不同步时越点越乱。
+    pub fn set_device_trusted(&self, id: &str, trusted: bool) -> Result<(String, bool), String> {
+        let mut store = self.writable("设置信任")?;
+        let canonical = store
+            .get(id)
+            .map(|record| record.id.clone())
+            .ok_or_else(|| format!("档案里没有设备 {id}，未设置信任"))?;
+        let snapshot = store.clone();
+        store
+            .set_trusted(&canonical, trusted)
+            .map_err(|error| format!("设置信任失败：{error}"))?;
+        if let Err(error) = store.save() {
+            *store = snapshot;
+            return Err(format!("保存设备档案失败：{error}（已撤销信任修改）"));
+        }
+        Ok((canonical, trusted))
+    }
+
+    /// 从档案删除一条设备并原子保存，返回 `(canonical ID, 删除前的名称)`。
+    ///
+    /// 删除只影响本机档案（不会登出/影响对方设备）。保存失败时把整条记录恢复
+    /// 回内存，避免界面少一台但文件里还有。
+    pub fn remove_device(&self, id: &str) -> Result<(String, String), String> {
+        let mut store = self.writable("删除设备")?;
+        let canonical = store
+            .get(id)
+            .map(|record| record.id.clone())
+            .ok_or_else(|| format!("档案里没有设备 {id}，未删除"))?;
+        let snapshot = store.clone();
+        let removed = store
+            .remove(&canonical)
+            .map_err(|error| format!("删除设备失败：{error}"))?;
+        if let Err(error) = store.save() {
+            *store = snapshot;
+            return Err(format!("保存设备档案失败：{error}（已撤销删除）"));
+        }
+        let name = if removed.name.trim().is_empty() {
+            removed.display_id()
+        } else {
+            removed.name.clone()
+        };
+        Ok((canonical, name))
+    }
+
+    /// 取可写 store：加载失败（路径未绑定）的档案拒绝一切写入，避免把损坏的
+    /// 用户档案覆盖成空列表。`action` 用于拼出可读的拒绝原因。
+    fn writable(&self, action: &str) -> Result<std::sync::MutexGuard<'_, DeviceStore>, String> {
+        let store = self.lock();
+        if store.path().is_none() {
+            return Err(format!(
+                "设备档案未加载（{}），无法{action}",
+                self.load_error.as_deref().unwrap_or("路径未知")
+            ));
+        }
+        Ok(store)
     }
 
     /// 屏幕墙快照（WP7ab）：由真实档案生成卡片列表 + 筛选 + 页面文案。
@@ -1012,6 +1236,383 @@ mod tests {
             .expect_err("must refuse");
         assert!(error.contains("未切换信任"), "{error}");
         assert_eq!(std::fs::read_to_string(&path).unwrap(), broken);
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn add_device_form_validation_normalizes_fields() {
+        let blank_name = validate_new_device(&NewDevice {
+            name: "   ".into(),
+            id: "621 359 144".into(),
+            group: String::new(),
+            trusted: true,
+        })
+        .expect_err("名称必填");
+        assert!(blank_name.contains("名称必填"), "{blank_name}");
+
+        let blank_id = validate_new_device(&NewDevice {
+            name: "手机".into(),
+            ..Default::default()
+        })
+        .expect_err("设备 ID 必填");
+        assert!(blank_id.contains("必填"), "{blank_id}");
+
+        let short_id = validate_new_device(&NewDevice {
+            name: "手机".into(),
+            id: "62135914".into(),
+            ..Default::default()
+        })
+        .expect_err("8 位 ID 非法");
+        assert!(
+            short_id.contains("9 位") && short_id.contains("62135914"),
+            "{short_id}"
+        );
+
+        let full_width = validate_new_device(&NewDevice {
+            name: "手机".into(),
+            id: "６２１３５９１４４".into(),
+            ..Default::default()
+        })
+        .expect_err("全角数字不是 canonical ID");
+        assert!(full_width.contains("9 位"), "{full_width}");
+
+        let ok = validate_new_device(&NewDevice {
+            name: " 我的手机 ".into(),
+            id: "621 359 144".into(),
+            group: " 办公 ".into(),
+            trusted: true,
+        })
+        .expect("合法输入");
+        assert_eq!(
+            ok,
+            ValidatedDevice {
+                name: "我的手机".into(),
+                id: "621359144".into(),
+                group: "办公".into(),
+                trusted: true,
+            }
+        );
+
+        // 连字符 / 小写也在 canonical 化里归一。
+        let lowered = validate_new_device(&NewDevice {
+            name: "电脑".into(),
+            id: "bd9-360-3b6".into(),
+            ..Default::default()
+        })
+        .expect("小写 + 连字符");
+        assert_eq!(lowered.id, "BD93603B6");
+        assert_eq!(lowered.group, "");
+        assert!(
+            !lowered.trusted,
+            "校验只搬运表单值，不替用户默认信任（默认值由界面提供）"
+        );
+
+        assert_eq!(validate_device_name(" 手机 ").unwrap(), "手机");
+        assert!(validate_device_name(&"名".repeat(MAX_DEVICE_NAME_CHARS)).is_ok());
+        assert!(validate_device_name(&"名".repeat(MAX_DEVICE_NAME_CHARS + 1)).is_err());
+        assert_eq!(validate_group_label("   ").unwrap(), "");
+        assert!(validate_group_label(&"组".repeat(MAX_GROUP_CHARS)).is_ok());
+        assert!(validate_group_label(&"组".repeat(MAX_GROUP_CHARS + 1)).is_err());
+    }
+
+    #[test]
+    fn add_device_persists_name_group_and_trust_flag() {
+        let dir = temp_dir("add");
+        let archive = DeviceArchive::load_from_dir(&dir);
+        let view = archive
+            .add_device(&NewDevice {
+                name: "  新手机 · Pixel 9  ".into(),
+                id: "621-359-144".into(),
+                group: " 办公 ".into(),
+                trusted: true,
+            })
+            .expect("add device");
+        assert_eq!(view.id, "621359144");
+        assert_eq!(view.name, "新手机 · Pixel 9");
+        assert_eq!(view.display_id, "621 359 144");
+        assert_eq!(view.group, "办公");
+        assert_eq!(view.group_label, "办公");
+        assert!(view.trusted);
+        assert_eq!(view.last_seen, "从未连接");
+        assert_eq!(archive.len(), 1);
+        assert_eq!(archive.trusted_count(), 1);
+        assert!(
+            dir.join("devices.json").exists(),
+            "添加成功后应创建档案文件"
+        );
+
+        // 未信任 + 未分组：写入空分组，展示为「未分组」。
+        let plain = archive
+            .add_device(&NewDevice {
+                name: "备用机".into(),
+                id: "bd93603b6".into(),
+                ..Default::default()
+            })
+            .expect("add plain device");
+        assert_eq!(plain.display_id, "BD9 360 3B6");
+        assert!(!plain.trusted);
+        assert_eq!(plain.group_label, UNGROUPED_LABEL);
+        assert_eq!(archive.len(), 2);
+
+        // 磁盘：重新加载后字段完整（store 负责 created/updated 时间戳）。
+        let reloaded = DeviceStore::load_from_dir(&dir).expect("reload");
+        assert_eq!(reloaded.len(), 2);
+        let record = reloaded.get("621359144").expect("device present");
+        assert_eq!(record.name, "新手机 · Pixel 9");
+        assert_eq!(record.group, "办公");
+        assert!(record.trusted);
+        assert!(record.created_at.is_some());
+        let plain = reloaded.get("bd93603b6").expect("present");
+        assert_eq!(plain.name, "备用机");
+        assert_eq!(plain.group, "");
+        assert!(!plain.trusted);
+
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn add_device_rejects_duplicate_invalid_and_blank_input_without_writing() {
+        let dir = temp_dir("add-reject");
+        let _store = seeded_store(&dir);
+        let archive = DeviceArchive::load_from_dir(&dir);
+        let before = std::fs::read_to_string(dir.join("devices.json")).expect("archive bytes");
+
+        let duplicate = archive
+            .add_device(&NewDevice {
+                name: "重复的手机".into(),
+                id: "621 359 144".into(),
+                group: String::new(),
+                trusted: false,
+            })
+            .expect_err("ID 重复必须拒绝");
+        assert!(duplicate.contains("已在档案里"), "{duplicate}");
+        assert!(duplicate.contains("621 359 144"), "{duplicate}");
+        assert!(
+            duplicate.contains("我的手机"),
+            "提示里要带上已有记录的昵称：{duplicate}"
+        );
+
+        let blank_name = archive
+            .add_device(&NewDevice {
+                name: "   ".into(),
+                id: "999888777".into(),
+                ..Default::default()
+            })
+            .expect_err("名称必填");
+        assert!(blank_name.contains("名称必填"), "{blank_name}");
+
+        let invalid = archive
+            .add_device(&NewDevice {
+                name: "手机".into(),
+                id: "62135914".into(),
+                ..Default::default()
+            })
+            .expect_err("ID 非 9 位");
+        assert!(invalid.contains("9 位"), "{invalid}");
+
+        let long_name = archive
+            .add_device(&NewDevice {
+                name: "名".repeat(MAX_DEVICE_NAME_CHARS + 1),
+                id: "999888777".into(),
+                ..Default::default()
+            })
+            .expect_err("名称过长");
+        assert!(long_name.contains("名称过长"), "{long_name}");
+
+        let long_group = archive
+            .add_device(&NewDevice {
+                name: "手机".into(),
+                id: "999888777".into(),
+                group: "组".repeat(MAX_GROUP_CHARS + 1),
+                ..Default::default()
+            })
+            .expect_err("分组过长");
+        assert!(long_group.contains("分组名过长"), "{long_group}");
+
+        assert_eq!(archive.len(), 6, "非法输入不得改动内存档案");
+        assert_eq!(
+            std::fs::read_to_string(dir.join("devices.json")).expect("archive bytes"),
+            before,
+            "非法输入不得写盘"
+        );
+
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn rename_group_trust_and_remove_persist_to_disk() {
+        let dir = temp_dir("mutate");
+        let _store = seeded_store(&dir);
+        let archive = DeviceArchive::load_from_dir(&dir);
+        let now = 1_800_000_100;
+
+        let (id, name) = archive
+            .rename_device("621 359 144", "  主力机 Pixel 8 ")
+            .expect("rename");
+        assert_eq!(id, "621359144");
+        assert_eq!(name, "主力机 Pixel 8");
+        assert_eq!(
+            archive.page(FILTER_ALL, "主力机", now).items[0].name,
+            "主力机 Pixel 8"
+        );
+        assert!(
+            archive.page(FILTER_ALL, "我的手机", now).items.is_empty(),
+            "旧名称不再命中搜索"
+        );
+
+        let (id, group) = archive
+            .set_device_group("870123456", "家里")
+            .expect("group");
+        assert_eq!(id, "870123456");
+        assert_eq!(group, "家里");
+        assert_eq!(archive.page(FILTER_HOME, "", now).items.len(), 3);
+        let (_, group) = archive
+            .set_device_group("870123456", "   ")
+            .expect("clear group");
+        assert_eq!(group, "", "空分组 = 未分组");
+        assert_eq!(archive.page(FILTER_UNGROUPED, "", now).items.len(), 2);
+
+        let (id, trusted) = archive
+            .set_device_trusted("246813579", true)
+            .expect("trust");
+        assert_eq!(id, "246813579");
+        assert!(trusted);
+        assert_eq!(archive.trusted_count(), 4);
+        let (_, trusted) = archive
+            .set_device_trusted("246813579", false)
+            .expect("untrust");
+        assert!(!trusted);
+        assert_eq!(archive.trusted_count(), 3);
+
+        let (id, name) = archive.remove_device("335 700 218").expect("remove");
+        assert_eq!(id, "335700218");
+        assert_eq!(name, "备用手机");
+        assert_eq!(archive.len(), 5);
+        assert!(archive.page(FILTER_ALL, "备用手机", now).items.is_empty());
+
+        // 磁盘状态与内存一致。
+        let reloaded = DeviceStore::load_from_dir(&dir).expect("reload");
+        assert_eq!(reloaded.len(), 5);
+        assert_eq!(
+            reloaded.get("621359144").expect("present").name,
+            "主力机 Pixel 8"
+        );
+        assert_eq!(reloaded.get("870123456").expect("present").group, "");
+        assert!(!reloaded.get("246813579").expect("present").trusted);
+        assert!(reloaded.get("335700218").is_none());
+
+        // 未知设备 / 空名称分别报错，且不写盘。
+        assert!(archive.rename_device("000000000", "x").is_err());
+        let blank = archive
+            .rename_device("621359144", "  ")
+            .expect_err("空名称必须拒绝");
+        assert!(blank.contains("名称必填"), "{blank}");
+        assert!(archive.set_device_group("000000000", "办公").is_err());
+        assert!(archive.set_device_trusted("000000000", true).is_err());
+        assert!(archive.remove_device("000000000").is_err());
+        assert_eq!(archive.len(), 5);
+
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn device_mutations_roll_back_when_save_fails() {
+        let dir = temp_dir("save-fail");
+        let _store = seeded_store(&dir);
+        let archive = DeviceArchive::load_from_dir(&dir);
+        assert!(archive.load_error().is_none());
+
+        // 把档案文件换成同名目录：原子保存的最后一步 rename 必然失败（不依赖
+        // 权限位，root/非 root 都稳定复现）。
+        let path = dir.join("devices.json");
+        std::fs::remove_file(&path).expect("remove archive file");
+        std::fs::create_dir(&path).expect("block archive path with a directory");
+
+        let error = archive
+            .add_device(&NewDevice {
+                name: "新手机".into(),
+                id: "999888777".into(),
+                group: "办公".into(),
+                trusted: true,
+            })
+            .expect_err("保存失败必须报错");
+        assert!(error.contains("保存设备档案失败"), "{error}");
+        assert_eq!(archive.len(), 6, "添加失败必须回滚内存");
+
+        let error = archive
+            .rename_device("621359144", "改过的名字")
+            .expect_err("保存失败必须报错");
+        assert!(error.contains("保存设备档案失败"), "{error}");
+        assert_eq!(
+            archive
+                .page(FILTER_ALL, "我的手机", 1_800_000_000)
+                .items
+                .len(),
+            1,
+            "重命名失败必须回滚名称"
+        );
+
+        let error = archive
+            .set_device_group("621359144", "家里")
+            .expect_err("保存失败必须报错");
+        assert!(error.contains("保存设备档案失败"), "{error}");
+        assert_eq!(
+            archive.page(FILTER_ALL, "Pixel", 1_800_000_000).items[0].group,
+            "办公"
+        );
+
+        let error = archive
+            .set_device_trusted("335700218", true)
+            .expect_err("保存失败必须报错");
+        assert!(error.contains("保存设备档案失败"), "{error}");
+        assert!(
+            !archive.page(FILTER_ALL, "备用手机", 1_800_000_000).items[0].trusted,
+            "信任失败必须回滚标记"
+        );
+
+        let error = archive
+            .remove_device("621359144")
+            .expect_err("保存失败必须报错");
+        assert!(error.contains("保存设备档案失败"), "{error}");
+        assert_eq!(archive.len(), 6, "删除失败必须恢复记录");
+
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn device_mutations_refuse_corrupt_archive_without_overwriting_it() {
+        let dir = temp_dir("mutate-corrupt");
+        let path = dir.join("devices.json");
+        let broken = "{ not devices json";
+        std::fs::write(&path, broken).expect("write corrupt archive");
+        let archive = DeviceArchive::load_from_dir(&dir);
+
+        let add = archive
+            .add_device(&NewDevice {
+                name: "手机".into(),
+                id: "621 359 144".into(),
+                ..Default::default()
+            })
+            .expect_err("损坏档案拒绝写入");
+        assert!(add.contains("未加载"), "{add}");
+        let rename = archive
+            .rename_device("621359144", "x")
+            .expect_err("损坏档案拒绝写入");
+        assert!(rename.contains("未加载"), "{rename}");
+        let group = archive
+            .set_device_group("621359144", "办公")
+            .expect_err("损坏档案拒绝写入");
+        assert!(group.contains("未加载"), "{group}");
+        let trusted = archive
+            .set_device_trusted("621359144", true)
+            .expect_err("损坏档案拒绝写入");
+        assert!(trusted.contains("未加载"), "{trusted}");
+        let remove = archive
+            .remove_device("621359144")
+            .expect_err("损坏档案拒绝写入");
+        assert!(remove.contains("未加载"), "{remove}");
+        assert_eq!(std::fs::read_to_string(&path).unwrap(), broken);
+
         let _ = std::fs::remove_dir_all(&dir);
     }
 }

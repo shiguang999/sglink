@@ -18,7 +18,7 @@ apps/android/
 │   └── src/lib.rs                # android_main（NativeActivity 入口）+ 占位点击逻辑
 ├── host/                         # 被控端（Host）Java 辅助层 com.sglink.hostprobe.*（HAND-WRITTEN）
 │   ├── src/com/sglink/hostprobe/HostProbe.java      # 探针：类加载探测 / createScreenCaptureIntent → Parcel（WP10d）
-│   ├── src/com/sglink/hostprobe/AgentActivity.java  # HostAgent 透明 Activity：授权 → 令牌 → VirtualDisplay+ImageReader 抓一帧（WP10e）
+│   ├── src/com/sglink/hostprobe/AgentActivity.java  # HostAgent 透明 Activity：授权 → 抓帧（ImageReader，WP10e）/ MediaCodec 探针 + Annex-B 码流落盘（WP10h）
 │   ├── src/com/sglink/hostprobe/CaptureService.java # 抓帧期间的前台服务（mediaProjection 类型，API 34 必需）
 │   └── build/                    # 探针 DEX 等构建产物（不入库）：scripts/android-host-probe.sh 产出
 ├── gradle/                       # AGP 打包；仅额外编译 host/src 的 com.sglink.hostprobe.* 进 classes.dex
@@ -223,3 +223,15 @@ LicenseRef-Slint-Software-3.0` 三选一许可，与桌面 `sglink-ui` 同一条
 - **UI**：HostAgent 卡三按钮「抓一帧 / 抓 10 帧 / H.264 探针」+「读取抓帧结果」。截图：`apps/android/screenshots/11-host-multiframe-result.png`、`12-host-codec-result.png`、`13-host-frame-multiframe.png`；`docs/design/live/84-android-host-agent-card-s15.png`、`85-android-host-consent-s15.png`、`86-android-host-multiframe-result.png`、`87-android-host-codec-result.png`。
 - **回归**：`cargo test -p sglink-android` 11 passed；`./scripts/android-host-probe.sh` 0 错；`./scripts/build-android-rust.sh` BUILD SUCCESSFUL；`adb install -r` 成功；模拟器点击流程实测（授权框 `Start now` ≈ (843,1434)；卡按钮坐标 (285,1998)/(540,1998)/(882,1998)；读取结果 (540,2052)）。
 - **未做/未验证**：编码输出→Rust→`sglink-stream` 网络发送；真机硬编（`hw=true`）与 arm64；静态页面补齐 30fps；10/10 帧完整收齐；控制端 L3 e2e 未复跑。
+
+## WP10h（task-59）：编码码流落盘 + 宿主 OpenH264 解码验证（2026-12-26 实测）
+
+> 详细数据与踩坑：[docs/调研-Android被控端.md](../../docs/调研-Android被控端.md) §10。结论先行：**「采集 → 编码 → 可解码」闭环打通**。MediaCodec 探针加 `save_stream=1` 后把每包编码输出（Annex-B；AVCC 长度前缀会转起始码）落成 `files/host_encoded.h264`，SPS/PPS 先于 IDR；3s 一轮 **121579 B / 15 NAL / 11 帧**（`622×1280`，`c2.android.avc.encoder hw=false`，Constrained Baseline + Level 4.0）。`adb exec-out run-as … cat` 取回宿主，用新 example `decode_h264_file` + `sglink-media::VideoDecoder`（OpenH264）**解出 11 帧、622×1280、首帧非黑 94.42%、0 报错**。
+
+- **AgentActivity**：新 Intent extra `save_stream`（1=落盘；默认 0 只统计）。`codec.start()` 前创建/截断 `filesDir/host_encoded.h264`；`INFO_OUTPUT_FORMAT_CHANGED` 先写 `csd-0`/`csd-1`（保证参数集在码流开头），drain 每个输出缓冲经 `toAnnexB()`（起始码原样 / AVCC 4 字节长度前缀 → `00 00 00 01`）追加写入；扫描起始码统计 `nal_count`、SPS(7)/PPS(8) → `has_sps_pps`。`host_capture.json` 增 `encoded_path`/`encoded_bytes`/`nal_count`/`has_sps_pps`（`encoded_frames` WP10g 已有）。未开保存时 path 为空、字节/NAL 为 0。
+- **Rust**：`start_host_encoder_probe(app, duration_ms, save_stream: bool)`（JNI 多带 `putExtra("save_stream",0/1)`）；`summarize_capture_state` 的 `mode=avc` 追加「码流 118.7 KB / 15 NAL / 11 帧 / SPS+PPS」（`encoded_bytes=0` 不追加）；`lib.rs` 的「H.264 探针」按钮固定 `save_stream=true`；单测保持 11 个（码流断言已加）。
+- **UI**：HostAgent 卡标题 →「被控端 HostAgent · 抓 1 / 10 帧 · H.264 探针（存码流）」；「读取抓帧结果」显示上例码流摘要。截图：`apps/android/screenshots/14-host-encoded-result.png`、`15-host-encoded-first-frame.png`；`docs/design/live/88-android-host-encoded-result.png`、`89-android-host-encoded-first-frame.png`（解出的首帧 Y 平面灰度图，可见连接页）。
+- **宿主验证 example**：`crates/sglink-media/examples/decode_h264_file.rs` —— 按 `00 00 01` 切 NAL、统计类型，参数集先喂 `VideoDecoder` 再逐 VCL NAL 解码，打印字节数/NAL 数/帧数/尺寸/首帧非黑比例/平均 Y/checksum；`--dump-pgm` 可导出首帧灰度。实测输出：「NAL 数: 15（SPS 2 / PPS 2 / IDR 1 / 非IDR切片 10）」「解码帧数: 11」「622×1280 · 首帧非黑 751727 px（94.42%，Y>24）· 平均 Y=47.1 · Y checksum=-7022883455520802585」，OpenH264 0 报错。
+- **复现**：`./scripts/android-host-probe.sh` → `./scripts/build-android-rust.sh` → `adb install -r` → 点「H.264 探针」（1080×2220 上约 (841,1981)）→ 授权框 `Start now` 约 (825,1386) → 等 ~9s →「读取抓帧结果」(540,2065) → `adb exec-out run-as com.sglink.android cat files/host_encoded.h264 > /tmp/android-host-encoded.h264` → `cargo run -p sglink-media --example decode_h264_file -- --file /tmp/android-host-encoded.h264`。
+- **回归**：`cargo test -p sglink-android` **11 passed**；`cargo test -p sglink-media` 全绿；`./scripts/android-host-probe.sh` javac 0 错；`./scripts/build-android-rust.sh` BUILD SUCCESSFUL；`cargo fmt --check`（android/media）通过；`cargo clippy`（android/media）无新增告警。
+- **未做/未验证**：编码帧 → JNI → Rust → `sglink-stream` 网络发送（当前仍是文件交换）；真机硬编（`hw=true`）与 arm64；16 对齐尺寸；控制端 L3 e2e 未复跑。
