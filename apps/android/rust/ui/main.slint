@@ -17,6 +17,16 @@ export component AppWindow inherits Window {
     default-font-family: "Noto Sans CJK SC";
 
     // ---------- Rust ↔ UI 状态 ----------
+    /// task-55（IME 校验读到空值）：`TextInput` 的**实时**文本镜像。
+    /// 四个输入框的 `edited` 回调（每次按键 / 输入法提交 / 删除 / 粘贴）同步写入对应镜像；
+    /// Rust 点击「连接」时一律读镜像并 trim，不再直接信任 `peer-id` 等双向属性
+    /// （真机 IME 场景下双向绑定可能滞后于 TextInput 内部文本）。
+    /// （Slint 不允许在组件顶层引用子元素 id，所以初始值与对应 `server-address` 等保持一致；
+    /// 首帧未编辑时镜像与显示同值。）
+    in-out property <string> live-server-address: "10.0.2.2:9585";
+    in-out property <string> live-local-id: "ANDROID01";
+    in-out property <string> live-peer-id: "RUSTHOST1";
+    in-out property <string> live-code-input: "";
     in-out property <bool> connected: false;
     in-out property <bool> busy: false;
     in-out property <string> state-text: "未连接";
@@ -33,6 +43,8 @@ export component AppWindow inherits Window {
     in-out property <string> fps-text: "等待画面";
     /// 被控端（Host）探针状态：Logcat 标签 SgLinkHostProbe 有对应日志。
     in-out property <string> host-probe-status: "尚未探测";
+    /// WP10e：HostAgent 抓一帧的状态文本（读 files/host_capture.json + host_frame.png）。
+    in-out property <string> host-agent-status: "尚未抓帧";
 
     callback connect-clicked();
     callback disconnect-clicked();
@@ -45,6 +57,9 @@ export component AppWindow inherits Window {
     callback host-probe-clicked();
     callback host-capture-clicked();
     callback host-a11y-clicked();
+    // 被控端 HostAgent：拉起透明 AgentActivity（授权 → 抓一帧）/ 读取抓帧结果。
+    callback host-frame-clicked();
+    callback host-result-clicked();
 
     // 状态胶囊配色：已连接（青绿）/ 连接中（琥珀）/ 未连接（灰蓝）。
     property <color> state-ink: root.connected ? #5EEAD4 : (root.busy ? #FCD34D : #94A3B8);
@@ -207,6 +222,7 @@ export component AppWindow inherits Window {
                                     width: parent.width - 22px;
                                     height: parent.height;
                                     text <=> root.server-address;
+                                    edited => { root.live-server-address = server-input.text; }
                                     font-size: 13px;
                                     color: #F1F5F9;
                                     single-line: true;
@@ -243,6 +259,7 @@ export component AppWindow inherits Window {
                                     width: parent.width - 22px;
                                     height: parent.height;
                                     text <=> root.local-id;
+                                    edited => { root.live-local-id = local-input.text; }
                                     font-size: 13px;
                                     color: #67E8F9;
                                     single-line: true;
@@ -279,6 +296,7 @@ export component AppWindow inherits Window {
                                     width: parent.width - 22px;
                                     height: parent.height;
                                     text <=> root.peer-id;
+                                    edited => { root.live-peer-id = peer-input.text; }
                                     font-size: 13px;
                                     color: #F1F5F9;
                                     single-line: true;
@@ -307,6 +325,7 @@ export component AppWindow inherits Window {
                                     width: parent.width - 22px;
                                     height: parent.height;
                                     text <=> root.code-input;
+                                    edited => { root.live-code-input = code-input-field.text; }
                                     font-size: 13px;
                                     color: #F1F5F9;
                                     single-line: true;
@@ -336,7 +355,14 @@ export component AppWindow inherits Window {
                                 vertical-alignment: center;
                             }
                             TouchArea {
-                                clicked => { root.connect-clicked(); }
+                                // 点击瞬间先把四个输入框的当前文本再镜像一遍，然后才通知 Rust 校验。
+                                clicked => {
+                                    root.live-server-address = server-input.text;
+                                    root.live-local-id = local-input.text;
+                                    root.live-peer-id = peer-input.text;
+                                    root.live-code-input = code-input-field.text;
+                                    root.connect-clicked();
+                                }
                             }
                         }
                     }
@@ -405,6 +431,64 @@ export component AppWindow inherits Window {
                                 border-color: #22314F;
                                 Text { x: 0; y: 0; width: parent.width; height: parent.height; text: "无障碍查询"; font-size: 9px; font-weight: 700; color: #94A3B8; horizontal-alignment: center; vertical-alignment: center; }
                                 TouchArea { clicked => { root.host-a11y-clicked(); } }
+                            }
+                        }
+                    }
+                }
+
+                // ---------- 被控端 HostAgent 卡（WP10e / task-53）：授权 → 抓一帧 ----------
+                Rectangle {
+                    height: 112px;
+                    border-radius: 18px;
+                    background: #0E182E;
+                    border-width: 1px;
+                    border-color: #1E2A44;
+                    clip: true;
+
+                    VerticalLayout {
+                        x: 14px;
+                        y: 9px;
+                        width: parent.width - 28px;
+                        height: parent.height - 18px;
+                        spacing: 4px;
+
+                        Text {
+                            text: "被控端 HostAgent · 授权 → 抓一帧（MediaProjection）";
+                            font-size: 10px;
+                            font-weight: 700;
+                            color: #C4B5FD;
+                        }
+                        Text {
+                            text: root.host-agent-status;
+                            font-size: 8.5px;
+                            color: #94A3B8;
+                            wrap: word-wrap;
+                            max-height: 30px;
+                            overflow: elide;
+                        }
+                        Rectangle { vertical-stretch: 1; }
+                        HorizontalLayout {
+                            height: 24px;
+                            spacing: 8px;
+                            Rectangle {
+                                horizontal-stretch: 1;
+                                height: 24px;
+                                border-radius: 8px;
+                                background: #231A4A;
+                                border-width: 1px;
+                                border-color: #4C3B8F;
+                                Text { x: 0; y: 0; width: parent.width; height: parent.height; text: "抓一帧（被控）"; font-size: 9px; font-weight: 700; color: #DDD6FE; horizontal-alignment: center; vertical-alignment: center; }
+                                TouchArea { clicked => { root.host-frame-clicked(); } }
+                            }
+                            Rectangle {
+                                horizontal-stretch: 1;
+                                height: 24px;
+                                border-radius: 8px;
+                                background: #0F172A;
+                                border-width: 1px;
+                                border-color: #22314F;
+                                Text { x: 0; y: 0; width: parent.width; height: parent.height; text: "读取抓帧结果"; font-size: 9px; font-weight: 700; color: #94A3B8; horizontal-alignment: center; vertical-alignment: center; }
+                                TouchArea { clicked => { root.host-result-clicked(); } }
                             }
                         }
                     }

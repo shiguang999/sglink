@@ -21,6 +21,8 @@
 | [调研-真实STUN-TURN-联调.md](调研-真实STUN-TURN-联调.md) | **真实 coturn ↔ webrtc-rs 联调**：L2 STUN / L4 TURN 成功；F1 TURN URL 9585；F2 multiplex-peer 双 relay 冲突 → relay-threads=2 / 单边 TURN；v7.1 修订 |
 | [调研-coturn-multiplex-peer-实测.md](调研-coturn-multiplex-peer-实测.md) | **coturn multiplex-peer 同号实测**：补丁（4.19.2）、Linux 容器验证（v4+v6 同 19586/UDP）、turnutils 5/5 中转、部署注意（Linux only） |
 | [调研-Android-Rust方案.md](调研-Android-Rust方案.md) | **Android 改为 Rust 开发**：Slint 1.19 + android-activity NativeActivity；candidate 对比、本机工具链、Gradle 打包 APK、模拟器截图；旧 Java shell 冻结 legacy |
+| [调研-Android音频.md](调研-Android音频.md) | **Android 音频可行性**：cpal 0.18.2 有 AAudio 后端（API 26+）；`cargo check -p sglink-audio --target x86_64-linux-android` 通过（NDK r30）；未集成进 APK/权限/线程/真机未验证；下一步复用 cpal AAudio |
+| [调研-视频硬编.md](调研-视频硬编.md) | **VideoToolbox 硬编探测**：本机 H.264 HW 编码器可用（`Apple H.264 (HW)`；720p 30/30 帧；pattern 5.6–6.1ms、noise 8.4→ 对比软编 48.8ms）；**`videotoolbox 0.23` crate 需 Swift 5.9（本机 5.7）且 IOSurface→CVPixelBuffer 有缺陷 → 未接入**；维持 OpenH264；`vt_probe` 示例（feature 门控） |
 | [调研-nginx-TLS-反代实测.md](调研-nginx-TLS-反代实测.md) | **真实 nginx TLS 终结反代**（Docker nginx:alpine + 自签 CA）：`wss://` 信令 + `wss://` `/relay` L3 中继 + `https://` API；Chrome headless 经 nginx `wss` + `https` 跑通 L3 relay + WebCodecs（15/15）；模板 `deploy/nginx-sglink-tls.conf`、`scripts/interop-nginx-tls/`；截图 70 |
 | [调研-Android被控端.md](调研-Android被控端.md) | **Android 被控端可行性（WP10d）**：Rust NativeActivity/JNI 发起 MediaProjection 授权（实测系统授权框）；`android-activity` 0.6 无 `onActivityResult` 回调 → 拿不到令牌，采集未做；HostProbe DEX（apps/android/host）探针、无障碍查询；截图 71–75；下一步补丁 NativeActivity glue |
 | [调研-编码性能.md](调研-编码性能.md) | **OpenH264 编码性能**：720p test_pattern 8.8ms（114fps）/ 360p 1.9ms；高熵噪声 48.8ms（20fps）；skip/复杂度/线程/usage 参数穷举（默认 Screen+Medium+1线程）；瓶颈是 xcap 采集（74–101ms）不是编码；硬编选型 videotoolbox 0.23（未接） |
@@ -78,7 +80,7 @@
 |---|---|
 | `design/proto/` | **v4 原型**（`remote-v4.html`） |
 | `design/mockups/` | v1/v2 UI 设计稿（9 张 SVG + HTML 预览，历史） |
-| `design/live/` | **运行截图唯一入库归档**，运行截图 70 张（编号 05–39、41–70；**40 为历史缺号**，01–04 在 `mockups/`；`41` 为 v3 远程页；`42–45` 为 v4 原型；`46–49` 为 Slint 远程页；`50–54` 为 Web 客户端；`55–58` 为我的设备页；`59–60`、`64–66`、`67–69` 为 Android Rust；`61–63` 为 Web L3（WebSocket + WebCodecs）；`70` 为 nginx TLS 反代、`71–75` 为 Android 被控端探针；**下一张 76**） |
+| `design/live/` | **运行截图唯一入库归档**，运行截图 74 张（编号 05–39、41–79；**40 为历史缺号**，01–04 在 `mockups/`；`41` 为 v3 远程页；`42–45` 为 v4 原型；`46–49` 为 Slint 远程页；`50–54` 为 Web 客户端；`55–58` 为我的设备页；`59–60`、`64–66`、`67–69` 为 Android Rust；`61–63` 为 Web L3（WebSocket + WebCodecs）；`70` 为 nginx TLS 反代、`71–75` 为 Android 被控端探针（S13）、`76–79` 为 S14 被控端抓帧；**下一张 80**） |
 | `archive/` | 归档文档 |
 | `adr/` | 架构决策（0000 模板；0001–0005，含 0004 Android Rust 路线） |
 | `protocol/`、`upstream/` | 线协议 + golden 向量 / 上游 README、LICENSE 参考 |
@@ -89,6 +91,6 @@
 1. **连接/端口以《连接与端口方案-v7》为准**；技术方案/计划以 v4 为底、v5 为全景选型；需求变动先改权威文档。
 2. 旧文档一旦被取代 → 移入 `docs/archive/` 并在 `archive/README.md` 登记。
 3. 不要新增「第 N 版方案」——直接改权威文档（历史交给 git）。
-4. 运行截图统一归档 `docs/design/live/`（`NN-描述.png`；**唯一入库归档、编号只增不改，下一张 76**）；原型放 `docs/design/proto/`；设计稿放 `docs/design/mockups/`。app 目录的 `screenshots/` 只保留 app 自有截图（如 `apps/android/screenshots/`）；与 `live/` 重复的副本不入库（`apps/web-v7/screenshots/` 的 5 张与 `live/50–54` 重复，去重待统一处理）。
+4. 运行截图统一归档 `docs/design/live/`（`NN-描述.png`；**唯一入库归档、编号只增不改，下一张 80**）；原型放 `docs/design/proto/`；设计稿放 `docs/design/mockups/`。app 目录的 `screenshots/` 只保留 app 自有截图（如 `apps/android/screenshots/`）；与 `live/` 重复的副本不入库（`apps/web-v7/screenshots/` 的 5 张与 `live/50–54` 重复，去重待统一处理）。
 5. 架构分层、目录、命名、新代码放置以 [架构总览与目录规范.md](架构总览与目录规范.md) + [ADR-0005](adr/0005-工作区目录与命名规范.md) 为准；提交前跑 `./scripts/check-conventions.sh`（只读；`--strict` 将 WARN 视为失败，清理后接入 CI）。
 6. 旧端口/旧服务端文档（`端口映射清单`、`部署-nginx-中继配置`、`自建服务器部署`、`远程与信令配置`、`端口规划-v6`）仅作历史参考，**当前一律以《连接与端口方案 v7》为准**；归档动作见清理清单 P1/P2。

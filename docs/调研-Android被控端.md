@@ -1,6 +1,7 @@
 # 调研：Android 被控端（Host）可行性（MediaProjection / 采集 / 无障碍注入）
 
-- 日期：2026-12-26 ｜ WP10d（task-51）｜ 代码：`apps/android/host/`、`apps/android/rust/src/android_host.rs`、`scripts/android-host-probe.sh`
+- 日期：2026-12-26 ｜ WP10d（task-51）→ **WP10e（task-53）** ｜ 代码：`apps/android/host/`、`apps/android/rust/src/android_host.rs`、`scripts/android-host-probe.sh`
+- **WP10e 更新（见 §8）**：授权结果不再走 `android-activity` 的 `onActivityResult`；改用 APK `classes.dex` 里的透明 `AgentActivity` + `CaptureService`，已实测拿到 `MediaProjection` 令牌并抓一帧存 PNG（1080×2220、多次复测 272030–277684 字节、非黑 94.4%）。本页 §1–§7 保留为 WP10d 的基线调研记录。
 - 目标场景：**手机作为被控端**——采集本机屏幕（MediaProjection → VirtualDisplay/ImageReader 或 MediaCodec H.264）并经 SgLink 推给控制端；接收控制端输入并用 AccessibilityService 注入触摸。
 - 现有形态：`apps/android` 是 **Rust + Slint 1.19.1 + `backend-android-activity-06`**（`android.app.NativeActivity`，Gradle `hasCode=false`，无 Java/Kotlin 业务码；Slint 自己的 Java 辅助类由 backend 编成 DEX 内嵌 `.so`，运行时 `InMemoryDexClassLoader` 加载）；旧 `apps/android-shell`（Java 壳）冻结为 legacy。
 
@@ -118,3 +119,102 @@ adb -s emulator-5554 logcat -d -s SgLinkHostProbe
 - `InMemoryDexClassLoader` 需要 API 26+（APK `minSdk 26`），与现有配置一致。
 - `HostProbe` 用 `Parcel.marshall` 往返 Intent 只是为了避免 Rust 侧连 `Intent` 构造器也手写；正式实现可改为在 `HostProbe` 里直接 `startActivityForResult`（仍需结果回调）。
 - 调试期曾用 `adb logcat -c`、`input tap`（模拟器 UI 操作）；未改任何系统设置。
+
+## 8. WP10e（task-53）：HostAgent 透明 Activity → 授权 → 抓一帧（已实测）
+
+### 8.1 方案（为什么是透明 Activity + Gradle `hasCode=true`）
+
+- **不改 vendor、不补丁 `android-activity`**：Rust 入口 `NativeActivity` 依旧由 `android-activity 0.6.1` 提供（它确实没有 `onActivityResult`，见 `/tmp/cargo-home/.../android-activity-0.6.1/src/native_activity/{glue.rs,mod.rs}` 无此回调）。
+- 另加一个**透明 Activity** `com.sglink.hostprobe.AgentActivity`（`Theme.Translucent.NoTitleBar`、`exported=false`、`noHistory`、独立空 taskAffinity、`excludeFromRecents`）：Rust 只负责 `startActivity` 拉起它；它自己 `startActivityForResult(createScreenCaptureIntent(), 0x5148)`，系统把结果回给**它自己的** `onActivityResult`，在同一个方法里完成令牌 → 采集 → 收尾。Rust 与 Java 之间**只通过文件**交换状态（`filesDir/host_capture.json` + `filesDir/host_frame.png`），不跨 ClassLoader 传系统对象。
+- **类必须进 APK 的 classes.dex**：系统用 app 默认 ClassLoader 实例化 Manifest 里的 Activity，看不到 `InMemoryDexClassLoader` 加载的探针 DEX（这正是任务里点名的卡点）。做法：`apps/android/gradle/build.gradle.kts` 的 `sourceSets.getByName("main").java.setSrcDirs(listOf("../host/src"))` + Manifest `android:hasCode="true"`（原「Gradle 只打包、不编译 Java」的规则由 WP10e 起放宽：只编 `com.sglink.hostprobe.*`，为 HostAgent 服务）。Gradle 合并出 `classes.dex` + `classes2..4.dex`，`dexdump` 确认 `classes4.dex` 含 `Lcom/sglink/hostprobe/AgentActivity;`（+ `CaptureService`、`HostProbe`）。探针 DEX 仍由 `scripts/android-host-probe.sh` 编出、被 Rust `include_bytes!` 内嵌、`InMemoryDexClassLoader` 加载，里面的 `HostProbe` 只做类加载探测 / 构造 Intent（与 WP10d 相同）。
+- **Android 14（targetSdk 36）的两个硬约束**（实测踩到的）：
+  1. `getMediaProjection(resultCode, data)` 要求进程里有 `foregroundServiceType="mediaProjection"` 的前台服务在跑，否则 `SecurityException: Media projections require a foreground service of type ServiceInfo.FOREGROUND_SERVICE_TYPE_MEDIA_PROJECTION`。→ 新增 `CaptureService`（`startForeground` + `ServiceInfo.FOREGROUND_SERVICE_TYPE_MEDIA_PROJECTION` 通知），Manifest 加 `FOREGROUND_SERVICE`、`FOREGROUND_SERVICE_MEDIA_PROJECTION`、`POST_NOTIFICATIONS`（未请求运行时通知权限：不授权只是通知不显示，前台服务本身照常）。
+  2. 拿到 `RESULT_OK` 后**不能在主线程上阻塞等 `CaptureService` 起来**（`startForegroundService` 的启动回调也在主线程队列；阻塞 1.5s 实测导致 10s 后 `ForegroundServiceDidNotStartInTimeException` 崩溃）。→ `onActivityResult` 里先 `startForegroundService`，再 `Handler(getMainLooper()).postDelayed(this::acquireTokenAndCapture, 250)`；期间服务在 30ms 内 `startForeground`，250ms 后主线程才调 `getMediaProjection`。若服务没起来则 `getMediaProjection` 抛 `SecurityException` → `catch` → `fail()` 清理，不崩。
+- **JNI 侧（`apps/android/rust/src/android_host.rs` 的 `start_host_capture`）**：`ComponentName(context.getPackageName(), "com.sglink.hostprobe.AgentActivity")` → `Intent.makeMainActivity(comp)` → `context.startActivity(intent)`；并检查 JNI 异常（`exception_check/describe/clear`）后 `logcat SgLinkHostProbe: startActivity(AgentActivity) dispatched`。踩坑：`jni 0.22` 的 `new_object(&JClass, …)` 会把 `&JClass` 当作**类名字符串**去 FindClass（`Desc<JClass> for T: AsRef<JNIStr>`），报 `<init> not found`；且 ComponentName 的包名要用应用包名 `com.sglink.android`，不能写 namespace `com.sglink.hostprobe`（否则 `ActivityNotFoundException`）——所以改用静态工厂 `Intent.makeMainActivity` + `getPackageName()`。
+- **采集细节（`AgentActivity`）**：`WindowManager.getDefaultDisplay().getRealMetrics` 取 W×H（1080×2220，dpi 440）→ `ImageReader.newInstance(w, h, PixelFormat.RGBA_8888, 2)` → `projection.registerCallback(cb, handlerThread)` → `createVirtualDisplay("SgLinkHostAgent", w, h, dpi, AUTO_MIRROR, reader.getSurface(), null, handler)` → 轮询 `acquireLatestImage()`（50ms 间隔，3s 超时）→ 按 `plane.getRowStride()` 逐行拷贝（实测 rowStride=4320、pixelStride=4；最后一行不足整行时不越界）→ `Bitmap.createBitmap(ARGB_8888)` → `compress(PNG)` → `filesDir/host_frame.png`；状态写 `filesDir/host_capture.json`（`status`/`detail`/`width`/`height`/`png_bytes`/`non_black`/`row_stride`/`pixel_stride`/`avg_rgb`/`checksum`/`path`/`timestamp`）；`Log.i("SgLinkHostAgent", ...)`, 结束时 `display.release()`、`projection.stop()`（触发 `Callback.onStop`）、`reader.close()`、`HandlerThread.quitSafely()`、`stopService(CaptureService)`、`finish()`。超时/取消/RESULT_CANCELED 也写 `status=failed` 并清理。
+- **Rust 读结果（`read_host_capture`）**：`context.getFilesDir()` → `FileInputStream` 读 `host_capture.json`、再 `length()` 校验 `host_frame.png` 存在且大小等于 `png_bytes` → 纯函数 `summarize_capture_state` 生成 UI 摘要（「抓帧成功：1080×2220 · PNG 272030 字节 · 非黑像素 2264007（94.4%） · host_frame.png 已落盘」或「HostAgent 状态=failed：用户取消授权 (RESULT_CANCELED)」）；不引 serde，平铺 `"k":"v"` / `"k":123` 手解析（`json_field`）。
+- **UI（`apps/android/rust/ui/main.slint` + `lib.rs`）**：连接页探针卡下新增「被控端 HostAgent · 授权 → 抓一帧（MediaProjection）」卡，两个按钮：**「抓一帧（被控）」**（`host-frame-clicked` → 后台线程 `start_host_capture`，UI 显示「已拉起 HostAgent：请在弹出的系统框点 Start now…」）、**「读取抓帧结果」**（`host-result-clicked` → `read_host_capture`）。新 property `host-agent-status`。
+
+### 8.2 代码/文件（WP10e）
+
+| 文件 | 变更 |
+|---|---|
+| `apps/android/host/src/com/sglink/hostprobe/AgentActivity.java` | 新增：透明 Activity，全流程（见上）；显式 `public AgentActivity() {}` 构造器 |
+| `apps/android/host/src/com/sglink/hostprobe/CaptureService.java` | 新增：`FOREGROUND_SERVICE_TYPE_MEDIA_PROJECTION` 前台服务（`START_NOT_STICKY`，抓完即 `stopSelf`） |
+| `apps/android/gradle/build.gradle.kts` | `sourceSets.main.java.setSrcDirs(listOf("../host/src"))` |
+| `apps/android/gradle/src/main/AndroidManifest.xml` | `hasCode="true"`；`AgentActivity`、`CaptureService` 声明；`FOREGROUND_SERVICE` / `FOREGROUND_SERVICE_MEDIA_PROJECTION` / `POST_NOTIFICATIONS` 权限 |
+| `apps/android/rust/src/android_host.rs` | 新增 `start_host_capture`、`read_host_capture`、`read_files_dir`、`json_field`、`summarize_capture_state`（模块注释补 HostAgent 流程） |
+| `apps/android/rust/src/lib.rs` | `install_host_probe_handlers` 加 `on_host_frame_clicked` / `on_host_result_clicked`；新增纯函数 `host_capture_summary` + 测试 `host_capture_state_summary_is_readable`（总 9 个测试） |
+| `apps/android/rust/ui/main.slint` | 新卡「被控端 HostAgent · 授权 → 抓一帧（MediaProjection）」+ `host-agent-status` + 2 个 callback |
+| `scripts/android-host-probe.sh` | `javac` 同时编 `AgentActivity.java`、`CaptureService.java` 做源码检查；探针 DEX 仍只收 `HostProbe.class`（`InMemoryDexClassLoader` 加载）；注释更新（HostAgent 由 Gradle 打进 APK） |
+
+未改：`crates/**`、`scripts/build-android-rust.sh`、`Cargo.lock`（本次未新增依赖）、根 `Cargo.toml`、`vendor/`（不需要）。
+
+### 8.3 实测证据（emulator-5554，Android 14 / API 34，`Pixel_3a_API_34`，APK 2026-12-26 12:54 安装后复测；最终一轮 13:04）
+
+完整 logcat（`adb logcat -d -s SgLinkHostProbe SgLinkHostAgent`，pid 9432）：
+
+```
+12-26 13:04:20.713  9432  9475 I SgLinkHostProbe: start_host_capture: launch com.sglink.hostprobe.AgentActivity (jar class)
+12-26 13:04:20.762  9432  9475 I SgLinkHostProbe: startActivity(AgentActivity) dispatched
+12-26 13:04:20.876  9432  9432 I SgLinkHostAgent: onCreate: AgentActivity (transparent) pid=9432
+12-26 13:04:20.882  9432  9477 I SgLinkHostAgent: startActivityForResult(createScreenCaptureIntent, req=20808)
+12-26 13:04:26.836  9432  9432 I SgLinkHostAgent: onActivityResult: resultCode=-1 data=true
+12-26 13:04:26.854  9432  9432 I SgLinkHostAgent: startForegroundService(CaptureService) dispatched
+12-26 13:04:26.883  9432  9432 I SgLinkHostAgent: CaptureService started in foreground (mediaProjection)
+12-26 13:04:27.110  9432  9432 I SgLinkHostAgent: MediaProjection token acquired (getMediaProjection ok)
+12-26 13:04:27.282  9432  9432 I SgLinkHostAgent: VirtualDisplay created: 1080x2220 dpi=440
+12-26 13:04:28.089  9432  9499 I SgLinkHostAgent: frame captured: 1080x2220 png_bytes=272030 rowStride=4320 pixelStride=4 non_black=2264007 avg_rgb=39.1 sample_checksum=8657734366735725941 path=/data/user/0/com.sglink.android/files/host_frame.png
+12-26 13:04:28.131  9432  9432 I SgLinkHostAgent: CaptureService stopped
+12-26 13:04:28.132  9432  9499 I SgLinkHostAgent: finished: status=ok
+12-26 13:04:28.134  9432  9499 I SgLinkHostAgent: MediaProjection.Callback.onStop
+```
+
+- `adb shell run-as com.sglink.android cat files/host_capture.json`（最终一轮）：
+  `{"status":"ok","width":1080,"height":2220,"png_bytes":272030,"non_black":2264007,"row_stride":4320,"pixel_stride":4,"avg_rgb":39.1,"checksum":8657734366735725941,"path":"/data/user/0/com.sglink.android/files/host_frame.png","timestamp":1798261468089}`
+- `adb exec-out run-as com.sglink.android cat files/host_frame.png > /tmp/android-host-frame.png`：**1080×2220、RGBA、272030 字节**；`read_image` 目视 = **真实的 SgLink 连接页**（深色 UI、标题栏、连接表单、HostAgent 卡「已拉起 HostAgent…」文字）——不是黑/白/占位。PIL 抽样（隔 2 像素）非黑比例 **94.43%**、非黑像素平均 RGB **41.4**（与 Java 侧 `avg_rgb=39.1` 对全量像素的统计一致量级；差异来自采样与「仅非黑」口径）。
+- 同一流程在本次会话中还成功过：pid 8974（13:01，277684 字节 / 2264312 非黑，帧里是 SgLink 界面）、pid 9355（13:03，273077 字节 / 2264001 非黑）——说明**非偶然、可重复**；PNG 大小随状态栏时钟/UI 文字变化而略有不同，`sample_checksum` 稳定。
+- 取消路径（pid 9259，13:03）：`onActivityResult: resultCode=0 data=false` → `capture failed: 用户取消授权 (RESULT_CANCELED)` → `finished: status=failed`，状态文件 `{"status":"failed","detail":"用户取消授权 (RESULT_CANCELED)",…}`；点「读取抓帧结果」→ UI：`HostAgent 状态=failed：用户取消授权 (RESULT_CANCELED)`；进程存活、无 crash；未启动 `CaptureService`。
+- UI「读取抓帧结果」成功路径（pid 9432，13:08）：logcat `read_host_capture: 抓帧成功：1080×2220 · PNG 272030 字节 · 非黑像素 2264007（94.4%） · host_frame.png 已落盘`；截图 `78-android-host-result-ui.png` 可见同文案。
+- 构建：APK `apps/android/gradle/build/outputs/apk/debug/sglink-android-debug.apk`（`BUILD SUCCESSFUL`，`classes.dex` + `classes2/3/4.dex`，`lib/x86_64/libsglink_android.so` + `libc++_shared.so`）；`adb install -r` Success。`aapt2 dump xmltree`：`hasCode=true`、`AgentActivity` exported=false、`CaptureService` 存在。
+- 宿主：`cargo test -p sglink-android` → **9 passed**（新增 `host_capture_state_summary_is_readable`）；`cargo fmt -p sglink-android -- --check` 通过；`cargo clippy -p sglink-android --all-targets` 仅既有 1 处 `redundant_locals`（`lib.rs` 既有的 `dimensions`，非本次代码）。
+- 截图：`docs/design/live/76-android-host-consent-s14.png`（AgentActivity 拉起后的系统授权框「Start recording or casting with SgLink?」）、`77-android-host-frame.png`（抓到的帧）、`78-android-host-result-ui.png`（UI 显示成功摘要）、`79-android-host-agent-card.png`（新卡初始态）；`apps/android/screenshots/09-host-frame.png`、`10-host-result-ui.png`。
+
+### 8.4 明确未做 / 限制（WP10e 范围内）
+
+- **只抓一帧**（首次 `acquireLatestImage` 后立即停止投影）；无连续帧、无 `MediaCodec` H.264 硬编、无编码流。
+- **无网络**：被控端没有与 `sglink-flow` 会话/推流对接；抓到的帧只落盘在 app 私有目录。
+- **无触控注入**：没有 `AccessibilityService` 声明与 `dispatchGesture`；无障碍查询仍是只读探测（旧结论不变）。
+- **无前台常驻**：`CaptureService` 只在抓帧期间存活（约 1–2 秒）后 `stopSelf`；不是被控端会话常驻服务。
+- **无通知权限申请**：`POST_NOTIFICATIONS` 已声明但未运行时请求（不影响前台服务与抓帧）。
+- **仅 x86_64 模拟器 API 34 实测**；arm64 真机、厂商 ROM（ColorOS/小米/HarmonyOS 等 FGS 与 MediaProjection 策略差异）未验证。
+- 调试期用 `adb shell input tap` 点授权框「Start now」/「Cancel」；未改系统设置。期间观察到模拟器上另一进程（pid 8965，非本 agent 发起）曾 `force-stop com.sglink.android` 一次（12:58，恰在测试窗口内）——与代码无关，之后用干净进程复跑通过；若并行有别的脚本在动模拟器，复测时需避开。
+- 控制端 L3 e2e 本次**未复跑**（只保证 App 启动不崩、连接页正常、单元测试通过）。
+
+### 8.5 下一步（被控端产品化）
+
+1. **连续采集 + 编码**：`AgentActivity`/`CaptureService` 改成常驻前台服务（`mediaProjection`），`VirtualDisplay` 的 Surface 换成 `MediaCodec.createInputSurface()`（`video/avc`），从 `ImageReader` 抓帧切换到编码输出 `MediaFormat`（SPS/PPS + 帧）——可参考旧 `apps/android-shell` 的 `ScreenCaptureService` 骨架。
+2. **网络对接**：Rust 侧把被控端接入 `sglink-flow`（被控端用 `FlowClient::connect_peer` / `accept_incoming` 一侧等待，控制端是 `connect_peer_as_offerer`，见 `crates/sglink-flow/src/flow.rs` 模块注释），把 H.264 帧按 `sglink-stream` 的 Host 会话发给控制端；状态经 `host_capture.json` 之外的通道（或 JNI 回调）通知 Rust。
+3. **输入注入**：Java `AccessibilityService`（Manifest `BIND_ACCESSIBILITY_SERVICE` + `canPerformGestures`）→ `dispatchGesture`；Rust 收 `InputEvent::{Tap,Swipe,Key}` 后转发（需处理受限制设置与各 ROM 差异）。
+4. **UI**：连接页可加「本机被控开关」；失败/取消状态回显已具备（`host-agent-status`）。
+5. arm64 真机与多 ROM 验证；如需「多帧/连续」时 `ImageReader` 行拷贝要按 `rowStride` 逐帧处理并可复用 Bitmap/ByteBuffer。
+
+### 8.6 复现（WP10e）
+
+```bash
+export PATH="$HOME/.cargo/bin:$PATH" CARGO_HOME=/tmp/cargo-home
+export ANDROID_HOME="$HOME/Library/Android/sdk"
+export JAVA_HOME="$HOME/Applications/Android Studio.app/Contents/jbr/Contents/Home"
+ADB="adb -s emulator-5554"
+
+./scripts/android-host-probe.sh       # javac 检查 HostProbe+AgentActivity+CaptureService；探针 DEX 只含 HostProbe
+./scripts/build-android-rust.sh       # 交叉编译 libsglink_android.so + Gradle（classes.dex 含 AgentActivity/CaptureService）
+$ADB install -r apps/android/gradle/build/outputs/apk/debug/sglink-android-debug.apk
+$ADB shell am start -n com.sglink.android/android.app.NativeActivity
+# 连接页「被控端 HostAgent」卡点「抓一帧（被控）」→ 系统框点「Start now」→ 点「读取抓帧结果」
+$ADB logcat -d -s SgLinkHostProbe SgLinkHostAgent
+$ADB shell run-as com.sglink.android cat files/host_capture.json
+$ADB exec-out run-as com.sglink.android cat files/host_frame.png > /tmp/android-host-frame.png
+```
+
+坐标备注（本机 Pixel_3a_API_34，1080×2220）：「抓一帧（被控）」≈ (310, 2010)、「读取抓帧结果」≈ (770, 2010)；授权框「Start now」≈ (843, 1434)、「Cancel」≈ (215, 1434)。不同 ROM/分辨率需重新定位。

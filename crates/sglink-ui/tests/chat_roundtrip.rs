@@ -12,7 +12,12 @@ use sglink_ui::link_service::LinkService;
 #[test]
 fn chat_both_directions() {
     let service = LinkService::new();
-    let port = 19_212u16;
+    // 固定端口 19212 在全量 `cargo test --workspace` 并行时偶发被占用（start 失败后
+    // 客户端握到别的监听者 → peer closed during handshake）。改为临时端口探测。
+    let port = {
+        let listener = std::net::TcpListener::bind("127.0.0.1:0").expect("bind ephemeral");
+        listener.local_addr().expect("addr").port()
+    };
     service.start(port, "ffeeddccbbaa99887766554433221100".to_string());
     std::thread::sleep(Duration::from_millis(200));
     assert!(service.snapshot().listening);

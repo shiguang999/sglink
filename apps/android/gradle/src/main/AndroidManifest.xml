@@ -3,15 +3,23 @@
 <manifest xmlns:android="http://schemas.android.com/apk/res/android">
 
     <uses-permission android:name="android.permission.INTERNET" />
+    <!-- WP10e（task-53）：被控端 HostAgent 抓一帧。Android 14（API 34）+ targetSdk 36 起
+         getMediaProjection() 要求进程里有「mediaProjection」类型的前台服务在跑
+         （否则 SecurityException: Media projections require a foreground service of type
+         ServiceInfo.FOREGROUND_SERVICE_TYPE_MEDIA_PROJECTION）。由 HostAgent 透明 Activity 启动/停止。 -->
+    <uses-permission android:name="android.permission.FOREGROUND_SERVICE" />
+    <uses-permission android:name="android.permission.FOREGROUND_SERVICE_MEDIA_PROJECTION" />
+    <uses-permission android:name="android.permission.POST_NOTIFICATIONS" />
 
     <application
         android:label="SgLink"
         android:icon="@mipmap/ic_launcher"
-        android:hasCode="false"
+        android:hasCode="true"
         android:theme="@style/AppTheme">
 
         <!-- Android 用 NativeActivity 启动 Rust 的 android_main（lib_name = libsglink_android.so）。
-             Slint 自带 Java 辅助类以内存 DEX 方式加载，因此无需在 APK 里放 classes.dex。 -->
+             Slint 自带 Java 辅助类以内存 DEX 方式加载。APK 的 classes.dex 只含被控端 HostAgent
+             （com.sglink.hostprobe.*，由 Gradle 从 apps/android/host/src 编译；WP10e / task-53）。 -->
         <activity
             android:name="android.app.NativeActivity"
             android:exported="true"
@@ -26,5 +34,23 @@
                 <category android:name="android.intent.category.LAUNCHER" />
             </intent-filter>
         </activity>
+
+        <!-- 被控端 HostAgent：透明 Activity，自己调起 MediaProjection 授权并在 onActivityResult 里
+             拿令牌、VirtualDisplay+ImageReader 抓一帧（见 docs/调研-Android被控端.md §8）。
+             系统用 app 默认 ClassLoader 实例化，所以类必须在 APK 的 classes.dex 里；不导出。 -->
+        <activity
+            android:name="com.sglink.hostprobe.AgentActivity"
+            android:exported="false"
+            android:theme="@android:style/Theme.Translucent.NoTitleBar"
+            android:excludeFromRecents="true"
+            android:noHistory="true"
+            android:taskAffinity="" />
+
+        <!-- 被控端内部前台服务：只在抓一帧期间存活（AgentActivity 启动，抓到/失败即停），
+             exported=false，不需要用户操作。 -->
+        <service
+            android:name="com.sglink.hostprobe.CaptureService"
+            android:exported="false"
+            android:foregroundServiceType="mediaProjection" />
     </application>
 </manifest>

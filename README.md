@@ -2,7 +2,7 @@
 
 **跨平台设备互联 + 远程控制**（Rust 为主）。
 
-> **当前阶段（2026-12-26，goal round 26）**：**只做远程控制**（Windows / macOS / Linux / Android + Web 客户端），**互联下一期**。开发中（**S0–S13 已完成**，S14 待继续）。
+> **当前阶段（2026-12-26，goal round 28）**：**只做远程控制**（Windows / macOS / Linux / Android + Web 客户端），**互联下一期**。开发中（**S0–S14 已完成**，S15 待继续）。
 > 权威设计：[连接与端口方案 v7](docs/连接与端口方案-v7-四级回落.md) · [技术框架选型 v5](docs/技术框架选型-v5-全平台与音视频.md) · [开发计划 v8](docs/计划-v8-实施计划.md) · [远程页 v4 原型](docs/design/proto/remote-v4.html) · [文档索引](docs/README.md)
 
 许可证：**AGPL-3.0-or-later**（见 [LICENSE](LICENSE)）。第三方许可见 [ATTRIBUTION](third_party/ATTRIBUTION.md)；参考项目许可审计见 [参考-许可审计](docs/参考-许可审计-desk-gitea-demo.md)。
@@ -91,9 +91,12 @@
 | **真实 nginx TLS 反代**（Docker nginx:alpine + 自签 CA） | ✅ wss 信令 + wss `/relay` L3 + https API；Chrome 经 nginx L3 + WebCodecs 6 帧（15/15）；截图 70 |
 | **Android 被控端可行性 + 探针**（JNI MediaProjection） | ✅ 授权 Intent + 系统授权框实测；⛔ `android-activity` 0.6 无 `onActivityResult` → 令牌/采集未做；截图 71–75 |
 | **H.264 编码性能**（OpenH264 基准 + 参数穷举） | ✅ 720p 8.8ms/114fps（低熵）、噪声 48.8ms；瓶颈采集；硬编选型未接 |
-| 公网真实 CA、Android 被控采集（需补 patch）、硬编接入、Android 音频、IME 校验、Windows/Linux 验证 | ⏳ S14+ |
+| **Android 被控端抓一帧**（HostAgent 透明 Activity → MediaProjection → VirtualDisplay → ImageReader → PNG） | ✅ 实测 1080×2220 PNG 272030 字节 / 非黑 94.4%；取消路径 OK；截图 76–79 |
+| **VideoToolbox 硬编探测** | ✅ 本机 HW 编码器可用（noise 8.4ms vs 软编 48.4ms）；crate 需 Swift 5.9 被阻 → 未接入；`vt-probe` feature |
+| **Android 音频调研 + IME 竞态修复** | ✅ cpal AAudio 后端 `cargo check --target android` 通过（未进 APK）；IME 加 live 镜像（未复测） |
+| 公网真实 CA、Android 被控连续采集/编码/注入、硬编接入、Android 音频集成、IME 复测、Windows/Linux 验证 | ⏳ S15+ |
 
-**验证**：`cargo test --workspace` → **708 passed, 0 failed**（S13 末）；clippy 干净；fmt；`check-conventions --strict` 通过。
+**验证**：`cargo test --workspace` → **710 passed, 0 failed**（S14 末）；clippy workspace 干净；fmt；`check-conventions --strict` 通过。
 
 ---
 

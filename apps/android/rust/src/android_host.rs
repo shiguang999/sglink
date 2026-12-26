@@ -14,6 +14,12 @@
 //!    返回的结果要在 `onActivityResult` 里处理 —— **`android-activity` 0.6 没有这个回调**
 //!    （`MainEvent` 只有生命周期/输入/窗口事件），所以只到「弹出系统授权对话框」为止。
 //!
+//! 3. **HostAgent（WP10e / task-53）**：`start_host_capture` 直接 `startActivity(new Intent(ctx,
+//!    com.sglink.hostprobe.AgentActivity))`。该类在 APK 的 classes.dex（Gradle 编 `apps/android/host/src`），
+//!    是 Manifest 声明的透明 Activity；它自己发授权 intent、在自己的 `onActivityResult` 拿令牌、
+//!    `VirtualDisplay`+`ImageReader` 抓一帧 → `filesDir/host_frame.png` / `host_capture.json`。
+//!    Rust 侧之后读这两个文件（`read_host_capture`）——不再依赖 `android-activity` 的 activity result。
+//!
 //! 所有 JNI 局部引用都包在 `attach_current_thread` 的局部帧里（每次 JNI 会话推一个 32 槽的局部帧，
 //! 会话结束自动回收；单次调用创建的局部引用在 32 个以内）。
 
@@ -325,6 +331,285 @@ pub fn request_screen_capture(app: &AndroidApp) -> Result<(), String> {
         ));
         Ok(())
     })
+}
+
+/// 被控端 HostAgent 的类名（`apps/android/host/src/.../AgentActivity.java`，由 Gradle 编进
+/// APK 的 classes.dex；Manifest 里是 `com.sglink.hostprobe.AgentActivity`）。
+const AGENT_CLASS: &str = "com.sglink.hostprobe.AgentActivity";
+
+/// WP10e（task-53）：拉起透明 `AgentActivity`（设备上已安装的 app ClassLoader 里的类）。
+///
+/// `AgentActivity` 自己 `startActivityForResult(createScreenCaptureIntent(), …)`，在它自己的
+/// `onActivityResult` 里 `getMediaProjection(resultCode, data)` → `registerCallback` →
+/// `VirtualDisplay` + `ImageReader` 抓一帧 → `filesDir/host_frame.png` + `filesDir/host_capture.json`。
+/// 返回只表示 `startActivity` 已被系统接受（调用方随后读状态文件看结果）。
+pub fn start_host_capture(app: &AndroidApp) -> Result<(), String> {
+    log_info("start_host_capture: launch com.sglink.hostprobe.AgentActivity (jar class)");
+    with_env(app, |env| {
+        let raw = app.activity_as_ptr() as jni::sys::jobject;
+        // SAFETY: activity_as_ptr 在 app 存活期间有效（与 load_probe_loader 相同）。
+        let context = unsafe { env.as_cast_raw::<Global<JObject>>(&raw) }
+            .map_err(|e| format!("activity_as_ptr: {e}"))?;
+
+        let intent_cls = env
+            .find_class(jni_str!("android/content/Intent"))
+            .map_err(|e| format!("find android.content.Intent: {e}"))?;
+        let agent_name = env
+            .new_string(AGENT_CLASS)
+            .map_err(|e| format!("new_string(AgentActivity): {e}"))?;
+        // 注意：jni 0.22 的 `new_object(&JClass, …)` 会把 `&JClass` 当作「类名字符串」去 FindClass
+        // （Desc<JClass> for T: AsRef<JNIStr>），结果报 `<init> not found`。所以 Intent 不用构造器，
+        // 改调静态工厂 `Intent.makeMainActivity(ComponentName(pkg, class))`（不查 Activity 是否已注册）。
+        let component_cls = env
+            .find_class(jni_str!("android/content/ComponentName"))
+            .map_err(|e| format!("find android.content.ComponentName: {e}"))?;
+        // ComponentName 的包名 = 本应用包名（`context.getPackageName()`，模拟器上是 com.sglink.android）。
+        let pkg_obj = env
+            .call_method(
+                context.as_ref(),
+                jni_str!("getPackageName"),
+                jni_sig!("()Ljava/lang/String;"),
+                &[],
+            )
+            .map_err(|e| format!("getPackageName: {e}"))?
+            .l()
+            .map_err(|e| format!("getPackageName 非对象: {e}"))?;
+        let pkg_name = env
+            .new_cast_local_ref::<JString>(&pkg_obj)
+            .map_err(|e| format!("cast package name: {e}"))?;
+        let component = env
+            .new_object(
+                &component_cls,
+                jni_sig!("(Ljava/lang/String;Ljava/lang/String;)V"),
+                &[JValue::from(&pkg_name), JValue::from(&agent_name)],
+            )
+            .map_err(|e| format!("new ComponentName(pkg, AgentActivity): {e}"))?;
+        let intent = env
+            .call_static_method(
+                &intent_cls,
+                jni_str!("makeMainActivity"),
+                jni_sig!("(Landroid/content/ComponentName;)Landroid/content/Intent;"),
+                &[JValue::from(&component)],
+            )
+            .map_err(|e| format!("Intent.makeMainActivity: {e}"))?
+            .l()
+            .map_err(|e| format!("Intent.makeMainActivity 非对象: {e}"))?;
+        let call = env.call_method(
+            context.as_ref(),
+            jni_str!("startActivity"),
+            jni_sig!("(Landroid/content/Intent;)V"),
+            &[JValue::from(&intent)],
+        );
+        if let Err(e) = &call {
+            // JNI 调用带异常时返回默认值（void → ()），必须显式检查异常。
+            log_info(&format!("startActivity(AgentActivity) Err: {e}"));
+            env.exception_describe();
+            env.exception_clear();
+            return Err(format!("startActivity(AgentActivity): {e}"));
+        }
+        if env.exception_check() {
+            log_info("startActivity(AgentActivity) threw a Java exception");
+            env.exception_describe();
+            env.exception_clear();
+            return Err(
+                "startActivity(AgentActivity): Java exception (see SgLinkHostProbe log above)"
+                    .into(),
+            );
+        }
+        log_info("startActivity(AgentActivity) dispatched");
+        Ok(())
+    })
+}
+
+/// HostAgent 的状态文件（`AgentActivity` 每次抓帧覆盖写入）。
+const CAPTURE_STATE_FILE: &str = "host_capture.json";
+/// HostAgent 抓到的 PNG（`filesDir/host_frame.png`）。
+const CAPTURE_FRAME_FILE: &str = "host_frame.png";
+
+/// 读 `filesDir` 下某个文本文件的字节（不存在/为空/读失败 → Err）。
+fn read_files_dir(env: &mut Env, context: &JObject, name: &str) -> Result<Vec<u8>, String> {
+    let files_dir = env
+        .call_method(
+            context,
+            jni_str!("getFilesDir"),
+            jni_sig!("()Ljava/io/File;"),
+            &[],
+        )
+        .map_err(|e| format!("getFilesDir: {e}"))?
+        .l()
+        .map_err(|e| format!("getFilesDir 非对象: {e}"))?;
+    let jname = env
+        .new_string(name)
+        .map_err(|e| format!("new_string({name}): {e}"))?;
+    let file_cls = env
+        .find_class(jni_str!("java/io/File"))
+        .map_err(|e| format!("find java.io.File: {e}"))?;
+    let file = env
+        .new_object(
+            &file_cls,
+            jni_sig!("(Ljava/io/File;Ljava/lang/String;)V"),
+            &[JValue::from(&files_dir), JValue::from(&jname)],
+        )
+        .map_err(|e| format!("new File(filesDir, {name}): {e}"))?;
+    let len = env
+        .call_method(&file, jni_str!("length"), jni_sig!("()J"), &[])
+        .map_err(|e| format!("File.length: {e}"))?
+        .j()
+        .map_err(|e| format!("File.length 非 long: {e}"))?;
+    if len <= 0 {
+        return Err(format!("{name}: 文件不存在或为空（length={len}）"));
+    }
+    let file_input_cls = env
+        .find_class(jni_str!("java/io/FileInputStream"))
+        .map_err(|e| format!("find java.io.FileInputStream: {e}"))?;
+    let stream = env
+        .new_object(
+            &file_input_cls,
+            jni_sig!("(Ljava/io/File;)V"),
+            &[JValue::from(&file)],
+        )
+        .map_err(|e| format!("new FileInputStream({name}): {e}"))?;
+    let mut out = Vec::new();
+    let cap = (len as usize).min(64 * 1024);
+    let mut read_err: Option<String> = None;
+    loop {
+        let arr = match env.new_byte_array(cap) {
+            Ok(a) => a,
+            Err(e) => {
+                read_err = Some(format!("new_byte_array: {e}"));
+                break;
+            }
+        };
+        match env.call_method(
+            &stream,
+            jni_str!("read"),
+            jni_sig!("([B)I"),
+            &[JValue::from(&arr)],
+        ) {
+            Ok(v) => match v.i() {
+                Ok(n) if n > 0 => match env.convert_byte_array(&arr) {
+                    Ok(bytes) => {
+                        out.extend_from_slice(&bytes[..(n as usize).min(bytes.len())]);
+                        if out.len() >= len as usize {
+                            break;
+                        }
+                    }
+                    Err(e) => {
+                        read_err = Some(format!("convert_byte_array: {e}"));
+                        break;
+                    }
+                },
+                Ok(_) => break,
+                Err(e) => {
+                    read_err = Some(format!("read 非 int: {e}"));
+                    break;
+                }
+            },
+            Err(e) => {
+                read_err = Some(format!("FileInputStream.read: {e}"));
+                break;
+            }
+        }
+    }
+    let _ = env.call_method(&stream, jni_str!("close"), jni_sig!("()V"), &[]);
+    if let Some(e) = read_err {
+        return Err(e);
+    }
+    if out.is_empty() {
+        return Err(format!("{name}: 读取 0 字节"));
+    }
+    Ok(out)
+}
+
+/// 从平铺 JSON 对象里取字符串字段（状态文件只有 `"k":"v"` / `"k":123`，不做嵌套解析，也不引 serde）。
+fn json_field<'a>(json: &'a str, key: &str) -> Option<String> {
+    let needle = format!("\"{key}\":");
+    let start = json.find(&needle)? + needle.len();
+    let rest = &json[start..];
+    if let Some(stripped) = rest.strip_prefix('"') {
+        let mut out = String::new();
+        let mut chars = stripped.chars();
+        while let Some(c) = chars.next() {
+            match c {
+                '\\' => {
+                    if let Some(n) = chars.next() {
+                        out.push(n);
+                    }
+                }
+                '"' => return Some(out),
+                other => out.push(other),
+            }
+        }
+        None
+    } else {
+        let end = rest
+            .find(|c: char| !(c.is_ascii_digit() || c == '-'))
+            .unwrap_or(rest.len());
+        Some(rest[..end].to_string())
+    }
+}
+
+/// 把 `host_capture.json` 转成给 UI 的一行摘要（宿主测试可测，纯函数）。
+///
+/// - `{"status":"ok","width":W,"height":H,"png_bytes":N,"non_black":K,...}` →
+///   `抓帧成功：W×H · PNG N 字节 · 非黑像素 K（x.x%）`
+/// - 其它状态（starting/authorized/capturing/failed）→ `HostAgent 状态=<s>：<detail>`
+///
+/// `frame_present`：`host_frame.png` 是否存在且长度等于 `png_bytes`（文件名/大小一致性检查）。
+pub fn summarize_capture_state(json: &str, frame_present: bool) -> String {
+    let json = json.trim();
+    let status = json_field(json, "status").unwrap_or_default();
+    if status != "ok" {
+        let detail = json_field(json, "detail").unwrap_or_default();
+        if status.is_empty() {
+            return format!("状态文件格式异常：{json}");
+        }
+        return if detail.is_empty() {
+            format!("HostAgent 状态={status}")
+        } else {
+            format!("HostAgent 状态={status}：{detail}")
+        };
+    }
+    let num = |k: &str| -> i64 {
+        json_field(json, k)
+            .and_then(|v| v.parse::<i64>().ok())
+            .unwrap_or(0)
+    };
+    let (w, h, bytes, non_black) = (
+        num("width"),
+        num("height"),
+        num("png_bytes"),
+        num("non_black"),
+    );
+    let pct = if w > 0 && h > 0 {
+        100.0 * non_black as f64 / (w as f64 * h as f64)
+    } else {
+        0.0
+    };
+    let frame_note = if frame_present {
+        " · host_frame.png 已落盘"
+    } else {
+        " · host_frame.png 缺失或大小不符"
+    };
+    format!("抓帧成功：{w}×{h} · PNG {bytes} 字节 · 非黑像素 {non_black}（{pct:.1}%）{frame_note}")
+}
+
+/// WP10e：读取 HostAgent 抓帧结果（只读 `filesDir/host_capture.json` + `host_frame.png` 大小校验）。
+pub fn read_host_capture(app: &AndroidApp) -> Result<String, String> {
+    let summary = with_env(app, |env| {
+        let raw = app.activity_as_ptr() as jni::sys::jobject;
+        // SAFETY: activity_as_ptr 在 app 存活期间有效（与其他函数相同）。
+        let context = unsafe { env.as_cast_raw::<Global<JObject>>(&raw) }
+            .map_err(|e| format!("activity_as_ptr: {e}"))?;
+        let json_bytes = read_files_dir(env, context.as_ref(), CAPTURE_STATE_FILE)?;
+        let json = String::from_utf8_lossy(&json_bytes).into_owned();
+        let frame_len = read_files_dir(env, context.as_ref(), CAPTURE_FRAME_FILE).map(|b| b.len());
+        let expected: Option<usize> = json_field(&json, "png_bytes").and_then(|v| v.parse().ok());
+        let frame_present = frame_len.map(|l| Some(l) == expected).unwrap_or(false);
+        Ok(summarize_capture_state(&json, frame_present))
+    })?;
+    log_info(&format!("read_host_capture: {summary}"));
+    Ok(summary)
 }
 
 /// 探针步骤 3（只读）：当前应用的无障碍服务是否被启用（预期为空：没有 AccessibilityService 声明）。

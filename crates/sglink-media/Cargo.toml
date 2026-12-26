@@ -23,6 +23,20 @@ serde_json.workspace = true
 sglink-rtc = { path = "../sglink-rtc" }
 rtc = "=0.21.5"
 tokio = { workspace = true, features = ["rt-multi-thread", "macros", "time"] }
+# macOS VideoToolbox 硬编探测（examples/vt_probe.rs，WP7z）：仅当 `--features vt-probe` 时
+# 才在 macOS 上启用可选依赖（避免默认 dev 构建被 `apple-cf 0.12` 的 Swift 5.9 构建门槛拖垮）。
+# 注意：`apple-cf 0.12` 的 build.rs 用 SwiftPM 编译桥接库，要求 Swift 工具链 ≥ 5.9（本机 CLT
+# 5.7.2 → 构建失败）；`videotoolbox 0.23` 本体是纯 C API。见 docs/调研-视频硬编.md。
+[target.'cfg(target_os = "macos")'.dependencies]
+videotoolbox = { version = "0.23", optional = true }
+apple-cf = { version = "0.12", optional = true }
+
+[[example]]
+name = "vt_probe"
+required-features = ["vt-probe"]
+
+[features]
+vt-probe = ["dep:videotoolbox", "dep:apple-cf"]
 
 [lints]
 workspace = true

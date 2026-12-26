@@ -151,6 +151,20 @@ fn validate_connect_inputs(server: &str, local_id: &str, peer_id: &str) -> Resul
     Ok(())
 }
 
+/// task-55（IME 校验读到空值）：连接表单取值的统一规则。
+///
+/// Slint 在 `edited` 回调与点击「连接」时把 `TextInput.text` 镜像到 `live-*` 属性；
+/// 这里优先取镜像值，镜像为空（首帧 / 未进入该分支 / 兼容旧 UI）时退回双向绑定属性，
+/// 最后统一 `trim`。纯函数，宿主 `cargo test` 直接覆盖。
+fn live_or_bound(live: slint::SharedString, bound: slint::SharedString) -> String {
+    let live = live.as_str();
+    if live.is_empty() {
+        bound.trim().to_string()
+    } else {
+        live.trim().to_string()
+    }
+}
+
 /// 把 Slint 传来的归一化坐标收敛到 0.0–1.0（NaN → 0.0）。
 fn unit(value: f32) -> f32 {
     if value.is_finite() {
@@ -583,7 +597,6 @@ async fn run_session(
                                 1.0
                             };
                             let label = fps_label.clone();
-                            let dimensions = dimensions;
                             let _ = slint::invoke_from_event_loop(move || {
                                 if let Some(ui) = weak.upgrade() {
                                     if let Some(pixels) = pixels {
@@ -691,10 +704,13 @@ fn install_ui_handlers(ui: &AppWindow) -> Option<mpsc::UnboundedSender<Command>>
             if ui.get_connected() {
                 return;
             }
-            let server = ui.get_server_address().trim().to_string();
-            let local_id = ui.get_local_id().trim().to_string();
-            let peer_id = ui.get_peer_id().trim().to_string();
-            let raw_code = ui.get_code_input().trim().to_string();
+            // task-55（IME 校验读到空值）：以 Slint 在 `edited` / 点击时镜像的 TextInput 实时文本为准
+            // （`live-*` 属性），`server-address` 等双向属性只作兜底。真机 IME 下双向绑定可能滞后，
+            // 直接读 `get_peer_id()` 会得到旧值 / 空串，而界面文本框里明明有字。
+            let server = live_or_bound(ui.get_live_server_address(), ui.get_server_address());
+            let local_id = live_or_bound(ui.get_live_local_id(), ui.get_local_id());
+            let peer_id = live_or_bound(ui.get_live_peer_id(), ui.get_peer_id());
+            let raw_code = live_or_bound(ui.get_live_code_input(), ui.get_code_input());
             let connection_code = if raw_code.is_empty() {
                 None
             } else {
@@ -798,6 +814,72 @@ fn install_ui_handlers(ui: &AppWindow) -> Option<mpsc::UnboundedSender<Command>>
 // Android 入口
 // ---------------------------------------------------------------------------
 
+/// WP10e：把 HostAgent 的 `files/host_capture.json` 转成 UI 摘要（与 `android_host::read_host_capture`
+/// 在 Android 目标上的实现同格式；宿主侧放一份纯函数供测试）。平铺 JSON 字段：不做嵌套解析、不引 serde。
+#[cfg_attr(target_os = "android", allow(dead_code))]
+fn host_capture_summary(json: &str, frame_present: bool) -> String {
+    fn field(json: &str, key: &str) -> Option<String> {
+        let needle = format!("\"{key}\":");
+        let rest = &json[json.find(&needle)? + needle.len()..];
+        if let Some(stripped) = rest.strip_prefix('"') {
+            let mut out = String::new();
+            let mut chars = stripped.chars();
+            while let Some(c) = chars.next() {
+                match c {
+                    '\\' => {
+                        if let Some(n) = chars.next() {
+                            out.push(n);
+                        }
+                    }
+                    '"' => return Some(out),
+                    other => out.push(other),
+                }
+            }
+            None
+        } else {
+            let end = rest
+                .find(|c: char| !(c.is_ascii_digit() || c == '-'))
+                .unwrap_or(rest.len());
+            Some(rest[..end].to_string())
+        }
+    }
+    let json = json.trim();
+    let status = field(json, "status").unwrap_or_default();
+    if status != "ok" {
+        let detail = field(json, "detail").unwrap_or_default();
+        if status.is_empty() {
+            return format!("状态文件格式异常：{json}");
+        }
+        return if detail.is_empty() {
+            format!("HostAgent 状态={status}")
+        } else {
+            format!("HostAgent 状态={status}：{detail}")
+        };
+    }
+    let num = |k: &str| {
+        field(json, k)
+            .and_then(|v| v.parse::<i64>().ok())
+            .unwrap_or(0)
+    };
+    let (w, h, bytes, non_black) = (
+        num("width"),
+        num("height"),
+        num("png_bytes"),
+        num("non_black"),
+    );
+    let pct = if w > 0 && h > 0 {
+        100.0 * non_black as f64 / (w as f64 * h as f64)
+    } else {
+        0.0
+    };
+    let frame_note = if frame_present {
+        " · host_frame.png 已落盘"
+    } else {
+        " · host_frame.png 缺失或大小不符"
+    };
+    format!("抓帧成功：{w}×{h} · PNG {bytes} 字节 · 非黑像素 {non_black}（{pct:.1}%）{frame_note}")
+}
+
 /// Android 入口，由 NativeActivity 调用（`android.app.lib_name = sglink_android`）。
 ///
 /// 注意：`android_main` 是 `cdylib` 的导出符号，必须 `#[unsafe(no_mangle)]`。
@@ -868,6 +950,46 @@ fn install_host_probe_handlers(ui: &AppWindow, app: &slint::android::AndroidApp)
                         Err(e) => format!("请求录屏授权失败：{e}"),
                     };
                     set_ui(&weak_for_result, move |ui| ui.set_host_probe_status(text.into()));
+                });
+        });
+    }
+    {
+        let app = app.clone();
+        let weak = weak.clone();
+        ui.on_host_frame_clicked(move || {
+            let Some(ui) = weak.upgrade() else { return };
+            ui.set_host_agent_status("拉起 HostAgent（AgentActivity → 系统录屏授权 → 抓一帧）…".into());
+            let app = app.clone();
+            let weak_for_result = weak.clone();
+            let _ = std::thread::Builder::new()
+                .name("host-frame".into())
+                .spawn(move || {
+                    let text = match android_host::start_host_capture(&app) {
+                        Ok(()) => "已拉起 HostAgent：请在弹出的系统框点「Start now」。授权后自动抓一帧，再点「读取抓帧结果」。".to_string(),
+                        Err(e) => format!("拉起 HostAgent 失败：{e}"),
+                    };
+                    set_ui(&weak_for_result, move |ui| ui.set_host_agent_status(text.into()));
+                });
+        });
+    }
+    {
+        let app = app.clone();
+        let weak = weak.clone();
+        ui.on_host_result_clicked(move || {
+            let Some(ui) = weak.upgrade() else { return };
+            ui.set_host_agent_status("读取 files/host_capture.json …".into());
+            let app = app.clone();
+            let weak_for_result = weak.clone();
+            let _ = std::thread::Builder::new()
+                .name("host-result".into())
+                .spawn(move || {
+                    let text = match android_host::read_host_capture(&app) {
+                        Ok(t) => t,
+                        Err(e) => format!("读取抓帧结果失败：{e}"),
+                    };
+                    set_ui(&weak_for_result, move |ui| {
+                        ui.set_host_agent_status(text.into())
+                    });
                 });
         });
     }
@@ -1005,6 +1127,25 @@ mod tests {
     }
 
     #[test]
+    fn host_capture_state_summary_is_readable() {
+        let ok =
+            r#"{"status":"ok","width":1080,"height":2220,"png_bytes":123456,"non_black":2190000}"#;
+        let summary = host_capture_summary(ok, true);
+        assert!(summary.contains("抓帧成功：1080×2220"), "{summary}");
+        assert!(summary.contains("PNG 123456 字节"), "{summary}");
+        assert!(summary.contains("非黑像素 2190000"), "{summary}");
+        assert!(summary.contains("已落盘"), "{summary}");
+        assert!(host_capture_summary(ok, false).contains("缺失"));
+        let failed = r#"{"status":"failed","detail":"用户取消授权 (RESULT_CANCELED)"}"#;
+        let text = host_capture_summary(failed, false);
+        assert!(
+            text.contains("状态=failed") && text.contains("RESULT_CANCELED"),
+            "{text}"
+        );
+        assert!(host_capture_summary("not json", false).contains("格式异常"));
+    }
+
+    #[test]
     fn unit_clamps_and_maps_nan_to_zero() {
         assert_eq!(unit(0.5), 0.5);
         assert_eq!(unit(-0.2), 0.0);
@@ -1035,5 +1176,22 @@ mod tests {
         let image = Image::from_rgba8(pixels);
         let size = image.size();
         assert_eq!((size.width, size.height), (2, 2));
+    }
+
+    // ------------------------------------------------------------------
+    // task-55（IME）宿主测试：无需 Android 的 Slint 组件级验证
+    // ------------------------------------------------------------------
+    #[test]
+    fn live_or_bound_prefers_live_mirror_and_falls_back_to_bound() {
+        use slint::SharedString;
+        let s = |v: &str| SharedString::from(v);
+        // 实时镜像优先（即使双向绑定属性仍是旧值 RUSTHOST1）。
+        assert_eq!(live_or_bound(s("ABC234XYZ"), s("RUSTHOST1")), "ABC234XYZ");
+        // 镜像为空（首帧 / 兼容旧 UI）退回绑定属性，并 trim。
+        assert_eq!(live_or_bound(s(""), s("  ABC234  ")), "ABC234");
+        // 两端都 trim；镜像为纯空白也按空串处理退回绑定。
+        assert_eq!(live_or_bound(s("  ABC234  "), s("OLD")), "ABC234");
+        // 都空 => 空（校验会报「当前为「」」）。
+        assert_eq!(live_or_bound(s(""), s("  ")), "");
     }
 }

@@ -301,8 +301,9 @@ assert_eq!(decoded.dimensions(), (320, 240));
    VLC/内存溢出）。真实桌面/渐变内容与 720p 以上未复现；本 crate 把错误原样上抛为
    `MediaError::Encode`，调用方可降码率/切档或使用硬编重试。码率效果测试因此使用
    1280×720 噪声内容（低 300 kbps vs 高 4 Mbps，30 帧总字节数差 >2×）。
-4. **软件编码**：只支持 OpenH264 软件编码；硬件编码（NVENC/AMF/QSV/VideoToolbox/VAAPI/
+4. **软件编码**：运行时只支持 OpenH264 软件编码；硬件编码（NVENC/AMF/QSV/VideoToolbox/VAAPI/
    MediaCodec）与「采集 → 编码 → 发送」管线接线不在本 crate 范围（屏幕采集本身见 §6）。
+   macOS VideoToolbox 硬编已做探测（见 §8 与 [调研-视频硬编.md](../../docs/调研-视频硬编.md)），未接入。
    OpenH264 最大 3840×2160（或 2160×3840）；
    `VideoEncoderConfig::validate` 会拒绝超限尺寸、奇数宽高、fps 0/`>240`、码率 0/`>1 Gbps`。
 5. **Profile**：默认 High（压缩效率），可切 Main/Baseline（WebRTC 兼容性兜底）；
@@ -339,9 +340,17 @@ assert_eq!(decoded.dimensions(), (320, 240));
   且 24 个全 I 帧），`skip=false` 时 150 个全 IDR、median 27.6 ms、输出 ~24–26 Mbps；`CameraVideoRealTime`
   能出 P 帧（117–120 个）且只跳 22–25 帧，但每帧真实编码 15.7–17.8 ms。高动态桌面下「每帧编码 + 控码」
   在 screen 模式下不能同时满足——后续可选 camera 用途或硬编（需画质评估）。
-- **硬编选型（未接入）**：macOS VideoToolbox 的候选 crate 是 `videotoolbox 0.23.0`（MIT/Apache，输入
-  `IOSurface`、输出 AVCC 长度前缀，需转 Annex-B + 像素格式转换；macOS 12+，本机 Xeon 是否支持硬编未验证）；
-  本机无 x264/ffmpeg，`x264 0.5.0`（2022，GPL 需系统 libx264）不引入。详见调研 §6。
+- **硬编选型（未接入；WP7z 已探测）**：macOS VideoToolbox 在**本机 Xeon E5645 上确认有 H.264 硬编**
+  （`Apple H.264 (HW)`，720p 4M@30 实测 median 5.6–6.1 ms test_pattern / 8.4–8.6 ms noise，
+  软编同机 7.0 / 48.4 ms；高熵内容 ~6× 提速且不跳帧）。但本轮未接入 `VideoEncoder`：① `videotoolbox 0.23`
+  依赖的 `apple-cf 0.12` 需 Swift 工具链 ≥5.9（本机 CLT 5.7.2 构建失败）；② `apple-cf` 的 IOSurface
+  写入只有裸指针（`unsafe_code="deny"` 下无法做 I420→NV12）；③ `CompressionSession::encode(&IOSurface)`
+  内部包出的 CVPixelBuffer 无像素格式，VT 拒绝；④ 硬编输出 AVCC、本机全部帧为 IDR、noise 4M 目标输出
+  ~75 Mbps 码控失控。探测示例 `examples/vt_probe.rs`（macOS dev-dependency，本机因 Swift 版本失败）与
+  实测见 [调研-视频硬编.md](../../docs/调研-视频硬编.md)。（探测依赖由 `vt-probe` feature 门控，默认
+  `cargo test`/`clippy` 不编译；`cargo run -p sglink-media --release --features vt-probe --example vt_probe`
+  需 macOS Swift ≥5.9 工具链。）本机无 x264/ffmpeg，`x264 0.5.0` 不引入。
+  详见[调研-编码性能](../../docs/调研-编码性能.md) §6。
 
 ### 4.4 与 QoS 的接入
 
@@ -661,6 +670,9 @@ SGLINK_CAPTURE_SKIP=1 cargo test -p sglink-media
   median/p95/跳过帧数据与复杂度/用途穷举结论（默认参数不改）。遗留：高动态桌面 screen 模式大量跳帧/全 I 帧
   （可选评估 `CameraVideoRealTime` 或每 2–3 帧编码的节奏）；macOS VideoToolbox（`videotoolbox 0.23`）只做
   选型、未接 `VideoEncoder`；x264 本机未装不引入。
+- **macOS VideoToolbox 硬编（WP7z）**：[调研-视频硬编.md](../../docs/调研-视频硬编.md) 已实测本机硬编可用且
+  高熵场景快 ~6×；未接入运行时 backend（Swift 5.9 构建门槛、`unsafe_code` 门禁、`encode` 封装缺陷、
+  每帧 IDR/码率失控），需另开 WP 并先解决工具链/上游问题。
 - **RTP 打包/关键帧请求/NACK/FEC**：在 `sglink-rtc` / 传输层；本 crate 只输出 Annex-B。
 - **自定义分辨率**：目前 `Resolution` 为 CrossDesk 表内 8 档；`nearest_at_most` 可先映射。
 - **QoS 与真实反馈的联调**：`sglink-rtc` 尚未暴露 RTT/丢包/接收估计/帧耗时采样，
