@@ -16,6 +16,18 @@ thiserror = { workspace = true }
 # 音频 I/O（设备枚举 / 采集 / 播放）。最新稳定版 0.18.2（2026-08-16）；
 # macOS 走 CoreAudio（objc2-core-audio），Linux 走 ALSA，Windows 走 WASAPI。
 cpal = "0.18"
+# 实时音频处理（WP8d）：WebRTC APM（AEC3 / NS / AGC / HPF）的安全绑定。
+# 最新稳定版 2.1.0（crates.io 2026-05-13）；`bundled` 特性自带 PulseAudio 打包的
+# webrtc-audio-processing 2.1 C++ 源码，构建时用 meson + ninja 编静态库，
+# **不需要系统安装 libwebrtc-audio-processing**（但需要 meson / ninja / libclang）。
+# README「选库与依赖」「限制」记录了构建成本与替代方案。
+# AEC/NS/AGC 是可选特性：默认关闭，避免所有 downstream crate（sglink-stream 等）都
+# 强制构建 WebRTC APM（需要 meson/ninja/libclang）。启用：`--features aec`。
+webrtc-audio-processing = { version = "2.1", features = ["bundled"], optional = true }
+
+[features]
+default = []
+aec = ["dep:webrtc-audio-processing"]
 
 [dev-dependencies]
 # 仅集成测试（tests/rtc_loopback.rs）用：把编码后的 Opus 包经 sglink-rtc 的

@@ -2,7 +2,7 @@
 
 **跨平台设备互联 + 远程控制**（Rust 为主）。
 
-> **当前阶段（2026-12-25，goal round 16）**：**只做远程控制**（Windows / macOS / Linux / Android + Web 客户端），**互联下一期**。开发中（**S0–S11 已完成**，S12 待继续）。
+> **当前阶段（2026-12-26，goal round 24）**：**只做远程控制**（Windows / macOS / Linux / Android + Web 客户端），**互联下一期**。开发中（**S0–S12 已完成**，S13 待继续）。
 > 权威设计：[连接与端口方案 v7](docs/连接与端口方案-v7-四级回落.md) · [技术框架选型 v5](docs/技术框架选型-v5-全平台与音视频.md) · [开发计划 v8](docs/计划-v8-实施计划.md) · [远程页 v4 原型](docs/design/proto/remote-v4.html) · [文档索引](docs/README.md)
 
 许可证：**AGPL-3.0-or-later**（见 [LICENSE](LICENSE)）。第三方许可见 [ATTRIBUTION](third_party/ATTRIBUTION.md)；参考项目许可审计见 [参考-许可审计](docs/参考-许可审计-desk-gitea-demo.md)。
@@ -84,9 +84,13 @@
 | **Web L3（WebSocket `/relay` + WebCodecs）** | ✅ Chrome↔Rust 44/44（30 帧 decoded + 6 输入→18 DesktopInput）；截图 61–63 |
 | **规范 P1 清理** | ✅ WARN 46→6；`verify-all.sh` 门禁更新；截图去重；13 crate README |
 | **连接码握手接入 flow（D09=B）** | ✅ L2/L3/L4 建连后 challenge-response；`FlowConfig::with_connection_code`；6 个 code-auth e2e；UI ID/被控端已传码 |
-| AEC/NS/AGC、硬编/连续采集、公网 TLS 实测、Android 被控端、Android UI 小修 | ⏳ S12+ |
+| **AEC/NS/AGC**（`webrtc-audio-processing` 2.1，可选 feature `aec`） | ✅ `--features aec`：43 unit + 8 codec + … 全绿（需 meson+ninja；默认不编） |
+| **采集吞吐**（后台连续抓帧 + 只留最新帧；HostSession 非阻塞） | ✅ 1280×720 7→11 fps、540p 8→13、360p 9→14；会话每秒服务音频/输入 374–433 次 |
+| **规范 WARN→0** | ✅ `check-conventions --strict` ERROR 0 / WARN 0；调研重命名；tests/common |
+| **Android S12**：连接码字段 + 首帧状态文案 + 重编截图 67–69 | ✅ L3 e2e 复跑 800 帧 8.7fps；Ndk r30 |
+| 公网 nginx TLS 实测、硬编/连续流、Android 音频/被控端/LAN、IME 校验 | ⏳ S13+ |
 
-**验证**：`cargo test --workspace` → **703 passed, 0 failed**（S11 末）；clippy 干净；fmt。
+**验证**：`cargo test --workspace` → **708 passed, 0 failed**（S12 末）；clippy 干净；fmt；`check-conventions --strict` 通过。
 
 ---
 
@@ -133,6 +137,6 @@ client/  third_party/ 参考/遗留工程（许可审计见 docs）
 - [连接与端口方案 v7](docs/连接与端口方案-v7-四级回落.md) — 四级回落 + 端口定稿
 - [技术框架选型 v5](docs/技术框架选型-v5-全平台与音视频.md) — 服务端/Web/四端/音视频/画质
 - [开发计划 v8](docs/计划-v8-实施计划.md) — 工作流 WP1–WP10 + S0–S2 进展 + S3 计划
-- [调研-WebRTC-spike](docs/调研-WebRTC-spike.md) — 选库与 S2 实施
+- [调研-WebRTC选型与实施](docs/调研-WebRTC选型与实施.md) — 选库与 S2 实施
 - [技术方案 v4](docs/技术方案-v4-远程控制.md) / [产品设计 v3](docs/产品设计-v3.md) — 需求与决策记录
 - [文档索引](docs/README.md)（完整列表）

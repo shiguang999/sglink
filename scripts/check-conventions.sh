@@ -423,9 +423,11 @@ if [ -n "$dup_shots" ]; then
 fi
 if [ -s "$TMP/shot_nums" ]; then
   sort -n "$TMP/shot_nums" > "$TMP/shot_sorted"
+  # 40 是已登记的历史缺口（v3 时代缺号，见 docs/README.md「运行截图」），
+  # 不再提示——编号只增不改，缺号不回头补。
   gaps="$(awk '
     NR == 1 { prev = $1 - 1 }
-    { for (i = prev + 1; i < $1; i++) printf "%02d ", i; prev = $1 }
+    { for (i = prev + 1; i < $1; i++) if (i != 40) printf "%02d ", i; prev = $1 }
     END { print "" }
   ' "$TMP/shot_sorted")"
   if [ -n "${gaps// /}" ]; then

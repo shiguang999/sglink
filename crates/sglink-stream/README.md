@@ -70,6 +70,7 @@ ControllerSession：Connection ──StreamReceiver──▶ DecodedFrame / Opus
 | **音频源（WP8c）** | `AudioSource`（`next_audio() -> Result<Option<PcmFrame>, StreamError>`）/ `SineToneSource` / 别名 `TestToneSource`：48 kHz 2ch 16-bit PCM 连续相位正弦，可配置帧数 / 频率 / 振幅 / 帧格式；`Box<dyn AudioSource>` 也可用 |
 | **Host 音频循环（WP8c）** | `HostSession::with_audio_source(...)` + `HostSessionConfig::audio: Option<HostAudioConfig>`；与视频/输入共用同一循环：视频按 fps、音频按帧长（默认 20 ms）取 `PcmFrame` → `AudioPipe::encode_frame` → `StreamSender::send_audio`（自动音频 PTS 0/20/40…）；8 帧视频 + 10–20 帧音频都能发完（谁先到点谁先发）；`HostStats.audio_frames_taken/audio_frames_sent`、`HostSummary.audio`（`AudioStats`）、`HostSession::audio_stats()` |
 | **Controller 音频（WP8c）** | `recv_audio()` / `recv_audio_timeout(timeout)` / `next_audio()` → `OpusFrame`（原始包 + `pts_ms`/`config`/`sequence`）；`recv_audio_pcm(pipe)` / `recv_audio_pcm_timeout(timeout, pipe)` → `AudioPipe::decode` 后 `PcmFrame`（调用方可选解码）；`audio_frames_received()`；期间视频/输入被缓存不丢 |
+| **采集吞吐（WP7w）** | `FrameSource::frame_ready()`（默认 `true`）；`XcapFrameSource` 后台线程连续抓帧 + 只保留最新帧（`start()` / `is_running()` / `captured_frames()` / `with_min_interval()`）；`HostSession` 无新帧时 2 ms 退避、不阻塞音频/输入；实测 1280×720 6.2–7.1 → 10.1–11.4 fps、会话循环 6–9 → 374–433 次/秒（`examples/capture_throughput.rs`、[docs/调研-采集吞吐.md](../../docs/调研-采集吞吐.md)） |
 | 会话统计 | `HostStats` / `HostSummary`（`stop_reason`、视频/音频/输入计数、`MediaStats`、`AudioStats`、`ReceiverStats`、`connection_closed`），可 serde JSON；`HostSession::stats()` 取消后仍可读 |
 | 会话 e2e 测试 | `tests/session_e2e.rs`：`HostSession`（8 帧 320×240 + `MockInjector`）↔ `ControllerSession`：解码 8 帧 + 收帧中交错发 `Tap`/`Swipe`/`Key`/`Tap` → Host 按序注入 18 条 `DesktopInput`；另含 `tokio::time::timeout` 取消 + `ConnectionClosed` 与 `max_frames=3` 结束条件用例 |
 | **音频会话 e2e 测试（WP8c）** | `tests/audio_session_e2e.rs`：`HostSession`（8 帧视频 + 20 帧 48 kHz 立体声 440 Hz 正弦 + `MockInjector`）↔ `ControllerSession`：先收 20 帧音频（视频缓存不丢）再取 8 帧视频，解码 corr / SNR 校验，收完媒体后发 `Tap` → Host 注入；另含 0 视频 + 10 帧单声道音频的 `next_audio`/`recv_audio_pcm_timeout` 用例与 `audio` 无音频源报错用例 |
@@ -340,6 +341,8 @@ impl StreamReceiver {
 pub trait FrameSource: Send {
     /// 下一帧 I420；`Ok(None)` = 帧源耗尽（一次性的测试图案 / 预录帧）。
     fn next_frame(&mut self) -> Result<Option<YuvFrame>, StreamError>;
+    /// 现在调用 `next_frame` 能否**立刻**拿到一帧（不阻塞）；默认 `true`。
+    fn frame_ready(&mut self) -> bool { true }
 }
 impl<T: FrameSource + ?Sized> FrameSource for Box<T> { /* 委托 */ }
 
@@ -353,7 +356,8 @@ impl TestPatternSource {
     pub const fn is_exhausted(&self) -> bool;
 }
 
-pub struct XcapFrameSource { /* ScreenCapture */ }
+// WP7w：后台线程连续抓帧 + 只保留最新帧
+pub struct XcapFrameSource { /* ScreenCapture + 抓帧线程 */ }
 impl XcapFrameSource {
     pub fn new(monitor_index: usize) -> Self; // 显示器原始分辨率
     pub fn with_target_size(monitor_index: usize, width: u32, height: u32)
@@ -361,18 +365,32 @@ impl XcapFrameSource {
     pub const fn monitor_index(&self) -> usize;
     pub const fn target_size(&self) -> Option<(u32, u32)>;
     pub const fn capture(&self) -> &ScreenCapture;
+    pub fn start(&mut self);                                  // 预热抓帧线程（幂等）
+    pub fn is_running(&self) -> bool;
+    pub fn captured_frames(&self) -> u64;                     // 线程累计发布帧数
+    pub const fn with_min_interval(self, Option<Duration>) -> Self; // 默认 None=自由连续抓帧
 }
 ```
 
 - `TestPatternSource::new(w, h, n)` 校验宽高为正偶数（非法 → `StreamError::Source`，不 panic）；
   第 `i` 帧是 `YuvFrame::test_pattern(w, h, i)`（phase 从 0 递增），产出 `n` 帧后
   `next_frame` 返回 `Ok(None)`；`frames = 0` 立即耗尽。
-- `XcapFrameSource` 每次 `next_frame` 调 `capture_yuv()`（xcap RGBA → BT.601 limited-range
-  I420），**永不耗尽**；权限/显示器/缩放错误 → `StreamError::Capture`。它只是
-  `sglink-media::capture::ScreenCapture` 的薄适配，真实采集未联调（见 §6）。
+- **`XcapFrameSource` 用后台线程连续抓帧**（WP7w / task-49）：独立标准库线程循环调
+  `ScreenCapture::capture_yuv()`（xcap RGBA → BT.601 limited-range I420），只把**最新一帧**
+  放进 `Arc<(Mutex<Option<YuvFrame>>, Condvar)>` 槽（旧帧直接被覆盖丢弃，不排队、不积压）。
+  `next_frame` 取走最新帧、**永不 `Ok(None)`**；`frame_ready` 非阻塞判断有没有未取走的新帧。
+  `HostSession::run` 先问 `frame_ready()`，没有新帧就毫秒级退避——xcap 单帧 74–97 ms 的
+  同步抓帧**不再占用** tokio 任务（音频 20 ms、输入处理照常）。
+  - 懒启动：构造不碰系统权限，第一次 `frame_ready()` / `next_frame()` 才起线程（也可显式
+    `start()` 预热，省掉第一帧 ~100 ms 等待）；
+  - 抓帧失败（权限撤销 / 显示器热插拔）→ 错误存槽，下一次 `next_frame()` 以
+    `StreamError::Capture` 上抛（线程随后退出），不是静默黑屏；
+  - `Drop` 通知线程退出并 `join`（最长等当前一帧，~100 ms）；
+  - 真实采集吞吐见 [docs/调研-采集吞吐.md](../../docs/调研-采集吞吐.md)（本机 1280×720:
+    抓帧仍是 ~97 ms 下限；解耦换来的是音频/输入不再被阻塞 + 画面永远是最新的）。
 - 帧尺寸必须与 `VideoEncoder` 配置一致，否则 `run` 在编码时以 `StreamError::Media` 结束
   （不自动缩放/改配置）。`FrameSource` 是**同步** trait；异步节奏与输入处理由 `HostSession`
-  负责。
+  负责。`frame_ready` 有默认实现（`true`），自定义同步帧源不用改代码、语义与之前一致。
 
 **音频源（WP8c）**：
 
@@ -773,7 +791,7 @@ bob.connect_peer("alice"))`，断言 `Connection::Rtc`、`Level::P2p`、`transpo
 超时：每个用例整体 20s 截止（`tokio::time::timeout`），单次接收 15s（`recv_*_timeout`）；
 本机通常 < 1s。失败信息带 phase/已收帧数，便于 CI 复跑定位。
 
-### 5.2 单元测试（`src/**`，37 个）
+### 5.2 单元测试（`src/**`，42 个）
 
 - `protocol`：`EncodedFrame` → `MediaPacket` 的 codec/flags/宽高/PTS/payload 映射
   （首帧关键帧、后续出现 flags=0 的增量帧）；`MediaPacket` / 4 种 `InputEvent` / `Chat`
@@ -794,10 +812,14 @@ bob.connect_peer("alice"))`，断言 `Connection::Rtc`、`Level::P2p`、`transpo
   `audio_frames_received` 仍为 0。
 - `error`：`FlowError::Timeout` → `StreamError::Timeout` 映射；`Protocol` 的 Display。
   **WP8c**：`AudioError` → `StreamError::Audio`（`#[from]`）。
-- `source`（5 个）：`TestPatternSource` 恰好 N 帧、phase 递增、逐帧等于
+- `source`（10 个）：`TestPatternSource` 恰好 N 帧、phase 递增、逐帧等于
   `test_pattern(phase)`、耗尽后恒 `Ok(None)` 且不前进；`frames=0` 立即耗尽；
   0/奇数宽高 → `StreamError::Source`（不 panic，消息含尺寸）；`Box<dyn FrameSource>`
   委托；`XcapFrameSource` 的显示器下标/目标尺寸/奇数目标拒绝（**不触发真实采集**）。
+  **WP7w**：`XcapFrameSource` 懒启动（构造不启动线程、`start()` 幂等）；用注入的假采集
+  验证「只保留最新帧」（连续产 4+ 帧后取到的不是第 0 帧、取完槽为空）、抓帧错误经
+  `frame_ready()` → `next_frame()` 上抛且线程退出后不再静默 `Ok(None)`、
+  `with_min_interval` 把抓帧限速到 ~50 fps、`FakeCaptureSource: Send`。
 - `audio_source`（7 个，WP8c）：`SineToneSource` 恰好 N 帧、每帧 48 kHz/2ch/20 ms = 1920
   `i16`、峰值约 0.4×32767、`produced/remaining/is_exhausted`、耗尽后恒 `Ok(None)` 且不前进；
   跨帧相位连续（拼接处跳变 < 900）、L/R 相同；`frames=0` 立即耗尽；自定义 mono 10 ms /
@@ -883,15 +905,20 @@ bob.connect_peer("alice"))`，断言 `Connection::Rtc`、`Level::P2p`、`transpo
    NACK/FEC/PLI/关键帧请求/抖动缓冲/码率自适应，也没有利用 `QosController`——它属于
    `sglink-media`，需要上层把反馈采样接进来（本 crate 只提供 `encoder_mut()` 供
    `apply_qos_target` 重建编码器，重建后下一帧为关键帧）。
-4. **真实采集只是薄适配、未联调**：`XcapFrameSource` 只包 `ScreenCapture::capture_yuv()`
-   （xcap RGBA → BT.601 I420，`sglink-media` 的采集层）；e2e 用 `TestPatternSource`，
-   **未验证**真实屏幕抓帧。macOS 需「屏幕录制」权限（缺失 → `StreamError::Capture`，
-   `CaptureError::hint()` 有指引），Windows/Linux 未真机验证。`next_frame` 与 OpenH264
-   编码都是同步调用，在 async `HostSession::run` 里直接执行（未放 `spawn_blocking`），
-   高分辨率可能阻塞 executor；无采集帧率控制/变化检测/光标采集/DPI 缩放换算/多显示器
-   坐标映射（只有 `monitor_index`）；`screen_size` 由调用方传**输入坐标系**的桌面像素尺寸；
-   采集尺寸必须与编码器配置一致（`capture_yuv` 会把奇数尺寸补成偶数）。没有渲染层，
-   输出 `DecodedFrame`（I420）交给 `sglink-ui` 自行渲染。
+4. **真实采集：已解耦抓帧，但 xcap 单帧成本是下限**（WP7w）：`XcapFrameSource` 用后台
+   线程连续 `ScreenCapture::capture_yuv()`（xcap RGBA → BT.601 I420）+ 只保留最新帧，
+   `HostSession` 用 `frame_ready()` 非阻塞检查，抓帧**不再**占用 tokio 任务
+   （OpenH264 编码仍在 async 任务里同步执行，14 ms 量级，未放 `spawn_blocking`）。
+   e2e 仍用 `TestPatternSource`（真实抓帧只用 `examples/capture_throughput.rs` 量化：
+   1280×720 从 6.2–7.1 → 10.1–11.4 fps，见 [docs/调研-采集吞吐.md](../../docs/调研-采集吞吐.md)）。
+   macOS 需「屏幕录制」权限（缺失 → `StreamError::Capture`，`CaptureError::hint()` 有指引），
+   Windows/Linux 未真机验证。**剩余限制**：macOS `CGWindowListCreateImage` 单帧 74–100 ms
+   （要 ~30 fps 需 ScreenCaptureKit/DXGI 连续流，xcap 的 `Monitor::video_recorder` 是路线）；
+   「永远只保留最新帧」意味着消费端慢时旧帧被丢弃（无回放/无队列）；自由连续抓帧时一个
+   CPU 核基本跑满（`with_min_interval` 可限速）；无采集帧率上限之外的节流/变化检测/光标
+   采集/DPI 缩放换算/多显示器坐标映射（只有 `monitor_index`）；`screen_size` 由调用方传
+   **输入坐标系**的桌面像素尺寸；采集尺寸必须与编码器配置一致（`capture_yuv` 会把奇数
+   尺寸补成偶数）。没有渲染层，输出 `DecodedFrame`（I420）交给 `sglink-ui` 自行渲染。
 5. **未验证真实网络与 STUN/TURN**：e2e 用 `RtcConfig::loopback()`（本机 host 候选、真实
    UDP/DTLS/SCTP）与 L3 本机中继；**未验证**真实 STUN 9585 / coturn 9586、跨机 NAT 打洞、
    公网弱网下的行为。

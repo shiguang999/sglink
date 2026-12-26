@@ -60,6 +60,7 @@ enum Command {
         server: String,
         local_id: String,
         peer_id: String,
+        connection_code: Option<String>,
     },
     /// 取消连接中 / 断开已建立的会话。
     Disconnect,
@@ -347,9 +348,16 @@ async fn worker_loop(mut commands: mpsc::UnboundedReceiver<Command>, ui: Weak<Ap
                 server,
                 local_id,
                 peer_id,
+                connection_code,
             } => {
-                let outcome =
-                    connect_with_cancel(&mut commands, server, local_id, peer_id.clone()).await;
+                let outcome = connect_with_cancel(
+                    &mut commands,
+                    server,
+                    local_id,
+                    peer_id.clone(),
+                    connection_code,
+                )
+                .await;
                 let Connected {
                     mut client,
                     connection,
@@ -439,10 +447,15 @@ async fn connect_with_cancel(
     server: String,
     local_id: String,
     peer_id: String,
+    connection_code: Option<String>,
 ) -> Result<Connected, ConnectOutcome> {
     let connect_future = async {
+        let mut config = FlowConfig::default();
+        if let Some(code) = connection_code.as_deref() {
+            config = config.with_connection_code(code);
+        }
         let mut client = Endpoint::new(server, local_id)
-            .with_config(FlowConfig::default())
+            .with_config(config)
             .connect()
             .await?;
         let connection = client.connect_peer_as_offerer(&peer_id).await?;
@@ -561,12 +574,25 @@ async fn run_session(
                                 1.0
                             };
                             let label = fps_label.clone();
+                            let dimensions = dimensions;
                             let _ = slint::invoke_from_event_loop(move || {
                                 if let Some(ui) = weak.upgrade() {
                                     if let Some(pixels) = pixels {
+                                        let first_frame = !ui.get_has_frame();
                                         ui.set_remote_frame(Image::from_rgba8(pixels));
                                         ui.set_has_frame(true);
                                         ui.set_frame_aspect(aspect);
+                                        if first_frame {
+                                            // 首帧到达：占位文案换成「远程画面」说明，
+                                            // 不再停留在连接时的「正在等待远程画面…」。
+                                            ui.set_status_detail(
+                                                format!(
+                                                    "远程画面 · {}×{} · 触摸操作",
+                                                    dimensions.0, dimensions.1
+                                                )
+                                                .into(),
+                                            );
+                                        }
                                     }
                                     if let Some(label) = label {
                                         ui.set_fps_text(label.into());
@@ -659,6 +685,24 @@ fn install_ui_handlers(ui: &AppWindow) -> Option<mpsc::UnboundedSender<Command>>
             let server = ui.get_server_address().trim().to_string();
             let local_id = ui.get_local_id().trim().to_string();
             let peer_id = ui.get_peer_id().trim().to_string();
+            let raw_code = ui.get_code_input().trim().to_string();
+            let connection_code = if raw_code.is_empty() {
+                None
+            } else {
+                match sglink_identity::normalize_connection_code(&raw_code) {
+                    Ok(code) => Some(code),
+                    Err(_) => {
+                        ui.set_busy(false);
+                        ui.set_state_text("输入有误".into());
+                        ui.set_status_text("连接码格式不对".into());
+                        ui.set_status_detail(
+                            "连接码是 6 位大写字母（不含 I/O）与数字 2-9；留空则不做连接码认证。"
+                                .into(),
+                        );
+                        return;
+                    }
+                }
+            };
             if let Err(message) = validate_connect_inputs(&server, &local_id, &peer_id) {
                 ui.set_busy(false);
                 ui.set_state_text("输入有误".into());
@@ -678,6 +722,7 @@ fn install_ui_handlers(ui: &AppWindow) -> Option<mpsc::UnboundedSender<Command>>
                     server,
                     local_id,
                     peer_id,
+                    connection_code,
                 })
                 .is_err()
             {

@@ -1,7 +1,8 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 //! # sglink-audio
 //!
-//! SgLink 的音频层（WP8a + WP8b）：**Opus 编解码** + **`cpal` 设备 I/O**。
+//! SgLink 的音频层（WP8a + WP8b + WP8d）：**Opus 编解码** + **`cpal` 设备 I/O** +
+//! **AEC / NS / AGC 实时音频处理**。
 //!
 //! - WP8a：Opus 编码 / 解码（48 kHz、1 / 2 声道、20 ms 帧、码率 / FEC / DTX / complexity
 //!   可配、PLC 丢包隐藏、带内 FEC 恢复）。底层用 `opus` 0.4（`opusic-sys` 的 bundled
@@ -11,9 +12,13 @@
 //!   等）、线性重采样（[`LinearResampler`] / [`resample_linear`]）、20 ms 分帧
 //!   （[`FrameChunker`]）、有界队列与溢出丢帧（[`PcmQueue`] / [`OverflowPolicy`]），以及
 //!   `采集 → 20ms 帧 → Opus → … → 解码 → 播放` 的便捷组合 [`AudioPipe`]。
+//! - WP8d：实时音频处理 [`AecProcessor`]（**AEC 回声消除 / NS 降噪 / AGC 自动增益 / HPF**），
+//!   基于 WebRTC APM（`webrtc-audio-processing` 2.1，bundled C++ 源码、meson + ninja 构建）。
+//!   接口是交错 `i16`、48 kHz、10 / 20 ms 帧：`process(near_end, far_end)`，`far_end` 就是
+//!   扬声器正在播放的远端 PCM；另有 `reset`、`stream_delay_ms`、各子模块运行时开关。
 //!
-//! **没有做**：AEC / NS / AGC（通话前必须补）、系统声音 loopback 采集、自适应抖动缓冲、
-//! 设备热插拔重建、RTP 层 NACK/FEC。见 README「限制与遗留」。
+//! **没有做**：系统声音 loopback 采集、自适应抖动缓冲、设备热插拔重建、RTP 层 NACK/FEC。
+//! 见 README「限制与遗留」。
 //!
 //! ## 快速开始
 //!
@@ -62,6 +67,8 @@
 //! 一个 20 ms 帧）；`tests/rtc_loopback.rs` 验证了「编码 → RTP 回环 → 解码」。
 //! 本 crate 不依赖 `sglink-rtc`（仅 dev-dependency 用于该集成测试）。
 
+#[cfg(feature = "aec")]
+mod aec;
 mod codec;
 mod config;
 mod convert;
@@ -72,6 +79,11 @@ mod pipe;
 mod queue;
 mod resample;
 
+#[cfg(feature = "aec")]
+pub use aec::{
+    APM_FRAME_DURATION_MS, AecConfig, AecProcessor, AecStats, AgcConfig, AgcMode,
+    NoiseSuppressionLevel, SUPPORTED_AEC_FRAME_DURATIONS_MS,
+};
 pub use codec::{OpusDecoder, OpusEncoder};
 pub use config::{
     AudioConfig, FRAME_DURATION_MS, MAX_BITRATE, MAX_COMPLEXITY, MAX_PACKET_BYTES,

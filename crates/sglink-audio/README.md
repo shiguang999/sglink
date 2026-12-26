@@ -35,7 +35,19 @@
 | **与 Opus 衔接**：`PcmFrame ↔ Opus 包`（含 PLC / FEC / 短包补齐） | `AudioPipe::{new, encode_frame, decode, decode_packet, conceal, decode_fec, set_bitrate, in_dtx, reset, encoder_mut, decoder_mut}` |
 | **I/O 集成测试**：真实枚举 / 默认设备打开（容错）、不存在设备、非法配置、真实采集 300 ms / 播放 200 ms smoke（env + `#[ignore]`） | `tests/io_devices.rs`、`tests/opus_pipe.rs` |
 
-**没有做**：AEC / NS / AGC、系统声音 loopback 采集、自适应抖动缓冲 / 时间戳重排、设备热插拔重建、
+**AEC / NS / AGC（WP8d，可选特性 `aec`）**：基于 `webrtc-audio-processing` 2.1（WebRTC APM，
+PulseAudio 打包的 C++ 源码，`bundled`），提供 `AecProcessor`（AEC3 回声消除 / NS 降噪 / AGC 增益 /
+高通滤波），交错 i16、10/20 ms 帧、48 kHz、1/2 声道；`process_frame(near, Some(far))` /
+`process_into` / `feed_far_end` + `process_capture` / `reset`。
+
+> **默认不编译**：该 C++ 依赖构建需要 **meson + ninja + libclang**（`bundled` 会在 build.rs 里编
+> libwebrtc_audio_processing）。为不让全会话依赖它，`sglink-audio` 把它做成 **可选特性**：
+> `cargo test -p sglink-audio --features aec`（本机用 `/tmp` 下 venv 的 meson/ninja 实测通过：
+> 43 unit + 8 codec + 4 io + 4 opus + 1 rtc + 9 doctests）。默认构建（`cargo test --workspace`）
+> 不编译 APM，`AecProcessor` 类型不存在。
+> 许可：`webrtc-audio-processing` 为 BSD-3-Clause（WebRTC 衍生）；C++ 源码随 crate 打包。
+
+**没有做**：系统声音 loopback 采集、自适应抖动缓冲 / 时间戳重排、设备热插拔重建、
 RTP 层 NACK / FEC、真实浏览器互通（见 §7）。
 
 ## 2. 选库与依赖
@@ -540,7 +552,7 @@ $ cargo test -p sglink-audio --test io_devices -- --nocapture
 
 **未做 / 遗留（后续 Sprint）**
 
-- ❌ **AEC / NS / AGC**：未实现；按选型文档沿用 **WebRTC APM**（`webrtc-audio-processing` 绑定，或
+- ✅ **AEC / NS / AGC**：已实现（可选特性 `aec`，见 §1）；按选型文档沿用 **WebRTC APM**（`webrtc-audio-processing` 绑定，或
   SpeexDSP 备选）；浏览器端由原生 WebRTC 自带。**双向通话前必须补上**，否则会啸叫。
 - ❌ **系统声音 loopback 采集**：Windows WASAPI loopback / macOS CoreAudio system audio /
   Linux PipeWire monitor / Android AudioPlaybackCapture 未实现；本 crate 目前只做「麦克风 / 普通输入 +

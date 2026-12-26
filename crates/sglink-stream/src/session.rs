@@ -103,6 +103,13 @@ use crate::sender::{
 };
 use crate::source::FrameSource;
 
+/// 后台采集帧源还没有新帧时的重试间隔（[`HostSession::run`] 用）。
+///
+/// xcap 单帧抓取在 macOS 约 74–97 ms，编码器 fps 通常是 30，所以绝大多数视频
+/// 时隙里帧源都还没产出新帧。这里用毫秒级退避**不阻塞**会话循环（等待期间音频、
+/// 输入照常处理），而不是在 tokio 任务里同步等抓帧完成。
+const CAPTURE_POLL_INTERVAL: Duration = Duration::from_millis(2);
+
 /// 被控端（Host）会话的配置。
 ///
 /// 用 [`HostSession::with_config`] 设置；默认值适合“持续采集 + 连接关闭才结束”
@@ -488,25 +495,33 @@ impl<S: FrameSource, I: InputInjector> HostSession<S, I> {
             }
 
             if video_due {
-                match self.source.next_frame()? {
-                    Some(frame) => {
-                        self.stats.frames_taken += 1;
-                        match self.sender.send_video(&mut self.conn, &frame).await {
-                            Ok(stats) => {
-                                self.stats.frames_sent = stats.frames_sent;
-                                self.stats.frames_skipped = stats.frames_skipped;
+                if self.source.frame_ready() {
+                    match self.source.next_frame()? {
+                        Some(frame) => {
+                            self.stats.frames_taken += 1;
+                            match self.sender.send_video(&mut self.conn, &frame).await {
+                                Ok(stats) => {
+                                    self.stats.frames_sent = stats.frames_sent;
+                                    self.stats.frames_skipped = stats.frames_skipped;
+                                }
+                                // 关闭导致的发送失败按「连接关闭」正常结束，不把 Flow 错误抛给 UI。
+                                Err(_error) if self.conn.is_closed() => {
+                                    break HostStopReason::ConnectionClosed;
+                                }
+                                Err(error) => return Err(error),
                             }
-                            // 关闭导致的发送失败按「连接关闭」正常结束，不把 Flow 错误抛给 UI。
-                            Err(_error) if self.conn.is_closed() => {
-                                break HostStopReason::ConnectionClosed;
-                            }
-                            Err(error) => return Err(error),
+                            // 不追帧：下一帧从本次发送完成后开始计时；慢编码/慢网络只会降低实际 fps。
+                            next_video_at = Instant::now() + interval;
                         }
-                        // 不追帧：下一帧从本次发送完成后开始计时；慢编码/慢网络只会降低实际 fps。
-                        next_video_at = Instant::now() + interval;
+                        // 视频源耗尽只结束视频；若配置了音频源，音频继续发到音频源耗尽。
+                        None => video_done = true,
                     }
-                    // 视频源耗尽只结束视频；若配置了音频源，音频继续发到音频源耗尽。
-                    None => video_done = true,
+                } else {
+                    // 异步/后台采集的帧源（`XcapFrameSource`）还没抓到新帧：**不阻塞**
+                    // 会话循环，几毫秒后再试；这段等待里音频与输入照常处理。
+                    // 同步帧源（`TestPatternSource` 等）的 `frame_ready()` 恒为 true，
+                    // 走不到这里，行为与加这个方法之前完全一致。
+                    next_video_at = Instant::now() + CAPTURE_POLL_INTERVAL;
                 }
             }
 

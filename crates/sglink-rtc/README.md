@@ -5,7 +5,7 @@
 > SgLink WebRTC 传输（S2 / WP7c）：**webrtc 0.21.5（webrtc-rs）** 主实现，async + tokio。
 > 对应 [连接与端口方案 v7 · L2 / L4](../../docs/连接与端口方案-v7-四级回落.md)、
 > [实施计划 v8 · S2 WP7c](../../docs/计划-v8-实施计划.md)、
-> [调研-WebRTC-spike.md](../../docs/调研-WebRTC-spike.md)（选型结论 + 「S2 实施结果」）。
+> [调研-WebRTC选型与实施.md](../../docs/调研-WebRTC选型与实施.md)（选型结论 + 「S2 实施结果」）。
 > 许可：AGPL-3.0-or-later。
 
 ## 1. 这一版做了什么

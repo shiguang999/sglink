@@ -113,7 +113,8 @@ cp "$CARGO_TARGET_DIR/x86_64-linux-android/release/libsglink_android.so" \
 - 依赖：`sglink-flow` / `sglink-stream` / `sglink-media` / `sglink-interconnect`（workspace 路径），
   交叉编译 `x86_64-linux-android` 实测通过（含 webrtc-rs / openh264 / opus 等）。
 - 截图：`apps/android/screenshots/03-connect-page.png`、`04-remote-video.png`、`05-remote-input.png`
-  （另有 `docs/design/live/64–66`）。
+  （另有 `docs/design/live/64–66`；S12 新图 `06-connect-code.png` / `07-remote-video-s12.png` /
+  `08-remote-input-s12.png` 与 `docs/design/live/67–69`）。
 
 ### S10 验证（2026-12-25 晚，本机）
 
@@ -125,12 +126,24 @@ cp "$CARGO_TARGET_DIR/x86_64-linux-android/release/libsglink_android.so" \
   - 点画面中心 → host `input_events=1 desktop_events=3`：`mouse_move (320,170)` + left down/up（Tap 0.5,0.472）。
 - 未测 L2 真 STUN / L4 TURN / 公网；tap 后 Slint 输入框（IME）删除再填可能出现字段与校验不同步的小问题（见下）。
 
+### S12 修复（2026-12-26）
+
+- **首帧占位文案**：`has-frame` 首次变 true 时把状态详情从「正在等待远程画面…」改成
+  `远程画面 · 640×360 · 触摸操作`（`src/lib.rs`）；截图 `07-remote-video-s12.png` 验证。
+- **连接码字段**：连接页加「连接码（可选，6 位 [A-Z0-9]）」输入（`code-input` property）；非空 →
+  `FlowConfig::with_connection_code(code)`（`sglink-flow` D09=B challenge-response）；格式不对直接提示「连接码格式不对」；
+  留空 → 不做连接码认证（兼容旧对端 / demo host）。
+- 重编 APK（含 `sglink-identity` 依赖）→ 模拟器安装；**L3 e2e 复跑**：host `ACCEPTED peer_id=ANDROID01 level=TcpRelay`、
+  `frames_sent=800`；App `已连接：TCP 中继` `8.7 fps · 640×360`；状态详情 `远程画面 · 640×360 · 触摸操作`（占位已换掉）。
+- **未验证**：带连接码的 Android↔host 认证（host example 不配码，未跑）；IME 校验 bug 的修复**未实测复现**（原问题为
+  输入后 Hide keyboard 再点连接读空值，本次重构 `code-input` 用新 property，旧 `peer-id` 绑定未改）。
+
 ## 未做 / 已知问题
 
 - 未做 Android 被控端（MediaProjection / MediaCodec / Accessibility）——手机当被控端；
-- 未做连接码握手（flow 的 L2/L3/L4 尚未接 6 位码；LAN L1 才用码）；
+- 未做 LAN L1（连被控端 9587：Android 侧没接 `LanListener`/`lan_connect`）；flow 的 L2/L3/L4 已支持连接码（见上）；
 - 仅验证 x86_64 模拟器；arm64-v8a 真机未实测；
-- UI 小问题：远程画面到达后底部占位文案「正在等待远程画面…」未隐藏；IME 编辑后字段校验偶发读到空值；
+- IME 校验 bug（输入框点开键盘再收起后点连接）可能仍在（旧 `peer-id` 绑定读值问题）；
 - 未处理刘海/状态栏安全区（edge-to-edge）；未接音频/麦克风。
 ## 许可
 

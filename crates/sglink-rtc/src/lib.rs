@@ -43,7 +43,7 @@
 //!   同机回环已测（见 `tests/media.rs`），未验证浏览器互通/真实编解码。
 //! - ❌ 未封装：trickle ICE、ICE restart/重协商、多通道路由、真实 coturn 联调、IPv6、
 //!   GCC/TWCC 调参、统计事件。详见 `crates/sglink-rtc/README.md` 与
-//!   `docs/调研-WebRTC-spike.md` 的「S2 实施结果」。
+//!   `docs/调研-WebRTC选型与实施.md` 的「S2 实施结果」。
 //!
 //! # 线程/运行时
 //!

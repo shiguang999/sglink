@@ -12,7 +12,7 @@
 //! 4. 断言 DataChannel 打开、双向文本/二进制消息到达（流量经 mock TURN relay 转发）。
 //!
 //! 该夹具只证明 webrtc-rs 的 TURN 客户端与 Relay 策略可用；**真实 coturn（9586/UDP、
-//! multiplex-peer 补丁）未验证**，见 `docs/调研-WebRTC-spike.md`。
+//! multiplex-peer 补丁）未验证**，见 `docs/调研-WebRTC选型与实施.md`。
 //!
 //! 归属说明：协议交互思路参考了 webrtc-rs 0.21.5 自带的
 //! `tests/data_channel_opens_without_keepalive_tick.rs`（MIT/Apache-2.0，

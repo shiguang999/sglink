@@ -9,7 +9,7 @@ repository.workspace = true
 license.workspace = true
 
 [dependencies]
-# S2 主选（见 docs/调研-WebRTC-spike.md）：webrtc 0.21.5（webrtc-rs），纯 Rust，
+# S2 主选（见 docs/调研-WebRTC选型与实施.md）：webrtc 0.21.5（webrtc-rs），纯 Rust，
 # 内置 ICE/STUN/TURN 客户端、DataChannel、RTP 媒体轨与 interceptor。
 # 使用默认 features：runtime-tokio + crypto-ring。
 webrtc = "=0.21.5"

@@ -5,14 +5,14 @@
 //! race with another test in the same binary. Other TLS tests pass an explicit
 //! `with_tls_extra_ca` path and never read the environment.
 
-mod support;
+mod common;
 
 use std::path::Path;
 use std::time::Duration;
 
+use common::{TlsProxy, test_pki};
 use sglink_link::{ChatMessage, LinkMessage, RelayClient, SignalClient};
 use sglink_server::{Role, RunningServer, ServerConfig, ServerOptions};
-use support::{TlsProxy, test_pki};
 
 /// Sets `SGLINK_TLS_EXTRA_CA` and removes it again on drop.
 struct ExtraCaEnv;

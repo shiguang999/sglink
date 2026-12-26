@@ -147,6 +147,25 @@ pub enum AudioError {
         frame_samples: usize,
     },
 
+    /// AEC / NS / AGC 的帧长不受支持（WebRTC APM 只接受 10 / 20 ms 帧）。
+    #[error("unsupported AEC frame duration {0} ms (only 10 or 20 ms are supported)")]
+    UnsupportedAecFrameDuration(u32),
+
+    /// AEC / NS / AGC 配置本身不合法（取值越界等）。
+    #[error("unsupported audio processing configuration: {0}")]
+    UnsupportedAudioProcessingConfig(String),
+
+    /// WebRTC 音频处理（AEC3 / NS / AGC）返回了错误。
+    #[cfg(feature = "aec")]
+    #[error("WebRTC audio processing `{operation}` failed: {source}")]
+    AudioProcessing {
+        /// 失败的 APM 操作（`processor_create` / `process_capture_frame` 等）。
+        operation: &'static str,
+        /// 原始 `webrtc_audio_processing::Error`。
+        #[source]
+        source: webrtc_audio_processing::Error,
+    },
+
     /// libopus 返回了错误。
     #[error("libopus {operation} failed: {source}")]
     Opus {

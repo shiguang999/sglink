@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 //! TLS end-to-end tests: a real `sglink-server` behind a TLS-terminating proxy
-//! (`tests/support`), reached as `wss://` / `https://` with a self-signed CA
+//! (`tests/common`), reached as `wss://` / `https://` with a self-signed CA
 //! trusted through `with_tls_extra_ca` (or `SGLINK_TLS_EXTRA_CA` in
 //! `tls_env_e2e.rs`).
 //!
@@ -8,16 +8,16 @@
 //! `RelayClient` token request over https + `/relay` over wss + paired
 //! Media/Input exchange, and negative checks (untrusted CA is rejected).
 
-mod support;
+mod common;
 
 use std::net::SocketAddr;
 use std::time::Duration;
 
+use common::{TlsProxy, test_pki};
 use serde_json::json;
 use sglink_interconnect::channel::{InputEvent, LinkMessage, MediaPacket};
 use sglink_link::{LinkError, RelayClient, SignalClient, pair_via_signal};
 use sglink_server::{Role, RunningServer, ServerConfig, ServerOptions};
-use support::{TlsProxy, test_pki};
 
 const RECV_TIMEOUT: Duration = Duration::from_secs(5);
 const TEST_TTL: Duration = Duration::from_secs(10);

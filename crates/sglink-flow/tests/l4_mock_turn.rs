@@ -14,16 +14,16 @@
 //! 以及 `forced_offerer_connects_to_smaller_id_acceptor_l4`：发起方 id 更大时用
 //! `connect_peer_as_offerer` 强制 offerer，被控端 `accept_incoming` 仍能接上（L4）。
 
-mod support;
+mod common;
 
 use std::net::SocketAddr;
 use std::path::PathBuf;
 use std::time::Duration;
 
+use common::mock_turn::MockTurn;
 use sglink_connect::{AttemptOutcome, ConnectConfig, Level};
 use sglink_flow::{Connection, Endpoint, FlowConfig, Message};
 use sglink_server::{Role, RunningServer, ServerConfig, ServerOptions};
-use support::mock_turn::MockTurn;
 
 const TURN_SECRET: &str = "sglink-flow-test-turn-secret";
 

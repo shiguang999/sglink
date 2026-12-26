@@ -21,15 +21,16 @@
 | [调研-真实STUN-TURN-联调.md](调研-真实STUN-TURN-联调.md) | **真实 coturn ↔ webrtc-rs 联调**：L2 STUN / L4 TURN 成功；F1 TURN URL 9585；F2 multiplex-peer 双 relay 冲突 → relay-threads=2 / 单边 TURN；v7.1 修订 |
 | [调研-coturn-multiplex-peer-实测.md](调研-coturn-multiplex-peer-实测.md) | **coturn multiplex-peer 同号实测**：补丁（4.19.2）、Linux 容器验证（v4+v6 同 19586/UDP）、turnutils 5/5 中转、部署注意（Linux only） |
 | [调研-Android-Rust方案.md](调研-Android-Rust方案.md) | **Android 改为 Rust 开发**：Slint 1.19 + android-activity NativeActivity；candidate 对比、本机工具链、Gradle 打包 APK、模拟器截图；旧 Java shell 冻结 legacy |
+| [调研-采集吞吐.md](调研-采集吞吐.md) | **采集吞吐提升（WP7w）**：XcapFrameSource 后台线程连续抓帧只留最新帧 + HostSession 非阻塞；720p 7→11 fps / 540p 8→13 fps / 360p 9→14 fps；会话每秒可服务音频/输入 6–9 → 374–433 次 |
 | [调研-采集性能.md](调研-采集性能.md) | **采集→YUV420 性能优化**：to_yuv420 2560×1440 **12.8ms**（原 debug 786ms）、xcap 抓帧 73.7ms 成瓶颈；1280×720 target 10.3fps；逐字节一致单测 |
-| [调研-WebRTC-spike.md](调研-WebRTC-spike.md) | **WebRTC 选型 spike + S2 实施**：webrtc 0.21.5（已落地 `sglink-rtc`，含 mock TURN/媒体 smoke）vs str0m（已移除）vs datachannel；构建耗时/能力/建议 |
+| [调研-WebRTC选型与实施.md](调研-WebRTC选型与实施.md) | **WebRTC 选型 spike + S2 实施**：webrtc 0.21.5（已落地 `sglink-rtc`，含 mock TURN/媒体 smoke）vs str0m（已移除）vs datachannel；构建耗时/能力/建议 |
 | [计划-v8-实施计划.md](计划-v8-实施计划.md) | **开发计划（实施）+ S0–S9 进展**：WP1–WP10 工作流、每轮 Sprint 的 owner/写入范围/验收/遗留 + 质量门 |
 | [技术方案-v4-远程控制.md](技术方案-v4-远程控制.md) | **基于 `desk-gitea-demo` 7 个参考项目重新生成的技术方案**：范围 / 平台角色 / 参考项目盘点 / 技术选型 / 架构 / 流程 / 平台差异 / 安全 / 许可 / 风险 |
 | [计划-v4-远程控制.md](计划-v4-远程控制.md) | **历史开发计划**（已被 v8 取代，保留作 M0–M4 里程碑）：现状基线 → M0 地基 → M1 Win 控 Android → M2 桌面被控 + Android 控制端 → M3 屏幕墙 + 我的设备 → M4 全组合 |
 | [技术框架选型-v5-全平台与音视频.md](技术框架选型-v5-全平台与音视频.md) | **2026-12-23 新增需求后的全景选型**：服务端（Rust 自托管+管理台）/ Web 客户端 / Win·mac·Linux·Android / 音视频通话与麦克风 / 清晰·流畅·跟手；含 U01–U06 待确认（建议媒体层改 WebRTC） |
 | [技术选型确认-v4.md](技术选型确认-v4.md) | **T01–T14 已确认（2026-12-23，全部按建议）**：UI / 采集 / 编码 / 注入 / 传输 / Android / 屏幕墙 / 我的设备 / 安全 / 画质 / 旧壳 / 账号 |
-| [调研-T05-传输方案对比与端口.md](调研-T05-传输方案对比与端口.md) | **T05 追加调研**：需要开放的端口（最少 443 + 19090，可选 3480/UDP）；MiniRTC / WebRTC / sglink-p2p 对比 |
-| [调研-T06-Android控制端开源项目.md](调研-T06-Android控制端开源项目.md) | **T06 追加调研**：哪些开源项目支持 Android 控制端（CrossDesk / RustDesk / NectarLink / PiuLink / mxpyrd / DD-Remote）与借鉴建议 |
+| [调研-传输方案与端口对比.md](调研-传输方案与端口对比.md) | **T05 追加调研**：需要开放的端口（最少 443 + 19090，可选 3480/UDP）；MiniRTC / WebRTC / sglink-p2p 对比 |
+| [调研-Android控制端开源项目.md](调研-Android控制端开源项目.md) | **T06 追加调研**：哪些开源项目支持 Android 控制端（CrossDesk / RustDesk / NectarLink / PiuLink / mxpyrd / DD-Remote）与借鉴建议 |
 | [design/proto/remote-v4.html](design/proto/remote-v4.html) | **远程页 v4 原型**（HTML，可点击切换 4 个 Tab）：ID 连接 / IP 连接 / 屏幕墙 / 我的设备 |
 | 原型截图 | HTML 原型：`design/live/42-…-id.png`、`43-…-ip.png`、`44-…-wall.png`、`45-…-devices.png`；**Slint 落地（2026-12-24）**：`46-slint-remote-v4-id.png`、`47-…-ip.png`、`48-…-wall.png`、`49-…-devices.png` |
 
@@ -74,7 +75,7 @@
 |---|---|
 | `design/proto/` | **v4 原型**（`remote-v4.html`） |
 | `design/mockups/` | v1/v2 UI 设计稿（9 张 SVG + HTML 预览，历史） |
-| `design/live/` | **运行截图唯一入库归档**，运行截图 61 张（编号 05–39、41–66；**40 为历史缺号**，01–04 在 `mockups/`；`41` 为 v3 远程页；`42–45` 为 v4 原型；`46–49` 为 Slint 远程页；`50–54` 为 Web 客户端；`55–58` 为我的设备页；`59–60`、`64–66` 为 Android Rust；`61–63` 为 Web L3（WebSocket + WebCodecs）；**下一张 67**） |
+| `design/live/` | **运行截图唯一入库归档**，运行截图 64 张（编号 05–39、41–69；**40 为历史缺号**，01–04 在 `mockups/`；`41` 为 v3 远程页；`42–45` 为 v4 原型；`46–49` 为 Slint 远程页；`50–54` 为 Web 客户端；`55–58` 为我的设备页；`59–60`、`64–66`、`67–69` 为 Android Rust；`61–63` 为 Web L3（WebSocket + WebCodecs）；**下一张 70**） |
 | `archive/` | 归档文档 |
 | `adr/` | 架构决策（0000 模板；0001–0005，含 0004 Android Rust 路线） |
 | `protocol/`、`upstream/` | 线协议 + golden 向量 / 上游 README、LICENSE 参考 |
@@ -85,6 +86,6 @@
 1. **连接/端口以《连接与端口方案-v7》为准**；技术方案/计划以 v4 为底、v5 为全景选型；需求变动先改权威文档。
 2. 旧文档一旦被取代 → 移入 `docs/archive/` 并在 `archive/README.md` 登记。
 3. 不要新增「第 N 版方案」——直接改权威文档（历史交给 git）。
-4. 运行截图统一归档 `docs/design/live/`（`NN-描述.png`；**唯一入库归档、编号只增不改，下一张 67**）；原型放 `docs/design/proto/`；设计稿放 `docs/design/mockups/`。app 目录的 `screenshots/` 只保留 app 自有截图（如 `apps/android/screenshots/`）；与 `live/` 重复的副本不入库（`apps/web-v7/screenshots/` 的 5 张与 `live/50–54` 重复，去重待统一处理）。
+4. 运行截图统一归档 `docs/design/live/`（`NN-描述.png`；**唯一入库归档、编号只增不改，下一张 70**）；原型放 `docs/design/proto/`；设计稿放 `docs/design/mockups/`。app 目录的 `screenshots/` 只保留 app 自有截图（如 `apps/android/screenshots/`）；与 `live/` 重复的副本不入库（`apps/web-v7/screenshots/` 的 5 张与 `live/50–54` 重复，去重待统一处理）。
 5. 架构分层、目录、命名、新代码放置以 [架构总览与目录规范.md](架构总览与目录规范.md) + [ADR-0005](adr/0005-工作区目录与命名规范.md) 为准；提交前跑 `./scripts/check-conventions.sh`（只读；`--strict` 将 WARN 视为失败，清理后接入 CI）。
 6. 旧端口/旧服务端文档（`端口映射清单`、`部署-nginx-中继配置`、`自建服务器部署`、`远程与信令配置`、`端口规划-v6`）仅作历史参考，**当前一律以《连接与端口方案 v7》为准**；归档动作见清理清单 P1/P2。

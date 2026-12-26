@@ -27,6 +27,7 @@ sglink-flow = { path = "../../../crates/sglink-flow" }
 sglink-stream = { path = "../../../crates/sglink-stream" }
 sglink-media = { path = "../../../crates/sglink-media" }
 sglink-interconnect = { path = "../../../crates/sglink-interconnect" }
+sglink-identity = { path = "../../../crates/sglink-identity" }
 # current_thread runtime（后台线程）+ tokio::select! 驱动「连接 / 收帧 / 输入 / 断开」。
 tokio = { workspace = true, features = ["rt", "net", "sync", "time"] }
 

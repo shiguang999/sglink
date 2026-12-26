@@ -1,22 +1,22 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 //! TLS end-to-end tests for `sglink-flow`: `Endpoint::new("wss://...")` behind a
-//! TLS-terminating proxy (`tests/support/tls_proxy.rs`) with a self-signed CA
+//! TLS-terminating proxy (`tests/common/tls_proxy.rs`) with a self-signed CA
 //! trusted via `FlowConfig::with_tls_extra_ca`.
 //!
 //! - L3: wss signaling + https `/api/relay-token` + wss `/relay` relay.
 //! - L4: wss signaling + https `/api/turn-credentials` + mock TURN relay.
 
-mod support;
+mod common;
 
 use std::net::SocketAddr;
 use std::path::PathBuf;
 use std::time::Duration;
 
+use common::mock_turn::MockTurn;
+use common::tls_proxy::{TlsProxy, test_pki};
 use sglink_connect::{AttemptOutcome, ConnectConfig, Level};
 use sglink_flow::{Connection, Endpoint, FlowConfig, Message};
 use sglink_server::{Role, RunningServer, ServerConfig, ServerOptions};
-use support::mock_turn::MockTurn;
-use support::tls_proxy::{TlsProxy, test_pki};
 
 const TURN_SECRET: &str = "sglink-flow-test-turn-secret";
 
