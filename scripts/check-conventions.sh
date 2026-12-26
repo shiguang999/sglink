@@ -10,6 +10,10 @@
 #   4. crate README、tests/support 偏差、legacy 目录提示
 #   5. docs 命名 / 索引覆盖 / README 链接 / ADR 编号 / 截图编号
 #
+# 兼容性：macOS 自带 bash 3.2 会把非 ASCII 字节当作变量名的一部分（`$var（` 变成
+# `$var（` 未定义变量，set -u 下直接崩）；因此**变量后紧跟中文/全角字符时必须写成
+# `${var}`**。已用正则全量检查过本文件。
+#
 # 用法：
 #   ./scripts/check-conventions.sh            # 只读；打印 ERROR/WARN；仅 ERROR 使退出码为 1
 #   ./scripts/check-conventions.sh --strict   # WARN 也视为失败（清理 P1/P2 债务后接入 CI）
@@ -66,7 +70,7 @@ section() {
 section "1. workspace 与 crate 命名"
 
 if [ ! -f Cargo.toml ]; then
-  err "找不到根 Cargo.toml（当前目录 $ROOT）"
+  err "找不到根 Cargo.toml（当前目录 ${ROOT}）"
   exit 1
 fi
 
@@ -106,7 +110,7 @@ while IFS= read -r m; do
       platform="$(printf '%s' "$m" | cut -d/ -f2)"
       expected="sglink-$platform"
       if [ "$pkg" != "$expected" ]; then
-        err "平台 app Rust crate 包名应为 $expected（实际 $pkg）: $m/Cargo.toml"
+        err "平台 app Rust crate 包名应为 ${expected}（实际 ${pkg}）: $m/Cargo.toml"
       fi
       ;;
     *)
@@ -194,18 +198,18 @@ while read -r crate dep kind file line; do
   cl="$(layer_of "$crate")"
   dl="$(layer_of "$dep")"
   if [ "$cl" = "-1" ]; then
-    warn "未登记层的 crate: $crate（请在脚本 layer_of 与规范 §2.1 补）"
+    warn "未登记层的 crate: ${crate}（请在脚本 layer_of 与规范 §2.1 补）"
     continue
   fi
   if [ "$dl" = "-1" ]; then
-    warn "未登记层的内部依赖: $crate -> $dep（$file:$line）"
+    warn "未登记层的内部依赖: $crate -> ${dep}（$file:${line}）"
     continue
   fi
   if [ "$kind" = "runtime" ]; then
     runtime_edges=$((runtime_edges + 1))
     printf '%s %s\n' "$crate" "$dep" >> "$TMP/edges_runtime"
     if [ "$dl" -gt "$cl" ]; then
-      err "依赖方向违规（向上）: $crate(L$cl) -> $dep(L$dl) [运行时]（$file:$line）"
+      err "依赖方向违规（向上）: $crate(L$cl) -> $dep(L$dl) [运行时]（$file:${line}）"
     fi
   elif [ "$kind" = "dev" ]; then
     if [ "$dl" -gt "$cl" ]; then
@@ -213,7 +217,7 @@ while read -r crate dep kind file line; do
       start=$((line - 8))
       [ "$start" -lt 1 ] && start=1
       if ! sed -n "${start},${line}p" "$file" | grep -q '#'; then
-        warn "dev-dependency 回边缺注释: $crate(L$cl) -> $dep(L$dl)（$file:$line；请写用途，仅 tests/examples）"
+        warn "dev-dependency 回边缺注释: $crate(L$cl) -> $dep(L$dl)（$file:${line}；请写用途，仅 tests/examples）"
       fi
     fi
   fi
@@ -270,7 +274,7 @@ while IFS='|' read -r f max; do
   spdx_total=$((spdx_total + 1))
   if ! head -n "$max" "$f" | grep -q 'SPDX-License-Identifier:'; then
     printf '%s\n' "$f" >> "$TMP/spdx_missing"
-    warn "SPDX 缺失: $f（前 $max 行内应有 SPDX-License-Identifier）"
+    warn "SPDX 缺失: ${f}（前 $max 行内应有 SPDX-License-Identifier）"
   fi
 done < "$TMP/spdx_files"
 info "SPDX 检查 $spdx_total 个源文件；缺失 $(wc -l < "$TMP/spdx_missing" | tr -d ' ') 个"
@@ -307,7 +311,7 @@ for d in client services bindings docker apps/web apps/android-shell; do
   [ -d "$d" ] && legacy_present="$legacy_present $d/"
 done
 if [ -n "$legacy_present" ]; then
-  info "legacy 目录仍存在:$legacy_present（只读冻结；清理见 docs/调研-目录清理清单.md）"
+  info "legacy 目录仍存在:${legacy_present}（只读冻结；清理见 docs/调研-目录清理清单.md）"
 fi
 
 # ---------------------------------------------------------------------------
@@ -326,7 +330,7 @@ for f in docs/*.md; do
   case "$base" in
     README.md|开发规范.md|架构总览与目录规范.md|端口映射清单.md|自建服务器部署.md|远程与信令配置.md|参考项目.md) ;;
     调研-*|参考-*|计划-*|技术方案-*|技术框架选型-*|技术选型确认-*|产品设计-*|端口规划-*|连接与端口方案-*|部署-*) ;;
-    *) warn "docs 顶层文件名未归入类别前缀: $base（见规范 §4.5）" ;;
+    *) warn "docs 顶层文件名未归入类别前缀: ${base}（见规范 §4.5）" ;;
   esac
 done
 
@@ -434,7 +438,7 @@ if [ -s "$TMP/shot_nums" ]; then
     warn "docs/design/live 截图编号不连续（历史缺口，不回头补）: $gaps"
   fi
   max_shot="$(tail -1 "$TMP/shot_sorted")"
-  info "截图最大编号 $max_shot；下一张用 $(printf '%02d' $((10#$max_shot + 1)))"
+  info "截图最大编号 ${max_shot}；下一张用 $(printf '%02d' $((10#$max_shot + 1)))"
 fi
 
 # ---------------------------------------------------------------------------
