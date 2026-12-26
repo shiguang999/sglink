@@ -11,7 +11,12 @@ use sglink_ui::link_service::LinkService;
 #[test]
 fn input_events_are_delivered() {
     let service = LinkService::new();
-    let port = 19_214u16;
+    // 用临时端口：固定端口在 CI/并行测试机器上可能被占用或处于 TIME_WAIT，导致
+    // `LinkService::start` 未真正监听、客户端握到别的监听者（peer closed during handshake）。
+    let port = {
+        let listener = std::net::TcpListener::bind("127.0.0.1:0").expect("bind ephemeral");
+        listener.local_addr().expect("addr").port()
+    };
     service.start(port, "ffeeddccbbaa99887766554433221100".to_string());
     std::thread::sleep(Duration::from_millis(200));
     assert!(service.snapshot().listening);
