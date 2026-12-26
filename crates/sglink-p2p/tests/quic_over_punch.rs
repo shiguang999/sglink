@@ -1,8 +1,18 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 //! 「打洞 → QUIC」端到端测试：两个 UDP socket 打洞后直接在同一个 socket 上跑 QUIC。
 
-use std::net::SocketAddr;
+use std::net::{IpAddr, Ipv4Addr, SocketAddr};
 use std::time::Duration;
+
+/// 把绑定在 `0.0.0.0` 的本地地址转成对端可达的形式：Windows / Linux 上把 UDP 包发往
+/// `0.0.0.0` 不可路由（macOS 恰好走 loopback），CI 的 windows-latest 会因此打洞失败。
+fn reachable(addr: SocketAddr) -> SocketAddr {
+    if addr.ip().is_unspecified() {
+        SocketAddr::new(IpAddr::V4(Ipv4Addr::LOCALHOST), addr.port())
+    } else {
+        addr
+    }
+}
 
 use sglink_p2p::punch::{PunchConfig, PunchOutcome, bind_socket, punch};
 use sglink_p2p::quic::{
@@ -13,8 +23,8 @@ use sglink_p2p::quic::{
 fn quic_runs_over_punched_socket() {
     let a = bind_socket(false).expect("bind a");
     let b = bind_socket(false).expect("bind b");
-    let addr_a: SocketAddr = a.local_addr().expect("addr a");
-    let addr_b: SocketAddr = b.local_addr().expect("addr b");
+    let addr_a = reachable(a.local_addr().expect("addr a"));
+    let addr_b = reachable(b.local_addr().expect("addr b"));
     let token = [0x7Eu8; 16];
 
     // 1) 双方同时打洞
