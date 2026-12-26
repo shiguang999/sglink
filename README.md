@@ -4,7 +4,7 @@
 
 **跨平台设备互联 + 远程控制**（Rust 为主）。
 
-> **当前阶段（2026-12-26，goal round 30）**：**只做远程控制**（Windows / macOS / Linux / Android + Web 客户端），**互联下一期**。开发中（**S0–S16 已完成**；Linux CI 实跑全绿，macOS 全量测试通过）。
+> **当前阶段（2026-12-26）**：**只做远程控制**（Windows / macOS / Linux / Android + Web 客户端），**互联下一期**。**S0–S17 已完成并通过验收**（[验收报告](docs/计划-v8-验收报告.md)）：722 tests、**macOS/Linux/Windows 三平台 CI 全绿**、截图 05–89。
 > 权威设计：[连接与端口方案 v7](docs/连接与端口方案-v7-四级回落.md) · [技术框架选型 v5](docs/技术框架选型-v5-全平台与音视频.md) · [开发计划 v8](docs/计划-v8-实施计划.md) · [远程页 v4 原型](docs/design/proto/remote-v4.html) · [文档索引](docs/README.md)
 
 许可证：**AGPL-3.0-or-later**（见 [LICENSE](LICENSE)）。第三方许可见 [ATTRIBUTION](third_party/ATTRIBUTION.md)；参考项目许可审计见 [参考-许可审计](docs/参考-许可审计-desk-gitea-demo.md)。
