@@ -1,0 +1,31 @@
+# SPDX-License-Identifier: AGPL-3.0-or-later
+# BuildKit 的「Dockerfile 专属 ignore 文件」：只对 `-f deploy/Dockerfile.server` 生效，
+# 不影响仓库根 .dockerignore / 旧 Dockerfile.relay。
+# 构建上下文是仓库根，宿主的 target/ 有几个 GB，必须排除。
+
+target/
+**/target/
+.git/
+.idea/
+.workflow/
+.github/
+node_modules/
+**/node_modules/
+dist/
+apps/web-v7/screenshots/
+docs/
+desk-gitea-demo/
+gitdemo/
+bindings/
+client/
+services/
+docker/
+assets/
+third_party/
+*.md
+!CHANGELOG.md
+**/*.log
+**/.DS_Store
+deploy/data/
+deploy/certs/
+deploy/.env

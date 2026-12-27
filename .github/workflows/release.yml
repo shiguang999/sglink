@@ -1,0 +1,232 @@
+# SPDX-License-Identifier: AGPL-3.0-or-later
+#
+# SgLink 桌面安装包发布（macOS .app/.dmg/.zip + Windows NSIS .exe）。
+#
+# 触发：
+#   - push tag v*（例如 v0.1.0）
+#   - workflow_dispatch（手填版本号；可选是否创建 Release）
+#
+# 结构：
+#   resolve-version → macos（macos-15-intel）/ windows（windows-latest）→ release
+#     macos   : bash scripts/package-macos.sh  → SgLink-<ver>-macos-x86_64.{dmg,zip}
+#     windows : pwsh scripts/package-windows.ps1 → SgLink-Setup-<ver>-windows-x64.exe (+ portable zip)
+#     release : softprops/action-gh-release@v2（tag v<ver>，draft: false）
+#
+# 说明：安装包未做 Apple 公证 / Windows Authenticode，见 docs/计划-v8-安装包.md「未验证项」。
+# 与 workspace-ci.yml 无关（后者只管 fmt/clippy/test/规范门禁）。
+name: release
+
+on:
+  push:
+    tags: ["v*"]
+  workflow_dispatch:
+    inputs:
+      version:
+        description: "版本号（如 0.1.0；留空 = 用 tag 或根 Cargo.toml）"
+        required: false
+        default: ""
+      publish:
+        description: "是否创建 GitHub Release"
+        type: boolean
+        default: true
+
+# 创建 Release / 上传附件需要写权限（仅在 release job 里真正用到）。
+permissions:
+  contents: write
+
+concurrency:
+  group: release-${{ github.ref }}
+  cancel-in-progress: false
+
+env:
+  CARGO_TERM_COLOR: always
+  RUST_BACKTRACE: 1
+
+jobs:
+  # 统一版本号：手填 > tag > 根 Cargo.toml 的 [workspace.package] version。
+  resolve-version:
+    name: resolve version
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    outputs:
+      version: ${{ steps.resolve.outputs.version }}
+      tag: ${{ steps.resolve.outputs.tag }}
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Resolve version
+        id: resolve
+        shell: bash
+        run: |
+          set -euo pipefail
+          ver="${{ github.event.inputs.version }}"
+          if [ -z "${ver}" ] && [[ "${GITHUB_REF}" == refs/tags/v* ]]; then
+            ver="${GITHUB_REF#refs/tags/v}"
+          fi
+          if [ -z "${ver}" ]; then
+            ver="$(awk '
+              /^\[workspace\.package\]/ { in_pkg = 1; next }
+              /^\[/ { in_pkg = 0 }
+              in_pkg && /^version[[:space:]]*=/ {
+                line = $0; gsub(/["[:space:],]/, "", line); sub(/^version=/, "", line); print line; exit
+              }' Cargo.toml)"
+          fi
+          ver="${ver#v}"
+          if [ -z "${ver}" ]; then
+            echo "无法确定版本号（Cargo.toml 里没有 [workspace.package] version？）" >&2
+            exit 1
+          fi
+          echo "version=${ver}" >> "${GITHUB_OUTPUT}"
+          echo "tag=v${ver}" >> "${GITHUB_OUTPUT}"
+          echo "版本号 ${ver} / tag v${ver}"
+
+  macos:
+    name: macos package (x86_64)
+    needs: resolve-version
+    # macos-13 已于 2025-12-04 退役；目前唯一的 Intel(x86_64) 托管 runner 是 macos-15-intel。
+    # 需要 arm64 时另加 job（macos-15 / macos-latest），产物改名 macos-arm64。
+    runs-on: macos-15-intel
+    timeout-minutes: 90
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Rust toolchain (rust-toolchain.toml)
+        run: |
+          rustup show
+          rustc --version
+          cargo --version
+
+      - name: Cache cargo
+        uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: ". -> target"
+          cache-on-failure: false
+
+      - name: Ensure scripts are executable
+        run: chmod +x scripts/package-macos.sh && bash -n scripts/package-macos.sh
+
+      - name: Build & package (.app + dmg + zip)
+        run: bash scripts/package-macos.sh --version "${{ needs.resolve-version.outputs.version }}"
+
+      - name: Verify bundle
+        run: |
+          set -euo pipefail
+          APP=dist/macos/SgLink.app
+          test -x "${APP}/Contents/MacOS/sglink-ui"
+          test -d "${APP}/Contents/MacOS/logs"
+          plutil -lint "${APP}/Contents/Info.plist"
+          plutil -p "${APP}/Contents/Info.plist"
+          codesign -dv "${APP}" 2>&1 | head -5 || true
+          ls -lh dist/macos/
+
+      - name: Upload macOS artifacts
+        uses: actions/upload-artifact@v4
+        with:
+          name: sglink-macos-x86_64
+          path: |
+            dist/macos/*.dmg
+            dist/macos/*.zip
+            dist/macos/SHA256SUMS.txt
+          if-no-files-found: error
+          retention-days: 30
+
+  windows:
+    name: windows package (x64)
+    needs: resolve-version
+    runs-on: windows-latest
+    timeout-minutes: 90
+    defaults:
+      run:
+        shell: pwsh
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Rust toolchain (rust-toolchain.toml)
+        run: |
+          rustup show
+          rustc --version
+          cargo --version
+
+      - name: Cache cargo
+        uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: ". -> target"
+          cache-on-failure: false
+
+      - name: System dependencies (nasm for openh264, NSIS for installer)
+        run: |
+          choco install nasm nsis --no-progress -y
+          "C:\Program Files\NASM" | Out-File -FilePath $env:GITHUB_PATH -Encoding utf8 -Append
+          $nsis = "${env:ProgramFiles(x86)}\NSIS\makensis.exe"
+          if (-not (Test-Path $nsis)) { throw "NSIS 未安装：$nsis" }
+          & $nsis /VERSION
+
+      - name: Build & package (NSIS setup exe + portable zip)
+        run: pwsh -NoProfile -File scripts/package-windows.ps1 -Version "${{ needs.resolve-version.outputs.version }}"
+
+      - name: Verify artifacts
+        run: |
+          Get-ChildItem dist\windows | Format-Table Name, Length
+          $out = Get-ChildItem dist\windows -Filter "SgLink-Setup-*-windows-x64.exe"
+          if (-not $out) { throw "没有生成安装包" }
+          if ($out.Length -lt 1MB) { throw "安装包过小（$($out.Length) 字节）" }
+          $stamp = (Get-AuthenticodeSignature $out.FullName).Status
+          Write-Host "Authenticode: $stamp（未签名 = NotSigned，见文档「未验证项」）"
+
+      - name: Upload Windows artifacts
+        uses: actions/upload-artifact@v4
+        with:
+          name: sglink-windows-x64
+          path: |
+            dist/windows/*.exe
+            dist/windows/*-portable.zip
+            dist/windows/SHA256SUMS.txt
+          if-no-files-found: error
+          retention-days: 30
+
+  release:
+    name: github release
+    needs: [resolve-version, macos, windows]
+    # tag push 一定发版；手动触发时看 publish 输入。
+    if: >-
+      github.event_name == 'push' ||
+      (github.event_name == 'workflow_dispatch' && github.event.inputs.publish == 'true')
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - name: Download artifacts
+        uses: actions/download-artifact@v4
+        with:
+          path: dist
+          merge-multiple: true
+
+      - name: List files
+        run: ls -lhR dist
+
+      - name: Publish GitHub Release
+        uses: softprops/action-gh-release@v2
+        with:
+          tag_name: ${{ needs.resolve-version.outputs.tag }}
+          name: SgLink ${{ needs.resolve-version.outputs.version }}
+          draft: false
+          prerelease: false
+          generate_release_notes: true
+          fail_on_unmatched_files: false
+          body: |
+            SgLink ${{ needs.resolve-version.outputs.version }} 桌面安装包。
+
+            | 平台 | 文件 | 说明 |
+            |---|---|---|
+            | Windows x64 | `SgLink-Setup-<ver>-windows-x64.exe` | 双击安装（per-user，无需管理员），日志 `%LOCALAPPDATA%\SgLink\logs` |
+            | Windows x64 | `SgLink-<ver>-windows-x64-portable.zip` | 便携版，解压即用 |
+            | macOS x86_64 | `SgLink-<ver>-macos-x86_64.dmg` | 打开 dmg → 拖入 Applications；日志见 app 内 `Contents/MacOS/logs` |
+            | macOS x86_64 | `SgLink-<ver>-macos-x86_64.zip` | 解压得到 `SgLink.app` |
+
+            **未签名/未公证**：macOS 首次打开需右键「打开」；Windows SmartScreen 需「更多信息 → 仍要运行」。
+            安装与日志位置详见仓库 `docs/计划-v8-安装包.md`。
+          files: |
+            dist/*.dmg
+            dist/*-macos-*.zip
+            dist/*-windows-x64.exe
+            dist/*-portable.zip
+            dist/SHA256SUMS.txt

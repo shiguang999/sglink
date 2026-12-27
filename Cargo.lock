@@ -6467,6 +6467,7 @@ dependencies = [
 name = "sglink-ui"
 version = "0.1.0"
 dependencies = [
+ "chrono",
  "openh264",
  "sglink-ble",
  "sglink-connect",

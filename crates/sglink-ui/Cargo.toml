@@ -33,6 +33,8 @@ sglink-identity.workspace = true
 sglink-interconnect.workspace = true
 openh264 = { version = "0.9", features = ["source"] } # P2 视频编解码（BSD-2，源码编译）
 tokio = { workspace = true, features = ["rt", "time", "sync", "macros"] }
+# WP18a 文件日志：本地日期文件名 + 每行本地时间戳（已在 i-slint-core 的依赖图里，无额外编译成本）
+chrono = "0.4"
 
 [lints]
 workspace = true

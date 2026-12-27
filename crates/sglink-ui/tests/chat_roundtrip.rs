@@ -14,13 +14,13 @@ fn chat_both_directions() {
     let service = LinkService::new();
     // 固定端口 19212 在全量 `cargo test --workspace` 并行时偶发被占用（start 失败后
     // 客户端握到别的监听者 → peer closed during handshake）。改为临时端口探测。
-    let port = {
-        let listener = std::net::TcpListener::bind("127.0.0.1:0").expect("bind ephemeral");
-        listener.local_addr().expect("addr").port()
-    };
-    service.start(port, "ffeeddccbbaa99887766554433221100".to_string());
+    // 端口 0 = 让内核分配，再从 snapshot 读实际端口：避免「先抢一个临时端口再重绑」
+    // 在并发测试间被复用的竞态（曾导致 CI/本机偶发 peer closed during handshake）。
+    service.start(0, "ffeeddccbbaa99887766554433221100".to_string());
     std::thread::sleep(Duration::from_millis(200));
     assert!(service.snapshot().listening);
+    let port = service.snapshot().port;
+    assert!(port > 0, "监听端口应已分配");
 
     // 手机端连接
     let mut stream = TcpStream::connect(("127.0.0.1", port)).expect("connect");

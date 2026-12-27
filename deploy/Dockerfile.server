@@ -1,0 +1,94 @@
+# syntax=docker/dockerfile:1.7
+# SPDX-License-Identifier: AGPL-3.0-or-later
+#
+# SgLink v8 服务端镜像（crates/sglink-server）
+#
+# 一个二进制、三个 listener（默认 --role all）：
+#   9585/TCP  信令 /ws + 自研 TCP 中继 /relay + /api/*（账号/设备/TURN 凭据）
+#   9588/TCP  管理台 / 与 /api/admin/*
+#   9589/TCP  Web 客户端（apps/web-v7/ 由 include_str! 编进二进制）
+#
+# 构建（在仓库根目录；构建上下文必须是仓库根，Dockerfile 在 deploy/ 下）：
+#   docker build -f deploy/Dockerfile.server -t sglink/server:v8 .
+#   # 或直接用 compose（推荐）：deploy/compose.server.yaml
+#
+# 说明：
+# * 只构建 sglink-server 一个包，不需要整个 workspace 的图形/音视频依赖
+#   （CI 的 libpipewire/libx11/nasm/... 是给 sglink-media/sglink-ui 用的）。
+#   rusqlite 是 bundled 特性，需要一个 C 编译器 → build-essential。
+# * rust-toolchain.toml 钉了 1.100.1（edition 2024）；rust:1-bookworm 会由 rustup
+#   按该文件安装/使用同一工具链，保证与宿主 `cargo build` 一致。
+# * 9585/9588/9589 是本进程的明文 HTTP/WS；TLS 由 nginx 终止
+#   （deploy/nginx-sglink-tls.conf）。生产不要把 9585 直接暴露成明文公网入口。
+
+# ---------------------------------------------------------------------------
+# 构建阶段
+# ---------------------------------------------------------------------------
+FROM rust:1-bookworm AS build
+
+WORKDIR /src
+
+# rusqlite bundled → cc；pkg-config 供个别 *-sys 探测（本 crate 目前不需要，留着不贵）。
+# 刻意不装 cmake/nasm/clang/libpipewire/libX11：sglink-server 不依赖它们。
+RUN apt-get update \
+ && apt-get install -y --no-install-recommends \
+      build-essential pkg-config ca-certificates \
+ && rm -rf /var/lib/apt/lists/*
+
+# 只复制 Cargo 解析所需的清单与源码（.dockerignore 排除 target/、.git/ 等）。
+# workspace 的 members 清单里所有包都必须存在，否则 cargo 解析失败。
+COPY Cargo.toml Cargo.lock rust-toolchain.toml ./
+COPY crates ./crates
+# workspace member apps/android/rust 只需要清单（cargo 解析 workspace 要它存在；
+# 它的 5 GB target/ 不复制）。9589 页面的 4 个静态文件由 include_str! 编进二进制。
+COPY apps/android/rust/Cargo.toml apps/android/rust/build.rs ./apps/android/rust/
+COPY apps/android/rust/src ./apps/android/rust/src
+COPY apps/web-v7/index.html apps/web-v7/app.js apps/web-v7/styles.css apps/web-v7/favicon.svg ./apps/web-v7/
+
+# registry / target 都用 BuildKit cache mount：重建镜像时不用重新下载依赖、也不重编依赖。
+# 产物再 install 到 /out，避免 cache mount 内容进不了下一阶段。
+RUN --mount=type=cache,target=/usr/local/cargo/registry,sharing=locked \
+    --mount=type=cache,target=/tmp/cargo-target,sharing=locked \
+    CARGO_TARGET_DIR=/tmp/cargo-target \
+    cargo build --release --locked -p sglink-server \
+ && install -D -m 0755 /tmp/cargo-target/release/sglink-server /out/sglink-server \
+ && /out/sglink-server --version
+
+# ---------------------------------------------------------------------------
+# 运行阶段
+# ---------------------------------------------------------------------------
+FROM debian:bookworm-slim AS runtime
+
+# ca-certificates：出站 HTTPS（如需）；curl：HEALTHCHECK；
+# tini：PID 1 收信号/收僵尸；passwd/util-linux：useradd + setpriv（降权）。
+RUN apt-get update \
+ && apt-get install -y --no-install-recommends \
+      ca-certificates curl tini passwd util-linux \
+ && rm -rf /var/lib/apt/lists/* \
+ && groupadd --gid 10001 sglink \
+ && useradd --uid 10001 --gid sglink --no-create-home --home-dir /data --shell /usr/sbin/nologin sglink \
+ && mkdir -p /data /certs \
+ && chown 10001:10001 /data
+
+COPY --from=build /out/sglink-server /usr/local/bin/sglink-server
+COPY deploy/docker-entrypoint.server.sh /usr/local/bin/docker-entrypoint.sh
+RUN chmod 0755 /usr/local/bin/sglink-server /usr/local/bin/docker-entrypoint.sh
+
+# SGLINK_DB_PATH 是代码里真实的环境变量名（见 crates/sglink-server/src/config.rs）。
+# 注意：不是 SGLINK_DB —— 拼错会静默落回工作目录的 sglink.db。
+ENV SGLINK_DB_PATH=/data/sglink.db \
+    RUST_LOG=info
+
+WORKDIR /data
+VOLUME ["/data"]
+
+# 9585 信令+中继+API（必须对外）/ 9588 管理台（仅内网）/ 9589 Web 客户端（可选对外）
+EXPOSE 9585 9588 9589
+
+# 三个 listener 都有 GET /health（JSON）。用 9585（主 listener）。
+HEALTHCHECK --interval=30s --timeout=5s --start-period=15s --retries=3 \
+    CMD curl -fsS http://127.0.0.1:9585/health >/dev/null || exit 1
+
+ENTRYPOINT ["/usr/bin/tini", "--", "/usr/local/bin/docker-entrypoint.sh"]
+# 参数会透传给 sglink-server（如 --role all / --bind-admin 127.0.0.1:9588）。
+CMD []

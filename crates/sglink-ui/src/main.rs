@@ -19,9 +19,11 @@ use sglink_stream::{ControllerSession, StreamError};
 use sglink_ui::devices::{self, DeviceArchive};
 use sglink_ui::frame;
 use sglink_ui::link_service::{LinkService, local_lan_ip};
+use sglink_ui::logging;
 use sglink_ui::remote_flow::{self, FlowSessionToken, RemoteFlowState};
 use sglink_ui::remote_session::{FlowInputChannel, key_events, tap_event};
 use sglink_ui::video;
+use sglink_ui::{log_error, log_info, log_warn};
 use slint::Model as _;
 
 use std::sync::Arc;
@@ -71,12 +73,21 @@ struct ConnectContext {
 }
 
 fn main() -> Result<(), slint::PlatformError> {
+    // WP18a：文件日志（安装目录 `logs/`），供用户安装后实机验证时把日志目录发回。
+    // 放在最前面：身份/配置读取失败等最早期的信息也要落到文件里。
+    logging::init();
     // 设备身份：首次启动随机生成并持久化（~/.config/sglink）；不再是固定种子。
     let config_dir = sglink_ui::identity_store::config_dir();
     let key = match sglink_ui::identity_store::load_or_create_key(&config_dir) {
-        Ok(key) => key,
+        Ok(key) => {
+            log_info!(
+                "[身份] 已加载设备身份：{}",
+                config_dir.join("identity.key").display()
+            );
+            key
+        }
         Err(error) => {
-            eprintln!("[identity] 读取设备身份失败（{error}），本次使用临时身份");
+            log_warn!("[identity] 读取设备身份失败（{error}），本次使用临时身份");
             sglink_identity::DeviceKey::generate()
         }
     };
@@ -95,10 +106,29 @@ fn main() -> Result<(), slint::PlatformError> {
         remote_flow::canonical_device_id(&local_device_id).as_deref(),
         Some(local_device_id.as_str())
     );
+
+    // WP18a：startup 日志（版本 / OS / 日志文件 / 配置目录 / canonical 设备 ID），
+    // 用户报问题时可据此定位「哪台设备、哪次启动、日志写到了哪里」。
+    log_info!(
+        "启动 sglink-ui {}（{} {}）；设备 ID：{local_device_id}；配置目录：{}；日志：{}",
+        env!("CARGO_PKG_VERSION"),
+        std::env::consts::OS,
+        std::env::consts::ARCH,
+        config_dir.display(),
+        logging::log_target_label()
+    );
+
     let access_code = match sglink_ui::identity_store::load_or_create_code(&config_dir) {
-        Ok(code) => code,
+        Ok(code) => {
+            // 连接码本身绝不写日志（只记「读取成功」这个事实）。
+            log_info!(
+                "[身份] 已加载连接码：{}（值不写日志）",
+                config_dir.join("access.code").display()
+            );
+            code
+        }
         Err(error) => {
-            eprintln!("[identity] 读取连接码失败（{error}），本次使用临时连接码");
+            log_warn!("[identity] 读取连接码失败（{error}），本次使用临时连接码");
             sglink_ui::identity_store::random_code()
         }
     };
@@ -108,7 +138,7 @@ fn main() -> Result<(), slint::PlatformError> {
     // 损坏 / 未来版本不覆盖原文件，空态里显示原因。
     let device_archive = DeviceArchive::load_default();
     if let Some(error) = device_archive.load_error() {
-        eprintln!(
+        log_warn!(
             "[devices] 读取设备档案失败（{}）：{error}；保留原文件，本次不写入",
             device_archive.path().display()
         );
@@ -117,6 +147,8 @@ fn main() -> Result<(), slint::PlatformError> {
     let window = MainWindow::new()?;
     window.set_local_id(short_id.as_str().into());
     window.set_local_password(access_code.as_str().into());
+    // WP18a：设置页显示日志目录（用户反馈问题时按此路径打包日志）。
+    window.set_log_dir(logging::log_dir_label().into());
     // IP 页「本机地址」：本机局域网 IP + L1 局域网直连固定端口 9587。
     window.set_local_address(remote_flow::lan_local_address(&local_lan_ip()).into());
     // 真实档案 → 「我的设备」模型（默认 全部 + 空搜索）。
@@ -136,7 +168,11 @@ fn main() -> Result<(), slint::PlatformError> {
             access_code.clone(),
             local_device_id.clone(),
             remote_state.clone(),
-            move |text| log_service.log(text),
+            move |text| {
+                // 观测：被控端 LAN 监听 / 入站会话同时写文件日志（消息里没有连接码）。
+                log_info!("{text}");
+                log_service.log(text);
+            },
         )
     };
 
@@ -486,12 +522,17 @@ fn main() -> Result<(), slint::PlatformError> {
     // 与新 Rust 服务器不兼容，已不再调用）。断线后由后台线程自动重连。
     let _presence = {
         let log_service = service.clone();
+        log_info!("[信令] 启动在线保活与入站接入：{server_address}（设备 ID {local_device_id}）");
         remote_flow::spawn_presence(
             server_address.clone(),
             local_device_id.clone(),
             access_code.clone(),
             remote_state.clone(),
-            move |text| log_service.log(text),
+            move |text| {
+                // 观测：在线注册 / 入站接受 / 被控会话同时写文件日志（消息里没有连接码）。
+                log_info!("{text}");
+                log_service.log(text);
+            },
         )
     };
 
@@ -693,12 +734,12 @@ fn main() -> Result<(), slint::PlatformError> {
 
     // 自动化/联调用：SGLINK_OPEN_MIRROR=1 启动即打开镜像窗口并开始接收帧
     if std::env::var("SGLINK_OPEN_MIRROR").as_deref() == Ok("1") {
-        eprintln!("[sglink-ui] SGLINK_OPEN_MIRROR: 打开镜像窗口");
+        log_info!("[sglink-ui] SGLINK_OPEN_MIRROR=1：打开镜像窗口");
         mirror.set_device_name(window.get_device_name());
         mirror.set_mirroring(true);
         match mirror.show() {
-            Ok(()) => eprintln!("[sglink-ui] mirror.show() ok"),
-            Err(error) => eprintln!("[sglink-ui] mirror.show() 失败: {error}"),
+            Ok(()) => log_info!("[sglink-ui] mirror.show() ok"),
+            Err(error) => log_warn!("[sglink-ui] mirror.show() 失败: {error}"),
         }
     }
 
@@ -866,28 +907,37 @@ fn main() -> Result<(), slint::PlatformError> {
 fn connect_from_input(ui: &MainWindow, context: &ConnectContext) {
     let value = ui.get_remote_id_input().to_string().trim().to_string();
     if value.is_empty() {
+        log_warn!("[远程] 连接被拒：设备 ID / IP 为空");
         ui.set_remote_connect_result("请输入设备 ID 或 IP 后再连接".into());
         return;
     }
     if ui.get_remote_tab() == 0 {
         // 设备 ID：去空白/连字符、转大写后必须恰好 9 位 [A-Z0-9]。
         let Some(remote_device_id) = remote_flow::canonical_device_id(&value) else {
+            log_warn!("[远程] 连接被拒：设备 ID 需要 9 位字母或数字（输入「{value}」）");
             ui.set_remote_connect_result("设备 ID 需要 9 位字母或数字".into());
             return;
         };
         if remote_device_id == context.local_device_id {
+            log_warn!("[远程] 连接被拒：不能连接本机设备 ID {remote_device_id}");
             ui.set_remote_connect_result("不能连接本机设备 ID".into());
             return;
         }
         // D09=B：设备 ID + 6 位连接码。连接码校验的握手接入在下一步（M0 安全基线）。
         let code = ui.get_remote_code_input().to_string().trim().to_string();
         if !sglink_ui::identity_store::is_valid_code(&code) {
+            // 连接码本身绝不写日志（只记「缺失/格式不对」这个事实）。
+            log_warn!("[远程] 连接被拒：6 位连接码未填写或格式不正确（目标 {remote_device_id}）");
             ui.set_remote_connect_result("请输入对方显示的 6 位连接码".into());
             return;
         }
         // ID 模式：新信令 + sglink-flow 回落（未配置 LAN 目标 → L2 P2P → L3 TCP 中继 → L4 TURN）。
         let server = ui.get_relay_address().to_string();
         let token = context.remote_state.begin();
+        log_info!(
+            "[远程] 开始 ID 连接：{} → {remote_device_id}（服务器 {server}；回落 L1 局域网 → L2 P2P → L3 TCP 中继 → L4 TURN 中继）",
+            context.local_device_id
+        );
         ui.set_remote_connect_result(format!("正在连接 {remote_device_id} …").into());
         spawn_flow_connect(
             FlowUi {
@@ -909,6 +959,7 @@ fn connect_from_input(ui: &MainWindow, context: &ConnectContext) {
         return;
     }
     if !value.contains(':') {
+        log_warn!("[远程] 连接被拒：「{value}」不是「IP:端口」格式");
         ui.set_remote_connect_result("IP 连接需要「IP:端口」格式".into());
         return;
     }
@@ -917,10 +968,15 @@ fn connect_from_input(ui: &MainWindow, context: &ConnectContext) {
     // SgLink 电脑；连接码是对方 6 位连接码，必须填写（握手需要）。
     let code = ui.get_remote_code_input().to_string().trim().to_string();
     if !sglink_ui::identity_store::is_valid_code(&code) {
+        log_warn!("[远程] 连接被拒：6 位连接码未填写或格式不正确（目标 {value}）");
         ui.set_remote_connect_result("请输入对方显示的 6 位连接码".into());
         return;
     }
     let token = context.remote_state.begin();
+    log_info!(
+        "[远程] 开始 IP 连接：{} → {value}（IP 模式 = L1 局域网直连 9587/TCP）",
+        context.local_device_id
+    );
     ui.set_remote_connect_result(format!("正在通过局域网连接 {value} …").into());
     spawn_lan_connect(
         FlowUi {
@@ -984,6 +1040,8 @@ fn spawn_flow_connect(
     let token_for_error = token.clone();
     let window_for_error = ui.window.clone();
     let service_for_error = service.clone();
+    // 线程创建失败时闭包已被丢弃，日志要用预先克隆的目标 ID。
+    let remote_id_for_error = remote_device_id.clone();
     let spawned = std::thread::Builder::new()
         .name(format!("sglink-flow-{remote_device_id}"))
         .spawn(move || {
@@ -999,6 +1057,7 @@ fn spawn_flow_connect(
                 Ok(runtime) => runtime,
                 Err(error) => {
                     let text = format!("连接失败：无法创建异步运行时（{error}）");
+                    log_error!("[远程] {text}（目标 {remote_device_id}）");
                     service.log(format!("[远程] {text}"));
                     if state.mark_disconnected(&token) {
                         update_remote_ui(&window, &state, &token, false, "未连接", &text);
@@ -1007,6 +1066,8 @@ fn spawn_flow_connect(
                 }
             };
             runtime.block_on(async move {
+                // 观测：只用于日志的建连耗时（不参与任何连接决策）。
+                let connect_started = Instant::now();
                 let outcome = tokio::select! {
                     result = remote_flow::connect_flow(
                         &server,
@@ -1021,6 +1082,10 @@ fn spawn_flow_connect(
                     None => return,
                     Some(Err(error)) => {
                         let text = remote_flow::format_connect_failure(&error);
+                        // 每级失败原因都在 `text` 里（L1…L4 逐级的 detail）。
+                        log_error!(
+                            "[远程] 连接失败（目标 {remote_device_id}，本机 {local_device_id}）：{text}"
+                        );
                         service.log(format!("[远程] {text}"));
                         if state.mark_disconnected(&token) {
                             update_remote_ui(&window, &state, &token, false, "未连接", &text);
@@ -1037,6 +1102,10 @@ fn spawn_flow_connect(
                 } = flow;
                 let transport = connection.transport_label();
                 if state.mark_connected(&token, transport) {
+                    log_info!(
+                        "[远程] 连接成功：目标 {remote_device_id}，{message}，建连耗时 {} ms",
+                        connect_started.elapsed().as_millis()
+                    );
                     service.log(format!("[远程] {message}"));
                     update_remote_ui(&window, &state, &token, true, transport, &message);
                     // WP5b：连接成功 → 写「我的设备」最近连接时间并刷新列表
@@ -1051,10 +1120,14 @@ fn spawn_flow_connect(
                                 }
                             });
                         }
-                        Err(error) => service.log(format!("[设备] {error}")),
+                        Err(error) => {
+                            log_warn!("[设备] {error}");
+                            service.log(format!("[设备] {error}"));
+                        }
                     }
                 } else {
                     // 建连成功但会话已被取消：立即关闭，避免泄漏。
+                    log_info!("[远程] 建连成功但会话已被取消，立即关闭（目标 {remote_device_id}）");
                     let mut connection = connection;
                     let _ = connection.close().await;
                     let _ = client.close().await;
@@ -1081,6 +1154,7 @@ fn spawn_flow_connect(
     if let Err(error) = spawned {
         // 线程创建失败极少见；此时闭包已被丢弃，用预先克隆的句柄回退为「未连接」。
         let text = format!("连接失败：无法启动后台线程（{error}）");
+        log_error!("[远程] {text}（目标 {remote_id_for_error}）");
         service_for_error.log(format!("[远程] {text}"));
         if state_for_error.mark_disconnected(&token_for_error) {
             update_remote_ui(
@@ -1111,6 +1185,11 @@ fn spawn_lan_connect(
     let token_for_error = token.clone();
     let window_for_error = ui.window.clone();
     let service_for_error = service.clone();
+    // 线程创建失败时闭包已被丢弃，日志要用预先克隆的目标地址。
+    let target_for_error = target.clone();
+    log_info!(
+        "[LAN] 开始 L1 局域网直连：{local_device_id} → {target}（9587/TCP + 6 位连接码握手）"
+    );
     let spawned = std::thread::Builder::new()
         .name(format!("sglink-lan-{target}"))
         .spawn(move || {
@@ -1126,6 +1205,7 @@ fn spawn_lan_connect(
                 Ok(runtime) => runtime,
                 Err(error) => {
                     let text = format!("局域网连接失败：无法创建异步运行时（{error}）");
+                    log_error!("[LAN] {text}（目标 {target}）");
                     service.log(format!("[LAN] {text}"));
                     if state.mark_disconnected(&token) {
                         update_remote_ui(&window, &state, &token, false, "未连接", &text);
@@ -1134,6 +1214,8 @@ fn spawn_lan_connect(
                 }
             };
             runtime.block_on(async move {
+                // 观测：只用于日志的建连耗时（不参与任何连接决策）。
+                let connect_started = Instant::now();
                 let outcome = tokio::select! {
                     result = sglink_flow::lan_connect(
                         &target,
@@ -1148,6 +1230,7 @@ fn spawn_lan_connect(
                     None => return,
                     Some(Err(error)) => {
                         let text = remote_flow::format_lan_failure(&error);
+                        log_error!("[LAN] 连接失败：目标 {target}，{text}");
                         service.log(format!("[LAN] {text}（{target}）"));
                         if state.mark_disconnected(&token) {
                             update_remote_ui(&window, &state, &token, false, "未连接", &text);
@@ -1159,10 +1242,15 @@ fn spawn_lan_connect(
                 let transport = connection.transport_label();
                 let message = remote_flow::format_lan_success(transport, &target);
                 if state.mark_connected(&token, transport) {
+                    log_info!(
+                        "[LAN] 连接成功：目标 {target}，{message}，建连耗时 {} ms",
+                        connect_started.elapsed().as_millis()
+                    );
                     service.log(format!("[LAN] {message}"));
                     update_remote_ui(&window, &state, &token, true, transport, &message);
                 } else {
                     // 建连成功但会话已被取消：立即关闭，避免泄漏。
+                    log_info!("[LAN] 建连成功但会话已被取消，立即关闭（目标 {target}）");
                     let mut connection = connection;
                     let _ = connection.close().await;
                     return;
@@ -1191,6 +1279,7 @@ fn spawn_lan_connect(
         });
     if let Err(error) = spawned {
         let text = format!("局域网连接失败：无法启动后台线程（{error}）");
+        log_error!("[LAN] {text}（目标 {target_for_error}）");
         service_for_error.log(format!("[LAN] {text}"));
         if state_for_error.mark_disconnected(&token_for_error) {
             update_remote_ui(
@@ -1225,11 +1314,14 @@ async fn run_controller_session(
         mirror,
         input,
     } = ui;
+    // 日志用：对端名称在下面会被 move 进镜像窗口回调。
+    let device_name_for_log = device_name.clone();
     // 数据面：ControllerSession 拥有 Connection，收帧与发输入以 &mut self 串行。
     let mut session = match ControllerSession::new(connection) {
         Ok(session) => session,
         Err(error) => {
             let text = format!("连接失败：无法初始化解码器（{error}）");
+            log_error!("[远程] {text}（对端 {device_name_for_log}）");
             service.log(format!("[远程] {text}"));
             if let Some(mut client) = client {
                 let _ = client.close().await;
@@ -1259,6 +1351,9 @@ async fn run_controller_session(
     let mut disconnect_reason = None;
     let mut fps_counter = frame::FpsCounter::new();
     let mut shown = false;
+    // 观测：会话时长与收帧数只写日志（不参与任何会话决策）。
+    let session_started = Instant::now();
+    let mut frames_received: u64 = 0;
     loop {
         if token.is_cancelled() {
             break;
@@ -1278,6 +1373,7 @@ async fn run_controller_session(
         // 500ms 超时轮询：超时继续（以便检查取消 / 发送输入）。
         match session.recv_frame_timeout(Duration::from_millis(500)).await {
             Ok(Some(frame)) => {
+                frames_received = frames_received.saturating_add(1);
                 let render_start = Instant::now();
                 let rgba = frame::yuv420_to_rgba(&frame.yuv);
                 // `slint::Image` 不是 Send：YUV→RGBA 在后台线程做，RGBA 缓冲
@@ -1332,6 +1428,10 @@ async fn run_controller_session(
             Some(reason) => format!("连接已断开：{reason}"),
             None => "连接已断开".to_string(),
         };
+        log_info!(
+            "[远程] {text}（对端 {device_name_for_log}，会话时长 {:.1} 秒，收到 {frames_received} 帧）",
+            session_started.elapsed().as_secs_f64()
+        );
         service.log(format!("[远程] {text}"));
         update_remote_ui(&window, &state, &token, false, "未连接", &text);
         // 本会话显示过远程画面：结束/取消时关闭镜像窗口，避免残留旧画面或

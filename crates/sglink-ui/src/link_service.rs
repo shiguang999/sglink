@@ -153,7 +153,13 @@ impl LinkService {
                                 "端口 {port} 被占用，已自动改用 {candidate}（手机端请填此端口）"
                             ));
                         }
-                        bound_port.store(candidate, Ordering::SeqCst);
+                        // 记录**实际**监听端口：`port = 0` 时由内核分配，必须读回
+                        // local_addr，否则调用方（尤其测试）会连到错误端口。
+                        let actual = found
+                            .local_addr()
+                            .map(|addr| addr.port())
+                            .unwrap_or(candidate);
+                        bound_port.store(actual, Ordering::SeqCst);
                         listener = Some(found);
                         break;
                     }

@@ -207,7 +207,7 @@ pub fn spawn_lan_listener(
             runtime.block_on(run_lan_listener(code_rx, &device_id, &state, &log));
         });
     if let Err(error) = spawned {
-        eprintln!("[LAN] 启动局域网监听线程失败：{error}");
+        crate::log_warn!("[LAN] 启动局域网监听线程失败：{error}");
     }
     handle
 }
@@ -530,7 +530,7 @@ pub fn spawn_presence(
         })
         .unwrap_or_else(|error| {
             // 线程创建失败时没有后台任务可跑；返回一个立即结束的句柄。
-            eprintln!("[信令] 启动在线保活线程失败：{error}");
+            crate::log_warn!("[信令] 启动在线保活线程失败：{error}");
             std::thread::spawn(|| {})
         })
 }

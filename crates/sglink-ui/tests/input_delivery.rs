@@ -13,13 +13,13 @@ fn input_events_are_delivered() {
     let service = LinkService::new();
     // 用临时端口：固定端口在 CI/并行测试机器上可能被占用或处于 TIME_WAIT，导致
     // `LinkService::start` 未真正监听、客户端握到别的监听者（peer closed during handshake）。
-    let port = {
-        let listener = std::net::TcpListener::bind("127.0.0.1:0").expect("bind ephemeral");
-        listener.local_addr().expect("addr").port()
-    };
-    service.start(port, "ffeeddccbbaa99887766554433221100".to_string());
+    // 端口 0 = 让内核分配，再从 snapshot 读实际端口：避免「先抢一个临时端口再重绑」
+    // 在并发测试间被复用的竞态（曾导致 CI/本机偶发 peer closed during handshake）。
+    service.start(0, "ffeeddccbbaa99887766554433221100".to_string());
     std::thread::sleep(Duration::from_millis(200));
     assert!(service.snapshot().listening);
+    let port = service.snapshot().port;
+    assert!(port > 0, "监听端口应已分配");
 
     let mut stream = TcpStream::connect(("127.0.0.1", port)).expect("connect");
     stream.set_nodelay(true).ok();

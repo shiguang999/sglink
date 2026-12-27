@@ -1,0 +1,80 @@
+# SPDX-License-Identifier: AGPL-3.0-or-later
+#
+# SgLink v8 服务端（crates/sglink-server）—— Docker Compose
+#
+#   9585/TCP  信令 /ws + 自研 TCP 中继 /relay + /api/*   ← 必须对外
+#   9589/TCP  Web 客户端（apps/web-v7）                  ← 建议对外（或交给 nginx/443）
+#   9588/TCP  管理台 + /api/admin/*                      ← 只绑 127.0.0.1（仅本机/内网）
+#
+# 用法（在仓库根目录执行；compose 文件自己会去 deploy/ 下找 .env、data/、certs/）：
+#   cp deploy/.env.server.example deploy/.env      # 可选：自定义 token / TURN / 端口
+#   docker compose -f deploy/compose.server.yaml up -d --build
+#   docker compose -f deploy/compose.server.yaml ps
+#   docker compose -f deploy/compose.server.yaml logs -f sglink-v8-server
+#
+# 为什么服务名不是 `sglink-server`：宿主机上已有**旧版**容器 `sglink-server`（9090/TCP，v1 信令），
+# 名字冲突会让 compose 直接报错或误伤旧容器。本文件只新增 `sglink-v8-server`，不动任何旧容器。
+#
+# 端口冲突：9585/9589 被占用时用环境变量换宿主机端口（容器内端口不变）：
+#   SGLINK_SIGNAL_PORT=19585 SGLINK_WEB_PORT=19589 SGLINK_ADMIN_PORT=19588 \
+#     docker compose -f deploy/compose.server.yaml up -d
+#   客户端连 <host>:19585 即可（或前面加 nginx 443）。
+
+name: sglink-v8
+
+services:
+  sglink-v8-server:
+    build:
+      # 上下文必须是仓库根：Dockerfile 要 COPY Cargo.toml / crates / apps/web-v7。
+      context: ..
+      dockerfile: deploy/Dockerfile.server
+    image: sglink/server:v8
+    container_name: sglink-v8-server
+
+    # 程序只处理 Ctrl+C（SIGINT）做优雅退出；docker 默认的 SIGTERM 会直接杀掉。
+    stop_signal: SIGINT
+    stop_grace_period: 15s
+    restart: unless-stopped
+
+    ports:
+      # 信令 + 自研 TCP 中继 + API：必须对外（云安全组/防火墙要放行）
+      - "${SGLINK_SIGNAL_PORT:-9585}:9585"
+      # Web 客户端：建议对外；只用 nginx/443 时把这条注释掉
+      - "${SGLINK_WEB_PORT:-9589}:9589"
+      # 管理台：只绑宿主机回环，公网看不到（要远程管理请走 SSH 隧道 / nginx + TLS）
+      - "127.0.0.1:${SGLINK_ADMIN_PORT:-9588}:9588"
+
+    environment:
+      # ⚠️ 代码里的真实变量名是 SGLINK_DB_PATH（src/config.rs），不是 SGLINK_DB。
+      SGLINK_DB_PATH: /data/sglink.db
+      # 留空 → 入口脚本生成随机 token 并持久化到 /data/admin-token，同时打印在容器日志里。
+      SGLINK_ADMIN_TOKEN: "${SGLINK_ADMIN_TOKEN:-}"
+      # 可选：与 coturn 的 static-auth-secret 相同；留空 → /api/turn-credentials 503 turn_disabled。
+      SGLINK_TURN_SECRET: "${SGLINK_TURN_SECRET:-}"
+      # 可选：对外通告的 TURN URL（逗号分隔）。留空 → 代码默认值。
+      SGLINK_TURN_URLS: "${SGLINK_TURN_URLS:-}"
+      SGLINK_TURN_TTL_SECS: "${SGLINK_TURN_TTL_SECS:-}"
+      # 说明：sglink-server 目前用 println!/eprintln!，没有 tracing 订阅者 → RUST_LOG 目前不生效，
+      # 保留是为了将来接入 tracing 时不用改 compose。
+      RUST_LOG: "${RUST_LOG:-info}"
+      TZ: "${TZ:-Asia/Shanghai}"
+
+    volumes:
+      # SQLite（users/sessions/devices）落在这里；WAL 文件也在同目录，备份要连 -wal/-shm 一起。
+      - ./data:/data
+      # 可选：给 nginx 用的 TLS 证书（容器内只读）。不存在时 compose 会自动建空目录，无害。
+      - ./certs:/certs:ro
+
+    healthcheck:
+      # 三个 listener 都有 GET /health；用 9585（主 listener / 在线设备数来源）。
+      test: ["CMD-SHELL", "curl -fsS http://127.0.0.1:9585/health >/dev/null || exit 1"]
+      interval: 30s
+      timeout: 5s
+      start_period: 15s
+      retries: 3
+
+    logging:
+      driver: json-file
+      options:
+        max-size: "20m"
+        max-file: "3"

@@ -107,6 +107,11 @@ SgLink 桌面界面（Rust + Slint）：远程 / 互联 / 镜像 / 设置。
   写最近连接）、`DeviceView` 映射、`format_last_seen` 相对时间、`infer_kind`、
   名称/ID/备注搜索 + 单测（临时目录隔离）。
 - `src/link_service.rs`：旧互联 / 直连 / 中继实现（API 未改，旧测试仍用）。
+- `src/logging.rs`（WP18a）：文件日志 —— 目录候选（`$SGLINK_LOG_DIR` → exe 同级
+  `logs/` → macOS `Contents/Resources/logs` → 平台日志目录 → 临时目录）、
+  `sglink-ui-YYYYMMDD.log` 追加写、`log_info!/log_warn!/log_error!`（同时写 stderr）、
+  panic hook、`redact_code` / `redact_device_id` + 单测（目录顺序 / 文件名 / 脱敏 /
+  `init()` 幂等 / 不可写候选回退）。
 - `examples/flow_pair_smoke.rs`：无 GUI 冒烟（真实 server + `spawn_presence` +
   `connect_flow` + `ControllerSession` 收帧/发输入；需要本机屏幕录制权限）。
 - `examples/lan_pair_smoke.rs`：无 GUI 冒烟（WP7u）：真实 `spawn_lan_listener`（0.0.0.0:9587）
@@ -229,6 +234,50 @@ SgLink 桌面界面（Rust + Slint）：远程 / 互联 / 镜像 / 设置。
 （被控端入站会话、IP 模式不写）；屏幕墙前 6 台之外的设备不在网格显示（有提示条）；
 精简 / 全屏 / 选择 / 卡片右上「…」只是占位；不展示实时画面 / 在线状态 / 链路 / 时延。
 
+## 日志（WP18a，安装后实机验证用）
+
+桌面端把运行日志写到**安装目录的 `logs/`**，用户安装后遇到问题可直接把 `logs`
+目录打包发回（设置页底部也会显示 `logs 目录：<路径>`）。
+
+- **目录优先级**（每一项都要「建目录 + 打开当天日志文件」都成功才采用，失败继续下一个）：
+  1. `$SGLINK_LOG_DIR`（仅调试/测试注入；正常安装不会设置）
+  2. **可执行文件所在目录/logs** — Windows `%LOCALAPPDATA%\SgLink\logs`（per-user 安装的
+     exe 同级）、Linux/zip 解压目录；macOS 就是 `SgLink.app/Contents/MacOS/logs`
+  3. 仅 macOS app bundle：`SgLink.app/Contents/Resources/logs`（`Contents/MacOS` 不可写时）
+  4. 平台兜底：macOS `~/Library/Logs/SgLink`、Windows `%LOCALAPPDATA%\SgLink\logs`、
+     Linux `$XDG_STATE_HOME/sglink/logs` → `~/.local/state/sglink/logs`
+  5. 最后 `<临时目录>/SgLink/logs`（只在前面的都不可写时才用）
+
+  不会写 `target/`、`~/.config/sglink/logs` 或当前工作目录。`$SGLINK_LOG_DIR` 指向的
+  目录不可写时同样会继续后面的候选，日志不会因此丢失（最差落到临时目录）。
+- **文件名**：`sglink-ui-YYYYMMDD.log`（**本地日期**，例如 `sglink-ui-20261227.log`）。
+  追加写、按天分文件、**不自动清理**；一天一个文件，进程启动时打开当天文件。
+- **内容**：每行 `本地时间 级别 内容`（级别 `INFO` / `WARN` / `ERROR`），例如：
+
+  ```
+  2026-12-27 09:31:02.418 INFO  [身份] 已加载设备身份：/Users/me/.config/sglink/identity.key
+  2026-12-27 09:31:02.421 INFO  启动 sglink-ui 0.1.0（macos aarch64）；设备 ID：BD93603B6；配置目录：/Users/me/.config/sglink；日志：/Applications/SgLink.app/Contents/MacOS/logs/sglink-ui-20261227.log
+  2026-12-27 09:31:03.007 INFO  [信令] 已注册在线：BD93603B6 @ sglink.jdouzi.net:9585
+  2026-12-27 09:31:20.515 INFO  [远程] 开始 ID 连接：BD93603B6 → 246813579（服务器 sglink.jdouzi.net:9585；回落 L1 局域网 → L2 P2P → L3 TCP 中继 → L4 TURN 中继）
+  2026-12-27 09:31:23.902 INFO  [远程] 连接成功：目标 246813579，已连接：TCP 中继（尝试 3 级），建连耗时 3387 ms
+  2026-12-27 09:34:05.117 INFO  [远程] 连接已断开：对端已关闭连接（对端 246 813 579，会话时长 161.2 秒，收到 4837 帧）
+  ```
+
+  同一行也会写 stderr（保持原有控制台可见性；GUI 进程没有控制台时静默）。
+- **安全**：日志**绝不写连接码 / 密码 / token**（`logging::redact_code()` 提供占位辅助）；
+  设备 ID 可以记录（需要展示时可用 `logging::redact_device_id()` 脱敏为前 3 位 + `***`）。
+  聊天/剪贴板内容也不会进日志文件（只留在 UI 日志面板）。
+- **panic**：安装 `std::panic::set_hook`，把 `message + 文件:行:列` 先写入日志
+  （`ERROR [panic] …`），再调用默认 hook，保留原有崩溃输出。
+- **观测点**（只加日志，不改业务逻辑）：启动（版本/OS/日志路径/配置目录/canonical 设备 ID）
+  → 身份读取失败 → 信令在线注册 → 入站接受（ID 信令 / L1 LAN）→ 连接开始（ID/IP 模式、
+  目标、回落层级）→ 每级失败原因（`ConnectFailed` 展开）→ 连接成功（最终层级 + 建连耗时）
+  → 被控会话开始/结束 → 断开（原因 + 会话时长 + 收帧数）→ 错误（运行时/线程/解码器）。
+- **清理**：直接删 `logs/` 里的旧 `sglink-ui-*.log` 即可（程序只在启动时打开当天文件，
+  不持有旧文件）；磁盘占用 = 单次运行日志量 × 保留天数，没有上限，长期使用建议定期清理。
+- **`log_path()`**：`crates/sglink-ui/src/logging.rs` 提供 `log_dir()` / `log_path()` /
+  `log_dir_label()` 供 UI 与启动日志显示；`init()` 幂等（重复调用不会重复打开文件）。
+
 ## 验证
 
 ```bash
@@ -239,7 +288,40 @@ cargo clippy -p sglink-ui --all-targets -- -D warnings
 cargo fmt -p sglink-ui -- --check
 ```
 
-最近一次结果（2026-12-25，WP7u）：`cargo test -p sglink-ui` → **40 unit + 7 integration
+最近一次结果（2026-12-27，WP18a 文件日志）：`cargo test -p sglink-ui` → **61 unit +
+7 integration passed, 0 failed**（unit 在 51 个基础上新增 `logging` 10 个单测：
+`candidates_put_the_env_override_first_and_the_exe_logs_dir_next`、
+`candidates_end_with_the_temp_directory_when_nothing_else_is_usable`、
+`macos_app_bundle_uses_contents_macos_then_contents_resources`、
+`platform_fallback_is_documented_order`、`open_log_file_skips_candidates_that_cannot_be_created`、
+`log_file_name_is_the_local_date_with_yyyy_mm_dd`、`redact_code_hides_the_secret`、
+`redact_device_id_keeps_only_the_first_three_characters`、
+`init_is_idempotent_and_appends_single_line_records`（含 panic hook 落盘断言）、
+`redact_helpers_are_stable_for_log_lines`）；`cargo build -p sglink-ui --bins` 通过；
+`cargo clippy -p sglink-ui --all-targets -- -D warnings` 干净；`cargo fmt -p sglink-ui --
+--check` 干净。
+
+WP18a 真机验证（本机 macOS x86_64，`target/debug/sglink-ui`，运行约 5–8 秒后 SIGTERM）：
+默认路径落在 **exe 同级 `logs/`**（`target/debug/logs/sglink-ui-20261227.log`），
+`SGLINK_LOG_DIR=/tmp/sglink-log-evidence` 时落到该目录；同一行同时出现在 stderr。真实日志
+（最后一次运行，`target/debug/logs/sglink-ui-20261227.log`）：
+
+```
+2026-12-27 10:07:49.479 INFO  [身份] 已加载设备身份：/Users/…/.config/sglink/identity.key
+2026-12-27 10:07:49.788 INFO  启动 sglink-ui 0.1.0（macos x86_64）；设备 ID：7A49D8420；配置目录：/Users/…/.config/sglink；日志：/…/target/debug/logs/sglink-ui-20261227.log
+2026-12-27 10:07:49.788 INFO  [身份] 已加载连接码：/Users/…/.config/sglink/access.code（值不写日志）
+2026-12-27 10:07:50.439 INFO  [LAN] 监听 0.0.0.0:9587 失败：i/o error: Address already in use (os error 48)；5 秒后重试（不影响 ID 信令）
+2026-12-27 10:07:50.695 INFO  [信令] 启动在线保活与入站接入：sglink.jdouzi.net:9585（设备 ID 7A49D8420）
+2026-12-27 10:07:53.723 INFO  [信令] 注册/保持在线失败（sglink.jdouzi.net:9585）：link error: websocket error: WebSocket protocol error: Handshake not finished；5 秒后重试
+```
+
+（该次运行时本机 9587 已被另一个进程占用（`Address already in use`，是错误日志路径的实证，
+监听循环按设计 5 秒后重试、不影响 ID 信令）；公共服务器 WebSocket 握手未完成 → 记了一条重试
+日志，属环境/服务器侧，不是日志模块问题。）
+**未做**：安装包（dmg/msi）内的日志路径与「设置页 log-dir 文案」的真实 GUI 截图验证
+（slint 编译通过、`set_log_dir` 已接线；设置页渲染未截图）。
+
+历史结果（2026-12-25，WP7u）：`cargo test -p sglink-ui` → **40 unit + 7 integration
 passed, 0 failed**（unit 在 WP5b 的 36 个基础上新增 `remote_flow` 4 个 LAN 单测：
 `lan_address_uses_the_9587_port`、`lan_failure_messages_are_actionable`、
 `lan_success_message_contains_transport_and_target`、

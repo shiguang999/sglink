@@ -728,6 +728,8 @@ export component MainWindow inherits Window {
     in-out property <int> device-filter: 0;       // 0 全部 1 已信任 2 办公 3 家里 4 未分组
     in-out property <string> device-search-query: "";
     in-out property <string> device-store-path: "~/.config/sglink/devices.json";
+    // 日志目录（WP18a）：安装目录下的 logs/；由 Rust `logging::log_dir_label()` 写入。
+    in-out property <string> log-dir: "";
     in-out property <string> device-load-error: "";
     in-out property <string> device-notice: "";
     // ---- 「添加设备」表单（WP5c）----
@@ -2239,6 +2241,16 @@ export component MainWindow inherits Window {
                 }
 
                 Rectangle { vertical-stretch: 1; }
+                // 日志（WP18a）：安装目录 logs/，实机验证/反馈问题时把整个目录打包发回。
+                // 日志内容不含连接码 / 密码 / token（见 crates/sglink-ui/README.md「日志」）。
+                Text {
+                    text: "logs 目录：" + root.log-dir;
+                    font-size: 11px; color: Theme.faint; overflow: elide;
+                }
+                Text {
+                    text: "反馈问题时请把该目录整体打包发给开发（日志不含连接码 / 密码）。";
+                    font-size: 10.5px; color: Theme.faint;
+                }
                 Text { text: "SgLink 0.2.0 · Rust 核心 + Slint 界面"; font-size: 11px; color: Theme.faint; }
             }
         }

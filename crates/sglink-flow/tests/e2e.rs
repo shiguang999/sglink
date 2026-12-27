@@ -731,7 +731,10 @@ async fn accept_incoming_reports_last_answer_error_after_timeout() {
             tokio::time::sleep(Duration::from_millis(150)).await;
             alice.connect_peer("bob").await
         },
-        bob.accept_incoming(Duration::from_millis(4000))
+        // Bob 的 accept 超时给足余量：全量并行测试时 CPU 饱和，Alice 的 offer 可能在
+        // 数百毫秒后才发出；若 Bob 先超时就会返回 Ok(None)，与本用例要验证的
+        // 「收到 offer 但应答失败 → 超时后返回最后错误」不符。
+        bob.accept_incoming(Duration::from_secs(8))
     );
     let elapsed = started.elapsed();
 
@@ -752,7 +755,7 @@ async fn accept_incoming_reports_last_answer_error_after_timeout() {
         "bob's answer failed before its per-level timeout: {error}"
     );
     assert!(
-        elapsed >= Duration::from_millis(3000),
+        elapsed >= Duration::from_millis(7000),
         "bob should keep waiting for another request until its accept timeout: {elapsed:?}"
     );
 
