@@ -29,13 +29,14 @@
 
 | 端口 | 协议 | 内容 | 对外 |
 |---|---|---|---|
-| **9585** | TCP | 信令 `GET /ws`、自研 TCP 中继 `GET /relay?token=…`（L3）、`/api/auth/*`、`/api/devices*`、`/api/relay-token`、`/api/turn-credentials`、`/health`、`/`（路由表） | ✅ **必须** |
+| **9585** | TCP | 信令 `GET /ws`、**自研 TCP 中继（原生 mxpyrd 帧，同端口按首字节 `0x00` 分流）**、旧 WS `GET /relay?token=…`（`--legacy-relay off` 可关）、`/api/auth/*`、`/api/devices*`、`/api/relay-token`、`/api/turn-credentials`、`/health`、`/`（路由表） | ✅ **必须** |
 | **9589** | TCP | Web 客户端页面（`/`、`/app`、`/app.js`、`/app.css`、`/favicon.svg`、`/health`） | 🟡 建议（或只经 nginx 443） |
 | **9588** | TCP | 管理台 `/`、`/admin` + `/api/admin/{stats,users,devices}` + `/health` | ❌ 仅内网/本机 |
 
 - **明文 HTTP/WS**，TLS 由 nginx 终止（[`nginx-sglink-tls.conf`](nginx-sglink-tls.conf)）。
 - **SQLite 持久化**（`users`/`sessions`/`devices`）；在线设备表、relay token、TURN 限速计数在内存，重启即清。
-- **不含 STUN/TURN**：9585/UDP、9586/UDP 是 **coturn** 的端口（见 [`coturn/README.md`](coturn/README.md)），本进程只**签发** TURN 临时凭据。
+- **不含 STUN/TURN**：9585/UDP（STUN + TURN 控制）、9586/UDP（TURN 中继）是 **coturn** 的端口（见 [`coturn/README.md`](coturn/README.md)），本进程只**签发** TURN 临时凭据。
+- **9586/TCP 不用开**：服务端不在 9586 上监听（mxpyrd 已并入 9585/TCP）。
 
 ### 1.2 构建
 
