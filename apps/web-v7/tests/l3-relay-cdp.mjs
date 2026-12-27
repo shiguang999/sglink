@@ -175,7 +175,7 @@ chrome = spawn(
     '--allow-loopback-in-peer-connection',
     '--window-size=1440,1400',
     '--force-device-scale-factor=1',
-    `${PAGE_ORIGIN}/app?server=${SERVER}&l3=1`,
+    `${PAGE_ORIGIN}/app?server=${SERVER}&l3=1&l3proto=legacy`,
   ],
   { stdio: 'ignore' },
 );
@@ -468,9 +468,9 @@ try {
       connLog.includes('type=relay_token'),
   );
   check(
-    'page log: WebSocket /relay opened and the session is L3 TCP 中继（WebSocket）',
+    'page log: WebSocket /relay opened and the session is L3 中继（旧 WS /relay）',
     connLog.includes('L3 /relay WebSocket 已打开') &&
-      connLog.includes('已连接 ' + RUST_ID + ' · L3 TCP 中继（WebSocket）'),
+      connLog.includes('已连接 ' + RUST_ID + ' · L3 中继（旧 WS /relay）'),
   );
   check(
     'page keeps credentials out of the log (token redacted)',
@@ -487,11 +487,11 @@ try {
   }))()`);
   result.l3Facts = l3Facts;
   check(
-    'connection panel facts show L3 TCP 中继（WebSocket） with an open /relay transport',
-    l3Facts.level.includes('L3 TCP 中继（WebSocket）') &&
+    'connection panel facts show L3 中继（旧 WS /relay） with an open /relay transport',
+    l3Facts.level.includes('L3 中继（旧 WS /relay）') &&
       l3Facts.transport.includes('open · /relay') &&
       l3Facts.pill.includes('/relay 已连接') &&
-      l3Facts.connPill.includes('L3 中继'),
+      l3Facts.connPill.includes('L3 /relay'),
     JSON.stringify(l3Facts),
   );
 
@@ -669,7 +669,7 @@ try {
   );
   check(
     'existing session log entries still present (L3 connection + /relay open)',
-    logText2.includes('已连接 RUSTHOST1 · L3 TCP 中继（WebSocket）') &&
+    logText2.includes('已连接 RUSTHOST1 · L3 中继（旧 WS /relay）') &&
       logText2.includes('L3 /relay WebSocket 已打开'),
   );
 
@@ -827,7 +827,7 @@ try {
   result.l3Failure = { sub: failState.sub };
   check(
     'L3 pair timeout is reported (relay_pair_timeout) and L4 TURN unavailable is merged into the error',
-    failState.sub.includes('L3 TCP 中继（WebSocket）未连通') &&
+    failState.sub.includes('L3 中继未连通') &&
       failState.sub.includes('relay_pair_timeout') &&
       failState.sub.includes('L4 TURN 不可用'),
     failState.sub,
@@ -835,9 +835,9 @@ try {
   check(
     'failure log records the L3 server error + L3 failure + final connection failure',
     failState.log.includes('L3 /relay 服务端错误：relay_pair_timeout') &&
-      failState.log.includes('L3 TCP 中继（WebSocket）失败：') &&
+      failState.log.includes('L3 中继失败：') &&
       failState.log.includes('连接失败：') &&
-      failState.log.includes('已启用「强制走 L3 TCP 中继」'),
+      failState.log.includes('已启用「强制走 L3 中继」'),
     'L3 error entries present',
   );
   check(

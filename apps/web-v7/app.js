@@ -24,18 +24,30 @@
 // 4. Shows text / binary transport frames and sends text (and an 8-byte
 //    binary sample) over the open transport.
 //
-// Transport fallback (WP9c): L2 P2P (WebRTC DataChannel) → L3 self-hosted
-// relay (`POST /api/relay-token` → `relay_token` signal → `WebSocket
-// /relay?token=…`) → L4 TURN (WebRTC with relay-only ICE). `?l3=1` (or the
+// Transport fallback (WP9c / WP20b): L2 P2P (WebRTC DataChannel) → L3
+// self-hosted relay → L4 TURN (WebRTC with relay-only ICE). `?l3=1` (or the
 // 「强制走 TCP 中继」 checkbox) skips L2 and goes straight to L3.
+//
+// L3 has two carriers (`?l3=legacy` / `?l3=mxpyrd` pin one):
+//   * mxpyrd (default): `WebSocket /mxpyrd` carries the native mxpyrd byte
+//     stream (`4-byte BE length + JSON` handshake frames, then
+//     `tag || u32 BE length || payload` on the relay pipe). The room key is
+//     `sha256("mxpyrd-room-v1\0sglink\0" + token)` hex; the token comes from
+//     `POST /api/relay-token` or, when that endpoint is gone
+//     (`--legacy-relay off` → 404/405/410), from 32 locally random bytes.
+//   * legacy: `POST /api/relay-token` → `relay_token` signal → `WebSocket
+//     /relay?token=…`. Kept as the automatic fallback when mxpyrd cannot pair
+//     within MXPYRD_PAIR_WAIT_MS, and forced by `?l3=legacy`.
 //
 // The browser has no L1 (9587 LanDirect); the shared ICE attempt covers the
 // host/srflx candidates (L1-ish) as part of L2.
 //
-// L3 framing mirrors sglink-flow's `Connection::Relay`: every relay WebSocket
-// frame is `tag || payload` with `0x01` = UTF-8 text and `0x02` = binary.
-// The DataChannel path is untagged. `sendTransportBinary` / `sendTransportText`
-// and `handleRelayBinary` are the only places that add/remove the tag.
+// L3 framing mirrors sglink-flow: `0x01` = UTF-8 text, `0x02` = binary. The
+// legacy `/relay` WebSocket uses one message per `tag || payload` frame; the
+// mxpyrd pipe has no message boundaries, so the same `tag || payload` bytes are
+// prefixed with a `u32 BE` length there (`sendTransportBinary` /
+// `sendTransportText` add it, `attachMxpyrdSocket` strips it) and then decoded by
+// the shared `handleRelayBinary`. The DataChannel path is untagged.
 
 (() => {
   'use strict';
@@ -64,6 +76,33 @@
   // sglink-flow `Connection::Relay` framing tags (packages/core/sglink-flow/src/connection.rs).
   const RELAY_TEXT_TAG = 0x01;
   const RELAY_BYTES_TAG = 0x02;
+
+  // L3 carrier choice: `?l3=legacy` / `?l3=mxpyrd` pin it; the default prefers
+  // mxpyrd and falls back to the legacy `/relay` WebSocket.
+  const L3_CARRIER_AUTO = 'auto';
+  const L3_CARRIER_MXPYRD = 'mxpyrd';
+  const L3_CARRIER_LEGACY = 'legacy';
+
+  // mxpyrd native frames over `GET /mxpyrd`
+  // (packages/domain/sglink-server/src/mxpyrd_ws.rs +
+  // packages/core/sglink-relay/src/protocol.rs). One WS binary message is an
+  // arbitrary slice of the byte stream that normally runs on raw 9585/TCP:
+  //   handshake: `u32 BE length || JSON`                 (`connect`/`paired`/…)
+  //   relay pipe: `tag(1) || u32 BE length || payload`    (0x01 text / 0x02 bytes)
+  const MXPYRD_PATH = '/mxpyrd';
+  const MXPYRD_ROOM = 'sglink';
+  const MXPYRD_ROOM_PREFIX = 'mxpyrd-room-v1\u0000';
+  const MXPYRD_VERSION = 2;
+  const MXPYRD_VIEWER_MODE = 'relay';
+  // protocol::MAX_FRAME (64 KiB) for handshake frames.
+  const MXPYRD_MAX_CONTROL_FRAME = 64 * 1024;
+  // sglink_flow::mxpyrd::MXPYRD_MAX_MESSAGE (16 MiB) for relay-pipe messages.
+  const MXPYRD_MAX_MESSAGE = 16 * 1024 * 1024;
+  // How long to wait for `paired` before falling back to the legacy /relay path.
+  const MXPYRD_PAIR_WAIT_MS = 5000;
+  // Retry interval after the server answers `error: offline` (host not yet in).
+  const MXPYRD_RETRY_MS = 200;
+  const MXPYRD_RELAY_ACK_WAIT_MS = 5000;
   const PENDING_OFFER_TTL_MS = 60000;
   const PENDING_OFFER_LIMIT = 8;
   const LOG_LIMIT = 300;
@@ -205,6 +244,9 @@
     apiHost: '',
     // `?l3=1` (or the UI checkbox) skips L2 and goes straight to L3.
     forceRelay: false,
+    // L3 carrier: `auto` (mxpyrd first, then the legacy `/relay` fallback),
+    // `mxpyrd` and `legacy` are pinned by `?l3=` / `?l3proto=`.
+    l3Carrier: 'auto',
 
     // Signaling socket + in-flight request FIFO + bridge to the RTC engine.
     ws: null,
@@ -313,8 +355,19 @@
     return fresh;
   }
 
-  function levelLabel(level) {
-    if (level === 'relay') return 'L3 TCP 中继（WebSocket）';
+  /** Human label for one L3 carrier (`mxpyrd` vs the legacy `/relay` WS). */
+  function l3CarrierLabel(carrier) {
+    if (carrier === L3_CARRIER_LEGACY) return 'L3 中继（旧 WS /relay）';
+    return 'L3 中继（mxpyrd/WS）';
+  }
+
+  /** Path label (`/mxpyrd` vs `/relay`) of the L3 carrier in use. */
+  function l3PathLabel(ctx) {
+    return ctx && ctx.relayProto === L3_CARRIER_MXPYRD ? MXPYRD_PATH : '/relay';
+  }
+
+  function levelLabel(level, ctx) {
+    if (level === 'relay') return l3CarrierLabel(ctx ? ctx.relayProto : state.l3Carrier);
     if (level === 'turn') return 'L4 TURN 中继';
     return 'L2 P2P 直连';
   }
@@ -345,6 +398,27 @@
     }
     if (bytes.length > limit) out += ` …（共 ${bytes.length} 字节）`;
     return out;
+  }
+
+  /** Lowercase hex without separators (mxpyrd room keys / locally minted tokens). */
+  function bytesToHex(bytes) {
+    let out = '';
+    for (let i = 0; i < bytes.length; i += 1) out += bytes[i].toString(16).padStart(2, '0');
+    return out;
+  }
+
+  /** Concatenate two byte arrays (mxpyrd reassembly buffers). */
+  function concatBytes(left, right) {
+    if (!left || left.length === 0) return right || new Uint8Array(0);
+    if (!right || right.length === 0) return left;
+    const out = new Uint8Array(left.length + right.length);
+    out.set(left, 0);
+    out.set(right, left.length);
+    return out;
+  }
+
+  function delay(ms) {
+    return new Promise((resolve) => setTimeout(resolve, ms));
   }
 
   function bytesSummary(bytes) {
@@ -405,6 +479,16 @@
 
     const l3Param = (params.get('l3') || '').trim().toLowerCase();
     state.forceRelay = l3Param === '1' || l3Param === 'true' || l3Param === 'yes' || l3Param === 'on';
+    // `?l3=legacy` / `?l3=mxpyrd` pin the L3 carrier; `?l3proto=` is the
+    // explicit form (it can be combined with `?l3=1` to also skip L2).
+    const l3ProtoParam = (params.get('l3proto') || '').trim().toLowerCase();
+    if (l3Param === L3_CARRIER_LEGACY || l3Param === L3_CARRIER_MXPYRD) {
+      state.l3Carrier = l3Param;
+    } else if (l3ProtoParam === L3_CARRIER_LEGACY || l3ProtoParam === L3_CARRIER_MXPYRD) {
+      state.l3Carrier = l3ProtoParam;
+    } else {
+      state.l3Carrier = L3_CARRIER_AUTO;
+    }
   }
 
   /** Turn URLs from the server may omit the host (default `turn:9585?...`, the TURN control port). */
@@ -634,7 +718,7 @@
         addLog('error', '连接尝试中止：信令连接已断开');
         renderConn();
       } else if (state.activeAttempt) {
-        addLog('system', '信令断开不影响已建立的会话（DataChannel / L3 /relay）；重连信令后可继续新建连接。');
+        addLog('system', '信令断开不影响已建立的会话（DataChannel / L3 中继）；重连信令后可继续新建连接。');
       }
     }
     renderIdentity();
@@ -807,7 +891,7 @@
     if (kind === 'relay_token') {
       addLog(
         'system',
-        `收到来自 ${from} 的非 SDP 信令（type=relay_token）；本页只作为发起方发放 relay_token，忽略该入站 token（不被动接入 /relay）。`,
+        `收到来自 ${from} 的非 SDP 信令（type=relay_token）；本页只作为发起方发放 relay_token，忽略该入站 token（不被动接入 L3 中继）。`,
       );
       return;
     }
@@ -1038,6 +1122,11 @@
       clearTimeout(ctx.relayGraceTimer);
       ctx.relayGraceTimer = null;
     }
+    // mxpyrd link first: it rejects pending control-frame waiters and closes the
+    // socket (then `ctx.relay` is already null for the legacy cleanup below).
+    const mxpyrdLink = ctx.mxpyrdLink;
+    ctx.mxpyrdLink = null;
+    if (mxpyrdLink) mxpyrdLink.dispose('会话已结束');
     const dc = ctx.dc;
     ctx.dc = null;
     if (dc) {
@@ -1213,7 +1302,7 @@
   // Transport abstraction: DataChannel (L2/L4) vs relay WebSocket (L3)
   // -------------------------------------------------------------------------
 
-  /** True when the current session may send: DataChannel open, or /relay WS open. */
+  /** True when the current session may send: DataChannel open, or the L3 socket open. */
   function transportReady(ctx) {
     if (!ctx || ctx.state !== 'connected') return false;
     if (ctx.transport === 'relay') {
@@ -1241,13 +1330,20 @@
 
   /**
    * Send one already-framed binary payload (`encodeLinkFrame` output) on the
-   * active transport. DataChannel: untagged. L3: `0x02 || bytes` (matches
-   * `Connection::Relay::send_bytes` in packages/core/sglink-flow/src/connection.rs).
+   * active transport. DataChannel: untagged. L3 legacy `/relay`: one WebSocket
+   * message per `0x02 || bytes` frame. L3 mxpyrd: `0x02 || u32 BE len || bytes`
+   * on the byte pipe (matches `Connection::Mxpyrd::send_bytes`).
    */
   function sendTransportBinary(ctx, bytes) {
     if (ctx.transport === 'relay') {
       if (!ctx.relay || ctx.relay.readyState !== WebSocket.OPEN) {
-        throw new Error('L3 /relay 尚未连接');
+        throw new Error(`${l3CarrierLabel(ctx.relayProto)} 尚未连接`);
+      }
+      if (ctx.relayProto === L3_CARRIER_MXPYRD) {
+        const link = ctx.mxpyrdLink;
+        if (!link) throw new Error('mxpyrd 通道尚未就绪');
+        link.sendMessage(RELAY_BYTES_TAG, bytes);
+        return;
       }
       const frame = new Uint8Array(bytes.length + 1);
       frame[0] = RELAY_BYTES_TAG;
@@ -1260,14 +1356,21 @@
   }
 
   /**
-   * Send a text message. DataChannel: native text frame. L3: `0x01 || UTF-8`
-   * as one binary WebSocket frame (the Rust relay client sends its text the
-   * same way via `Connection::Relay::send_text`).
+   * Send a text message. DataChannel: native text frame. L3 legacy `/relay`:
+   * `0x01 || UTF-8` as one binary WebSocket frame. L3 mxpyrd:
+   * `0x01 || u32 BE len || UTF-8` on the byte pipe (same as
+   * `Connection::Mxpyrd::send_text`).
    */
   function sendTransportText(ctx, text) {
     if (ctx.transport === 'relay') {
       if (!ctx.relay || ctx.relay.readyState !== WebSocket.OPEN) {
-        throw new Error('L3 /relay 尚未连接');
+        throw new Error(`${l3CarrierLabel(ctx.relayProto)} 尚未连接`);
+      }
+      if (ctx.relayProto === L3_CARRIER_MXPYRD) {
+        const link = ctx.mxpyrdLink;
+        if (!link) throw new Error('mxpyrd 通道尚未就绪');
+        link.sendMessage(RELAY_TEXT_TAG, textEncoder.encode(text));
+        return;
       }
       const utf8 = textEncoder.encode(text);
       const frame = new Uint8Array(utf8.length + 1);
@@ -1301,6 +1404,98 @@
       return;
     }
     handleBinaryFrame(ctx, bytes);
+  }
+
+  // -------------------------------------------------------------------------
+  // mxpyrd framing (the native byte stream carried by the `GET /mxpyrd` WS)
+  // -------------------------------------------------------------------------
+
+  /** `crypto.subtle` (WebCrypto) is only available in secure contexts. */
+  function mxpyrdSupported() {
+    return Boolean(
+      typeof crypto !== 'undefined' &&
+        crypto &&
+        crypto.subtle &&
+        typeof crypto.subtle.digest === 'function' &&
+        typeof crypto.getRandomValues === 'function',
+    );
+  }
+
+  /**
+   * 32 random bytes as hex. mxpyrd never validates the token (it is only mixed
+   * into the room key), so a locally minted one works when
+   * `POST /api/relay-token` is gone (`--legacy-relay off`).
+   */
+  function localRelayToken() {
+    const bytes = new Uint8Array(32);
+    crypto.getRandomValues(bytes);
+    return bytesToHex(bytes);
+  }
+
+  /** `sha256("mxpyrd-room-v1\0" + "sglink" + "\0" + token)` hex (64 chars). */
+  async function mxpyrdRoomKey(token) {
+    const material = textEncoder.encode(`${MXPYRD_ROOM_PREFIX}${MXPYRD_ROOM}\u0000${token}`);
+    const digest = await crypto.subtle.digest('SHA-256', material);
+    return bytesToHex(new Uint8Array(digest));
+  }
+
+  /** `u32 BE length || JSON` — one mxpyrd handshake frame. */
+  function mxpyrdEncodeControlFrame(frame) {
+    const body = textEncoder.encode(JSON.stringify(frame));
+    if (body.length > MXPYRD_MAX_CONTROL_FRAME) {
+      throw new Error(`mxpyrd 控制帧过大（${body.length} 字节，上限 ${MXPYRD_MAX_CONTROL_FRAME}）`);
+    }
+    const out = new Uint8Array(4 + body.length);
+    out[0] = (body.length >>> 24) & 0xff;
+    out[1] = (body.length >>> 16) & 0xff;
+    out[2] = (body.length >>> 8) & 0xff;
+    out[3] = body.length & 0xff;
+    out.set(body, 4);
+    return out;
+  }
+
+  /** Take one complete `u32 BE length || JSON` frame out of `rx.control`. */
+  function mxpyrdTakeControlFrame(rx) {
+    if (rx.control.length < 4) return null;
+    const length =
+      ((rx.control[0] << 24) | (rx.control[1] << 16) | (rx.control[2] << 8) | rx.control[3]) >>> 0;
+    if (length > MXPYRD_MAX_CONTROL_FRAME) {
+      throw new Error(`mxpyrd 控制帧长度 ${length} 超过上限 ${MXPYRD_MAX_CONTROL_FRAME}`);
+    }
+    if (rx.control.length < 4 + length) return null;
+    const body = rx.control.slice(4, 4 + length);
+    rx.control = rx.control.slice(4 + length);
+    return body;
+  }
+
+  /** `tag(1) || u32 BE length || payload` — one mxpyrd relay-pipe message. */
+  function mxpyrdEncodeMessage(tag, payload) {
+    if (payload.length > MXPYRD_MAX_MESSAGE) {
+      throw new Error(`mxpyrd 消息过大（${payload.length} 字节，上限 ${MXPYRD_MAX_MESSAGE}）`);
+    }
+    const out = new Uint8Array(5 + payload.length);
+    out[0] = tag;
+    out[1] = (payload.length >>> 24) & 0xff;
+    out[2] = (payload.length >>> 16) & 0xff;
+    out[3] = (payload.length >>> 8) & 0xff;
+    out[4] = payload.length & 0xff;
+    out.set(payload, 5);
+    return out;
+  }
+
+  /** Take one complete `tag || u32 BE length || payload` message out of `rx.data`. */
+  function mxpyrdTakeDataMessage(rx) {
+    if (rx.data.length < 5) return null;
+    const tag = rx.data[0];
+    const length =
+      ((rx.data[1] << 24) | (rx.data[2] << 16) | (rx.data[3] << 8) | rx.data[4]) >>> 0;
+    if (length > MXPYRD_MAX_MESSAGE) {
+      throw new Error(`mxpyrd 消息长度 ${length} 超过上限 ${MXPYRD_MAX_MESSAGE}`);
+    }
+    if (rx.data.length < 5 + length) return null;
+    const payload = rx.data.slice(5, 5 + length);
+    rx.data = rx.data.slice(5 + length);
+    return { tag, payload };
   }
 
   async function fetchRelayToken() {
@@ -1458,14 +1653,391 @@
   }
 
   /**
-   * One L3 attempt (browser is the offerer; no SDP):
-   *   POST /api/relay-token → signal {type:"relay_token",...} → WS /relay?token=…
-   * Resolves once the relay is open AND carrying peer traffic (or the pair
-   * grace expires); rejects on token/HTTP errors, relay error frames, WS close,
-   * or user cancellation so connectPeer can fall through to L4.
+   * Wire one `/mxpyrd` WebSocket (the native mxpyrd byte stream over WS).
+   *
+   * Phases (the server's writer sends every chunk as one binary WS message, so
+   * both phases need a reassembly buffer):
+   *  - `control`: `u32 BE length || JSON` frames (`paired`, `relay-ack`, …);
+   *  - `relay`: `tag || u32 BE length || payload` app messages, handed to the
+   *    shared `handleRelayBinary` (0x01 text / 0x02 LinkMessage).
+   *
+   * Returns `{ opened, nextControl, sendControl, sendMessage, enterRelay,
+   * dispose }`. `nextControl(timeoutMs)` resolves the next control frame (or
+   * rejects once the socket fails / is disposed).
    */
-  async function performRelayAttempt(target) {
-    const levelText = levelLabel('relay');
+  function attachMxpyrdSocket(ctx, socket) {
+    const rx = { control: new Uint8Array(0), data: new Uint8Array(0) };
+    const queue = [];
+    const waiters = [];
+    let phase = 'control';
+    let openedDone = false;
+    let closeError = null;
+    let openedResolve;
+    let openedReject;
+    const opened = new Promise((resolve, reject) => {
+      openedResolve = resolve;
+      openedReject = reject;
+    });
+    opened.catch(() => {});
+
+    const failAll = (error) => {
+      if (!closeError) closeError = error;
+      if (!openedDone) {
+        openedDone = true;
+        openedReject(error);
+      }
+      while (waiters.length) {
+        const waiter = waiters.shift();
+        clearTimeout(waiter.timer);
+        waiter.reject(error);
+      }
+    };
+    const deliver = (frame) => {
+      const waiter = waiters.shift();
+      if (!waiter) {
+        queue.push(frame);
+        return;
+      }
+      clearTimeout(waiter.timer);
+      waiter.resolve(frame);
+    };
+    const controlError = (fallback) =>
+      ctx.relayError ? new Error(`mxpyrd 服务端错误（${ctx.relayError}）`) : new Error(fallback);
+
+    const link = {
+      get phase() {
+        return phase;
+      },
+      opened,
+      sendControl(frame) {
+        if (!socket || socket.readyState !== WebSocket.OPEN) {
+          throw new Error('mxpyrd 通道尚未打开');
+        }
+        socket.send(mxpyrdEncodeControlFrame(frame));
+      },
+      sendMessage(tag, payload) {
+        if (!socket || socket.readyState !== WebSocket.OPEN) {
+          throw new Error('L3 中继（mxpyrd/WS）尚未连接');
+        }
+        socket.send(mxpyrdEncodeMessage(tag, payload));
+      },
+      nextControl(timeoutMs) {
+        if (queue.length) return Promise.resolve(queue.shift());
+        if (closeError) return Promise.reject(closeError);
+        return new Promise((resolve, reject) => {
+          const waiter = { resolve, reject, timer: null };
+          if (timeoutMs > 0) {
+            waiter.timer = setTimeout(() => {
+              const index = waiters.indexOf(waiter);
+              if (index >= 0) waiters.splice(index, 1);
+              reject(
+                new Error(`mxpyrd 等待对端控制帧超时（${Math.round(timeoutMs / 1000)} 秒）`),
+              );
+            }, timeoutMs);
+          }
+          waiters.push(waiter);
+        });
+      },
+      enterRelay() {
+        phase = 'relay';
+      },
+      dispose(reason) {
+        if (phase === 'closed') return;
+        phase = 'closed';
+        if (ctx.relay === socket) ctx.relay = null;
+        socket.onopen = null;
+        socket.onmessage = null;
+        socket.onclose = null;
+        socket.onerror = null;
+        try {
+          socket.close();
+        } catch (_) {
+          // ignore
+        }
+        failAll(new Error(reason || 'mxpyrd 通道已关闭'));
+      },
+    };
+
+    function drainControl() {
+      while (phase === 'control') {
+        let body;
+        try {
+          body = mxpyrdTakeControlFrame(rx);
+        } catch (error) {
+          addLog('error', describeError(error));
+          failAll(error instanceof Error ? error : new Error(String(error)));
+          return;
+        }
+        if (!body) return;
+        let frame = null;
+        try {
+          frame = JSON.parse(textDecoder.decode(body));
+        } catch (_) {
+          addLog('warn', '收到无法解析的 mxpyrd 控制帧（不是 JSON），已忽略');
+          continue;
+        }
+        if (!frame || typeof frame !== 'object') continue;
+        const type = typeof frame.t === 'string' ? frame.t : '';
+        const message = typeof frame.msg === 'string' ? frame.msg : '';
+        if (type === 'error') {
+          ctx.relayError = message || 'mxpyrd error';
+          addLog('error', `mxpyrd 服务端错误：${ctx.relayError}`);
+        } else if (type === 'ping') {
+          try {
+            link.sendControl({ t: 'pong' });
+          } catch (_) {
+            // the socket already went away; `onclose` reports it
+          }
+          continue;
+        }
+        deliver({ t: type, msg: message, raw: frame });
+      }
+    }
+
+    function drainData() {
+      while (phase === 'relay') {
+        let message;
+        try {
+          message = mxpyrdTakeDataMessage(rx);
+        } catch (error) {
+          addLog('error', describeError(error));
+          failAll(error instanceof Error ? error : new Error(String(error)));
+          return;
+        }
+        if (!message) return;
+        // Re-use the legacy decode path verbatim: `tag || payload`.
+        const frame = new Uint8Array(1 + message.payload.length);
+        frame[0] = message.tag;
+        frame.set(message.payload, 1);
+        handleRelayBinary(ctx, frame);
+      }
+    }
+
+    const pushBytes = (bytes) => {
+      if (ctx.closing || phase === 'closed') return;
+      if (phase === 'control') {
+        rx.control = concatBytes(rx.control, bytes);
+        drainControl();
+        return;
+      }
+      if (phase !== 'relay') return;
+      rx.data = concatBytes(rx.data, bytes);
+      drainData();
+    };
+
+    socket.onopen = () => {
+      if (openedDone || ctx.closing) return;
+      openedDone = true;
+      openedResolve();
+    };
+    socket.onerror = () => {
+      if (ctx.closing) return;
+      addLog('warn', 'L3 中继（mxpyrd/WS）WebSocket 报告错误');
+      failAll(controlError('mxpyrd WebSocket 连接错误'));
+    };
+    socket.onclose = (event) => {
+      if (ctx.closing || phase === 'closed') return;
+      const code = event && typeof event.code === 'number' ? event.code : 0;
+      const detail = ctx.relayError || (event && event.reason ? String(event.reason) : '');
+      const error = new Error(
+        `mxpyrd 连接已关闭${detail ? '：' + detail : code ? `（code=${code}）` : ''}`,
+      );
+      failAll(error);
+      if (phase === 'relay' && ctx.state === 'connected' && state.activeAttempt === ctx) {
+        endSession(ctx, error.message);
+      }
+    };
+    socket.onmessage = (event) => {
+      if (ctx.closing) return;
+      const data = event.data;
+      if (typeof data === 'string') {
+        // The server only sends binary frames; treat stray text as stream bytes.
+        pushBytes(textEncoder.encode(data));
+        return;
+      }
+      if (typeof Blob !== 'undefined' && data instanceof Blob) {
+        data
+          .arrayBuffer()
+          .then((buffer) => pushBytes(new Uint8Array(buffer)))
+          .catch((error) => addLog('warn', '读取 mxpyrd WebSocket 消息失败：' + describeError(error)));
+        return;
+      }
+      if (data instanceof ArrayBuffer) {
+        pushBytes(new Uint8Array(data));
+        return;
+      }
+      if (ArrayBuffer.isView(data)) {
+        pushBytes(new Uint8Array(data.buffer, data.byteOffset, data.byteLength));
+      }
+    };
+
+    return link;
+  }
+
+  /**
+   * Ask the server for a one-shot relay token. When the legacy endpoint is gone
+   * (`--legacy-relay off` → 404/405/410) the mxpyrd carrier does not need it:
+   * mint 32 random bytes locally (mxpyrd only mixes the token into the room key).
+   * The legacy carrier still needs a server token.
+   */
+  async function acquireL3Token(carrier) {
+    try {
+      const payload = await fetchRelayToken();
+      return Object.assign({ source: 'server' }, payload);
+    } catch (error) {
+      const status = error && typeof error.status === 'number' ? error.status : 0;
+      const legacyGone = status === 404 || status === 405 || status === 410;
+      if (carrier !== L3_CARRIER_LEGACY && legacyGone) {
+        addLog(
+          'warn',
+          `POST /api/relay-token 不可用（HTTP ${status}，服务端可能以 --legacy-relay off 启动）：本地生成 32 字节随机 token 供 mxpyrd 使用。`,
+        );
+        return {
+          source: 'local',
+          token: localRelayToken(),
+          relay_path: '',
+          expires_in_secs: null,
+          pair_timeout_secs: null,
+          device_id: state.ownId,
+        };
+      }
+      throw error;
+    }
+  }
+
+  /** Which carrier this attempt uses; throws when `?l3=mxpyrd` cannot work here. */
+  function resolveL3Carrier() {
+    if (state.l3Carrier === L3_CARRIER_LEGACY) return L3_CARRIER_LEGACY;
+    if (mxpyrdSupported()) return L3_CARRIER_MXPYRD;
+    if (state.l3Carrier === L3_CARRIER_MXPYRD) {
+      throw new Error(
+        '本页无法使用 mxpyrd（WebCrypto crypto.subtle 只在安全上下文可用：https 或 localhost/127.0.0.1）；请用 ?l3=legacy 或经 TLS 打开。',
+      );
+    }
+    addLog('warn', 'WebCrypto 不可用（非安全上下文）：L3 走旧 WS /relay。');
+    return L3_CARRIER_LEGACY;
+  }
+
+  /**
+   * mxpyrd handshake (viewer/offerer side): `connect{key,mode:"relay",ver:2}` →
+   * `paired` → `relay` → `relay-ack` → raw `tag || len || payload` pipe.
+   * Retries `connect` while the server answers `error: offline` (the host may not
+   * have registered yet) until MXPYRD_PAIR_WAIT_MS runs out.
+   */
+  async function performMxpyrdHandshake(ctx, token, race, phase) {
+    const key = await race(mxpyrdRoomKey(token));
+    const url = `${state.relayBase}${MXPYRD_PATH}`;
+    addLog(
+      'system',
+      `mxpyrd 房间键 ${key.slice(0, 12)}…（sha256("mxpyrd-room-v1\\0" + "sglink" + "\\0" + token) 的十六进制，共 64 字符）`,
+    );
+    addLog('system', `正在连接 L3 中继（mxpyrd/WS）${url}（ver ${MXPYRD_VERSION}）…`);
+    phase('正在连接 /mxpyrd…');
+    const deadline = Date.now() + MXPYRD_PAIR_WAIT_MS;
+    for (let attempt = 1; ; attempt += 1) {
+      const remaining = deadline - Date.now();
+      if (remaining <= 0) {
+        throw new Error(
+          `mxpyrd ${Math.round(MXPYRD_PAIR_WAIT_MS / 1000)} 秒内没有收到 paired`,
+        );
+      }
+      const socket = new WebSocket(url);
+      socket.binaryType = 'arraybuffer';
+      ctx.relay = socket;
+      const link = attachMxpyrdSocket(ctx, socket);
+      ctx.mxpyrdLink = link;
+      let reply;
+      try {
+        await race(link.opened);
+        link.sendControl({ t: 'connect', key, mode: MXPYRD_VIEWER_MODE, ver: MXPYRD_VERSION });
+        reply = await race(link.nextControl(Math.max(1, deadline - Date.now())));
+      } catch (error) {
+        link.dispose('mxpyrd 连接失败');
+        throw error;
+      }
+      if (reply.t === 'paired') {
+        addLog('system', `mxpyrd 已配对（paired，第 ${attempt} 次 connect）…`);
+        break;
+      }
+      const message = reply.msg || reply.t || 'unknown';
+      const retryable = reply.t === 'error' && /offline|no.?answer/i.test(message);
+      if (retryable && deadline - Date.now() > MXPYRD_RETRY_MS) {
+        addLog('system', `mxpyrd 对端尚未注册（${message}）；${MXPYRD_RETRY_MS} ms 后重试 connect…`);
+        link.dispose('mxpyrd 重试');
+        await race(delay(MXPYRD_RETRY_MS));
+        continue;
+      }
+      link.dispose('mxpyrd connect 失败');
+      throw new Error(`mxpyrd connect 失败（${message}）`);
+    }
+
+    const link = ctx.mxpyrdLink;
+    phase('mxpyrd 已配对，正在切换到 relay…');
+    addLog('system', '正在发送 mxpyrd relay，等待 relay-ack…');
+    try {
+      link.sendControl({ t: 'relay' });
+    } catch (error) {
+      throw error instanceof Error ? error : new Error(String(error));
+    }
+    const ack = await race(link.nextControl(MXPYRD_RELAY_ACK_WAIT_MS));
+    if (ack.t !== 'relay-ack') {
+      throw new Error(`mxpyrd 期望 relay-ack，收到 ${ack.t}${ack.msg ? '（' + ack.msg + '）' : ''}`);
+    }
+    link.enterRelay();
+    ctx.relayPaired = 'relay-ack';
+    addLog(
+      'system',
+      'mxpyrd relay-ack 已收到：已切换为裸字节管道（0x01=文本 / 0x02=二进制 + u32 大端长度）。',
+    );
+  }
+
+  /** Legacy `/relay?token=` handshake with an already issued token. */
+  async function performLegacyRelayHandshake(ctx, token, tokenInfo, race, phase) {
+    const relayPath =
+      tokenInfo && typeof tokenInfo.relay_path === 'string' && tokenInfo.relay_path.startsWith('/')
+        ? tokenInfo.relay_path
+        : `/relay?token=${encodeURIComponent(token)}`;
+    const pairTimeoutSecs =
+      tokenInfo &&
+      Number.isFinite(Number(tokenInfo.pair_timeout_secs)) &&
+      Number(tokenInfo.pair_timeout_secs) > 0
+        ? Number(tokenInfo.pair_timeout_secs)
+        : RELAY_PAIR_TIMEOUT_FALLBACK_SECS;
+    ctx.relayProto = L3_CARRIER_LEGACY;
+    const url = `${state.relayBase}${relayPath}`;
+    addLog('system', `正在连接 L3 中继 ${url.replace(/token=[^&]+/, 'token=<redacted>')} …`);
+    phase('正在连接旧 WS /relay…');
+    const socket = new WebSocket(url);
+    socket.binaryType = 'arraybuffer';
+    ctx.relay = socket;
+    const { opened, paired } = attachRelaySocket(
+      ctx,
+      socket,
+      pairTimeoutSecs * 1000 + RELAY_PAIR_SLACK_MS,
+    );
+    await race(opened);
+    addLog(
+      'system',
+      'L3 /relay WebSocket 已打开；等待对端加入配对（收到首个对端帧或服务端报错/关闭）…',
+    );
+    phase('已打开 /relay，等待对端加入配对…');
+    await race(paired);
+  }
+
+  /**
+   * One L3 attempt (browser is always the offerer; no SDP).
+   *
+   *   token (POST /api/relay-token, or 32 local random bytes when that endpoint
+   *   is gone) → signal {type:"relay_token",...} → carrier:
+   *     mxpyrd: `ws /mxpyrd` + `connect`/`paired`/`relay`/`relay-ack`;
+   *     legacy: `ws /relay?token=` (also the automatic fallback after
+   *             MXPYRD_PAIR_WAIT_MS, and forced by `?l3=legacy`).
+   *
+   * Resolves once the chosen carrier is carrying peer traffic; rejects on
+   * token/HTTP errors, server error frames, WS close, or cancellation so
+   * connectPeer can fall through to L4.
+   */
+  async function performL3Attempt(target) {
     const ctx = {
       peerId: target,
       level: 'relay',
@@ -1482,9 +2054,12 @@
       rejectAbort: null,
       abort: null,
       relay: null,
+      // 'mxpyrd' | 'legacy' — set before the carrier handshake starts.
+      relayProto: L3_CARRIER_LEGACY,
       relayError: '',
       relayPaired: null,
       relayGraceTimer: null,
+      mxpyrdLink: null,
     };
     ctx.abortPromise = new Promise((_, reject) => {
       ctx.rejectAbort = reject;
@@ -1497,64 +2072,86 @@
 
     const race = (promise) => Promise.race([promise, ctx.abortPromise]);
     const phase = (text) => {
-      state.phase = `${levelText} · ${text}`;
+      // The carrier label follows `ctx.relayProto`, so an mxpyrd → /relay
+      // fallback shows the path actually in use.
+      state.phase = `${levelLabel('relay', ctx)} · ${text}`;
       renderConn();
     };
 
     try {
+      const carrier = resolveL3Carrier();
+      ctx.relayProto = carrier;
+      addLog(
+        'system',
+        `L3 载具：${l3CarrierLabel(carrier)}（?l3= 可切到 ${carrier === L3_CARRIER_MXPYRD ? 'legacy' : 'mxpyrd'}）`,
+      );
       phase('正在申请一次性 relay token…');
-      const offer = await race(fetchRelayToken());
-      const token = offer && typeof offer.token === 'string' ? offer.token : '';
-      if (!token) throw new Error('POST /api/relay-token 响应缺少 token');
-      const relayPath =
-        offer && typeof offer.relay_path === 'string' && offer.relay_path.startsWith('/')
-          ? offer.relay_path
-          : `/relay?token=${encodeURIComponent(token)}`;
-      const pairTimeoutSecs =
-        Number.isFinite(Number(offer.pair_timeout_secs)) && Number(offer.pair_timeout_secs) > 0
-          ? Number(offer.pair_timeout_secs)
-          : RELAY_PAIR_TIMEOUT_FALLBACK_SECS;
-      const expiresInSecs = Number.isFinite(Number(offer.expires_in_secs))
-        ? Number(offer.expires_in_secs)
+      const tokenInfo = await race(acquireL3Token(carrier));
+      const token = tokenInfo && typeof tokenInfo.token === 'string' ? tokenInfo.token : '';
+      if (!token) throw new Error('relay token 为空（POST /api/relay-token 响应缺少 token）');
+      const expiresInSecs = Number.isFinite(Number(tokenInfo.expires_in_secs))
+        ? Number(tokenInfo.expires_in_secs)
         : null;
+      const pairTimeoutSecs =
+        Number.isFinite(Number(tokenInfo.pair_timeout_secs)) &&
+        Number(tokenInfo.pair_timeout_secs) > 0
+          ? Number(tokenInfo.pair_timeout_secs)
+          : RELAY_PAIR_TIMEOUT_FALLBACK_SECS;
+      const relayPath =
+        typeof tokenInfo.relay_path === 'string' && tokenInfo.relay_path.startsWith('/')
+          ? tokenInfo.relay_path
+          : '';
+      if (carrier === L3_CARRIER_LEGACY) {
+        addLog(
+          'system',
+          `已申请 L3 relay token（有效期 ${expiresInSecs == null ? '?' : expiresInSecs} 秒，配对超时 ${pairTimeoutSecs} 秒，relay_path ${relayPath.replace(/token=[^&]+/, 'token=<redacted>')}）`,
+        );
+      } else {
+        addLog(
+          'system',
+          `已取得 L3 relay token（来源：${tokenInfo.source === 'local' ? '本地随机 32 字节' : 'POST /api/relay-token'}；mxpyrd 不校验 token，只把它揉进房间键）`,
+        );
+      }
+      // Keep the signal payload field-compatible with `RelayTokenOffer`
+      // (packages/core/sglink-link/src/signal.rs): the answerer needs the token
+      // for whichever carrier it ends up using.
       const data = {
         type: 'relay_token',
         token,
-        relay_path: relayPath,
+        relay_path: relayPath || null,
         expires_in_secs: expiresInSecs,
         pair_timeout_secs: pairTimeoutSecs,
-        device_id: offer.device_id || state.ownId,
+        device_id: tokenInfo.device_id || state.ownId,
       };
-      addLog(
-        'system',
-        `已申请 L3 relay token（有效期 ${expiresInSecs == null ? '?' : expiresInSecs} 秒，配对超时 ${pairTimeoutSecs} 秒，relay_path ${relayPath.replace(/token=[^&]+/, 'token=<redacted>')}）`,
-      );
-      phase('正在发送 relay_token 并连接 /relay…');
+      phase('正在发送 relay_token 并连接 L3 中继…');
       await race(wsRequest({ type: 'signal', to: target, data }));
       addLog(
         'system',
-        `已发送 relay_token → ${target}（RelayTokenOffer，type=relay_token；等待对端加入同一 token 的 /relay 配对）`,
+        `已发送 relay_token → ${target}（RelayTokenOffer，type=relay_token；等待对端加入同一房间配对）`,
       );
       if (ctx.aborted || ctx.closing) throw cancelledError('连接已取消');
       if (state.activeAttempt !== ctx) throw cancelledError('连接已被新的尝试替换');
 
-      const url = `${state.relayBase}${relayPath}`;
-      addLog('system', `正在连接 L3 中继 ${url.replace(/token=[^&]+/, 'token=<redacted>')} …`);
-      const socket = new WebSocket(url);
-      socket.binaryType = 'arraybuffer';
-      ctx.relay = socket;
-      const { opened, paired } = attachRelaySocket(
-        ctx,
-        socket,
-        pairTimeoutSecs * 1000 + RELAY_PAIR_SLACK_MS,
-      );
-      await race(opened);
-      addLog(
-        'system',
-        'L3 /relay WebSocket 已打开；等待对端加入配对（收到首个对端帧或服务端报错/关闭）…',
-      );
-      phase('已打开 /relay，等待对端加入配对…');
-      await race(paired);
+      if (carrier === L3_CARRIER_MXPYRD) {
+        try {
+          await performMxpyrdHandshake(ctx, token, race, phase);
+        } catch (error) {
+          if (isCancelled(error) || ctx.aborted || ctx.closing) throw error;
+          if (state.activeAttempt !== ctx) throw error;
+          addLog(
+            'warn',
+            `L3 中继（mxpyrd/WS）未连通（${describeError(error)}）；用同一 token 回退旧 WS /relay …`,
+          );
+          const staleLink = ctx.mxpyrdLink;
+          ctx.mxpyrdLink = null;
+          if (staleLink) staleLink.dispose('回退旧 WS /relay');
+          ctx.relay = null;
+          ctx.relayError = '';
+          await performLegacyRelayHandshake(ctx, token, tokenInfo, race, phase);
+        }
+      } else {
+        await performLegacyRelayHandshake(ctx, token, tokenInfo, race, phase);
+      }
 
       ctx.state = 'connected';
       state.phase = '';
@@ -1562,7 +2159,9 @@
       state.connNote = '';
       addLog(
         'system',
-        `已连接 ${target} · ${levelText} · 本机发放 relay_token 并通过 /relay WebSocket 双向转发（tag 0x02=二进制 / 0x01=文本）`,
+        `已连接 ${target} · ${levelLabel('relay', ctx)} · 本机发放 relay_token 并双向转发（tag 0x02=二进制 / 0x01=文本${
+          ctx.relayProto === L3_CARRIER_MXPYRD ? ' + u32 大端长度，mxpyrd 管道' : ''
+        }）`,
       );
       renderConn();
       return ctx;
@@ -1635,8 +2234,10 @@
   }
 
   /**
-   * Connect to `rawTarget`: L2 P2P → L3 self-hosted relay (WebSocket /relay)
-   * → L4 TURN. `?l3=1` / the UI checkbox skips L2; L4 stays the last fallback.
+   * Connect to `rawTarget`: L2 P2P → L3 self-hosted relay (mxpyrd `/mxpyrd`
+   * WebSocket by default, legacy `/relay?token=` as the fallback) → L4 TURN.
+   * `?l3=1` / the UI checkbox skips L2; `?l3=legacy` / `?l3=mxpyrd` pin the L3
+   * carrier; L4 stays the last fallback.
    */
   async function connectPeer(rawTarget) {
     const target = normalizeDeviceId(rawTarget);
@@ -1685,7 +2286,7 @@
 
     addLog(
       'system',
-      `开始连接 ${target}（本机 ${state.ownId}；${attemptRole === 'offerer' ? '本机发起 → offerer（发 rtc_offer）' : '应答暂存 offer → answerer（回 rtc_answer）'}${state.forceRelay ? '；已强制走 L3 TCP 中继，跳过 L2' : ''}）`,
+      `开始连接 ${target}（本机 ${state.ownId}；${attemptRole === 'offerer' ? '本机发起 → offerer（发 rtc_offer）' : '应答暂存 offer → answerer（回 rtc_answer）'}${state.forceRelay ? '；已强制走 L3 中继，跳过 L2' : ''}）`,
     );
     renderConn();
 
@@ -1713,7 +2314,7 @@
       // 3. L2 P2P: STUN 9585 + host candidates, plain rtc_offer/rtc_answer.
       let l2Error = null;
       if (state.forceRelay) {
-        addLog('system', '已启用「强制走 L3 TCP 中继」（?l3=1 / UI 复选框）：跳过 L2 P2P。');
+        addLog('system', '已启用「强制走 L3 中继」（?l3=1 / UI 复选框）：跳过 L2 P2P。');
       } else {
         state.phase = 'L2 P2P：正在建立 WebRTC 连接…';
         renderConn();
@@ -1733,25 +2334,26 @@
       }
       if (runId !== state.runToken) return;
 
-      // 3.5. L3 TCP relay over WebSocket: always as the offerer (no SDP).
-      //   POST /api/relay-token → signal {type:"relay_token",...} → WS /relay?token=…
-      // `accept_incoming` hosts take the relay_token directly and join /relay.
-      state.phase = 'L3 TCP 中继（WebSocket）：正在申请 relay token…';
+      // 3.5. L3 self-hosted relay: always as the offerer (no SDP).
+      //   token → signal {type:"relay_token",...} → mxpyrd `/mxpyrd` WS (default)
+      //   or the legacy `/relay?token=` WS (fallback / `?l3=legacy`).
+      // `accept_incoming` hosts take the relay_token directly and join the room.
+      state.phase = 'L3 中继：正在申请 relay token…';
       renderConn();
       let l3Error = null;
       try {
-        await performRelayAttempt(target);
+        await performL3Attempt(target);
         return;
       } catch (error) {
         if (isCancelled(error) || runId !== state.runToken) return;
         l3Error = error;
-        addLog('error', `L3 TCP 中继（WebSocket）失败：${describeError(error)}`);
+        addLog('error', `L3 中继失败：${describeError(error)}`);
       }
       if (runId !== state.runToken) return;
 
       const priorFailures = [
         l2Error ? `L2 P2P 未连通（${describeError(l2Error)}）` : null,
-        l3Error ? `L3 TCP 中继（WebSocket）未连通（${describeError(l3Error)}）` : null,
+        l3Error ? `L3 中继未连通（${describeError(l3Error)}）` : null,
       ]
         .filter(Boolean)
         .join('；');
@@ -1838,10 +2440,10 @@
     els.pillDc.className = 'pill' + (ready ? ' on' : '');
     if (ctx && ctx.transport === 'relay') {
       els.pillDcText.textContent = ready
-        ? 'L3 /relay 已连接'
+        ? `L3 ${l3PathLabel(ctx)} 已连接`
         : ctx.relay
-          ? `/relay ${socketStateLabel(ctx.relay)}`
-          : '/relay 未连接';
+          ? `${l3PathLabel(ctx)} ${socketStateLabel(ctx.relay)}`
+          : `${l3PathLabel(ctx)} 未连接`;
     } else {
       els.pillDcText.textContent = ready
         ? 'DataChannel 已打开'
@@ -1851,7 +2453,7 @@
     }
     els.composerHint.textContent = ready
       ? 'Enter 发送文本消息 · Shift+Enter 换行 · 画面：点击=Tap、拖动=Swipe、聚焦后按键=Key/Text'
-      : '连接建立并打开传输通道（DataChannel 或 L3 /relay）后才能收发消息与发送输入。';
+      : '连接建立并打开传输通道（DataChannel 或 L3 中继）后才能收发消息与发送输入。';
   }
 
   function updateDeviceButtons() {
@@ -1874,7 +2476,7 @@
     if (state.activeAttempt) {
       hint.textContent =
         state.activeAttempt.level === 'relay'
-          ? `当前会话：L3 TCP 中继（WebSocket）· 本机作为发起方发放 relay_token 并连接 /relay · 对方 ${state.activeAttempt.peerId}`
+          ? `当前会话：${levelLabel('relay', state.activeAttempt)} · 本机作为发起方发放 relay_token 并连接 ${l3PathLabel(state.activeAttempt)} · 对方 ${state.activeAttempt.peerId}`
           : `当前会话：${state.activeAttempt.role === 'offerer' ? '本机为 offerer（发 rtc_offer）' : '本机为 answerer（回 rtc_answer）'} · 对方 ${state.activeAttempt.peerId}`;
       hint.dataset.kind = 'active';
       return;
@@ -1886,7 +2488,8 @@
         hint.textContent = `待应答的 offer：${offers.map((offer) => offer.from).join('、')}（已暂存 60 秒）；填入对方设备 ID 后点击「连接」即以 answerer 应答。`;
         hint.dataset.kind = 'info';
       } else {
-        hint.textContent = '填写对方设备 ID 后点击「连接」：本机是发起方，先 L2 P2P（发 rtc_offer），失败后走 L3 TCP 中继（relay_token → WebSocket /relay），再走 L4 TURN。';
+        hint.textContent =
+          '填写对方设备 ID 后点击「连接」：本机是发起方，先 L2 P2P（发 rtc_offer），失败后走 L3 中继（relay_token → mxpyrd/WS，回退旧 /relay），再走 L4 TURN。';
         hint.dataset.kind = '';
       }
       return;
@@ -1909,8 +2512,8 @@
       return;
     }
     hint.textContent = state.forceRelay
-      ? '本机发起连接 → 已强制走 L3 TCP 中继（WebSocket /relay），跳过 L2；L3 不需要 offer/answer（relay_token 经 /ws 发给对端）。'
-      : '本机发起连接 → 本机作为 offerer（发 rtc_offer）；L2 失败后自动尝试 L3 TCP 中继（WebSocket /relay）；不再按 device_id 字典序决定角色。';
+      ? `本机发起连接 → 已强制走 ${l3CarrierLabel(state.l3Carrier)}，跳过 L2；L3 不需要 offer/answer（relay_token 经 /ws 发给对端）。`
+      : `本机发起连接 → 本机作为 offerer（发 rtc_offer）；L2 失败后自动尝试 ${l3CarrierLabel(state.l3Carrier)}（?l3=legacy 可强制旧 /relay）；不再按 device_id 字典序决定角色。`;
     hint.dataset.kind = 'info';
   }
 
@@ -1923,7 +2526,9 @@
     let pillText = '未连接';
     if (connected) {
       pillClass = 'pill on';
-      pillText = `已连接 · ${ctx.level === 'turn' ? 'TURN' : ctx.level === 'relay' ? 'L3 中继' : 'P2P'}`;
+      pillText = `已连接 · ${
+        ctx.level === 'turn' ? 'TURN' : ctx.level === 'relay' ? `L3 ${l3PathLabel(ctx)}` : 'P2P'
+      }`;
     } else if (busy) {
       pillClass = 'pill busy';
       pillText = '连接中…';
@@ -1941,8 +2546,8 @@
       title = `已连接 ${ctx.peerId}`;
       sub =
         ctx.level === 'relay'
-          ? `${levelLabel(ctx.level)} · 本机发起（relay_token → /relay 配对）`
-          : `${levelLabel(ctx.level)} · ${
+          ? `${levelLabel(ctx.level, ctx)} · 本机发起（relay_token → ${l3PathLabel(ctx)} 配对）`
+          : `${levelLabel(ctx.level, ctx)} · ${
               ctx.role === 'offerer' ? 'offerer（本机发起）' : 'answerer（应答对端 offer）'
             }`;
       if (ctx.pc && ctx.pc.connectionState === 'disconnected') {
@@ -1975,7 +2580,7 @@
           : 'answerer（回 answer）'
       : '—';
     els.factLevel.textContent = factCtx
-      ? levelLabel(factCtx.level) + (factCtx.state === 'connecting' ? '（进行中）' : '')
+      ? levelLabel(factCtx.level, factCtx) + (factCtx.state === 'connecting' ? '（进行中）' : '')
       : '—';
     els.factIce.textContent =
       factCtx && factCtx.transport === 'relay'
@@ -1986,7 +2591,7 @@
     els.factDc.textContent =
       factCtx && factCtx.transport === 'relay'
         ? factCtx.relay
-          ? `${socketStateLabel(factCtx.relay)} · /relay`
+          ? `${socketStateLabel(factCtx.relay)} · ${l3PathLabel(factCtx)}`
           : '—'
         : factCtx && factCtx.dc
           ? `${factCtx.dc.readyState} · ${factCtx.dc.label || 'sglink'}`
@@ -2858,7 +3463,7 @@
       addLog(
         'warn',
         ctx && ctx.transport === 'relay'
-          ? 'L3 /relay 尚未连接，输入事件未发送。'
+          ? `${l3CarrierLabel(ctx.relayProto)} 尚未连接，输入事件未发送。`
           : 'DataChannel 尚未打开，输入事件未发送。',
       );
       return false;
@@ -2977,7 +3582,7 @@
       addLog(
         'warn',
         ctx && ctx.transport === 'relay'
-          ? 'L3 /relay 尚未连接，消息未发送。'
+          ? `${l3CarrierLabel(ctx && ctx.relayProto)} 尚未连接，消息未发送。`
           : 'DataChannel 尚未打开，消息未发送。',
       );
       return;
@@ -3001,7 +3606,7 @@
       addLog(
         'warn',
         ctx && ctx.transport === 'relay'
-          ? 'L3 /relay 尚未连接，二进制帧未发送。'
+          ? `${l3CarrierLabel(ctx && ctx.relayProto)} 尚未连接，二进制帧未发送。`
           : 'DataChannel 尚未打开，二进制帧未发送。',
       );
       return;
@@ -3474,7 +4079,7 @@
         addLog(
           'system',
           state.forceRelay
-            ? '已勾选「强制走 TCP 中继」：下次连接将跳过 L2 P2P，直接尝试 L3 WebSocket /relay。'
+            ? '已勾选「强制走 TCP 中继」：下次连接将跳过 L2 P2P，直接尝试 L3 中继（mxpyrd/WS，回退旧 /relay）。'
             : '已取消「强制走 TCP 中继」：下次连接恢复 L2 P2P → L3 → L4 TURN 顺序。',
         );
         renderRoleHint();
@@ -3532,7 +4137,7 @@
     renderConn();
     addLog(
       'system',
-      `SgLink Web 客户端已加载（API ${state.apiBase} · 信令 ${state.wsUrl} · L3 中继 ${state.relayBase}/relay${state.forceRelay ? ' · 已强制走 L3' : ''}）。`,
+      `SgLink Web 客户端已加载（API ${state.apiBase} · 信令 ${state.wsUrl} · ${l3CarrierLabel(state.l3Carrier)} ${state.relayBase}${state.l3Carrier === L3_CARRIER_LEGACY ? '/relay' : MXPYRD_PATH}${state.forceRelay ? ' · 已强制走 L3' : ''}）。`,
     );
     addLog('system', `本机设备 ID：${state.ownId}；正在自动注册信令（无需登录）…`);
     if (typeof console !== 'undefined' && typeof console.info === 'function') {

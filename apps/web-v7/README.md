@@ -31,11 +31,13 @@
 |---|---|
 | [`index.html`](index.html) | 单页结构：侧栏 + 4 张卡片（01 本机身份 / 02 账号与设备 / 03 连接目标 / 04 会话）；无内联脚本/样式 |
 | [`styles.css`](styles.css) | 全部样式（SgLink v4 的浅色卡片 + 深海军蓝侧栏 + 蓝色强调）；由服务端以 `/app.css`（别名 `/styles.css`）提供 |
-| [`app.js`](app.js) | 全部逻辑（原生 JS，无依赖、无打包）：WS 信令、WebRTC、DataChannel、**L3 `/relay` WebSocket 传输**、账号/设备 API、DOM 渲染 |
+| [`app.js`](app.js) | 全部逻辑（原生 JS，无依赖、无打包）：WS 信令、WebRTC、DataChannel、**L3 中继（默认 mxpyrd `/mxpyrd` WS，回退旧 `/relay` WS）**、账号/设备 API、DOM 渲染 |
 | [`favicon.svg`](favicon.svg) | 小图标（蓝色 `sg`） |
 | 截图归档 | **统一在 [`docs/design/live/`](../../docs/design/live/)（现存 `50–52`、`61`）**；`apps/web-v7/screenshots/` 仅为 CDP 测试脚本的临时输出，**不入库**（见 `.gitignore`）。说明：`50-…-account-devices`（登录+设备列表）、`51-…-interop-connected`（WP9a 与 Rust `web_peer` 互通）、`52-…-video-host-stream`（WebCodecs 解码）、`61-…-l3-relay`（L3 `/relay` 解码）。**2026-12-27 精简**：原 `53/54`（WebCodecs 输入/整页）与 `62/63`（L3 输入/整页）已按 [调研-文档精简清单](../../docs/调研-文档精简清单.md) §3.1 删除（零引用历史截图）；截图引用请写真实文件名 |
 | [`tests/video-input-cdp.mjs`](tests/video-input-cdp.mjs) | WP9b 端到端脚本（Node 24 + 原生 CDP/WebSocket，无第三方依赖）：起 headless Chrome + `web_host_stream`，验证 canvas 像素、Tap/Swipe/Key/Text、`INPUT`/`SUMMARY` 与截图 |
 | [`tests/l3-relay-cdp.mjs`](tests/l3-relay-cdp.mjs) | WP9c 端到端脚本：必要时自起 `sglink-server`，headless Chrome 打开 `/app?server=…&l3=1`（跳过 L2）+ `web_host_stream --l3-only`；断言 `level=TcpRelay`、WebCodecs 画面、`0x02` 前缀输入到达、`SUMMARY` 与截图 |
+| [`tests/l3-mxpyrd-wire.mjs`](tests/l3-mxpyrd-wire.mjs) | **WP20b 协议级**（Node，无浏览器）：Node TCP host（裸 9585）+ Node WS viewer（`/mxpyrd`）配对，验证房间键、`registered`/`incoming`/`paired`/`relay`/`relay-ack`、`0x02 \|\| u32 len` 双向、`0x01` 文本、`status.n` |
+| [`tests/l3-mxpyrd-cdp.mjs`](tests/l3-mxpyrd-cdp.mjs) | **WP20b 端到端**（headless Chrome CDP）：页面 `?l3=1&l3proto=mxpyrd` ↔ Node TCP mxpyrd host；日志/面板、双向字节、`Input` LinkMessage、**mxpyrd→旧 `/relay` 回退**；`LEGACY_RELAY=off SKIP_FALLBACK=1` 可测本地 token 路径 |
 | [`../../packages/domain/sglink-server/src/pages.rs`](../../packages/domain/sglink-server/src/pages.rs) | 9589 静态托管：`include_str!` 内嵌上述文件（**运行时不需要 `apps/web-v7/` 存在**） |
 | [`../../packages/core/sglink-flow/examples/web_peer.rs`](../../packages/core/sglink-flow/examples/web_peer.rs) | 可选示例：Rust `FlowClient` 对端（仅 L2），用于与浏览器做 DataChannel 文本/二进制往返（WP9a） |
 | [`../../packages/core/sglink-flow/examples/web_host_stream.rs`](../../packages/core/sglink-flow/examples/web_host_stream.rs) | WP9b/WP9c 示例：Rust `HostSession`（`TestPatternSource` + OpenH264 `StreamSender` + `MockInjector`）被动接入浏览器 L2 `rtc_offer` 或（`--l3`/`--l3-only`）L3 `relay_token`，发 H.264 帧、收 `InputEvent`，打印 `SUMMARY` / `INPUT <json>` |
@@ -119,6 +121,12 @@ node apps/web-v7/tests/l3-relay-cdp.mjs
 `?l3=1` / 勾选「强制走 TCP 中继」）。`--l3-only` 时 `ACCEPTED` 行会打印
 `level=TcpRelay transport=TCP 中继`。页面端 `?l3=1` 与复选框联动（勾选状态会同步到
 `state.forceRelay`，也可运行中勾选后点击「连接」）。
+
+**WP20b（2026-12-28）**：页面 L3 默认载具改为 **mxpyrd（`GET /mxpyrd` WS）**，旧 `/relay` 自动回退；
+`?l3=legacy` 钉旧路径、`?l3=mxpyrd` 钉新路径（`?l3proto=` 同义，可与 `?l3=1` 组合）。
+`web_host_stream --l3-only` 的 Rust 端默认 `relay_proto=auto`（先 mxpyrd host，3/5 预算后回退旧 `/relay`），
+所以它与新版页面直接走 mxpyrd；`l3-relay-cdp.mjs` 已加 `l3proto=legacy` 以继续覆盖旧 `/relay` 路径。
+新增验证：`node apps/web-v7/tests/l3-mxpyrd-wire.mjs`（13/13）、`node apps/web-v7/tests/l3-mxpyrd-cdp.mjs`（28/28）。
 
 ## 3. 页面功能
 
@@ -214,23 +222,29 @@ stunUrl = `stun:${location.hostname}:9585`
 ### 5.4 连接顺序与 L4 TURN 兜底（计划内；成功路径未用真实 coturn 验证）
 
 页面点「连接」后：`ensureSignaling` → `lookup` 预检（离线立即提示）→ **L2 P2P** →
-**L3 WebSocket 中继（§5.5）** → **L4 TURN**。`?l3=1` / 勾选「强制走 TCP 中继」跳过 L2
-（`state.forceRelay`），L3 失败后仍会尝试 L4。
+**L3 中继（默认 mxpyrd `/mxpyrd` WS，§5.6；旧 `/relay` WS 回退，§5.5）** → **L4 TURN**。
+`?l3=1` / 勾选「强制走 TCP 中继」跳过 L2（`state.forceRelay`），L3 失败后仍会尝试 L4。
+`?l3=legacy` / `?l3=mxpyrd`（或 `?l3proto=`）可钉住 L3 载具。
 
 1. L2 `RTCPeerConnection({iceServers:[{urls:["stun:<host>:9585"]}]})`，不带 TURN（§5.2）；
-2. L2 失败（等待 SDP 超时 / ICE 失败 / DataChannel 未打开）→ 先尝试 L3（§5.5）；
+2. L2 失败（等待 SDP 超时 / ICE 失败 / DataChannel 未打开）→ 先尝试 L3（§5.6 mxpyrd，失败再用同一 token 回退 §5.5 旧 `/relay`）；
 3. L3 失败（HTTP/relay token 错误 / 服务端 error 帧 / 配对超时 / WS 关闭）→
    `POST /api/turn-credentials`（公开接口，body `{"device_id":"<own>"}`，无 Authorization）；
 4. 200 → 用 `username`/`password` 与 `urls`（服务端默认 `turn:9586?transport=udp` 不带 host，页面补成
    `turn:<api host>:9586?transport=udp`）建新 `RTCPeerConnection`，
    `iceTransportPolicy: 'relay'`，同一套 SDP 交换但 `rtc_offer`/`rtc_answer` 带 `"level":"turn"`；
 5. 503 `turn_disabled`（未配置 `SGLINK_TURN_SECRET`）或 `rate_limited` → 与前置失败原因合并到最终错误文案
-   （如 `L2 P2P 未连通（…）；L3 TCP 中继（WebSocket）未连通（…）；L4 TURN 不可用（…）`）。
+   （如 `L2 P2P 未连通（…）；L3 中继未连通（…）；L4 TURN 不可用（…）`）。
 
 网页没有 L1（9587 LanDirect）；L1 在网页里就是同一次 ICE 的 host 候选。**真实 STUN 9585/UDP 与
 coturn 9586/UDP 的成功路径未在本轮验证**（见 §8.5）。
 
-### 5.5 L3：WebSocket `/relay` + 帧前缀（WP9c，2026-12-25）
+### 5.5 L3 旧路径：WebSocket `/relay` + 帧前缀（WP9c，2026-12-25；WP20b 起为回退 / `?l3=legacy`）
+
+> **WP20b（2026-12-28）**：Web 端 L3 **默认走 mxpyrd `/mxpyrd`（§5.6）**；本节路径保留为自动回退
+> （`/mxpyrd` 连接失败或 5 s 内没 `paired` → 用同一 token 走旧 `/relay?token=`）与 `?l3=legacy` 强制路径。
+> 本节第 1–2 步的 token 现在由 `acquireL3Token` 统一申请（服务端 404/405/410 时 mxpyrd 可本地随机；
+> 旧 `/relay` 仍需要服务端 token）。`l3-relay-cdp.mjs` 已钉 `l3proto=legacy` 覆盖本节。
 
 触发：L2 失败后自动尝试；或 `?l3=1` / 勾选「强制走 TCP 中继」跳过 L2（`state.forceRelay`，
 URL 与复选框联动）。**浏览器在 L3 里总是 offerer（发放 token 的一方），没有 SDP
@@ -284,6 +298,63 @@ offer/answer**；对端 `accept_incoming`（例如 `web_host_stream --l3` / `--l
    `relay.connect_with_token`）。
 8. 限制：浏览器不实现被动接收 `relay_token`（收到入站 `relay_token` 只记日志并忽略）；仅验证
    Chrome 150 headless + `127.0.0.1:19585` 明文 `ws`；`wss` 经 TLS 反代未在本轮实测。详见 §7。
+
+### 5.6 L3 默认载具：mxpyrd `/mxpyrd` WebSocket（WP20b，2026-12-28）
+
+背景与参考项目调研（CrossDesk Web 客户端无 L3 TCP 中继；mxpyrd 官方 Web 网关也是浏览器↔网关 WSS）
+见 [`docs/调研-Web端L3迁移mxpyrd.md`](../../docs/调研-Web端L3迁移mxpyrd.md)。
+
+**载具**：`GET /mxpyrd`（与信令同一个 9585 listener，WebSocket）。**一条 WS 二进制消息 = mxpyrd 字节流的任意一段**
+（可半条）。帧格式与 TCP 一致：握手 `4 字节大端长度 + JSON`；`relay`/`relay-ack` 之后是裸字节。
+服务端实现 `packages/domain/sglink-server/src/mxpyrd_ws.rs`（`WsDuplex` 把 WS 通道伪装成阻塞 `Read+Write`
+喂给 `MxpyrdRelay::handle_stream`），会话计入 `status.n`（`RelayLoad`），与裸 TCP / 旧 WS 共享房间表。
+
+**载具选择**：`?l3=legacy` / `?l3=mxpyrd`（或 `?l3proto=legacy|mxpyrd`）钉住；默认 auto = **mxpyrd 优先**。
+`?l3=1` 仍只表示跳过 L2。无 WebCrypto（非安全上下文 `crypto.subtle` 不可用）→ 自动走旧 `/relay`；
+`?l3=mxpyrd` 时直接报错。
+
+**流程（Web 端始终是发起方 / viewer）**：
+
+1. **token**：先 `POST /api/relay-token`（body `{device_id}`）。返回 **404/405/410**（服务端 `--legacy-relay off`
+   或旧版本）→ 本地 `crypto.getRandomValues` 生成 **32 字节 hex** 当 token（mxpyrd 不校验 token，只揉进房间键）。
+2. **房间键**：`crypto.subtle.digest('SHA-256', encode('mxpyrd-room-v1\u0000sglink\u0000' + token))` → 小写 hex（64 字符）。
+3. **信令**：`{"type":"signal","to":peer,"data":{"type":"relay_token","token":…,"relay_path":…|null,"expires_in_secs":…,"pair_timeout_secs":…,"device_id":…}}`（与 `RelayTokenOffer` 字段一致）。
+4. **WS**：`ws(s)://host:9585/mxpyrd`
+   `{"t":"connect","key":<房间键>,"mode":"relay","ver":2}` → `{"t":"paired"}` → `{"t":"relay"}` → `{"t":"relay-ack"}` → 裸字节。
+   host 未注册时先收 `{"t":"error","msg":"offline"}`：在 **5 s** 预算内每 **200 ms** 重试一次 `connect`（新 WS）。
+   被控端（host，桌面 Rust `Connection::Mxpyrd`）：`register{key,id,ver:2}` → `registered` → `incoming{sid}` →
+   新开 `/mxpyrd` 发 `accept{key,sid,ver:2}` → `paired` → 等 `relay` → 回 `relay-ack`。Web 端不做 host。
+5. **数据面**：`tag(1) || u32 BE len || payload`（`0x01` 文本 / `0x02` 二进制，与 `Connection::Mxpyrd` 一致）。
+   一条 WS 消息可能含多条消息或半条 → `attachMxpyrdSocket` 用重组缓冲（`rx.control` / `rx.data`）按字节流拆帧；
+   `0x02` → `handleBinaryFrame`（`LinkMessage`），`0x01` → 文本。**`handleRelayBinary` 解码逻辑不变**：
+   mxpyrd 层把 `tag || len || payload` 还原成 `tag || payload` 再交给它。
+
+**回退**：`/mxpyrd` 连接失败、5 s 内没 `paired`、错误帧/关闭 → **同一 token** 走旧 `/relay?token=`（不重新申请 token、
+不重发 `relay_token` 信令）。`?l3=legacy` 直接走旧路径；`?l3=mxpyrd` 不回退。
+
+**文案**：`L3 中继（mxpyrd/WS）` vs `L3 中继（旧 WS /relay）`（`levelLabel(level, ctx)` / `l3CarrierLabel`）；
+面板 `#fact-dc` = `open · /mxpyrd` / `open · /relay`；`#pill-dc-text` = `L3 /mxpyrd 已连接` / `L3 /relay 已连接`；
+`#pill-conn-text` = `已连接 · L3 /mxpyrd` / `已连接 · L3 /relay`。日志：`mxpyrd 房间键 …`、`mxpyrd 已配对（paired…`、
+`mxpyrd relay-ack 已收到…`、`已连接 <peer> · L3 中继（mxpyrd/WS）`；回退时 `L3 中继（mxpyrd/WS）未连通（…）；用同一 token 回退旧 WS /relay …`。
+
+**代码落点（`app.js`）**：常量 `L3_CARRIER_*` / `MXPYRD_*`；`mxpyrdSupported` / `localRelayToken` / `mxpyrdRoomKey`；
+`mxpyrdEncodeControlFrame` / `mxpyrdTakeControlFrame` / `mxpyrdEncodeMessage` / `mxpyrdTakeDataMessage`；
+`attachMxpyrdSocket`（`opened`/`nextControl`/`sendControl`/`sendMessage`/`enterRelay`/`dispose`）；
+`acquireL3Token` / `resolveL3Carrier` / `performMxpyrdHandshake` / `performLegacyRelayHandshake` / `performL3Attempt`；
+`sendTransportBinary` / `sendTransportText` 的 mxpyrd 分支（加 `u32 BE` 长度）；`closePeer` 调 `mxpyrdLink.dispose()`。
+
+**验证（2026-12-28，本机）**：
+
+- `node apps/web-v7/tests/l3-mxpyrd-wire.mjs` → **13/13**（Node TCP host + Node WS viewer；含 `status.n`）。
+- `node apps/web-v7/tests/l3-mxpyrd-cdp.mjs` → **28/28**（真实页面 + Node TCP host；页面日志/面板、双向字节、
+  `Input` LinkMessage、mxpyrd→旧 `/relay` 回退；0 异常 / 0 console.error / 0 Log error / 0 失败请求）。
+- `LEGACY_RELAY=off SKIP_FALLBACK=1 node apps/web-v7/tests/l3-mxpyrd-cdp.mjs` → **24/24**（410 → 本地 32 字节 token → mxpyrd）。
+- `node apps/web-v7/tests/l3-relay-cdp.mjs` → **44/44**（钉 `l3proto=legacy`，旧路径回归）。
+- `node --check apps/web-v7/app.js` 通过。
+
+**未验证 / 限制**：Rust `web_host_stream --l3-only` 经 `/mxpyrd` 的端到端未跑（用 Node TCP host 验证协议等价）；
+`wss` 反代未测；跨网络未测；Web 端不做 host；回退窗口 5 s 与 Rust `auto` host 的 L3 预算（默认 5 s，其中 mxpyrd 3/5）
+不重叠时，只认旧 `/relay` 的老 host 可能先超时（详见调研文档 §5）。
 
 ## 6. 视频与输入（WP9b，2026-12-25）
 
@@ -415,24 +486,30 @@ DataChannel 每条**二进制**消息 = `uleb128(len) || CBOR(LinkMessage)`；L3
   `web_host_stream` 只等入站 offer，没等到会 `ACCEPT_TIMEOUT`。
 - **没有真 STUN/TURN 的 L4 视频验证**：本轮仍只用 `--rtc lan` 的 host 候选（Chrome 禁用 mDNS + 回环放行）。
 - **登录/设备/信令/安全说明**（无鉴权 register、CORS `*`、TLS、mDNS 等）沿用 WP9a，见 §7 其余条目与 §8.3。
-- **L3 浏览器侧范围（WP9c）**：只实现 **发起方**（`POST /api/relay-token` → 发 `relay_token` →
+- **L3 浏览器侧范围（WP9c / WP20b）**：只实现 **发起方**（`POST /api/relay-token` → 发 `relay_token` →
   连 `/relay`）；不实现被动接收 `relay_token`（入站 `relay_token` 只记日志忽略），也不做
   `connect_peer` 的按 `device_id` 字典序 L3 选角。因此 L3 自动回落主要与 `accept_incoming` 被控端
   （`web_host_stream --l3` / `web_host_stream --l3-only` / `sglink-ui` 被控端）配对；与旧
   `web_peer`（`connect_peer`，按字典序）在 L3 上是否配对取决于 ID 大小——页面 ID 小于对端时
   对端等 token 可由页面发放；页面 ID 更大时对端也会发自己的 token，页面忽略后双方可能超时
-  （L2 正常时不会进入 L3；L4 仍可作为最后兜底）。
-- **L3 连接判定**：`/relay` WS `open` 不等于已配对（服务端先升级再等第二个客户端）。页面在收到
+  （L2 正常时不会进入 L3；L4 仍可作为最后兜底）。**WP20b 起**默认载具是 mxpyrd `/mxpyrd`（§5.6），
+  旧 `/relay` 是回退；Web 端同样不做 mxpyrd host（`register`/`incoming`/`accept`）。
+- **L3 连接判定**：`/relay` WS `open` 不等于已配对（服务端先升级再等第二个客户端）；mxpyrd 以收到
+  `paired` → `relay-ack` 为准（`/mxpyrd` WS `open` 也不算配对）。页面在收到
   首个对端帧/文本（或 `pair_timeout_secs + 2 s` 无帧的 grace）后才进入 connected；对端一直不
   发任何帧时 UI 会多等一个配对窗口。`PairTimeout` 由服务端 `SGLINK_RELAY_PAIR_TIMEOUT_SECS`
   控制（默认 15 s；token TTL 默认 30 s，由 `SGLINK_RELAY_TOKEN_TTL_SECS` 控制）。
-- **L3 已验证范围**：仅 Chrome 150 headless + `127.0.0.1:19585` 明文 `ws://` + `web_host_stream
-  --l3-only`（`--rtc lan`，无 STUN/TURN）；跨网络/高延迟/丢包、`wss`（TLS 反代）、其它浏览器未验。
+- **L3 已验证范围**：Chrome 150 headless + `127.0.0.1:19585` 明文 `ws://`。WP9c 用 `web_host_stream
+  --l3-only` 验旧 `/relay`（§8.6，44/44 仍通过，测试钉 `l3proto=legacy`）；**WP20b** 用 Node TCP
+  mxpyrd host 验 `/mxpyrd`（§8.7：wire 13/13、CDP 28/28、`--legacy-relay off` 24/24）；**Rust
+  `web_host_stream` 经 `/mxpyrd` 的端到端未跑**。跨网络/高延迟/丢包、`wss`（TLS 反代）、其它浏览器未验。
   token 为一次性且只在本次连接日志中打码，但页面已把它发给对端（`RelayTokenOffer`），能读到
-  `/ws` 信令的在线端仍可能抢先 claim；生产请走 TLS（既有信令无鉴权限制同 §7 其它条目）。
-- **L3 文本**：浏览器文本消息按 `0x01 || UTF-8` 发送；`HostSession` 同 DataChannel 一样不接受
-  纯文本（会当协议错误），文本/日志仅用于 `web_peer` 类对端或页面自身日志。8 字节二进制示例
-  在 L3 上按 `0x02` 前缀发送，回显后的 `handleBinaryFrame` 回退 hex 预览（同 DC 行为）。
+  `/ws` 信令的在线端仍可能抢先 claim；mxpyrd 下 token 只决定房间键（不校验），生产请走 TLS
+  （既有信令无鉴权限制同 §7 其它条目）。
+- **L3 文本**：浏览器文本消息按 `0x01 || UTF-8` 发送（旧 `/relay` 一条 WS 消息；mxpyrd 为
+  `0x01 || u32 BE len || UTF-8`）；`HostSession` 同 DataChannel 一样不接受纯文本（会当协议错误），
+  文本/日志仅用于 `web_peer` 类对端或页面自身日志。8 字节二进制示例在 L3 上按 `0x02` 前缀发送
+  （mxpyrd 带 `u32 BE` 长度），回显后的 `handleBinaryFrame` 回退 hex 预览（同 DC 行为）。
 - **L4 成功未实测**：只在无 TURN 配置的服务端上验证了「L2 失败 → 请求 TURN 凭据 503 → 清楚报错」；
   真实 coturn（9586/UDP、multiplex-peer 补丁）联调待做。
 - **STUN 未实测**：本地没有 9585/UDP STUN；浏览器收集 3 秒后带 host 候选继续。
@@ -602,6 +679,47 @@ Chrome：`/Applications/Google Chrome.app/Contents/MacOS/Google Chrome` **150.0.
     Round B 的暂存→answerer 逻辑未改，属于既有测试时序问题（如需稳定可在读 hint 前轮询等待暂存提示）。
 - 未验证：见 §8.5（真实跨网络 `/relay`、`wss`、L4 成功回落、其它浏览器）。
 
+### 8.7 WP20b：L3 默认载具 mxpyrd `/mxpyrd`（2026-12-28）
+
+- 构建：`cargo build -p sglink-server`（页面由 `include_str!` 内嵌，必须重编 server bin）。
+  本机 cargo 索引缓存缺 `data-encoding 2.11.1`（ustc 镜像只到 2.9.0）→ 用
+  `CARGO_HOME=/tmp/sglink-cargo-home cargo build --offline -p sglink-server`（临时 CARGO_HOME 不加载 ustc
+  `replace-with`，走 crates.io 缓存）通过；这是本机缓存问题，与改动无关。
+- `node --check apps/web-v7/app.js`：通过。
+- `node apps/web-v7/tests/l3-mxpyrd-wire.mjs`：**13/13**，exit 0（结果 `/tmp/sglink-web-mxpyrd-wire.json`）。
+  自起 `sglink-server --role signal --bind-signal 127.0.0.1:19585 --bind-relay-tcp same --legacy-relay on --db :memory:`；
+  Node TCP host（`register` → `incoming` → 新 TCP `accept` → `paired` → 等 `relay` → 回 `relay-ack`）+
+  Node WS viewer（`/mxpyrd`：`connect` → `paired` → `relay` → `relay-ack`）：
+  `POST /api/relay-token` 200（token 32 字节）、房间键 64 hex、`0x02 || u32 len` 双向（viewer→host `deadbeef00010203`、
+  host→viewer `pong-from-host`）、`0x01 || u32 len` 文本 `hello from host`、`status` 返回 `n=2, ver=2`。
+- `node apps/web-v7/tests/l3-mxpyrd-cdp.mjs`：**28/28**，exit 0（`/tmp/sglink-web-mxpyrd-result.json`）。
+  Chrome 150 headless CDP 打开 `/app?server=127.0.0.1:19585&l3=1&l3proto=mxpyrd`（`#force-l3` 已勾选），
+  Node host 先注册 `/ws` 的 `RUSTHOST1`（lookup 预检）并在收到 `relay_token` 信令后做 mxpyrd host 握手：
+  - 页面日志：`L3 载具：L3 中继（mxpyrd/WS）`、`已取得 L3 relay token（来源：POST /api/relay-token…`、
+    `mxpyrd 房间键 <12 hex>…`、`mxpyrd 已配对（paired，第 1 次 connect）…`、`mxpyrd relay-ack 已收到`、
+    `已连接 RUSTHOST1 · L3 中继（mxpyrd/WS）`；无 `已发送 rtc_offer` / `L2 P2P 失败` / `L3 /relay WebSocket 已打开` / `回退旧 WS /relay`；
+  - 面板：`#fact-level=L3 中继（mxpyrd/WS）`、`#fact-dc=open · /mxpyrd`、`#pill-dc-text=L3 /mxpyrd 已连接`、
+    `#pill-conn-text=已连接 · L3 /mxpyrd`、`#fact-role=发起方（relay_token）`、`#fact-ice=—（WebSocket，无需 ICE）`；
+  - host 帧：`registered,incoming,paired,relay`（+ `relay-ack` 由 host 发出）；host 收到信令 `type=relay_token`（token 32 字节）；
+  - 数据：host→页面 `0x02 || len || aa bb cc dd 01 02 03 04 05 06 07 08` → 页面日志 `收到 · 二进制` 含该 hex；
+    页面「发送二进制示例」→ host `tag=2 len=8 hex=0001020304050607`；页面文本 `hello mxpyrd` → host `tag=1 len=12`；
+    页面「发送 InputEvent::Text」`hi` → host `tag=2 len=23`（`uleb128 || CBOR(Input{Text:"hi"})`，含 `68 69`）；
+  - 场景 B（同一脚本，`legacyOnly` host）：断开后重连（默认 auto 载具）→ 页面 mxpyrd 等 5 s 未配对 →
+    `L3 中继（mxpyrd/WS）未连通（…）；用同一 token 回退旧 WS /relay …` → `L3 /relay WebSocket 已打开` →
+    `已连接 RUSTHOST1 · L3 中继（旧 WS /relay）`；面板 `open · /relay`、`L3 /relay 已连接`、`已连接 · L3 /relay`；
+    host 收到旧 `/relay` 的 `0x02 || 11 22 33` 后页面日志出现 `11 22 33`；
+  - 全程 **0 未捕获异常 / 0 console.error / 0 Log.entryAdded error / 0 失败请求**；截图
+    `/tmp/sglink-web-mxpyrd-shots/l3-mxpyrd-connected.png`（临时目录，不入库）。
+- `LEGACY_RELAY=off SKIP_FALLBACK=1 node apps/web-v7/tests/l3-mxpyrd-cdp.mjs`：**24/24**，exit 0
+  （`/tmp/sglink-web-mxpyrd-local-result.json`）。服务端 `--legacy-relay off`：页面 `POST /api/relay-token` → **410** →
+  日志 `本地生成 32 字节随机 token 供 mxpyrd 使用` → host 收到 `tokenLength=64`（`[0-9a-f]{64}`）→ mxpyrd 配对成功；
+  仅 1 条预期的 410 网络日志（`Log.entryAdded` error），其余 0。
+- `node apps/web-v7/tests/l3-relay-cdp.mjs`（已加 `&l3proto=legacy`，断言改为 `L3 中继（旧 WS /relay）`）：**44/44**，exit 0
+  （`/tmp/sglink-web-l3-result.json`）：旧 `/relay` + `web_host_stream --l3-only` + WebCodecs 30 帧 + 6 条输入 + 失败链未回归。
+- `./scripts/check-conventions.sh --strict`：0 ERROR / 0 WARN；`python3 scripts/check-doc-links.py`：0 断链。
+- 未验证：Rust `web_host_stream --l3-only` 经 `/mxpyrd` 的端到端；`wss` 反代下的 `/mxpyrd`；跨网络；其它浏览器；
+  Web 端 host；回退窗口与老 host 预算重叠问题（见 [调研-Web端L3迁移mxpyrd.md](../../docs/调研-Web端L3迁移mxpyrd.md) §5）。
+
 ## 9. 与 WP9a 验收对应
 
 | 要求 | 落点 |
@@ -658,3 +776,22 @@ Chrome：`/Applications/Google Chrome.app/Contents/MacOS/Google Chrome` **150.0.
   `apps/web-v7/../../docs/design/live/61-web-v7-l3-relay.png`（同批 `62`、`63` 已于 2026-12-27 精简，见 [调研-文档精简清单](../../docs/调研-文档精简清单.md) §3.1）。
 - `packages/core/sglink-flow/examples/web_host_stream.rs`：`--l3` / `--l3-only`（默认仍 L2-only）、`l3_enabled` /
   `l2_enabled`、`ACCEPTED` 已含 `level=TcpRelay`、单测 7/7；L4 仍禁用。
+
+
+## 12. 与 WP20b 验收对应
+
+| 要求 | 落点 |
+|---|---|
+| L3 默认优先 `/mxpyrd`；token 先 `POST /api/relay-token`，410/404/405 → 本地 32 字节 hex | §5.6 1；`acquireL3Token` / `localRelayToken`；CDP `LEGACY_RELAY=off` 24/24 |
+| 房间键 `sha256("mxpyrd-room-v1\0sglink\0"+token)` hex | §5.6 2；`mxpyrdRoomKey`；wire 测试断言 64 hex 与公式 |
+| `/mxpyrd` 帧序 `connect` → `paired` → `relay` → `relay-ack` → 裸字节 | §5.6 4–5；`performMxpyrdHandshake` / `attachMxpyrdSocket`；CDP 28/28 |
+| 保留 `sendTransportBinary` / `sendTransportText` / `handleRelayBinary` 的解码逻辑 | §5.6 5；mxpyrd 仅加/去 `u32 BE` 长度并还原 `tag \|\| payload` 交给 `handleRelayBinary` |
+| 回退：连接失败或 5 s 内没 `paired` → 同一 token 旧 `/relay?token=`；`?l3=legacy` / `?l3=mxpyrd` | §5.6「回退」；`performL3Attempt`；CDP 场景 B |
+| 日志/状态可区分载具（`L3 中继（mxpyrd/WS）` vs `L3 中继（旧 WS /relay）`） | §5.6「文案」；`levelLabel(level, ctx)` / `l3CarrierLabel` / `l3PathLabel` |
+| 可选：host（`register`/`accept`） | 未做 Web 端 host；桌面 Rust `Connection::Mxpyrd` 已实现（§5.6 4） |
+| 文档：新调研文档 + README + docs 索引 | [`docs/调研-Web端L3迁移mxpyrd.md`](../../docs/调研-Web端L3迁移mxpyrd.md)、本节、§5.6、§8.7 |
+| 验证：`node --check`、WS 客户端对 19585 `/mxpyrd`、`check-conventions --strict` 0 WARN、`check-doc-links` 0 断 | §8.7；`tests/l3-mxpyrd-wire.mjs` 13/13、`tests/l3-mxpyrd-cdp.mjs` 28/28 |
+
+**WP20b 变更清单**（不 commit）：`apps/web-v7/app.js`、`apps/web-v7/README.md`、
+`apps/web-v7/tests/l3-relay-cdp.mjs`（钉 legacy + 文案）、新增 `apps/web-v7/tests/l3-mxpyrd-wire.mjs`、
+`apps/web-v7/tests/l3-mxpyrd-cdp.mjs`、新增 `docs/调研-Web端L3迁移mxpyrd.md`、`docs/README.md`（索引）。

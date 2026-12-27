@@ -27,6 +27,7 @@
 
 | 文档 | 内容 |
 |---|---|
+| [调研-Web端L3迁移mxpyrd.md](调研-Web端L3迁移mxpyrd.md) | **Web 端 L3 迁移 mxpyrd（2026-12-28，WP20b）**：CrossDesk Web 客户端（WebRTC + WSS，无 L3 TCP 中继）与 mxpyrd Web 网关（`[web] enable`、`:9529` HTTPS、网关原样转发）调研 → 浏览器只能 WS/WebRTC 承载 → 用 `GET /mxpyrd` WS 载具承载 mxpyrd 原生字节流；帧序（`connect`/`paired`/`relay`/`relay-ack`）、房间键 `sha256("mxpyrd-room-v1\0sglink\0"+token)`、本地 token 回退（410/404/405）、`?l3=mxpyrd|legacy` 开关、旧 `/relay` 何时可删 |
 | [调研-真实STUN-TURN-联调.md](调研-真实STUN-TURN-联调.md) | **真实 coturn ↔ webrtc-rs 联调**：L2 STUN / L4 TURN 成功；F1 TURN URL 9585；F2 multiplex-peer 双 relay 冲突 → relay-threads=2 / 单边 TURN；v7.1 修订 |
 | [调研-coturn-multiplex-peer-实测.md](调研-coturn-multiplex-peer-实测.md) | **coturn multiplex-peer 同号实测**：补丁（4.19.2）、Linux 容器验证（v4+v6 同 19586/UDP）、turnutils 5/5 中转、部署注意（Linux only） |
 | [调研-Android-Rust方案.md](调研-Android-Rust方案.md) | **Android 改为 Rust 开发**：Slint 1.19 + android-activity NativeActivity；candidate 对比、本机工具链、Gradle 打包 APK、模拟器截图；旧 Java shell 已于 WP19h 删除 |
