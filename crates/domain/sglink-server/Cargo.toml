@@ -10,6 +10,10 @@ license.workspace = true
 
 [dependencies]
 axum = { workspace = true, features = ["ws"] }
+# WP19f：9585/TCP 同端口复用 —— HTTP/WS 之外的裸 TCP 帧交给 mxpyrd；逐连接用 hyper 直接服务。
+hyper = { version = "1", features = ["http1"] }
+hyper-util = { version = "0.1", features = ["tokio", "server-auto", "service"] }
+tower-service = "0.3"
 tokio = { workspace = true, features = ["net", "rt-multi-thread", "signal", "sync", "time"] }
 serde.workspace = true
 serde_json.workspace = true

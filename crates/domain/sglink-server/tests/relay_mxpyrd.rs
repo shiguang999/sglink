@@ -14,7 +14,7 @@ use std::time::{Duration, Instant};
 use futures_util::{SinkExt, StreamExt};
 use sglink_relay::mxpyrd::{self, FrameIo};
 use sglink_relay::protocol::{Frame, frame_type};
-use sglink_server::{Role, RunningServer, ServerConfig, ServerOptions};
+use sglink_server::{RelayTcp, Role, RunningServer, ServerConfig, ServerOptions};
 use tokio::io::{AsyncReadExt, AsyncWriteExt};
 use tokio::net::TcpStream;
 use tokio_tungstenite::tungstenite::Message as WsMessage;
@@ -310,3 +310,56 @@ fn room_key(room: &str, token: &str) -> String {
 /// 让导入的 `FrameIo` 类型也被显式用到（避免 unused import 警告）。
 #[allow(dead_code)]
 fn _frame_io_is_used(_: &FrameIo) {}
+
+/// 9585/TCP 同端口复用：HTTP `/health`、`/ws` 信令与 mxpyrd 裸 TCP 帧共用同一个监听。
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn mxpyrd_and_http_share_the_signal_port() {
+    let server = RunningServer::start_with_relay_tcp_mode(
+        base_config(Role::All),
+        memory_options(),
+        RelayTcp::SamePort,
+    )
+    .await
+    .expect("start server with multiplexed mxpyrd");
+    let signal = server.signal_addr().expect("signal listener");
+    assert_eq!(
+        server.relay_tcp_addr(),
+        Some(signal),
+        "SamePort must reuse the signaling listener"
+    );
+
+    // 1) HTTP /health 仍在这个端口上。
+    {
+        let mut stream = TcpStream::connect(signal).await.expect("connect signal");
+        let request =
+            format!("GET /health HTTP/1.1\r\nHost: {signal}\r\nConnection: close\r\n\r\n");
+        stream.write_all(request.as_bytes()).await.expect("write");
+        let mut response = String::new();
+        stream.read_to_string(&mut response).await.expect("read");
+        assert!(
+            response.starts_with("HTTP/1.1 200"),
+            "unexpected: {response:?}"
+        );
+        assert!(response.contains("\"ok\":true"), "health body: {response}");
+    }
+
+    // 2) /ws 信令（WebSocket 升级）仍在这个端口上。
+    let ack = ws_register_ack(signal, "MUXREGRESS").await;
+    assert_eq!(ack["type"], "ack", "{ack}");
+    assert_eq!(ack["device_id"], "MUXREGRESS", "{ack}");
+
+    // 3) 同一个端口也接受 mxpyrd 裸 TCP 帧（首字节 0x00 分流）。
+    let received = mxpyrd_roundtrip(signal).await;
+    assert_eq!(received, b"hello-mxpyrd");
+
+    // 4) 会话结束，负载归零。
+    let address = signal.to_string();
+    let (n, _, ver) = tokio::task::spawn_blocking(move || mxpyrd::probe_status(&address))
+        .await
+        .expect("probe task")
+        .expect("status probe");
+    assert_eq!(ver, 2);
+    assert_eq!(n, 0);
+
+    server.shutdown().await;
+}

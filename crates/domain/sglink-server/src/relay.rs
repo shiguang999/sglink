@@ -172,16 +172,22 @@ pub(crate) struct MxpyrdRuntime {
 }
 
 impl MxpyrdRuntime {
-    /// 绑定并启动 9586 里的 mxpyrd 帧协议监听（在独立线程里 accept）。
-    pub(crate) fn spawn(addr: SocketAddr, max_sessions: usize) -> std::io::Result<Self> {
+    /// 只构造状态机、不自己监听 —— 用于把 mxpyrd 帧**多路复用到 9585/TCP**（与 HTTP/WS 同端口）。
+    pub(crate) fn without_listener(max_sessions: usize, addr: SocketAddr) -> Self {
         let load = Arc::new(RelayLoad::new(max_sessions));
         let mut config = MxpyrdConfig::from_env(Arc::clone(&load));
         config.relay_here = true;
         let relay = MxpyrdRelay::new(config);
+        Self { relay, load, addr }
+    }
+
+    /// 绑定并启动独立的 mxpyrd 帧协议监听（在独立线程里 accept，`--bind-relay-tcp <IP:PORT>`）。
+    pub(crate) fn spawn(addr: SocketAddr, max_sessions: usize) -> std::io::Result<Self> {
+        let runtime = Self::without_listener(max_sessions, addr);
         let listener = std::net::TcpListener::bind(addr)?;
         listener.set_nonblocking(false)?;
         let bound = listener.local_addr()?;
-        let relay_for_thread = Arc::clone(&relay);
+        let relay_for_thread = Arc::clone(&runtime.relay);
         std::thread::Builder::new()
             .name("sglink-mxpyrd".to_string())
             .spawn(move || {
@@ -200,9 +206,8 @@ impl MxpyrdRuntime {
             })
             .map_err(std::io::Error::other)?;
         Ok(Self {
-            relay,
-            load,
             addr: bound,
+            ..runtime
         })
     }
 
@@ -228,7 +233,7 @@ impl MxpyrdRuntime {
         self.load.max()
     }
 
-    #[allow(dead_code)]
+    /// 分派裸 TCP 帧用（9585 同端口复用）。
     pub(crate) fn relay(&self) -> &Arc<MxpyrdRelay> {
         &self.relay
     }

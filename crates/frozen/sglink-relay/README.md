@@ -6,7 +6,7 @@
 信令信箱。
 
 - **2026-12-27 更新（WP19a）**：本 crate 不再只是 M1 遗留——它现承载 **mxpyrd 原生中继协议**
-  （`protocol.rs` + `mxpyrd.rs`），`sglink-server` 依赖它、在 **9586/TCP** 起原生监听；
+  （`protocol.rs` + `mxpyrd.rs`），`sglink-server` 依赖它，默认**在 9585/TCP 上与 HTTP/WS 同端口复用**（首字节 `0x00` 分流）；
   旧 `Relay`（`SGLINK-JOIN` 行协议、19090 端口）仍保留给 `sglink-ui` 的旧 `link_service`，待 P4 退役。
   详见下文「WP19a：mxpyrd 原生中继协议」。
 
@@ -48,18 +48,19 @@ cargo run -p sglink-relay -- 127.0.0.1:19090
 | `examples/mxpyrd_relay_e2e.rs` | Rust 客户端完整冒烟：status 探测 + register→connect→paired→relay 字节回显 |
 | `tests/mxpyrd_relay.rs` | **14 个**端到端测试（64 KiB 上限、配对超时、room busy、cap、3 并发隔离、relay-to/join 跨中继、access 闸门…） |
 
-**运行方式**（v8 起，中继内嵌在 `sglink-server` 进程里，**9586/TCP**）：
+**运行方式**（v8 起，中继内嵌在 `sglink-server` 进程里，默认**复用 9585/TCP**）：
 
 ```bash
-sglink-server --role all ... --bind-relay-tcp 0.0.0.0:9586   # 默认即 9586；`off` 关闭
-cargo run -p sglink-relay --example mxpyrd_relay_e2e -- 127.0.0.1:9586 demo-room
+sglink-server --role all ... --bind-relay-tcp same   # 默认：9585/TCP 同端口按首字节 0x00 分流
+cargo run -p sglink-relay --example mxpyrd_relay_e2e -- 127.0.0.1:9585 demo-room
+# 也可另起独立监听：--bind-relay-tcp 0.0.0.0:9586；`off` 关闭
 ```
 
 - `SGLINK_BIND_RELAY_TCP` 等价于 `--bind-relay-tcp`；`SGLINK_RELAY_MAX_SESSIONS` 设并发上限（0=不限）。
 - 独立二进制 `sglink-relay <addr>` 仍可把同一状态机当作独立中继跑（默认 `0.0.0.0:19090` 旧端口），
   `SGLINK_RELAY_PROTO=mxpyrd|legacy` 选择协议（默认 mxpyrd；legacy 为旧 `SGLINK-JOIN` 行协议）。
 - **9585/TCP 的 `GET /relay?token=…`（WebSocket）保持不变**，是给现有客户端的载具兼容层；
-  原生 mxpyrd 帧走 **9586/TCP**。两者共享 `RelayLoad`：WS 会话在 `status.n` 里计 1 次。
+  原生 mxpyrd 帧默认走 **9585/TCP**（与 HTTP/WS 同端口，首字节 0x00 分流）。两者共享 `RelayLoad`：WS 会话在 `status.n` 里计 1 次。
 
 ### 与 Go 实现的已知差异
 

@@ -11,14 +11,15 @@
 | 端口 | 服务 | 角色 / listener | 路由 |
 |---|---|---|---|
 | **9585/TCP** | 信令 + 自研 TCP 中继（v7 L3）+ 账号/设备/TURN API | `--role signal`；`relay` 是它的别名 | `GET /`（路由表）、`GET /health`、`GET /ws`、`GET /relay?token=...`、`POST /api/relay-token`、`POST /api/auth/register`、`POST /api/auth/login`、`GET /api/auth/me`、`POST /api/auth/logout`、`GET/POST /api/devices`、`GET /api/devices/{id}`、`POST /api/turn-credentials` |
-| **9586/TCP**（默认；`--bind-relay-tcp off` 关闭） | **原生 mxpyrd 中继**（WP19a，裸 TCP，4 字节长度前缀 + JSON 帧：`register/connect/paired/relay/relay-to/join/status`） | `--role signal` 时随 `--bind-relay-tcp <IP:PORT>` 启动（默认 `0.0.0.0:9586`；env `SGLINK_BIND_RELAY_TCP`；库调用者不传则不启动） | 裸 TCP 帧协议（见 `crates/frozen/sglink-relay/README.md`） |
+| **9585/TCP（同端口复用）** | **原生 mxpyrd 中继**（WP19a/WP19f，裸 TCP 帧：首字节 `0x00` 分流 → mxpyrd；HTTP/WS 照旧） | 默认 `--bind-relay-tcp same` | 与上一行同一监听；`register/connect/paired/relay/relay-to/join/status` |
 | **9588/TCP** | 管理台 + 管理 API | `--role admin` | `GET /`、`GET /admin`（同一管理台 HTML）、`GET /health`、`GET /api/admin/stats`、`GET /api/admin/users`、`GET /api/admin/devices`（后三者需 admin token） |
 | **9589/TCP** | Web 客户端（真页面，WP9a） | `--role web` | `GET /`、`GET /app`（Web 客户端 HTML）、`GET /app.js`、`GET /app.css`、`GET /styles.css`（别名）、`GET /favicon.svg`、`GET /health` |
 
 - **TLS 由 nginx 终止**；本进程只监听明文 HTTP/WS（`ws://`），公网对应 `wss://`。
 - 9585/TCP **同端口按路径分流**：`/ws` 信令、`/relay` 中继；`/api/auth/*`、`/api/devices*`、`/api/turn-credentials` 也在 9585。
-- **9586/TCP = 原生 mxpyrd 中继**（WP19a）：按 `desk-gitea-demo/mxpyrd` 的 v2 帧协议实现，**新客户端走这里**；9585 的 `GET /relay?token=…`（WebSocket 载具）保留给未迁移的旧客户端。两者共享 `RelayLoad`：9585 的 WS 会话在 mxpyrd `status.n` 里计 1 次（一个配对会话计一次）。
-- `--bind-relay-tcp <IP:PORT|off>` / `SGLINK_BIND_RELAY_TCP`（默认 `0.0.0.0:9586`，`off` 关闭）；`SGLINK_RELAY_MAX_SESSIONS` 并发上限（0=不限）；`SGLINK_RELAY_PROTO=mxpyrd|legacy` 仅独立 `sglink-relay` 二进制用。
+- **9585/TCP 同端口复用（WP19f）**：同一监听按**首字节**分流 —— `0x00` 是 mxpyrd 的 4 字节长度前缀（帧 ≤ 64 KiB），其余按 HTTP/WS 交给 axum。于是 **9585/TCP = ID 注册 + 信令 `/ws` + 自研中继（mxpyrd）+ API**，与 mxpyrd/crossdesk 参考的端口模型一致。9585 的 `GET /relay?token=…`（WebSocket 载具）仍保留给未迁移的旧客户端；两者共享 `RelayLoad`：WS 会话在 mxpyrd `status.n` 里计 1 次（一个配对会话计一次）。
+- **9586/UDP = STUN/TURN**（coturn，独立容器，见 `deploy/coturn/`）——9586 不再用于 TCP 中继。
+- `--bind-relay-tcp <same|IP:PORT|off>` / `SGLINK_BIND_RELAY_TCP`（默认 `same` = 复用 9585/TCP；`IP:PORT` = 独立裸 TCP 监听；`off` 关闭）；`SGLINK_RELAY_MAX_SESSIONS` 并发上限（0=不限）；`SGLINK_RELAY_PROTO=mxpyrd|legacy` 仅独立 `sglink-relay` 二进制用。
 - **SQLite 持久化**：`users` / `sessions` / `devices` 三张表；重启后账号、会话、设备仍在。**在线设备表与 relay token 表仍在内存**（重启即丢，见 §7）。
 - 兼容 v1（WP4）：原有 9585 信令 / `/relay` / `/api/relay-token` / 三个 `/health` 行为不变；9588 占位页已换成真实管理台，9589 占位页已换成真实 Web 客户端（`apps/web-v7/`，WP9a）；v1 的测试保留，其中涉及 9588/9589 页面文案的断言随页面替换更新。
 - v7 里 **9585/UDP 的 STUN/TURN 控制**、**9586/UDP 的 TURN 中继**（coturn multiplex-peer 补丁）不在本 crate；本 crate 只按 coturn REST 约定**签发临时凭据**（§6）。9587/TCP+UDP 是客户端侧（被控端局域网直连），也不在服务端。

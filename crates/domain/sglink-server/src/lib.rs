@@ -29,7 +29,7 @@ use serde_json::{Value, json};
 
 pub use config::{ConfigError, Role, ServerConfig, ServerOptions};
 pub use db::StoreError;
-pub use server::{RunningServer, ServerError};
+pub use server::{RelayTcp, RunningServer, ServerError};
 pub use turn::{TurnCredentials, is_expired, mint_credentials, turn_password};
 
 /// Unix timestamp in seconds, used by the `/health` payloads.
