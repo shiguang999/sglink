@@ -83,7 +83,7 @@ WORKDIR /data
 VOLUME ["/data"]
 
 # 9585 信令+中继+API（必须对外）/ 9588 管理台（仅内网）/ 9589 Web 客户端（可选对外）
-EXPOSE 9585 9588 9589
+EXPOSE 9585 9586 9588 9589
 
 # 三个 listener 都有 GET /health（JSON）。用 9585（主 listener）。
 HEALTHCHECK --interval=30s --timeout=5s --start-period=15s --retries=3 \

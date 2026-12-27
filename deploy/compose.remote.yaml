@@ -26,7 +26,8 @@ services:
       SGLINK_TURN_SECRET: ${SGLINK_TURN_SECRET:-}
       SGLINK_TURN_URLS: ${SGLINK_TURN_URLS:-}
     ports:
-      - "9585:9585"            # 信令 /ws + 自研 TCP 中继 /relay + /api/*
+      - "9585:9585"            # 信令 /ws + WS /relay（旧客户端载具）+ /api/*
+      - "9586:9586"            # 原生 mxpyrd 中继（裸 TCP，WP19a）——新客户端走这里
       - "127.0.0.1:9588:9588"  # 管理台（仅宿主机本机）
     volumes:
       - sglink-data:/data
