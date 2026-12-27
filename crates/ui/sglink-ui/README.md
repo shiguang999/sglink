@@ -147,6 +147,87 @@ SgLink 桌面界面（Rust + Slint）：远程 / 互联 / 镜像 / 设置。
   只有 L1 LAN 握手校验 6 位连接码（BLAKE3 challenge-response）。
 - IP 模式不写「我的设备」最近连接（仅本地发起的 ID 连接写档案）。
 
+## 设置 → 网络（WP19g）
+
+设置页（`page == 3`）顶部新增「网络 / 通用」两个 tab，**默认「网络」**（「通用」保留原有的
+传输方式占位、安全、日志目录）。网络页可运行时编辑信令服务器、连接方式与 P2P 穿透等待时间，
+持久化到 `<config_dir>/settings.json`（与 `identity.key` / `access.code` / `devices.json`
+同目录；`$SGLINK_CONFIG_DIR` 可隔离测试）。
+
+**字段映射（对照 mxpyrd 截图，只照结构不照抄协议）**
+
+| mxpyrd 截图字段 | 我们 | 说明 |
+| --- | --- | --- |
+| 连接方式（下拉 4 档） | ✅ `net-connect-mode` 0..3 | 自动 / 仅局域网 / 仅 P2P / 仅服务器中转 → `ConnectConfig`（见下） |
+| 服务器（默认 `sglink.jdouzi.net:9585`） | ✅ 可编辑 `net-server-address` | 默认不变；启动时 `SGLINK_SERVER_ADDRESS`（非空）仍可覆盖；保存后新的 ID 连接立即用新地址 |
+| 本机 ID（9 位数字） | ✅ 只读 `local-id` | 我们由设备密钥派生（9 位字母数字，如 `BD9 360 3B6`），不能手改 |
+| 配对凭据（16 位+） | ✅ 只读 `local-password` | 我们的 6 位连接码（access code）；在「远程」页可重新生成 |
+| 额外 STUN | 灰显「暂未支持」 | STUN 主机由信令服务器主机名推导，无自定义 STUN |
+| 服务器密钥（准入密钥） | 灰显「暂未支持」 | 当前没有服务器准入密钥机制 |
+| P2P 穿透最多等（默认 12 秒） | ✅ `net-p2p-timeout-secs` | 文本输入，校验 1–120 秒 → `ConnectConfig::with_timeout(Level::P2p, …)` |
+| 局域网端口（9527） | ✅ 只读 `9587` | 固定 9587（`remote_flow::LAN_PORT` / `LAN_LISTEN_ADDR`） |
+| 被控/控制时画面走 UDP + 纠错码（两个开关） | 灰显「暂未支持」 | UDP 媒体 + FEC 未实现 → **不放可点的假开关** |
+| 配置文件：`<路径>` | ✅ `net-config-path` | `<config_dir>/settings.json` |
+| 取消 / 保存 | ✅ `net-cancel()` / `net-save()` | 取消恢复已保存值；保存校验 + 原子写 + 应用 |
+
+**存储（`src/settings.rs`）**
+
+- `NetworkSettings { server_address: String, connect_mode: Auto|LanOnly|P2pOnly|RelayOnly,
+  p2p_timeout_secs: u32 }`；默认 `sglink.jdouzi.net:9585` / `Auto` / `12`。
+- `settings_path(config_dir)` → `<config_dir>/settings.json`；`NetworkSettings::load`：
+  文件不存在 → 默认值（**不创建**）；读取失败 / JSON 损坏 → 默认值 + `log_warn!`；
+  单字段非法（服务器地址无效、连接方式未知、超时越界 / 类型不对）→ **该字段**回退默认值
+  + `log_warn!`，合法字段保留；原文件不静默覆盖（下次保存才替换）。`save` 先
+  `validate()` 再原子写（同目录唯一临时文件 + `sync_all` + `rename`；失败清理临时文件；
+  非法值不写盘）。
+- 服务器地址校验复用 `sglink_link::SignalClient::new`（`Endpoint::new` → `Endpoint::connect`
+  的同一个解析器）：`host:port` / `ws://` / `wss://` / `http://` / `https://`，端口必填，
+  不能带路径/查询（末尾 `/ws` 会被接受并去掉）；保存规范化 endpoint（明文 `host:port`，
+  TLS `wss://host:port`）。
+- 启动（`main.rs`）：`NetworkSettings::load` → `effective_server_address`（
+  `SGLINK_SERVER_ADDRESS` 非空则覆盖，否则 settings 值）→ `window.set_relay_address`
+  + 表单初值（`net-server-address` / `net-connect-mode` / `net-p2p-timeout-secs` /
+  `net-config-path`）；运行时生效值放在 `Arc<Mutex<NetworkSettings>>`。
+- 保存（`on_net_save`）：校验服务器地址 + P2P 超时（1..=120 整数）+ 连接方式（0..=3）→
+  `settings.json` 原子写 → 更新运行时设置 + `relay-address` + 规范化后的表单值 +
+  `net-save-result`（成功绿色 / 失败红色，`net-save-ok`）。任何校验 / 写盘失败都只记
+  `log_warn!` + 红字提示，**不落盘、不应用**。
+- 取消（`on_net_cancel`）：从运行时已保存值恢复表单（服务器 / 连接方式 / P2P 超时），
+  关闭下拉并清掉错误状态。
+- 连接（`connect_from_input` 的 ID 分支）：读运行时设置 → `FlowPrefs { connect_mode,
+  p2p_timeout_secs }` → `remote_flow::connect_flow_with(server, local, remote, code, &prefs)`
+  → `FlowConfig::connect = prefs.connect_config()`。表单草稿不参与连接（保存后才生效）。
+
+**连接方式 → `ConnectConfig`（`remote_flow::FlowPrefs::connect_config`，纯函数 + 单测）**
+
+- `Auto`：`Level::ALL`（L1→L4；L1 仅在 `FlowConfig::lan_target` 已配置时真实尝试，
+  ID 模式未配置 → L1 快速失败后回落 L2）。
+- `LanOnly`：只允许 L1（`disable(P2p)` / `disable(TcpRelay)` / `disable(Turn)`）→
+  ID 模式没有 LAN 目标时会失败（ID 连接仍会先连信令做在线查找）；仅局域网请用
+  「远程 → IP 连接」（IP 模式不走 `ConnectConfig`，始终是 L1 局域网直连）。
+  注意：应用启动时的在线保活 `spawn_presence` 始终连接信令服务器，不随本设置关闭；
+  「不连服务器」当前只保证**数据面不回落服务器中转**，不是全应用断网。
+- `P2pOnly`：L1 + L2（disable L3/L4，不回落到服务器中转）。
+- `RelayOnly`：L3 + L4（disable L1/L2）。
+- 所有模式都 `with_timeout(Level::P2p, p2p_timeout_secs)`（绕过校验的 0 秒被钳到 1 秒）。
+- **只影响控制端新建的 ID 连接**：被控端 `spawn_presence` / `accept_incoming` / LAN
+  监听仍用默认 `FlowConfig`，接受所有层级（`RelayOnly` 的对端照常可协商 L3/L4）。
+
+**生效时机 / 遗留**
+
+- 新的 ID 连接立即使用保存值（server / connect_mode / p2p_timeout）。
+- **在线保活 / 被控接入线程 `spawn_presence` 在启动时绑定服务器**：切换信令服务器后
+  需重启客户端才会在新服务器上注册（控制端新连接已用新地址；设置页底部有这句提示）。
+- 未实现：额外 STUN、服务器密钥、UDP 媒体 + FEC（只灰显说明，不提供假开关）。
+- 没有迁移旧配置（此前没有 settings 文件）；没有多套服务器 profile / 连接方式热切换。
+- 自动化：`SGLINK_OPEN_SETTINGS=1` 启动即打开「设置 → 网络」；`SGLINK_CONFIG_DIR` 可指向
+  临时目录隔离 `settings.json`（不影响真实 `~/.config/sglink`）。
+
+**测试**：`src/settings.rs` 8 个单测（默认值、缺失文件、roundtrip、损坏回退、非法值
+逐字段回退、服务器地址解析/规范化、P2P 超时范围与拒绝写盘、连接方式索引往返）+
+`remote_flow.rs` 5 个（Auto / LanOnly / P2pOnly / RelayOnly 的 `plan()` 与 L2 超时断言、
+`FlowPrefs` 默认值与 `NetworkSettings` 转换）。
+
 ## 「我的设备」本机设备档案 — `sglink-devices` 接线（WP5b）
 
 - **启动加载**：`DeviceArchive::load_default()`（`src/devices.rs`）经
@@ -288,7 +369,19 @@ cargo clippy -p sglink-ui --all-targets -- -D warnings
 cargo fmt -p sglink-ui -- --check
 ```
 
-最近一次结果（2026-12-27，WP18a 文件日志）：`cargo test -p sglink-ui` → **61 unit +
+最近一次结果（2026-12-27，WP19g 设置 → 网络）：`cargo test -p sglink-ui` → **74 unit + 7
+integration passed, 0 failed**（unit 在 61 个基础上新增 13 个：`settings` 8 个 —— 默认值 /
+缺失文件 / roundtrip / 损坏回退 / 非法值逐字段回退 / 服务器地址解析与规范化 / P2P 超时范围
+与 UI 文本输入 / 连接方式索引往返；`remote_flow` 5 个 —— Auto / LanOnly / P2pOnly / RelayOnly
+的 `plan()` 与 L2 超时断言、`FlowPrefs` 默认值与 `NetworkSettings` 转换）；
+`cargo build -p sglink-ui --bins` 通过；`cargo clippy -p sglink-ui --all-targets -- -D warnings`
+干净（仅既有 Slint `padding` build-script 警告）；`cargo fmt -p sglink-ui -- --check` 干净。
+设置页用 TestingBackend（软件渲染、mock time；`/tmp` 临时 harness）截图：默认「网络」tab
+（`docs/design/live/90-ui-settings-network.png`，1280×800）、下拉展开态（4 档全显示、不溢出）
+与「通用」tab 均正常渲染；网络表单的「保存 / 取消」回调与真实 `settings.json` 写入仅由
+`cargo check/test` 编译 + `settings` 单测覆盖（**未做**真实 GUI 进程点击保存 / 取消的端到端验证）。
+
+历史结果（2026-12-27，WP18a 文件日志）：`cargo test -p sglink-ui` → **61 unit +
 7 integration passed, 0 failed**（unit 在 51 个基础上新增 `logging` 10 个单测：
 `candidates_put_the_env_override_first_and_the_exe_logs_dir_next`、
 `candidates_end_with_the_temp_directory_when_nothing_else_is_usable`、

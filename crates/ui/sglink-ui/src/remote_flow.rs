@@ -31,9 +31,11 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
+use sglink_connect::{ConnectConfig, Level};
 use sglink_flow::{Connection, Endpoint, FlowClient, FlowError, LanAccept, LanListener};
 
 use crate::remote_session;
+use crate::settings::{ConnectMode, NetworkSettings};
 
 /// 设备 ID 长度（9 位大写字母或数字）。
 pub const DEVICE_ID_LEN: usize = 9;
@@ -52,6 +54,73 @@ pub const LAN_LISTEN_ADDR: &str = "0.0.0.0:9587";
 pub const LAN_LISTEN_RETRY: Duration = Duration::from_secs(5);
 /// 握手 `Hello` 里声明的设备名（LAN 两端都用同一文案）。
 pub const LAN_DEVICE_NAME: &str = "SgLink 电脑";
+
+/// 设置 → 网络 的「连接参数」：控制端 ID 连接用的连接方式 + L2 P2P 超时（WP19g）。
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct FlowPrefs {
+    /// 连接方式（设置 → 网络 下拉 4 档）。
+    pub connect_mode: ConnectMode,
+    /// L2 P2P 穿透最多等待秒数。
+    pub p2p_timeout_secs: u32,
+}
+
+impl Default for FlowPrefs {
+    fn default() -> Self {
+        Self {
+            connect_mode: ConnectMode::Auto,
+            p2p_timeout_secs: crate::settings::DEFAULT_P2P_TIMEOUT_SECS,
+        }
+    }
+}
+
+impl From<&NetworkSettings> for FlowPrefs {
+    fn from(settings: &NetworkSettings) -> Self {
+        Self {
+            connect_mode: settings.connect_mode,
+            p2p_timeout_secs: settings.p2p_timeout_secs,
+        }
+    }
+}
+
+impl FlowPrefs {
+    /// 连接方式 + P2P 超时 → `sglink_connect::ConnectConfig`（纯函数，可单测）。
+    ///
+    /// - `Auto`：默认 L1 → L4 全层级（L1 只在 `FlowConfig::lan_target` 已配置时真实尝试）；
+    /// - `LanOnly`：只允许 L1（禁用 L2/L3/L4，不连服务器）；
+    /// - `P2pOnly`：允许 L1 + L2（禁用 L3/L4，不回落服务器中转）；
+    /// - `RelayOnly`：只允许 L3 + L4（禁用 L1/L2，不做直连/P2P）。
+    ///
+    /// 所有模式都把 L2 超时设为 `p2p_timeout_secs`（下限 1 秒，防御绕过校验的非法值）。
+    pub fn connect_config(&self) -> ConnectConfig {
+        let base = ConnectConfig::new().with_timeout(
+            Level::P2p,
+            Duration::from_secs(u64::from(self.p2p_timeout_secs.max(1))),
+        );
+        match self.connect_mode {
+            ConnectMode::Auto => base,
+            ConnectMode::LanOnly => base
+                .disable(Level::P2p)
+                .disable(Level::TcpRelay)
+                .disable(Level::Turn),
+            ConnectMode::P2pOnly => base.disable(Level::TcpRelay).disable(Level::Turn),
+            ConnectMode::RelayOnly => base.disable(Level::LanDirect).disable(Level::P2p),
+        }
+    }
+
+    /// 实际会尝试的层级顺序。
+    pub fn plan(&self) -> Vec<Level> {
+        self.connect_config().plan()
+    }
+
+    /// `L1 局域网直连 → L2 P2P 直连 → …` 形式的计划文案（日志用）。
+    pub fn plan_label(&self) -> String {
+        self.plan()
+            .iter()
+            .map(|level| format!("L{} {}", level.index() + 1, level.label()))
+            .collect::<Vec<_>>()
+            .join(" → ")
+    }
+}
 
 /// 把用户输入/显示用的设备 ID 规范化为 canonical device ID。
 ///
@@ -294,13 +363,40 @@ pub struct FlowConnection {
 /// 控制端主动作为 **offerer**：与被控端的 `FlowClient::accept_incoming` 配对，
 /// 与两端 `device_id` 字典序无关（`connect_peer` 的自动选举只适合对等双端）。
 /// 调用方必须保证两个 ID 已是 [`canonical_device_id`] 的结果。
+///
+/// 使用默认连接参数（[`FlowPrefs::default`]：自动 / 12 秒 P2P 超时）；UI 的
+/// 「设置 → 网络」走 [`connect_flow_with`] 传入已保存的参数。
 pub async fn connect_flow(
     server: &str,
     local_device_id: &str,
     remote_device_id: &str,
     connection_code: &str,
 ) -> Result<FlowConnection, FlowError> {
-    let config = sglink_flow::FlowConfig::default().with_connection_code(connection_code);
+    connect_flow_with(
+        server,
+        local_device_id,
+        remote_device_id,
+        connection_code,
+        &FlowPrefs::default(),
+    )
+    .await
+}
+
+/// 建一次 ID 模式连接，回落计划 / L2 超时来自「设置 → 网络」的 [`FlowPrefs`]。
+///
+/// `prefs.connect_config()` 作为 `FlowConfig::connect`：`LanOnly` 只尝试 L1，
+/// `P2pOnly` 尝试 L1+L2，`RelayOnly` 只尝试 L3+L4，`Auto` 保持 L1→L4 全层级。
+/// 被控端（`accept_incoming` / LAN 监听）不使用这里的计划，仍接受所有层级。
+pub async fn connect_flow_with(
+    server: &str,
+    local_device_id: &str,
+    remote_device_id: &str,
+    connection_code: &str,
+    prefs: &FlowPrefs,
+) -> Result<FlowConnection, FlowError> {
+    let config = sglink_flow::FlowConfig::default()
+        .with_connection_code(connection_code)
+        .with_connect_config(prefs.connect_config());
     let mut client = Endpoint::new(server, local_device_id)
         .with_config(config)
         .connect()
@@ -848,5 +944,99 @@ mod tests {
         assert!(rx.has_changed().unwrap_or(false));
         assert_eq!(*rx.borrow_and_update(), "GHJKLM");
         assert!(!rx.has_changed().unwrap_or(true));
+    }
+
+    #[test]
+    fn auto_mode_keeps_every_level_and_applies_the_p2p_timeout() {
+        let prefs = FlowPrefs {
+            connect_mode: ConnectMode::Auto,
+            p2p_timeout_secs: 12,
+        };
+        let config = prefs.connect_config();
+        assert_eq!(config.plan(), Level::ALL.to_vec());
+        assert_eq!(config.timeout_for(Level::P2p), Duration::from_secs(12));
+        // 其它层级的默认超时不受影响（L1 2s / L3 5s / L4 8s）。
+        assert_eq!(config.timeout_for(Level::LanDirect), Duration::from_secs(2));
+        assert_eq!(config.timeout_for(Level::TcpRelay), Duration::from_secs(5));
+        assert_eq!(config.timeout_for(Level::Turn), Duration::from_secs(8));
+
+        // 自定义 P2P 超时（来自设置）同样生效。
+        let prefs = FlowPrefs {
+            connect_mode: ConnectMode::Auto,
+            p2p_timeout_secs: 45,
+        };
+        assert_eq!(
+            prefs.connect_config().timeout_for(Level::P2p),
+            Duration::from_secs(45)
+        );
+        assert_eq!(
+            prefs.plan_label(),
+            "L1 局域网直连 → L2 P2P 直连 → L3 TCP 中继 → L4 TURN 中继"
+        );
+    }
+
+    #[test]
+    fn lan_only_mode_allows_l1_and_disables_the_server_levels() {
+        let config = FlowPrefs {
+            connect_mode: ConnectMode::LanOnly,
+            p2p_timeout_secs: 12,
+        }
+        .connect_config();
+        assert_eq!(config.plan(), vec![Level::LanDirect]);
+        assert!(config.is_disabled(Level::P2p));
+        assert!(config.is_disabled(Level::TcpRelay));
+        assert!(config.is_disabled(Level::Turn));
+        assert!(!config.is_disabled(Level::LanDirect));
+    }
+
+    #[test]
+    fn p2p_only_mode_allows_l1_and_l2_but_no_relay_fallback() {
+        let config = FlowPrefs {
+            connect_mode: ConnectMode::P2pOnly,
+            p2p_timeout_secs: 20,
+        }
+        .connect_config();
+        assert_eq!(config.plan(), vec![Level::LanDirect, Level::P2p]);
+        assert!(config.is_disabled(Level::TcpRelay));
+        assert!(config.is_disabled(Level::Turn));
+        assert_eq!(config.timeout_for(Level::P2p), Duration::from_secs(20));
+    }
+
+    #[test]
+    fn relay_only_mode_allows_only_the_relay_levels() {
+        let config = FlowPrefs {
+            connect_mode: ConnectMode::RelayOnly,
+            p2p_timeout_secs: 12,
+        }
+        .connect_config();
+        assert_eq!(config.plan(), vec![Level::TcpRelay, Level::Turn]);
+        assert!(config.is_disabled(Level::LanDirect));
+        assert!(config.is_disabled(Level::P2p));
+    }
+
+    #[test]
+    fn flow_prefs_default_and_conversion_from_network_settings() {
+        let prefs = FlowPrefs::default();
+        assert_eq!(prefs.connect_mode, ConnectMode::Auto);
+        assert_eq!(prefs.p2p_timeout_secs, 12);
+
+        let settings = NetworkSettings {
+            server_address: "wss://relay.example.com:9585".to_string(),
+            connect_mode: ConnectMode::RelayOnly,
+            p2p_timeout_secs: 30,
+        };
+        let prefs = FlowPrefs::from(&settings);
+        assert_eq!(prefs.connect_mode, ConnectMode::RelayOnly);
+        assert_eq!(prefs.p2p_timeout_secs, 30);
+        assert_eq!(prefs.plan_label(), "L3 TCP 中继 → L4 TURN 中继");
+        // 绕过设置校验的 0 秒也被钳到 1 秒（不会生成 0 秒超时）。
+        let zero = FlowPrefs {
+            connect_mode: ConnectMode::Auto,
+            p2p_timeout_secs: 0,
+        };
+        assert_eq!(
+            zero.connect_config().timeout_for(Level::P2p),
+            Duration::from_secs(1)
+        );
     }
 }

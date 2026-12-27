@@ -1,4 +1,0 @@
-User-agent: *
-Allow: /
-
-Sitemap: https://gitee.com/weixy0719/sglink/sitemap.xml

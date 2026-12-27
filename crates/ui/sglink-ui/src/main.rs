@@ -20,24 +20,25 @@ use sglink_ui::devices::{self, DeviceArchive};
 use sglink_ui::frame;
 use sglink_ui::link_service::{LinkService, local_lan_ip};
 use sglink_ui::logging;
-use sglink_ui::remote_flow::{self, FlowSessionToken, RemoteFlowState};
+use sglink_ui::remote_flow::{self, FlowPrefs, FlowSessionToken, RemoteFlowState};
 use sglink_ui::remote_session::{FlowInputChannel, key_events, tap_event};
+use sglink_ui::settings::{self, ConnectMode, NetworkSettings};
 use sglink_ui::video;
 use sglink_ui::{log_error, log_info, log_warn};
 use slint::Model as _;
 
-use std::sync::Arc;
+use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
-/// SgLink 服务器地址（v7 定稿：9585 主入口 = 信令 WSS + 自研 TCP 中继 + STUN/TURN 控制）。
-/// 可用环境变量 `SGLINK_SERVER_ADDRESS` 覆盖（测试/自建服务器）。
-const SGLINK_SERVER_DEFAULT: &str = "sglink.jdouzi.net:9585";
-
-fn server_address() -> String {
+/// 生效的信令服务器地址（WP19g）：
+/// - `SGLINK_SERVER_ADDRESS`（调试/测试覆盖，非空时优先）；
+/// - 否则用「设置 → 网络」保存的 `settings.json`（默认 `sglink.jdouzi.net:9585`）。
+fn effective_server_address(saved: &NetworkSettings) -> String {
     std::env::var("SGLINK_SERVER_ADDRESS")
         .ok()
-        .filter(|v| !v.trim().is_empty())
-        .unwrap_or_else(|| SGLINK_SERVER_DEFAULT.to_string())
+        .map(|value| value.trim().to_string())
+        .filter(|value| !value.is_empty())
+        .unwrap_or_else(|| saved.server_address.clone())
 }
 
 /// 控制端 UI 句柄集合（`spawn_flow_connect` 的参数打包，避免参数过多）。
@@ -56,6 +57,8 @@ struct FlowConnectRequest {
     remote_device_id: String,
     /// 对方 6 位连接码（D09=B；L2/L3/L4 建连后的 challenge-response）。
     connection_code: String,
+    /// 设置 → 网络 的连接方式 + L2 P2P 超时（WP19g）。
+    prefs: FlowPrefs,
     devices: DeviceArchive,
 }
 
@@ -70,6 +73,8 @@ struct ConnectContext {
     flow_input: FlowInputChannel,
     local_device_id: String,
     devices: DeviceArchive,
+    /// 当前生效的网络设置（`on_net_save` 写、连接时读；设置表单的草稿不直接参与连接）。
+    network_settings: Arc<Mutex<NetworkSettings>>,
 }
 
 fn main() -> Result<(), slint::PlatformError> {
@@ -78,6 +83,30 @@ fn main() -> Result<(), slint::PlatformError> {
     logging::init();
     // 设备身份：首次启动随机生成并持久化（~/.config/sglink）；不再是固定种子。
     let config_dir = sglink_ui::identity_store::config_dir();
+    // WP19g：设置 → 网络（settings.json，与身份/连接码同目录）。文件缺失 = 默认值；
+    // 损坏 / 非法字段由 NetworkSettings::load 记 warn 并回退默认值（合法字段保留）。
+    let network_settings_path = settings::settings_path(&config_dir);
+    let saved_network = NetworkSettings::load(&network_settings_path);
+    let startup_server = effective_server_address(&saved_network);
+    log_info!(
+        "[设置] 已加载网络设置：{}（服务器 {}；连接方式 {}；P2P 超时 {} 秒）",
+        network_settings_path.display(),
+        saved_network.server_address,
+        saved_network.connect_mode.label(),
+        saved_network.p2p_timeout_secs
+    );
+    if startup_server != saved_network.server_address {
+        log_info!(
+            "[设置] SGLINK_SERVER_ADDRESS 覆盖信令服务器：{startup_server}（settings.json 里是 {}）",
+            saved_network.server_address
+        );
+    }
+    // 运行时生效值：服务器用（可能被环境变量覆盖的）启动值，连接方式 / P2P 超时用已保存值。
+    // on_net_save 成功后写这里 + window.relay-address；连接时读这里（表单草稿不参与连接）。
+    let network_settings = Arc::new(Mutex::new(NetworkSettings {
+        server_address: startup_server.clone(),
+        ..saved_network
+    }));
     let key = match sglink_ui::identity_store::load_or_create_key(&config_dir) {
         Ok(key) => {
             log_info!(
@@ -200,6 +229,93 @@ fn main() -> Result<(), slint::PlatformError> {
         });
     }
 
+    // WP19g：设置 → 网络 的「保存 / 取消」。
+    // 保存：校验（服务器地址复用 sglink-link 的解析器；P2P 超时 1..=120）→
+    // settings.json 原子写 → 更新运行时设置 + relay-address（新的 ID 连接立即生效）。
+    {
+        let window_weak = window.as_weak();
+        let network_settings = network_settings.clone();
+        let settings_path = network_settings_path.clone();
+        window.on_net_save(move || {
+            let Some(ui) = window_weak.upgrade() else {
+                return;
+            };
+            let fail = |ui: &MainWindow, message: String| {
+                log_warn!("[设置] 保存网络设置被拒：{message}");
+                ui.set_net_save_ok(false);
+                ui.set_net_save_result(format!("未保存：{message}").into());
+            };
+            let server = match settings::validate_server_address(&ui.get_net_server_address()) {
+                Ok(server) => server,
+                Err(error) => {
+                    fail(&ui, error);
+                    return;
+                }
+            };
+            let timeout = match settings::parse_p2p_timeout_input(&ui.get_net_p2p_timeout_secs()) {
+                Ok(secs) => secs,
+                Err(error) => {
+                    fail(&ui, error);
+                    return;
+                }
+            };
+            let Some(connect_mode) = ConnectMode::from_index(ui.get_net_connect_mode()) else {
+                fail(&ui, "连接方式无效（应为 4 档之一）".to_string());
+                return;
+            };
+            let candidate = NetworkSettings {
+                server_address: server.clone(),
+                connect_mode,
+                p2p_timeout_secs: timeout,
+            };
+            match candidate.save(&settings_path) {
+                Ok(()) => {
+                    *network_settings
+                        .lock()
+                        .unwrap_or_else(std::sync::PoisonError::into_inner) = candidate;
+                    ui.set_relay_address(server.as_str().into());
+                    ui.set_net_server_address(server.as_str().into());
+                    ui.set_net_p2p_timeout_secs(timeout.to_string().into());
+                    ui.set_net_mode_open(false);
+                    ui.set_net_save_ok(true);
+                    ui.set_net_save_result("已保存 · 新的 ID 连接立即生效".into());
+                    log_info!(
+                        "[设置] 已保存网络设置：{}（服务器 {server}；连接方式 {}；P2P 超时 {timeout} 秒）",
+                        settings_path.display(),
+                        connect_mode.label()
+                    );
+                }
+                Err(error) => {
+                    log_warn!(
+                        "[设置] 保存网络设置失败（{}）：{error}",
+                        settings_path.display()
+                    );
+                    ui.set_net_save_ok(false);
+                    ui.set_net_save_result(format!("保存失败：{error}").into());
+                }
+            }
+        });
+    }
+    {
+        let window_weak = window.as_weak();
+        let network_settings = network_settings.clone();
+        window.on_net_cancel(move || {
+            let Some(ui) = window_weak.upgrade() else {
+                return;
+            };
+            let saved = network_settings
+                .lock()
+                .unwrap_or_else(std::sync::PoisonError::into_inner)
+                .clone();
+            ui.set_net_server_address(saved.server_address.as_str().into());
+            ui.set_net_connect_mode(saved.connect_mode.index());
+            ui.set_net_p2p_timeout_secs(saved.p2p_timeout_secs.to_string().into());
+            ui.set_net_mode_open(false);
+            ui.set_net_save_ok(true);
+            ui.set_net_save_result("已恢复已保存的设置".into());
+        });
+    }
+
     // 互联页：Tab 切换 + 概览卡片排序/隐藏（P2，顺序先存内存，P3 落配置文件）
     let order = std::rc::Rc::new(std::cell::RefCell::new((0..6).collect::<Vec<i32>>()));
     let hidden = std::rc::Rc::new(std::cell::RefCell::new(vec![false; 6]));
@@ -270,8 +386,19 @@ fn main() -> Result<(), slint::PlatformError> {
     let code_source: String = id_hex.chars().filter(|c| c.is_ascii_hexdigit()).collect();
     let code_seed = u32::from_str_radix(&code_source[..8.min(code_source.len())], 16).unwrap_or(0);
     window.set_relay_room(format!("{:06}", code_seed % 1_000_000).into());
-    let server_address = server_address();
-    window.set_relay_address(server_address.as_str().into());
+    // 信令服务器 = 启动时生效值（SGLINK_SERVER_ADDRESS 或 settings.json；默认 sglink.jdouzi.net:9585）。
+    window.set_relay_address(startup_server.as_str().into());
+    // WP19g：设置 → 网络 表单初值（已保存值 / 当前生效服务器）。
+    {
+        let current = network_settings
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .clone();
+        window.set_net_server_address(current.server_address.as_str().into());
+        window.set_net_connect_mode(current.connect_mode.index());
+        window.set_net_p2p_timeout_secs(current.p2p_timeout_secs.to_string().into());
+        window.set_net_config_path(network_settings_path.display().to_string().into());
+    }
 
     let account_name = std::env::var("USER")
         .or_else(|_| std::env::var("USERNAME"))
@@ -346,6 +473,7 @@ fn main() -> Result<(), slint::PlatformError> {
         flow_input: flow_input.clone(),
         local_device_id: local_device_id.clone(),
         devices: device_archive.clone(),
+        network_settings: network_settings.clone(),
     };
     {
         let window_weak = window.as_weak();
@@ -522,9 +650,9 @@ fn main() -> Result<(), slint::PlatformError> {
     // 与新 Rust 服务器不兼容，已不再调用）。断线后由后台线程自动重连。
     let _presence = {
         let log_service = service.clone();
-        log_info!("[信令] 启动在线保活与入站接入：{server_address}（设备 ID {local_device_id}）");
+        log_info!("[信令] 启动在线保活与入站接入：{startup_server}（设备 ID {local_device_id}）");
         remote_flow::spawn_presence(
-            server_address.clone(),
+            startup_server.clone(),
             local_device_id.clone(),
             access_code.clone(),
             remote_state.clone(),
@@ -879,6 +1007,12 @@ fn main() -> Result<(), slint::PlatformError> {
         window.set_page(4);
     }
 
+    // 自动化/截图用：SGLINK_OPEN_SETTINGS=1 启动即打开「设置 → 网络」（WP19g）。
+    if std::env::var("SGLINK_OPEN_SETTINGS").as_deref() == Ok("1") {
+        window.set_page(3);
+        window.set_settings_tab(0);
+    }
+
     // 自动化/截图用：SGLINK_OPEN_WALL=1（或 2 = 只看已信任）启动即打开「远程 → 屏幕墙」。
     if let Ok(open_wall) = std::env::var("SGLINK_OPEN_WALL")
         && !open_wall.trim().is_empty()
@@ -931,12 +1065,22 @@ fn connect_from_input(ui: &MainWindow, context: &ConnectContext) {
             ui.set_remote_connect_result("请输入对方显示的 6 位连接码".into());
             return;
         }
-        // ID 模式：新信令 + sglink-flow 回落（未配置 LAN 目标 → L2 P2P → L3 TCP 中继 → L4 TURN）。
-        let server = ui.get_relay_address().to_string();
+        // ID 模式：新信令 + sglink-flow 回落；回落计划 / L2 超时来自「设置 → 网络」的
+        // 运行时生效值（不是表单草稿）。LanOnly/P2pOnly/RelayOnly 见 FlowPrefs::connect_config。
+        let current = context
+            .network_settings
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .clone();
+        let server = current.server_address.clone();
+        let prefs = FlowPrefs::from(&current);
         let token = context.remote_state.begin();
         log_info!(
-            "[远程] 开始 ID 连接：{} → {remote_device_id}（服务器 {server}；回落 L1 局域网 → L2 P2P → L3 TCP 中继 → L4 TURN 中继）",
-            context.local_device_id
+            "[远程] 开始 ID 连接：{} → {remote_device_id}（服务器 {server}；连接方式 {}；回落 {}；P2P 超时 {} 秒）",
+            context.local_device_id,
+            current.connect_mode.label(),
+            prefs.plan_label(),
+            prefs.p2p_timeout_secs
         );
         ui.set_remote_connect_result(format!("正在连接 {remote_device_id} …").into());
         spawn_flow_connect(
@@ -953,6 +1097,7 @@ fn connect_from_input(ui: &MainWindow, context: &ConnectContext) {
                 local_device_id: context.local_device_id.clone(),
                 remote_device_id,
                 connection_code: code,
+                prefs,
                 devices: context.devices.clone(),
             },
         );
@@ -1034,6 +1179,7 @@ fn spawn_flow_connect(
         local_device_id,
         remote_device_id,
         connection_code,
+        prefs,
         devices,
     } = request;
     let state_for_error = state.clone();
@@ -1069,11 +1215,12 @@ fn spawn_flow_connect(
                 // 观测：只用于日志的建连耗时（不参与任何连接决策）。
                 let connect_started = Instant::now();
                 let outcome = tokio::select! {
-                    result = remote_flow::connect_flow(
+                    result = remote_flow::connect_flow_with(
                         &server,
                         &local_device_id,
                         &remote_device_id,
                         &connection_code,
+                        &prefs,
                     ) => Some(result),
                     _ = remote_flow::wait_cancelled(token.cancel_flag()) => None,
                 };

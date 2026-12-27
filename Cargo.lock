@@ -6500,6 +6500,8 @@ version = "0.1.0"
 dependencies = [
  "chrono",
  "openh264",
+ "serde",
+ "serde_json",
  "sglink-ble",
  "sglink-connect",
  "sglink-devices",
@@ -6507,6 +6509,7 @@ dependencies = [
  "sglink-identity",
  "sglink-input",
  "sglink-interconnect",
+ "sglink-link",
  "sglink-media",
  "sglink-p2p",
  "sglink-relay",

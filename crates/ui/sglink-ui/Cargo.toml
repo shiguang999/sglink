@@ -19,6 +19,10 @@ sglink-ble = { path = "../../platform/sglink-ble" }
 sglink-relay = { path = "../../frozen/sglink-relay" }
 sglink-p2p = { path = "../../frozen/sglink-p2p" }
 sglink-flow = { path = "../../core/sglink-flow" }
+# WP19g：设置 → 网络 的「连接方式 → ConnectConfig」映射 + 纯函数单测
+sglink-connect = { path = "../../core/sglink-connect" }
+# WP19g：信令服务器地址校验（复用 SignalClient::new 的解析/规范化规则）
+sglink-link = { path = "../../core/sglink-link" }
 sglink-stream = { path = "../../core/sglink-stream" }
 sglink-media = { path = "../../core/sglink-media" }
 sglink-input = { path = "../../core/sglink-input" }
@@ -31,6 +35,9 @@ slint = { version = "1.17", default-features = false, features = [
 ] }
 sglink-identity.workspace = true
 sglink-interconnect.workspace = true
+# WP19g：settings.json 的序列化（serde / serde_json 已在 workspace 依赖里）
+serde.workspace = true
+serde_json.workspace = true
 openh264 = { version = "0.9", features = ["source"] } # P2 视频编解码（BSD-2，源码编译）
 tokio = { workspace = true, features = ["rt", "time", "sync", "macros"] }
 # WP18a 文件日志：本地日期文件名 + 每行本地时间戳（已在 i-slint-core 的依赖图里，无额外编译成本）
@@ -40,7 +47,6 @@ chrono = "0.4"
 workspace = true
 
 [dev-dependencies]
-sglink-connect = { path = "../../core/sglink-connect" } # 仅用于单测构造 ConnectFailed 报告
 
 [build-dependencies]
 slint-build = "1.17"

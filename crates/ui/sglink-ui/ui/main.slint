@@ -781,6 +781,19 @@ export component MainWindow inherits Window {
     in-out property <bool> clipboard-passwords: false;
     in-out property <bool> start-minimized: false;
 
+    // ---- 设置 → 网络（WP19g）----
+    // 与 src/settings.rs 的 NetworkSettings 一一对应；保存 / 取消回调由 main.rs 处理。
+    in-out property <int> settings-tab: 0;            // 0 = 网络（默认） / 1 = 通用
+    in-out property <string> net-server-address: "sglink.jdouzi.net:9585";
+    in-out property <int> net-connect-mode: 0;        // 0 自动 1 仅局域网 2 仅 P2P 3 仅服务器中转
+    in-out property <bool> net-mode-open: false;      // 连接方式下拉展开状态
+    in-out property <string> net-p2p-timeout-secs: "12"; // 文本输入，保存时由 Rust 解析为 1..=120
+    in-out property <string> net-config-path: "";
+    in-out property <string> net-save-result: "";
+    in-out property <bool> net-save-ok: true;
+    callback net-save();
+    callback net-cancel();
+
     HorizontalLayout {
         // ---------------- sidebar ----------------
         Rectangle {
@@ -2150,108 +2163,380 @@ export component MainWindow inherits Window {
         }
 
         // ---------------- settings page ----------------
+        // WP19g：设置页分两个 tab ——「网络」（默认：信令服务器 / 连接方式 / P2P 超时）
+        // 与「通用」（原有 传输方式 / 安全 / 日志）。网络表单的保存 / 取消由 Rust 处理：
+        // on_net_save 校验 + 写 settings.json + 应用；on_net_cancel 恢复已保存值。
         if root.page == 3: Rectangle {
             background: transparent;
             VerticalLayout {
                 padding: 28px;
-                spacing: 18px;
-                Text { text: "设置"; font-size: 22px; font-weight: 700; color: Theme.text; }
-                Text { text: "传输、安全与启动行为"; font-size: 12.5px; color: Theme.muted; }
+                spacing: 12px;
 
-                // 传输方式
-                Rectangle {
-                    height: 210px; border-radius: 16px; background: Theme.card;
+                // 页头 + 分区 tab（网络 / 通用）
+                HorizontalLayout {
+                    height: 34px;
+                    spacing: 10px;
+                    cross-axis-alignment: center;
+                    Text { text: "设置"; font-size: 22px; font-weight: 700; color: Theme.text; }
+                    Rectangle { horizontal-stretch: 1; }
+                    for tab[index] in ["网络", "通用"]: Rectangle {
+                        width: 92px; height: 32px; border-radius: 16px;
+                        background: root.settings-tab == index ? Theme.accent : white;
+                        border-width: root.settings-tab == index ? 0px : 1px;
+                        border-color: Theme.border;
+                        Text {
+                            text: tab; font-size: 12.5px; font-weight: 600;
+                            color: root.settings-tab == index ? white : #475569;
+                            horizontal-alignment: TextHorizontalAlignment.center;
+                            vertical-alignment: TextVerticalAlignment.center;
+                        }
+                        TouchArea { mouse-cursor: pointer; clicked => { root.settings-tab = index; } }
+                    }
+                }
+                Text {
+                    text: root.settings-tab == 0
+                        ? "信令服务器与连接方式 · 修改后点「保存」生效"
+                        : "传输、安全与启动行为";
+                    font-size: 12.5px; color: Theme.muted;
+                }
+
+                // ================= 网络 =================
+                if root.settings-tab == 0: Rectangle {
+                    border-radius: 16px;
+                    background: Theme.card;
                     VerticalLayout {
-                        padding: 20px; spacing: 12px;
-                        Text { text: "传输方式（按优先级自动选择）"; font-size: 14px; font-weight: 700; color: Theme.text; }
+                        padding: 20px;
+                        spacing: 8px;
+
+                        // 标题行 + 保存结果
                         HorizontalLayout {
-                            spacing: 12px;
-                            for item[index] in ["自动（优先局域网）", "仅局域网", "蓝牙（配对/唤醒）"]: Rectangle {
+                            height: 22px;
+                            spacing: 10px;
+                            cross-axis-alignment: center;
+                            Text { text: "网络"; font-size: 14px; font-weight: 700; color: Theme.text; }
+                            Text { text: "默认服务器 sglink.jdouzi.net:9585 · 修改后点「保存」生效"; font-size: 11px; color: Theme.faint; }
+                            Rectangle { horizontal-stretch: 1; }
+                            if root.net-save-result != "": Text {
+                                text: root.net-save-result;
+                                font-size: 11px;
+                                color: root.net-save-ok ? Theme.success : #B91C1C;
+                                overflow: elide;
+                            }
+                        }
+
+                        // ---- 连接方式（下拉 4 档：循环选项列表 + open 状态）----
+                        HorizontalLayout {
+                            spacing: 10px;
+                            cross-axis-alignment: start;
+                            Text {
+                                width: 190px;
+                                text: "连接方式";
+                                font-size: 12.5px; font-weight: 600; color: #334155;
+                            }
+                            VerticalLayout {
                                 horizontal-stretch: 1;
-                                height: 92px;
-                                border-radius: 12px;
-                                background: root.transport-mode == index ? Theme.accent-soft : #F8FAFC;
-                                border-width: root.transport-mode == index ? 2px : 1px;
-                                border-color: root.transport-mode == index ? Theme.accent : Theme.border;
-                                VerticalLayout {
-                                    padding: 14px; spacing: 4px;
-                                    Text { text: item; font-size: 13px; font-weight: 600; color: Theme.text; }
+                                spacing: 4px;
+                                Rectangle {
+                                    height: 36px;
+                                    border-radius: 9px;
+                                    background: #F8FAFC;
+                                    border-width: 1px;
+                                    border-color: root.net-mode-open ? Theme.accent : Theme.border;
                                     Text {
-                                        text: index == 0 ? "局域网优先，失败自动走服务器"
-                                            : index == 1 ? "只允许同一 Wi-Fi 内直连"
-                                            : "状态 " + root.ble-status + "（不承载视频）";
-                                        font-size: 10.5px; color: Theme.muted; wrap: word-wrap;
+                                        x: 10px;
+                                        width: parent.width - 34px;
+                                        height: parent.height;
+                                        text: root.net-connect-mode == 0 ? "自动（推荐）"
+                                            : root.net-connect-mode == 1 ? "仅局域网（不连服务器）"
+                                            : root.net-connect-mode == 2 ? "局域网 + 公网仅 P2P 穿透"
+                                            : "局域网 + 公网仅服务器中转";
+                                        font-size: 12px; color: Theme.text;
+                                        vertical-alignment: TextVerticalAlignment.center;
+                                        overflow: elide;
+                                    }
+                                    Text {
+                                        x: parent.width - 26px;
+                                        height: parent.height;
+                                        text: root.net-mode-open ? "▴" : "▾";
+                                        font-size: 12px; color: Theme.muted;
+                                        vertical-alignment: TextVerticalAlignment.center;
+                                    }
+                                    TouchArea {
+                                        mouse-cursor: pointer;
+                                        clicked => { root.net-mode-open = !root.net-mode-open; }
                                     }
                                 }
-                                TouchArea { clicked => { root.transport-changed(index); } }
+                                if root.net-mode-open: VerticalLayout {
+                                    spacing: 4px;
+                                    for label[index] in ["自动（推荐）", "仅局域网（不连服务器）", "局域网 + 公网仅 P2P 穿透", "局域网 + 公网仅服务器中转"]: Rectangle {
+                                        height: 42px;
+                                        border-radius: 9px;
+                                        background: root.net-connect-mode == index ? Theme.accent-soft : white;
+                                        border-width: 1px;
+                                        border-color: root.net-connect-mode == index ? Theme.accent : Theme.border;
+                                        VerticalLayout {
+                                            padding-left: 10px; padding-right: 10px;
+                                            alignment: center;
+                                            spacing: 1px;
+                                            Text { text: label; font-size: 12px; font-weight: 600; color: Theme.text; }
+                                            Text {
+                                                text: index == 0 ? "局域网直连 + 公网 P2P，不通自动中转"
+                                                    : index == 1 ? "只允许局域网直连（L1），不回落 P2P / 中转；仅局域网请用 IP 连接"
+                                                    : index == 2 ? "只允许局域网直连与 P2P，不通不回落到服务器中转"
+                                                    : "只允许 TCP 中继 / TURN 中继，不做局域网直连与 P2P";
+                                                font-size: 10.5px; color: Theme.muted; overflow: elide;
+                                            }
+                                        }
+                                        TouchArea {
+                                            mouse-cursor: pointer;
+                                            clicked => {
+                                                root.net-connect-mode = index;
+                                                root.net-mode-open = false;
+                                                root.net-save-result = "";
+                                            }
+                                        }
+                                    }
+                                }
+                                if !root.net-mode-open: Text {
+                                    text: root.net-connect-mode == 0 ? "局域网直连 + 公网 P2P，不通自动中转"
+                                        : root.net-connect-mode == 1 ? "只允许局域网直连（L1），不回落 P2P / 中转；仅局域网请用 IP 连接"
+                                        : root.net-connect-mode == 2 ? "只允许局域网直连与 P2P，不通不回落到服务器中转"
+                                        : "只允许 TCP 中继 / TURN 中继，不做局域网直连与 P2P";
+                                    font-size: 10.5px; color: Theme.faint; overflow: elide;
+                                }
                             }
                         }
-                        Text {
-                            text: "实际链路按质量自动切换；此处设定优先级。";
-                            font-size: 11px; color: Theme.faint;
+
+                        // ---- 服务器 ----
+                        HorizontalLayout {
+                            spacing: 10px;
+                            cross-axis-alignment: center;
+                            Text { width: 190px; text: "服务器"; font-size: 12.5px; font-weight: 600; color: #334155; }
+                            Rectangle {
+                                horizontal-stretch: 1;
+                                height: 36px; border-radius: 9px;
+                                background: #F8FAFC; border-width: 1px; border-color: Theme.border;
+                                TextInput {
+                                    x: 10px; width: parent.width - 20px; height: parent.height;
+                                    text: root.net-server-address;
+                                    font-size: 12px; color: Theme.text;
+                                    single-line: true;
+                                    edited => { root.net-server-address = self.text; }
+                                }
+                            }
+                            Text { width: 250px; text: "host:port，或 ws:// / wss:// / https://（端口必填）"; font-size: 10.5px; color: Theme.faint; overflow: elide; }
+                        }
+
+                        // ---- 本机 ID（只读，由设备密钥派生）----
+                        HorizontalLayout {
+                            spacing: 10px;
+                            cross-axis-alignment: center;
+                            Text { width: 190px; text: "本机 ID"; font-size: 12.5px; font-weight: 600; color: #334155; }
+                            Rectangle {
+                                width: 180px; height: 36px; border-radius: 9px;
+                                background: #F1F5F9; border-width: 1px; border-color: Theme.border;
+                                Text { x: 10px; text: root.local-id; font-size: 12.5px; font-weight: 600; color: #475569; vertical-alignment: TextVerticalAlignment.center; }
+                            }
+                            Text { horizontal-stretch: 1; text: "由设备密钥派生，只读（9 位字母数字）；不能手动修改"; font-size: 10.5px; color: Theme.faint; overflow: elide; }
+                        }
+
+                        // ---- 配对凭据（6 位连接码，只读）----
+                        HorizontalLayout {
+                            spacing: 10px;
+                            cross-axis-alignment: center;
+                            Text { width: 190px; text: "配对凭据（连接码）"; font-size: 12.5px; font-weight: 600; color: #334155; }
+                            Rectangle {
+                                width: 180px; height: 36px; border-radius: 9px;
+                                background: #F1F5F9; border-width: 1px; border-color: Theme.border;
+                                Text { x: 10px; text: root.local-password; font-size: 13px; font-weight: 700; color: #475569; vertical-alignment: TextVerticalAlignment.center; }
+                            }
+                            Text { horizontal-stretch: 1; text: "6 位连接码，对端连接时填写；在「远程」页可重新生成"; font-size: 10.5px; color: Theme.faint; overflow: elide; }
+                        }
+
+                        // ---- 额外 STUN / 服务器密钥（未实现 → 灰显，不放假输入）----
+                        HorizontalLayout {
+                            spacing: 10px;
+                            cross-axis-alignment: center;
+                            Text { width: 190px; text: "额外 STUN"; font-size: 12.5px; color: Theme.faint; }
+                            Text { width: 180px; text: "暂未支持"; font-size: 11px; color: Theme.faint; }
+                            Text { horizontal-stretch: 1; text: "STUN 主机由信令服务器主机名推导（中转服务器自带 STUN），自定义 STUN 未实现"; font-size: 10.5px; color: Theme.faint; overflow: elide; }
+                        }
+                        HorizontalLayout {
+                            spacing: 10px;
+                            cross-axis-alignment: center;
+                            Text { width: 190px; text: "服务器密钥（准入密钥）"; font-size: 12.5px; color: Theme.faint; }
+                            Text { width: 180px; text: "暂未支持"; font-size: 11px; color: Theme.faint; }
+                            Text { horizontal-stretch: 1; text: "当前没有服务器准入密钥机制"; font-size: 10.5px; color: Theme.faint; overflow: elide; }
+                        }
+
+                        // ---- P2P 穿透最多等（映射到 L2 P2P 超时）----
+                        HorizontalLayout {
+                            spacing: 10px;
+                            cross-axis-alignment: center;
+                            Text { width: 190px; text: "P2P 穿透最多等"; font-size: 12.5px; font-weight: 600; color: #334155; }
+                            Rectangle {
+                                width: 110px; height: 36px; border-radius: 9px;
+                                background: #F8FAFC; border-width: 1px; border-color: Theme.border;
+                                TextInput {
+                                    x: 10px; width: parent.width - 20px; height: parent.height;
+                                    text: root.net-p2p-timeout-secs;
+                                    font-size: 12px; color: Theme.text;
+                                    single-line: true;
+                                    edited => { root.net-p2p-timeout-secs = self.text; }
+                                }
+                            }
+                            Text { text: "秒（1–120，默认 12）"; font-size: 11px; color: Theme.muted; }
+                            Text { horizontal-stretch: 1; text: "映射到 L2（P2P）的连接超时；超时后按连接方式继续回落"; font-size: 10.5px; color: Theme.faint; overflow: elide; }
+                        }
+
+                        // ---- 局域网端口（固定 9587，只读）----
+                        HorizontalLayout {
+                            spacing: 10px;
+                            cross-axis-alignment: center;
+                            Text { width: 190px; text: "局域网端口"; font-size: 12.5px; font-weight: 600; color: #334155; }
+                            Rectangle {
+                                width: 110px; height: 36px; border-radius: 9px;
+                                background: #F1F5F9; border-width: 1px; border-color: Theme.border;
+                                Text { x: 10px; text: "9587"; font-size: 12px; color: #475569; vertical-alignment: TextVerticalAlignment.center; }
+                            }
+                            Text { horizontal-stretch: 1; text: "固定端口，只读：被控端监听 0.0.0.0:9587，IP 连接填「对方 IP:9587」"; font-size: 10.5px; color: Theme.faint; overflow: elide; }
+                        }
+
+                        // ---- 画面 UDP + 纠错码（未实现 → 只灰显说明，不做可点的假开关）----
+                        HorizontalLayout {
+                            spacing: 10px;
+                            cross-axis-alignment: center;
+                            Text { width: 190px; text: "被控时画面走 UDP + 纠错码"; font-size: 12.5px; color: Theme.faint; }
+                            Text { width: 180px; text: "暂未支持"; font-size: 11px; color: Theme.faint; }
+                            Text { horizontal-stretch: 1; text: "UDP 媒体 + FEC 未实现（当前媒体走 TCP）"; font-size: 10.5px; color: Theme.faint; overflow: elide; }
+                        }
+                        HorizontalLayout {
+                            spacing: 10px;
+                            cross-axis-alignment: center;
+                            Text { width: 190px; text: "控制别人时画面走 UDP + 纠错码"; font-size: 12.5px; color: Theme.faint; }
+                            Text { width: 180px; text: "暂未支持"; font-size: 11px; color: Theme.faint; }
+                            Text { horizontal-stretch: 1; text: "同上：UDP 媒体 + FEC 暂未实现"; font-size: 10.5px; color: Theme.faint; overflow: elide; }
+                        }
+
+                        Rectangle { height: 1px; background: Theme.border; }
+
+                        // 配置文件路径 + 保存结果（底部）
+                        HorizontalLayout {
+                            spacing: 10px;
+                            cross-axis-alignment: center;
+                            Text { text: "配置文件"; font-size: 11.5px; font-weight: 600; color: #475569; }
+                            Text { horizontal-stretch: 1; text: root.net-config-path; font-size: 11px; color: Theme.faint; overflow: elide; }
+                        }
+                        HorizontalLayout {
+                            spacing: 8px;
+                            cross-axis-alignment: center;
+                            Text { horizontal-stretch: 1; text: "保存后新的 ID 连接立即使用该配置；在线保活 / 被控接入在重启后切换到新服务器。"; font-size: 10.5px; color: Theme.faint; overflow: elide; }
+                            DialogButton { width: 92px; label: "取消"; clicked => { root.net-cancel(); } }
+                            DialogButton { width: 92px; label: "保存"; primary: true; clicked => { root.net-save(); } }
                         }
                     }
                 }
 
-                // 安全
-                Rectangle {
-                    height: 190px; border-radius: 16px; background: Theme.card;
-                    VerticalLayout {
-                        padding: 20px; spacing: 14px;
-                        Text { text: "安全"; font-size: 14px; font-weight: 700; color: Theme.text; }
-                        HorizontalLayout {
-                            spacing: 12px;
-                            Text { text: "同步密码类剪贴板内容"; font-size: 12.5px; color: #334155; vertical-alignment: TextVerticalAlignment.center; }
-                            Rectangle { horizontal-stretch: 1; }
-                            Rectangle {
-                                width: 92px; height: 30px; border-radius: 15px;
-                                background: root.clipboard-passwords ? Theme.accent : #E2E8F0;
-                                Text {
-                                    text: root.clipboard-passwords ? "已开启" : "关闭";
-                                    color: root.clipboard-passwords ? white : #475569;
-                                    font-size: 11.5px;
-                                    horizontal-alignment: TextHorizontalAlignment.center;
-                                    vertical-alignment: TextVerticalAlignment.center;
+                // ================= 通用（原有 传输方式 / 安全 / 日志） =================
+                if root.settings-tab == 1: VerticalLayout {
+                    vertical-stretch: 1;
+                    spacing: 18px;
+
+                    // 传输方式（旧版占位：不影响 ID 连接；实际连接方式见「网络」页）
+                    Rectangle {
+                        height: 210px; border-radius: 16px; background: Theme.card;
+                        VerticalLayout {
+                            padding: 20px; spacing: 12px;
+                            Text { text: "传输方式（按优先级自动选择）"; font-size: 14px; font-weight: 700; color: Theme.text; }
+                            HorizontalLayout {
+                                spacing: 12px;
+                                for item[index] in ["自动（优先局域网）", "仅局域网", "蓝牙（配对/唤醒）"]: Rectangle {
+                                    horizontal-stretch: 1;
+                                    height: 92px;
+                                    border-radius: 12px;
+                                    background: root.transport-mode == index ? Theme.accent-soft : #F8FAFC;
+                                    border-width: root.transport-mode == index ? 2px : 1px;
+                                    border-color: root.transport-mode == index ? Theme.accent : Theme.border;
+                                    VerticalLayout {
+                                        padding: 14px; spacing: 4px;
+                                        Text { text: item; font-size: 13px; font-weight: 600; color: Theme.text; }
+                                        Text {
+                                            text: index == 0 ? "局域网优先，失败自动走服务器"
+                                                : index == 1 ? "只允许同一 Wi-Fi 内直连"
+                                                : "状态 " + root.ble-status + "（不承载视频）";
+                                            font-size: 10.5px; color: Theme.muted; wrap: word-wrap;
+                                        }
+                                    }
+                                    TouchArea { clicked => { root.transport-changed(index); } }
                                 }
-                                TouchArea { clicked => { root.clipboard-passwords = !root.clipboard-passwords; } }
                             }
-                        }
-                        HorizontalLayout {
-                            spacing: 12px;
-                            Text { text: "开机后最小化到托盘"; font-size: 12.5px; color: #334155; vertical-alignment: TextVerticalAlignment.center; }
-                            Rectangle { horizontal-stretch: 1; }
-                            Rectangle {
-                                width: 92px; height: 30px; border-radius: 15px;
-                                background: root.start-minimized ? Theme.accent : #E2E8F0;
-                                Text {
-                                    text: root.start-minimized ? "已开启" : "关闭";
-                                    color: root.start-minimized ? white : #475569;
-                                    font-size: 11.5px;
-                                    horizontal-alignment: TextHorizontalAlignment.center;
-                                    vertical-alignment: TextVerticalAlignment.center;
-                                }
-                                TouchArea { clicked => { root.start-minimized = !root.start-minimized; } }
+                            Text {
+                                text: "旧版传输优先级占位；ID 连接实际使用「网络」页的连接方式。";
+                                font-size: 11px; color: Theme.faint;
                             }
-                        }
-                        Text {
-                            text: "连接全程 QUIC + TLS 1.3 端到端加密；设备身份为 Ed25519 密钥，配对后互信。";
-                            font-size: 11px; color: Theme.faint; wrap: word-wrap;
                         }
                     }
-                }
 
-                Rectangle { vertical-stretch: 1; }
-                // 日志（WP18a）：安装目录 logs/，实机验证/反馈问题时把整个目录打包发回。
-                // 日志内容不含连接码 / 密码 / token（见 crates/ui/sglink-ui/README.md「日志」）。
-                Text {
-                    text: "logs 目录：" + root.log-dir;
-                    font-size: 11px; color: Theme.faint; overflow: elide;
+                    // 安全
+                    Rectangle {
+                        height: 190px; border-radius: 16px; background: Theme.card;
+                        VerticalLayout {
+                            padding: 20px; spacing: 14px;
+                            Text { text: "安全"; font-size: 14px; font-weight: 700; color: Theme.text; }
+                            HorizontalLayout {
+                                spacing: 12px;
+                                Text { text: "同步密码类剪贴板内容"; font-size: 12.5px; color: #334155; vertical-alignment: TextVerticalAlignment.center; }
+                                Rectangle { horizontal-stretch: 1; }
+                                Rectangle {
+                                    width: 92px; height: 30px; border-radius: 15px;
+                                    background: root.clipboard-passwords ? Theme.accent : #E2E8F0;
+                                    Text {
+                                        text: root.clipboard-passwords ? "已开启" : "关闭";
+                                        color: root.clipboard-passwords ? white : #475569;
+                                        font-size: 11.5px;
+                                        horizontal-alignment: TextHorizontalAlignment.center;
+                                        vertical-alignment: TextVerticalAlignment.center;
+                                    }
+                                    TouchArea { clicked => { root.clipboard-passwords = !root.clipboard-passwords; } }
+                                }
+                            }
+                            HorizontalLayout {
+                                spacing: 12px;
+                                Text { text: "开机后最小化到托盘"; font-size: 12.5px; color: #334155; vertical-alignment: TextVerticalAlignment.center; }
+                                Rectangle { horizontal-stretch: 1; }
+                                Rectangle {
+                                    width: 92px; height: 30px; border-radius: 15px;
+                                    background: root.start-minimized ? Theme.accent : #E2E8F0;
+                                    Text {
+                                        text: root.start-minimized ? "已开启" : "关闭";
+                                        color: root.start-minimized ? white : #475569;
+                                        font-size: 11.5px;
+                                        horizontal-alignment: TextHorizontalAlignment.center;
+                                        vertical-alignment: TextVerticalAlignment.center;
+                                    }
+                                    TouchArea { clicked => { root.start-minimized = !root.start-minimized; } }
+                                }
+                            }
+                            Text {
+                                text: "连接全程 QUIC + TLS 1.3 端到端加密；设备身份为 Ed25519 密钥，配对后互信。";
+                                font-size: 11px; color: Theme.faint; wrap: word-wrap;
+                            }
+                        }
+                    }
+
+                    Rectangle { vertical-stretch: 1; }
+                    // 日志（WP18a）：安装目录 logs/，实机验证/反馈问题时把整个目录打包发回。
+                    // 日志内容不含连接码 / 密码 / token（见 crates/ui/sglink-ui/README.md「日志」）。
+                    Text {
+                        text: "logs 目录：" + root.log-dir;
+                        font-size: 11px; color: Theme.faint; overflow: elide;
+                    }
+                    Text {
+                        text: "反馈问题时请把该目录整体打包发给开发（日志不含连接码 / 密码）。";
+                        font-size: 10.5px; color: Theme.faint;
+                    }
+                    Text { text: "SgLink 0.2.0 · Rust 核心 + Slint 界面"; font-size: 11px; color: Theme.faint; }
                 }
-                Text {
-                    text: "反馈问题时请把该目录整体打包发给开发（日志不含连接码 / 密码）。";
-                    font-size: 10.5px; color: Theme.faint;
-                }
-                Text { text: "SgLink 0.2.0 · Rust 核心 + Slint 界面"; font-size: 11px; color: Theme.faint; }
             }
         }
     }

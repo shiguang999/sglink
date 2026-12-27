@@ -9,4 +9,5 @@ pub mod link_service;
 pub mod logging;
 pub mod remote_flow;
 pub mod remote_session;
+pub mod settings;
 pub mod video;
