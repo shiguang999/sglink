@@ -10,7 +10,7 @@ rm -rf "$APP" && mkdir -p "$APP"
 xcrun --sdk iphonesimulator swiftc \
   -target x86_64-apple-ios15.5-simulator -sdk "$SDK" \
   -import-objc-header "$ROOT/bindings/ios/SgLinkCore-Bridging-Header.h" \
-  -I "$ROOT/crates/sglink-ffi/include" \
+  -I "$ROOT/crates/platform/sglink-ffi/include" \
   -L "$ROOT/bindings/ios/SgLinkCore.xcframework/ios-x86_64-simulator" -lsglink_ffi \
   -framework UIKit -o "$APP/SgLinkDemo" \
   "$ROOT/bindings/ios/app/main.swift" "$ROOT/bindings/ios/SgLinkDemo.swift" 2>&1 | grep -vE '^ld: warning' || true

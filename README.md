@@ -32,16 +32,16 @@
 | 层 | 选型 |
 |---|---|
 | 核心 | **Rust** workspace（24 个共享 crate + `apps/android/rust`，edition 2024；见 [crates/README.md](crates/README.md)） |
-| 桌面 UI | **Slint**（`crates/sglink-ui`，远程页 4 Tab：ID 连接 / IP 连接 / 屏幕墙 / 我的设备） |
+| 桌面 UI | **Slint**（`crates/ui/sglink-ui`，远程页 4 Tab：ID 连接 / IP 连接 / 屏幕墙 / 我的设备） |
 | Android | **Rust + Slint**（`apps/android/`，android-activity NativeActivity + Skia；Gradle 只打包；旧 Java shell 冻结 legacy）；ADR-0004 |
 | Web | 浏览器原生 WebRTC + DataChannel（规划） |
-| WebRTC | **webrtc 0.21.5（webrtc-rs）**：DataChannel、H.264/Opus track、STUN/TURN（`crates/sglink-rtc`） |
-| 媒体质量 | `crates/sglink-media`：码率表（对齐 CrossDesk）、质量偏好、QoS 自适应、OpenH264 封装 |
-| 信令/中继 | `crates/sglink-link`：WS `/ws` 信令客户端、`/relay` 配对、relay token、连接码握手 |
-| 服务端 | Rust：axum + tokio + SQLite + Argon2 + admin API/页面 + TURN 临时凭据（`crates/sglink-server`） |
-| 回落引擎 | `crates/sglink-connect`：L1→L2→L3→L4 超时/降级/重连/强制/禁用/Web 预设 |
+| WebRTC | **webrtc 0.21.5（webrtc-rs）**：DataChannel、H.264/Opus track、STUN/TURN（`crates/core/sglink-rtc`） |
+| 媒体质量 | `crates/core/sglink-media`：码率表（对齐 CrossDesk）、质量偏好、QoS 自适应、OpenH264 封装 |
+| 信令/中继 | `crates/core/sglink-link`：WS `/ws` 信令客户端、`/relay` 配对、relay token、连接码握手 |
+| 服务端 | Rust：axum + tokio + SQLite + Argon2 + admin API/页面 + TURN 临时凭据（`crates/domain/sglink-server`） |
+| 回落引擎 | `crates/core/sglink-connect`：L1→L2→L3→L4 超时/降级/重连/强制/禁用/Web 预设 |
 | 身份/鉴权 | Ed25519 设备身份 + 6 位连接码 challenge-response（BLAKE3/常量时间/防重放，`sglink-identity`） |
-| 设备档案 | `crates/sglink-devices`：别名/分组/信任/最近连接，原子 JSON |
+| 设备档案 | `crates/domain/sglink-devices`：别名/分组/信任/最近连接，原子 JSON |
 | 采集/硬编/注入 | 规划：RustDesk `scrap` / `enigo` / `hwcodec`（S4+） |
 | 许可 | AGPL-3.0-or-later（第三方 GPL/MPL/Apache 兼容） |
 

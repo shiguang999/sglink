@@ -28,7 +28,7 @@
 namespace crossdesk::sglink {
 namespace {
 
-// Rust FFI 的链路句柄：POSIX=int fd，Windows=u64 SOCKET（见 crates/sglink-ffi win_link_abi）
+// Rust FFI 的链路句柄：POSIX=int fd，Windows=u64 SOCKET（见 crates/platform/sglink-ffi win_link_abi）
 #ifdef _WIN32
 using SgLinkFfiHandle = std::uint64_t;
 #else

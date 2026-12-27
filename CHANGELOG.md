@@ -375,7 +375,7 @@
 ## [Unreleased] — 新界面 Rust + Slint 骨架跑通（2026-12-09）
 
 ### Added
-- 新增 `crates/sglink-ui`（Rust + Slint 1.17）：设备首页 / 互联页两屏，按 `docs/design/mockups` 设计稿实现
+- 新增 `crates/ui/sglink-ui`（Rust + Slint 1.17）：设备首页 / 互联页两屏，按 `docs/design/mockups` 设计稿实现
 - 真实设备 ID 由 `sglink-identity` 生成并展示；「启动/停止互联」「放行防火墙」按钮已接回调（P1 先做状态与日志）
 - Linux 容器内实测渲染通过，截图 `dist/design/05-rust-ui-live.png`
 
@@ -499,7 +499,7 @@
 ## [Unreleased] — QUIC 传输（2026-12-08）
 
 ### Added
-- `crates/sglink-transport`：quinn 0.11 + rustls 0.23 端点、`QuicStream`（QUIC 流适配 Read/Write）、握手助手
+- `crates/core/sglink-transport`：quinn 0.11 + rustls 0.23 端点、`QuicStream`（QUIC 流适配 Read/Write）、握手助手
 - `examples/quic_probe.rs`（listen/connect 手动验证）
 - `tests/quic_link.rs`：QUIC 握手 + 剪贴板 + 64KB 文件 + 回电量/通知，端到端通过
 
@@ -627,7 +627,7 @@
 ### Added
 - 互联事件：FileStart/FileChunk/FileEnd/FileCancel + `FileReceiver`（BLAKE3/大小校验）
 - `channel::send_file` / `receive_file` 助手 + 测试
-- `crates/sglink-cli/examples/link_probe`（PC/手机两种角色的链路探针）
+- `crates/tools/sglink-cli/examples/link_probe`（PC/手机两种角色的链路探针）
 - Android 模拟器（Android 14 x86_64，已有 AVD）运行探针，与 PC 完成握手/剪贴板/电量/通知互通
 
 ## [Unreleased] — 发现自动建链 + 通知镜像（2026-12-07）
@@ -700,13 +700,13 @@
 ## [Unreleased] — 控制面 HTTP 层测试（2026-12-07）
 
 ### Added
-- `crates/sglink-control/tests/http.rs`：health/注册/在线/审计/404 的 HTTP 层集成测试（tower oneshot）
+- `crates/domain/sglink-control/tests/http.rs`：health/注册/在线/审计/404 的 HTTP 层集成测试（tower oneshot）
 
 ## [Unreleased] — Golden 协议向量（2026-12-07）
 
 ### Added
 - `docs/protocol/golden/v0.json`：分帧/envelope/视频包头跨实现测试向量
-- `crates/sglink-proto/examples/golden.rs` 生成器 + `tests/golden.rs` 逐字节校验
+- `crates/core/sglink-proto/examples/golden.rs` 生成器 + `tests/golden.rs` 逐字节校验
 - verify-all 全绿
 
 ## [Unreleased] — 细粒度能力位门控（文件/剪贴板）（2026-12-07）
@@ -802,7 +802,7 @@
 ## [Unreleased] — NAPI 绑定实编 + Node 验证（2026-12-06）
 
 ### Added
-- `crates/sglink-napi`：Rust NAPI 模块（getVersion/createDevice/deviceFromSeed/sign/issueTicket）
+- `crates/platform/sglink-napi`：Rust NAPI 模块（getVersion/createDevice/deviceFromSeed/sign/issueTicket）
 - `bindings/harmony/test-napi.js` 冒烟测试；macOS Node 22 实测通过（签名 128 hex、票据 CBOR 生成）
 - 鸿蒙侧待 DevEco/OHOS SDK 交叉编译（同 crate，`--target aarch64-unknown-linux-ohos`）
 
@@ -858,7 +858,7 @@
 ## [Unreleased] — Rust 控制面 sglink-control（2026-12-06）
 
 ### Added
-- `crates/sglink-control`：设备注册（id 必须由公钥派生）、宿端签名票据记录与验签、票据/设备撤销、审计日志、JSON 快照持久化、/health
+- `crates/domain/sglink-control`：设备注册（id 必须由公钥派生）、宿端签名票据记录与验签、票据/设备撤销、审计日志、JSON 快照持久化、/health
 - HTTP API：`/v1/devices`、`/v1/tickets`、`/v1/tickets/{id}/revoke`、`/v1/devices/{id}/revoke`、`/v1/audit`
 - 实测注册/错 id 拒绝/票据验签/双撤销/审计事件完整
 
@@ -896,7 +896,7 @@
 ## [Unreleased] — M1 栈端到端回环验证（2026-12-06）
 
 ### Added
-- `crates/sglink-session/tests/loopback.rs`：HELLO→票据认证→双向帧的端到端回环测试；过期票据拒绝用例
+- `crates/core/sglink-session/tests/loopback.rs`：HELLO→票据认证→双向帧的端到端回环测试；过期票据拒绝用例
 - `Session::finish_auth()`（控制器侧认证完成）与 `AuthMessage::from_envelope`
 
 ## [Unreleased] — 互联通道接入与构建部署流水线（2026-12-06）

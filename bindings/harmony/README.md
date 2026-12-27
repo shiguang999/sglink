@@ -9,7 +9,7 @@ export OHOS_SDK_NATIVE=/path/to/ohos-sdk/.../native/native   # OpenHarmony SDK n
 ./bindings/harmony/build.sh                                   # -> bindings/harmony/libs/arm64-v8a/
 ```
 
-脚本会交叉编译 `crates/sglink-ffi` 与 `crates/sglink-napi`（aarch64-unknown-linux-ohos）。
+脚本会交叉编译 `crates/platform/sglink-ffi` 与 `crates/platform/sglink-napi`（aarch64-unknown-linux-ohos）。
 
 ## 2. 桌面 Node 验证（同一模块）
 
@@ -47,7 +47,7 @@ cp bindings/harmony/libs/arm64-v8a/libsglink_napi.so bindings/harmony/app/entry/
 实测（2026-12-08）：BUILD SUCCESSFUL，HAP 内含
 
 ```
-libs/arm64-v8a/libsglink_napi.so    1257304  (crates/sglink-napi 交叉编译产物)
+libs/arm64-v8a/libsglink_napi.so    1257304  (crates/platform/sglink-napi 交叉编译产物)
 libs/arm64-v8a/libentry_native.so   13216
 libs/arm64-v8a/libc++_shared.so     1262504
 ```

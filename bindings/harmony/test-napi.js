@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
-// 桌面 Node 冒烟测试：验证 crates/sglink-napi 的 NAPI 导出（鸿蒙 ArkTS 使用同一模块）。
+// 桌面 Node 冒烟测试：验证 crates/platform/sglink-napi 的 NAPI 导出（鸿蒙 ArkTS 使用同一模块）。
 // 用法：
 //   cargo build -p sglink-napi
 //   cp target/debug/libsglink_napi.dylib /tmp/sglink-napi/sglink_napi.node

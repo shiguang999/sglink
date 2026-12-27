@@ -1,0 +1,33 @@
+[package]
+name = "sglink-link"
+description = "SgLink client-side link: server relay client (L3), auth handshake, media frames"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+authors.workspace = true
+repository.workspace = true
+license.workspace = true
+
+[dependencies]
+futures-util = "0.3"
+rustls = { workspace = true, features = ["std", "tls12"] }
+rustls-native-certs = "0.8"
+rustls-pemfile = "2"
+sglink-connect = { path = "../sglink-connect" }
+sglink-interconnect.workspace = true
+sglink-identity.workspace = true
+serde.workspace = true
+serde_json.workspace = true
+thiserror.workspace = true
+tokio = { workspace = true, features = ["net", "io-util", "rt", "macros", "time", "sync"] }
+tokio-rustls = { version = "0.26", default-features = false, features = ["ring", "tls12"] }
+tokio-tungstenite = { version = "0.29", features = ["rustls-tls-native-roots"] }
+
+[dev-dependencies]
+rcgen = "0.14"
+# dev 回边（L1→L3）仅用于 tests/ 的 e2e 服务端夹具；运行时依赖不引用 sglink-server。
+sglink-server = { path = "../../domain/sglink-server" }
+tempfile = "3"
+
+[lints]
+workspace = true

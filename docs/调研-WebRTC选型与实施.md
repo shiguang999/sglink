@@ -2,7 +2,7 @@
 
 > 2026-12-24 · WP7a（task-7）· owner：webrtc-spike
 > 相关：[计划-v8-实施计划.md](计划-v8-实施计划.md) §7 · [连接与端口方案-v7-四级回落.md](连接与端口方案-v7-四级回落.md) L2/L4 · [技术框架选型-v5-全平台与音视频.md](技术框架选型-v5-全平台与音视频.md) §3.4
-> 代码：`crates/sglink-rtc/`（`PeerConfig` / `RtcPeer` / `PeerEvent` + 两 peer 回环测试）
+> 代码：`crates/core/sglink-rtc/`（`PeerConfig` / `RtcPeer` / `PeerEvent` + 两 peer 回环测试）
 
 ---
 
@@ -64,7 +64,7 @@
 
 ---
 
-## 2. 本 crate 实现（`crates/sglink-rtc`，str0m 0.26.0）
+## 2. 本 crate 实现（`crates/core/sglink-rtc`，str0m 0.26.0）
 
 ### 2.1 为什么先用 str0m 做落地
 
@@ -77,7 +77,7 @@
 ### 2.2 API 形状
 
 ```rust
-// crates/sglink-rtc/src/lib.rs 重导出
+// crates/core/sglink-rtc/src/lib.rs 重导出
 pub use peer::{PeerConfig, PeerError, PeerEvent, Reliability, RtcPeer};
 
 pub struct PeerConfig {
@@ -140,7 +140,7 @@ pub enum PeerError {
 
 ### 2.3 回环测试与结果
 
-`crates/sglink-rtc/tests/loopback.rs`：两线程 + 真实 `127.0.0.1:0` UDP socket。
+`crates/core/sglink-rtc/tests/loopback.rs`：两线程 + 真实 `127.0.0.1:0` UDP socket。
 
 1. A `create_offer()`（`"sglink"` DataChannel；断言 SDP 含 `m=application` 和 `a=candidate:`）→ 发给 B；
 2. B `accept_offer()` → 回 answer（断言含 `a=candidate:`）→ A `accept_answer()`；
@@ -164,7 +164,7 @@ test two_peers_loopback_data_channel ... ok
 test result: ok. 1 passed; 0 failed; finished in 0.41s
 
 Doc-tests sglink_rtc
-test crates/sglink-rtc/src/lib.rs - (line 12) - compile ... ok
+test crates/core/sglink-rtc/src/lib.rs - (line 12) - compile ... ok
 test result: ok. 1 passed; 0 failed
 ```
 
@@ -381,13 +381,13 @@ cargo test --test local -- --nocapture
 ## 7. S2 实施结果（WP7c，2026-12-25）
 
 > 本节为 S2 追加；上文 §0–§6 为 WP7a spike 时的记录，保留不改。
-> 代码：`crates/sglink-rtc/`（`RtcConfig` / `RtcPeer` / `PeerEvent` / `PeerError` /
+> 代码：`crates/core/sglink-rtc/`（`RtcConfig` / `RtcPeer` / `PeerEvent` / `PeerError` /
 > `SampleTrack` + 回环 / mock TURN / 媒体 smoke 测试）；详见
-> [`crates/sglink-rtc/README.md`](../crates/sglink-rtc/README.md)。
+> [`crates/core/sglink-rtc/README.md`](../crates/core/sglink-rtc/README.md)。
 
 ### 7.1 结论
 
-- **`crates/sglink-rtc` 主实现已切到 `webrtc 0.21.5`（webrtc-rs）**（async + tokio），
+- **`crates/core/sglink-rtc` 主实现已切到 `webrtc 0.21.5`（webrtc-rs）**（async + tokio），
   `str0m 0.26` 依赖与实现已移除，旧测试已改写为新 API 的测试；不再保留两套主实现。
 - 新增依赖：`webrtc = "=0.21.5"`、`rtc = "=0.21.5"`（webrtc-rs 低层 crate：媒体/编解码
   参数类型 + mock TURN 测试用的 STUN/TURN 协议类型）、`tokio`（net/rt-multi-thread/
@@ -414,17 +414,17 @@ cargo test --test local -- --nocapture
 
 | 文件 | 内容 |
 |---|---|
-| `crates/sglink-rtc/Cargo.toml` | 移除 str0m；加 webrtc/rtc 0.21.5 + tokio/bytes/async-trait |
-| `crates/sglink-rtc/src/lib.rs` | crate 文档 + 重导出（`RtcConfig`/`RtcPeer`/`PeerEvent`/`PeerError`/`SampleTrack`/`RtcTransport` 别名等） |
-| `crates/sglink-rtc/src/config.rs` | `RtcConfig`、`IceServer`、`Reliability`、`RTCIceTransportPolicy` 重导出；`loopback/lan/l2/l4/l2_url/l4_url` 与 builder 方法 |
-| `crates/sglink-rtc/src/peer.rs` | `RtcPeer`（async）、`PeerEvent`、`PeerError`、webrtc-rs handler 适配、DataChannel 事件泵、媒体轨接入 |
-| `crates/sglink-rtc/src/media.rs` | `SampleTrack`、Opus/H.264 默认 codec 参数（PT 111 / 102）、`write_sample` |
-| `crates/sglink-rtc/tests/api.rs` | 6 个 API/配置/错误路径测试（含 `Send + Sync` 断言） |
-| `crates/sglink-rtc/tests/loopback.rs` | 两 peer 本机回环（文本 + 二进制 + 事件 + close） |
-| `crates/sglink-rtc/tests/mock_turn.rs` | mock TURN + `Relay` 强制中继测试（仓库内可跑） |
-| `crates/sglink-rtc/tests/media.rs` | Opus + H.264 `TrackLocalStaticSample` 本机回环 smoke |
-| `crates/sglink-rtc/tests/common/mod.rs` | 测试共用 `recv_until` / `DEADLINE` |
-| `crates/sglink-rtc/README.md` | API、用法、L2/L4 配置、测试、限制、与 str0m 差异 |
+| `crates/core/sglink-rtc/Cargo.toml` | 移除 str0m；加 webrtc/rtc 0.21.5 + tokio/bytes/async-trait |
+| `crates/core/sglink-rtc/src/lib.rs` | crate 文档 + 重导出（`RtcConfig`/`RtcPeer`/`PeerEvent`/`PeerError`/`SampleTrack`/`RtcTransport` 别名等） |
+| `crates/core/sglink-rtc/src/config.rs` | `RtcConfig`、`IceServer`、`Reliability`、`RTCIceTransportPolicy` 重导出；`loopback/lan/l2/l4/l2_url/l4_url` 与 builder 方法 |
+| `crates/core/sglink-rtc/src/peer.rs` | `RtcPeer`（async）、`PeerEvent`、`PeerError`、webrtc-rs handler 适配、DataChannel 事件泵、媒体轨接入 |
+| `crates/core/sglink-rtc/src/media.rs` | `SampleTrack`、Opus/H.264 默认 codec 参数（PT 111 / 102）、`write_sample` |
+| `crates/core/sglink-rtc/tests/api.rs` | 6 个 API/配置/错误路径测试（含 `Send + Sync` 断言） |
+| `crates/core/sglink-rtc/tests/loopback.rs` | 两 peer 本机回环（文本 + 二进制 + 事件 + close） |
+| `crates/core/sglink-rtc/tests/mock_turn.rs` | mock TURN + `Relay` 强制中继测试（仓库内可跑） |
+| `crates/core/sglink-rtc/tests/media.rs` | Opus + H.264 `TrackLocalStaticSample` 本机回环 smoke |
+| `crates/core/sglink-rtc/tests/common/mod.rs` | 测试共用 `recv_until` / `DEADLINE` |
+| `crates/core/sglink-rtc/README.md` | API、用法、L2/L4 配置、测试、限制、与 str0m 差异 |
 
 核心 API（签名见 README §2）：
 
@@ -479,8 +479,8 @@ test data_channel_forced_relay_through_mock_turn ... ok
 test result: ok. 1 passed; 0 failed; finished in 2.05s
 
 Doc-tests sglink_rtc
-test crates/sglink-rtc/src/lib.rs - (line 13) - compile ... ok
-test crates/sglink-rtc/src/peer.rs - peer::RtcPeer (line 243) - compile ... ok
+test crates/core/sglink-rtc/src/lib.rs - (line 13) - compile ... ok
+test crates/core/sglink-rtc/src/peer.rs - peer::RtcPeer (line 243) - compile ... ok
 test result: ok. 2 passed; 0 failed; finished in 0.00s
 ```
 

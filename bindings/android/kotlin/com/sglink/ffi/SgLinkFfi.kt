@@ -3,7 +3,7 @@ package com.sglink.ffi
 
 /**
  * Kotlin 侧对 `libsglink_jni.so` 的薄封装（M1 骨架）。
- * 真正的会话/票据 API 与 crates/sglink-ffi/include/sglink.h 一一对应。
+ * 真正的会话/票据 API 与 crates/platform/sglink-ffi/include/sglink.h 一一对应。
  */
 object SgLinkFfi {
     init {

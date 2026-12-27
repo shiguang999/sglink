@@ -40,7 +40,7 @@ function Build-Abi([string]$triple, [string]$abi, [string]$clang) {
   Write-Host ">> jni $abi"
   New-Item -ItemType Directory -Force -Path "stage\lib\$abi" | Out-Null
   & "$Tc\$clang++.exe" -shared -fPIC -std=c++17 -O2 `
-    -I "crates\sglink-ffi\include" -I "bindings\android\jni" `
+    -I "crates\platform\sglink-ffi\include" -I "bindings\android\jni" `
     -o "stage\lib\$abi\libsglink_jni.so" `
     "bindings\android\jni\sglink_jni.cpp" `
     "$env:CARGO_TARGET_DIR\$triple\release\libsglink_ffi.a" -llog -landroid -lc++_shared

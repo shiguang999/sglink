@@ -1,7 +1,7 @@
 # syntax=docker/dockerfile:1.7
 # SPDX-License-Identifier: AGPL-3.0-or-later
 #
-# SgLink v8 服务端镜像（crates/sglink-server）
+# SgLink v8 服务端镜像（crates/domain/sglink-server）
 #
 # 一个二进制、三个 listener（默认 --role all）：
 #   9585/TCP  信令 /ws + 自研 TCP 中继 /relay + /api/*（账号/设备/TURN 凭据）
@@ -74,7 +74,7 @@ COPY --from=build /out/sglink-server /usr/local/bin/sglink-server
 COPY deploy/docker-entrypoint.server.sh /usr/local/bin/docker-entrypoint.sh
 RUN chmod 0755 /usr/local/bin/sglink-server /usr/local/bin/docker-entrypoint.sh
 
-# SGLINK_DB_PATH 是代码里真实的环境变量名（见 crates/sglink-server/src/config.rs）。
+# SGLINK_DB_PATH 是代码里真实的环境变量名（见 crates/domain/sglink-server/src/config.rs）。
 # 注意：不是 SGLINK_DB —— 拼错会静默落回工作目录的 sglink.db。
 ENV SGLINK_DB_PATH=/data/sglink.db \
     RUST_LOG=info

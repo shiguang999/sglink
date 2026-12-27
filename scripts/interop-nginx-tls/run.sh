@@ -311,7 +311,7 @@ start_nginx() {
 # ---------------------------------------------------------------- Rust (A) --
 run_rust() {
   local bin="$ROOT/target/debug/examples/nginx_tls_e2e"
-  if [ ! -x "$bin" ] || [ "$ROOT/crates/sglink-flow/examples/nginx_tls_e2e.rs" -nt "$bin" ]; then
+  if [ ! -x "$bin" ] || [ "$ROOT/crates/core/sglink-flow/examples/nginx_tls_e2e.rs" -nt "$bin" ]; then
     log "build nginx_tls_e2e example"
     ( cd "$ROOT" && cargo build -q -p sglink-flow --example nginx_tls_e2e ) 2>&1 | tee "$WORK_DIR/build-example.log"
   fi

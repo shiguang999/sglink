@@ -1,8 +1,8 @@
 # SgLink 部署目录
 
-> 本文以 **v8 服务端（`crates/sglink-server`，端口 9585/9588/9589）** 为主。
+> 本文以 **v8 服务端（`crates/domain/sglink-server`，端口 9585/9588/9589）** 为主。
 > 旧版 443/9090/19090 relay 方案保留在 [§6 历史](#6-历史旧版-443909019090-勿用)（容器 `sglink_relay` 仍在跑，本文不动它）。
-> 端口总表：[docs/端口映射清单.md](../docs/端口映射清单.md) · 端口方案：[docs/连接与端口方案-v7-四级回落.md](../docs/连接与端口方案-v7-四级回落.md) · 服务端细节：[crates/sglink-server/README.md](../crates/sglink-server/README.md)
+> 端口总表：[docs/端口映射清单.md](../docs/端口映射清单.md) · 端口方案：[docs/连接与端口方案-v7-四级回落.md](../docs/连接与端口方案-v7-四级回落.md) · 服务端细节：[crates/domain/sglink-server/README.md](../crates/domain/sglink-server/README.md)
 
 ## 0. 这个目录里有什么
 
@@ -25,7 +25,7 @@
 
 ### 1.1 它是什么
 
-`crates/sglink-server` 一个二进制、三个 listener（默认 `--role all`）：
+`crates/domain/sglink-server` 一个二进制、三个 listener（默认 `--role all`）：
 
 | 端口 | 协议 | 内容 | 对外 |
 |---|---|---|---|
@@ -212,8 +212,8 @@ docker compose -f deploy/compose.server.yaml start sglink-v8-server
 - **管理台永远不要对公网开 9588**。
 
 > **代码事实（别被文档带偏）**：
-> * 数据库环境变量名是 **`SGLINK_DB_PATH`**（`crates/sglink-server/src/config.rs`），**不是** `SGLINK_DB`。写成 `SGLINK_DB` 会被忽略并静默落回容器工作目录的 `sglink.db`（`/data` 卷里看不到数据 → 看起来像「重启丢库」）。
-> * TURN 默认 URL 在代码里是 `turn:9585?transport=udp`（`config.rs` 的 `DEFAULT_TURN_URL`），`crates/sglink-server/README.md` §2.1 表格里写的是 9586 —— 以代码为准；**但生产必须显式设 `SGLINK_TURN_URLS=turn:<你的域名>:9585?transport=udp`**，默认值没有主机名，客户端用不了。
+> * 数据库环境变量名是 **`SGLINK_DB_PATH`**（`crates/domain/sglink-server/src/config.rs`），**不是** `SGLINK_DB`。写成 `SGLINK_DB` 会被忽略并静默落回容器工作目录的 `sglink.db`（`/data` 卷里看不到数据 → 看起来像「重启丢库」）。
+> * TURN 默认 URL 在代码里是 `turn:9585?transport=udp`（`config.rs` 的 `DEFAULT_TURN_URL`），`crates/domain/sglink-server/README.md` §2.1 表格里写的是 9586 —— 以代码为准；**但生产必须显式设 `SGLINK_TURN_URLS=turn:<你的域名>:9585?transport=udp`**，默认值没有主机名，客户端用不了。
 > * v8 服务端**只签发 TURN 凭据**（HMAC-SHA1，coturn REST 约定），**不发 STUN 响应、不转发 TURN 数据**。
 
 ---
@@ -311,7 +311,7 @@ printf 'SGLINK-LOOKUP 621359144\n' | nc -q1 127.0.0.1 19090
 #17 1.667 info: syncing channel updates for 1.100.1-x86_64-unknown-linux-gnu
 #17 3.000 info: latest update on 2026-11-27 for version 1.100.1 (20ddd0171 2026-11-25)
 #17 348.7    Compiling rusqlite v0.44.0
-#17 350.4    Compiling sglink-server v0.1.0 (/src/crates/sglink-server)
+#17 350.4    Compiling sglink-server v0.1.0 (/src/crates/domain/sglink-server)
 #17 359.3     Finished `release` profile [optimized] target(s) in 5m 49s
 #17 359.6 sglink-server 0.1.0
 #22 [sglink-v8-server] exporting to image

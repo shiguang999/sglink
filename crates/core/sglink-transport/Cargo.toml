@@ -1,0 +1,21 @@
+[package]
+name = "sglink-transport"
+description = "SgLink QUIC transport: interconnect frames over QUIC bidirectional streams (quinn)"
+version = "0.1.0"
+edition = "2024"
+rust-version.workspace = true
+authors.workspace = true
+repository.workspace = true
+license.workspace = true
+publish = false
+
+[dependencies]
+sglink-interconnect = { path = "../sglink-interconnect" }
+quinn.workspace = true
+rustls.workspace = true
+thiserror.workspace = true
+rcgen = "0.14"
+tokio = { version = "1", features = ["rt-multi-thread", "time", "net"] }
+
+[lints]
+workspace = true

@@ -181,7 +181,7 @@
 
 | 事项 | 推荐做法 | 依据 |
 |---|---|---|
-| 桌面 UI | 保留 Slint（D06=A）；不要同时维护旧 C++ 壳 → 旧壳能力迁 Rust 后删（D07=A） | `crates/sglink-ui` |
+| 桌面 UI | 保留 Slint（D06=A）；不要同时维护旧 C++ 壳 → 旧壳能力迁 Rust 后删（D07=A） | `crates/ui/sglink-ui` |
 | Android | MVP 先用现有 Java shell；V1 换 Kotlin + Compose（D08=B，F02） | 现有 802 行 MainActivity |
 | Web | D26=B → WebSocket 中继（D15=A，19092）+ Web 控制页（DD-Remote app.js 可抄） | §3 |
 | 采集/编码 | 桌面采集/注入/硬编抄 RustDesk `scrap`/`enigo`/`hwcodec`；Android 抄 DD-Remote 引擎 | Apache/AGPL 兼容 |

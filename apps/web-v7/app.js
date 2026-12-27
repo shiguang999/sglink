@@ -61,7 +61,7 @@
   // for the first relay frame and treat the (already open) /relay WS as paired.
   const RELAY_PAIR_SLACK_MS = 2000;
   const RELAY_PAIR_TIMEOUT_FALLBACK_SECS = 15;
-  // sglink-flow `Connection::Relay` framing tags (crates/sglink-flow/src/connection.rs).
+  // sglink-flow `Connection::Relay` framing tags (crates/core/sglink-flow/src/connection.rs).
   const RELAY_TEXT_TAG = 0x01;
   const RELAY_BYTES_TAG = 0x02;
   const PENDING_OFFER_TTL_MS = 60000;
@@ -76,7 +76,7 @@
   const SWIPE_MIN_NORMALIZED = 0.02;
 
   // Android `KeyEvent.KEYCODE_*` values understood by `sglink-input`'s mapping
-  // table (crates/sglink-input/src/mapping.rs). Printable keys are sent as
+  // table (crates/core/sglink-input/src/mapping.rs). Printable keys are sent as
   // `InputEvent::Text` on keydown instead of Key.
   const ANDROID_KEYCODES = {
     Enter: 66,
@@ -1242,7 +1242,7 @@
   /**
    * Send one already-framed binary payload (`encodeLinkFrame` output) on the
    * active transport. DataChannel: untagged. L3: `0x02 || bytes` (matches
-   * `Connection::Relay::send_bytes` in crates/sglink-flow/src/connection.rs).
+   * `Connection::Relay::send_bytes` in crates/core/sglink-flow/src/connection.rs).
    */
   function sendTransportBinary(ctx, bytes) {
     if (ctx.transport === 'relay') {

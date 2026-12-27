@@ -5,6 +5,21 @@
 > 24 个共享 crate 的 `[lints] workspace = true`；`apps/android/rust`（`sglink-android`）因 NativeActivity
 > `#[unsafe(no_mangle)]` 入口为 L4 例外（crate 级 `#![deny(unsafe_code)]` + 入口定点 allow）。
 
+## v8 目录分组（2026-12-27 已执行）
+
+目录形如 `crates/<group>/sglink-<domain>`；包名、`use sglink_*` 与产物名不变。组规则见 [架构总览 §2.1](../docs/架构总览与目录规范.md)。
+
+| 组目录 | 数量 | crates |
+|---|---|---|
+| `crates/core/` | 14 | `proto` `identity` `authz` `session` `interconnect` `transport` `connect` `link` `rtc` `flow` `media` `audio` `input` `stream` |
+| `crates/platform/` | 3 | `ffi` `napi` `ble` |
+| `crates/domain/` | 3 | `devices` `control` `server` |
+| `crates/ui/` | 1 | `ui` |
+| `crates/tools/` | 1 | `cli` |
+| `crates/frozen/` | 2 | `p2p` `relay` |
+
+> 下面按 **L0–L4 层**速查；层是依赖方向，组是目录归属（两者不同）。
+
 ## L0 · 核心（无平台/网络传输依赖）
 
 | crate | 职责 |

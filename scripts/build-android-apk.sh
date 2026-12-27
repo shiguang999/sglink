@@ -58,7 +58,7 @@ build_abi() {
   )
   echo ">> jni $abi"
   "$TC/${clang}++" -shared -fPIC -std=c++17 -O2 \
-    -I "$ROOT/crates/sglink-ffi/include" -I "$ROOT/bindings/android/jni" \
+    -I "$ROOT/crates/platform/sglink-ffi/include" -I "$ROOT/bindings/android/jni" \
     -o "$STAGE/lib/$abi/libsglink_jni.so" \
     "$ROOT/bindings/android/jni/sglink_jni.cpp" \
     "$target_dir/$triple/release/libsglink_ffi.a" -llog -landroid -lc++_shared

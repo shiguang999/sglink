@@ -1,30 +1,36 @@
 [workspace]
 resolver = "2"
 members = [
-    "crates/sglink-transport",
-    "crates/sglink-proto",
-    "crates/sglink-identity",
-    "crates/sglink-audio",
-    "crates/sglink-authz",
-    "crates/sglink-session",
-    "crates/sglink-interconnect",
-    "crates/sglink-ffi",
-    "crates/sglink-cli",
-    "crates/sglink-napi",
-    "crates/sglink-relay",
-    "crates/sglink-ble",
-    "crates/sglink-p2p",
-    "crates/sglink-control",
-    "crates/sglink-connect",
-    "crates/sglink-devices",
-    "crates/sglink-flow",
-    "crates/sglink-input",
-    "crates/sglink-link",
-    "crates/sglink-media",
-    "crates/sglink-rtc",
-    "crates/sglink-server",
-    "crates/sglink-stream",
-    "crates/sglink-ui",
+    # core · 平台无关（14）
+    "crates/core/sglink-proto",
+    "crates/core/sglink-identity",
+    "crates/core/sglink-authz",
+    "crates/core/sglink-session",
+    "crates/core/sglink-interconnect",
+    "crates/core/sglink-transport",
+    "crates/core/sglink-connect",
+    "crates/core/sglink-link",
+    "crates/core/sglink-rtc",
+    "crates/core/sglink-flow",
+    "crates/core/sglink-media",
+    "crates/core/sglink-audio",
+    "crates/core/sglink-input",
+    "crates/core/sglink-stream",
+    # platform · 绑定与平台专用（3）
+    "crates/platform/sglink-ffi",
+    "crates/platform/sglink-napi",
+    "crates/platform/sglink-ble",
+    # domain · 业务领域与服务端（3）
+    "crates/domain/sglink-devices",
+    "crates/domain/sglink-control",
+    "crates/domain/sglink-server",
+    # ui / tools · 壳与工具（2）
+    "crates/ui/sglink-ui",
+    "crates/tools/sglink-cli",
+    # frozen · M1 遗留，只减不增（2）
+    "crates/frozen/sglink-p2p",
+    "crates/frozen/sglink-relay",
+    # L4 平台 app 入口
     "apps/android/rust",
 ]
 
@@ -46,11 +52,11 @@ napi-build = "2"
 napi-derive = "3"
 axum = { version = "0.8", features = ["json", "tokio"] }
 serde_json = "1"
-sglink-interconnect = { path = "crates/sglink-interconnect" }
-sglink-session = { path = "crates/sglink-session" }
-sglink-authz = { path = "crates/sglink-authz" }
-sglink-proto = { path = "crates/sglink-proto" }
-sglink-identity = { path = "crates/sglink-identity" }
+sglink-interconnect = { path = "crates/core/sglink-interconnect" }
+sglink-session = { path = "crates/core/sglink-session" }
+sglink-authz = { path = "crates/core/sglink-authz" }
+sglink-proto = { path = "crates/core/sglink-proto" }
+sglink-identity = { path = "crates/core/sglink-identity" }
 
 blake3 = "1"
 ciborium = "0.2"

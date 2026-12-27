@@ -24,7 +24,7 @@ docker run --rm -v "$ROOT:/src" -w /src "$IMAGE" bash -c '
         cargo build --release -p sglink-ffi --target "$triple" >/tmp/ffi-$abi.log 2>&1
     echo ">> jni $abi"
     "$TC/${clang}++" -shared -fPIC -std=c++17 -O2 \
-      -I crates/sglink-ffi/include -I bindings/android/jni \
+      -I crates/platform/sglink-ffi/include -I bindings/android/jni \
       -o /tmp/libsglink_jni-$abi.so bindings/android/jni/sglink_jni.cpp \
       /tmp/android-target/$triple/release/libsglink_ffi.a -llog -landroid -lc++_shared
     cp "$NDK/toolchains/llvm/prebuilt/linux-x86_64/sysroot/usr/lib/$triple/libc++_shared.so" /tmp/libcxx-$abi.so

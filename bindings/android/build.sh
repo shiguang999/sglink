@@ -30,7 +30,7 @@ for abi in $ABIS; do
   cargo build --release -p sglink-ffi --target "$target"
   mkdir -p "$ROOT/bindings/android/libs/$abi"
   "$TC/${target}${API}-clang++" -shared -fPIC -std=c++17 -O2 \
-    -I "$ROOT/crates/sglink-ffi/include" -I "$ROOT/bindings/android/jni" \
+    -I "$ROOT/crates/platform/sglink-ffi/include" -I "$ROOT/bindings/android/jni" \
     -o "$ROOT/bindings/android/libs/$abi/libsglink_jni.so" \
     "$ROOT/bindings/android/jni/sglink_jni.cpp" \
     "$ROOT/target/$target/release/libsglink_ffi.a" -llog -landroid

@@ -37,7 +37,7 @@ cargo build --release -p sglink-ffi --target "$TARGET" >/tmp/android-ffi.log 2>&
 
 echo ">> jni ($ABI)"
 "$TC/${CLANG}++" -shared -fPIC -std=c++17 -O2 \
-  -I "$ROOT/crates/sglink-ffi/include" -I "$ROOT/bindings/android/jni" \
+  -I "$ROOT/crates/platform/sglink-ffi/include" -I "$ROOT/bindings/android/jni" \
   -o /tmp/libsglink_jni.so "$ROOT/bindings/android/jni/sglink_jni.cpp" \
   "$ROOT/target/$TARGET/release/libsglink_ffi.a" -llog -landroid -lc++_shared
 

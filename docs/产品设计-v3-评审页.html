@@ -355,7 +355,7 @@ footer.site .sp{margin-left:auto}
 <div class="dec" id="d06" data-dec="D06" data-type="single">
 <div class="dec-head"><span class="dec-id">D06</span><h3>桌面客户端用哪套 UI（现状两套并存）</h3><span class="dec-kind">单选</span><span class="dec-state">未选</span></div>
 <div class="opts">
-<label class="opt rec selected" for="D06-0"><input id="D06-0" type="radio" name="D06" value="A" checked><span class="opt-key">A</span><span class="opt-body"><b>Rust + Slint 一套</b><small>crates/sglink-ui；把旧 C++ 壳独有的能力迁过来，然后删旧壳</small></span><span class="opt-rec">★ 推荐</span></label>
+<label class="opt rec selected" for="D06-0"><input id="D06-0" type="radio" name="D06" value="A" checked><span class="opt-key">A</span><span class="opt-body"><b>Rust + Slint 一套</b><small>crates/ui/sglink-ui；把旧 C++ 壳独有的能力迁过来，然后删旧壳</small></span><span class="opt-rec">★ 推荐</span></label>
 <label class="opt" for="D06-1"><input id="D06-1" type="radio" name="D06" value="B"><span class="opt-key">B</span><span class="opt-body"><b>Rust core + Web UI</b><small>DD-Remote 路线：桌面只做 WebView 壳，界面 HTML/JS，一套界面给所有端</small></span></label>
 <label class="opt" for="D06-2"><input id="D06-2" type="radio" name="D06" value="C"><span class="opt-key">C</span><span class="opt-body"><b>保留两套</b><small>旧壳继续维护</small></span></label>
 </div>
@@ -755,7 +755,7 @@ footer.site .sp{margin-left:auto}
     <table>
       <thead><tr><th style="width:14%">层</th><th style="width:30%">用的技术</th><th style="width:24%">为什么</th><th>参考 demo</th></tr></thead>
       <tbody>
-        <tr><td><b>桌面 UI</b></td><td>Rust 2024 + Slint 1.17（crates/sglink-ui）</td><td>单二进制、跨平台、已有实现</td><td>CrossDesk 也用 Slint；RustDesk 用 Flutter</td></tr>
+        <tr><td><b>桌面 UI</b></td><td>Rust 2024 + Slint 1.17（crates/ui/sglink-ui）</td><td>单二进制、跨平台、已有实现</td><td>CrossDesk 也用 Slint；RustDesk 用 Flutter</td></tr>
 <tr><td><b>桌面/核心</b></td><td>Rust workspace，14 个 crate</td><td>性能 / 内存安全 / 无 GC</td><td>RustDesk（Rust core）</td></tr>
 <tr><td><b>视频编解码</b></td><td>H.264：Android MediaCodec 硬编，PC openh264 软解</td><td>兼容广、硬编普及</td><td>DD-Remote H264Encoder.java；RustDesk libs/scrap</td></tr>
 <tr><td><b>Android 采集</b></td><td>MediaProjection + MediaCodec</td><td>普通授权、无需 root</td><td>DD-Remote VirtualDisplayController.java（需 shell）</td></tr>

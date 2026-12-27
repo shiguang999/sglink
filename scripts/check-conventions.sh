@@ -4,7 +4,7 @@
 # SgLink 规范只读检查（2026-12-25，对应 docs/架构总览与目录规范.md + ADR-0005）。
 #
 # 检查项：
-#   1. workspace 成员 ↔ 目录一致（crates/sglink-<domain> 或 apps/<platform>/rust）、包名、[lints] workspace
+#   1. workspace 成员 ↔ 目录一致（crates/[<group>/]sglink-<domain> 或 apps/<platform>/rust）、包名、[lints] workspace
 #   2. 分层依赖方向（L0→L3）、运行时环、dev-dependency 回边注释
 #   3. SPDX 头（crates/**.rs、apps/web-v7 前端、apps/android 代码、scripts 脚本）
 #   4. crate README、tests/support 偏差、legacy 目录提示
@@ -64,6 +64,18 @@ section() {
   [ "$QUIET" = 1 ] || printf '\n== %s ==\n' "$*"
 }
 
+# 枚举 crates/ 下的全部 crate 目录。兼容两种布局：
+#   - 平铺：crates/sglink-<domain>
+#   - 分组：crates/<group>/sglink-<domain>（v8 目录分层，见 docs/计划-v8-目录分层.md）
+# 分组目录本身（crates/core 等）不是 crate，不在枚举结果里。
+_crate_dirs() {
+  for d in crates/sglink-*/ crates/*/sglink-*/; do
+    [ -d "$d" ] || continue
+    [ -f "$d/Cargo.toml" ] || continue
+    printf '%s\n' "${d%/}"
+  done
+}
+
 # ---------------------------------------------------------------------------
 # 1. workspace / crate 命名 / lint
 # ---------------------------------------------------------------------------
@@ -114,7 +126,7 @@ while IFS= read -r m; do
       fi
       ;;
     *)
-      err "workspace member 只能位于 crates/sglink-* 或 apps/<platform>/rust/: $m"
+      err "workspace member 只能位于 crates/[<group>/]sglink-* 或 apps/<platform>/rust/: $m"
       ;;
   esac
   if ! awk '
@@ -142,9 +154,7 @@ while IFS= read -r m; do
   fi
 done < "$TMP/members"
 
-for d in crates/*/; do
-  [ -d "$d" ] || continue
-  d="${d%/}"
+for d in $(_crate_dirs); do
   if ! grep -qx "$d" "$TMP/members"; then
     err "crates/ 下的目录未加入 workspace members: $d"
   fi
@@ -167,7 +177,7 @@ layer_of() {
 }
 
 : > "$TMP/edges"
-for d in crates/sglink-*; do
+for d in $(_crate_dirs); do
   [ -f "$d/Cargo.toml" ] || continue
   crate="$(basename "$d")"
   awk -v crate="$crate" '
@@ -298,8 +308,8 @@ while IFS= read -r m; do
     warn "crate 缺 README: $m/README.md"
   fi
 done < "$TMP/members"
-crate_count="$(grep -c '^crates/' "$TMP/members" | tr -d ' ')"
-info "crate README: $(( crate_count - missing_readme )) 有 / $crate_count 个 crates/sglink-*"
+crate_count="$(grep -cE '^crates/([a-z]+/)?sglink-' "$TMP/members" | tr -d ' ')"
+info "crate README: $(( crate_count - missing_readme )) 有 / $crate_count 个 crates/[<group>/]sglink-*"
 
 while IFS= read -r d; do
   [ -n "$d" ] || continue

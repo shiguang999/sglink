@@ -1,12 +1,12 @@
 # bindings/ — 移动端与鸿蒙绑定（M1 骨架）
 
-Rust 核心通过 `crates/sglink-ffi` 的 **C ABI**（[sglink.h](../crates/sglink-ffi/include/sglink.h)）暴露能力。
+Rust 核心通过 `crates/platform/sglink-ffi` 的 **C ABI**（[sglink.h](../crates/platform/sglink-ffi/include/sglink.h)）暴露能力。
 本目录存放各端绑定骨架；目标工具链未安装时不会参与构建。
 
 | 端 | 方案 | 目录 | 状态 |
 |---|---|---|---|
 | Android | JNI（Kotlin → C ABI） | `android/` | **已实编验证**（NDK r26d，aarch64 `libsglink_jni.so`） |
-| 鸿蒙 | NAPI（ArkTS → Rust，`crates/sglink-napi`） | `harmony/` | **SDK 7.0 交叉编译 ✅；NAPI 互联 API + ArkTS 示例 + Node E2E ✅；DevEco 工程壳（未构建 HAP）** |
+| 鸿蒙 | NAPI（ArkTS → Rust，`crates/platform/sglink-napi`） | `harmony/` | **SDK 7.0 交叉编译 ✅；NAPI 互联 API + ArkTS 示例 + Node E2E ✅；DevEco 工程壳（未构建 HAP）** |
 | Flutter | 后续统一走 `sglink-ffi` 的 C ABI（FFI 插件） | — | 规划 |
 
 ## 构建顺序（通用）
@@ -17,7 +17,7 @@ Rust 核心通过 `crates/sglink-ffi` 的 **C ABI**（[sglink.h](../crates/sglin
    cargo build --release -p sglink-ffi --target aarch64-unknown-linux-ohos  # 鸿蒙（需 ohos target）
    ```
 2. 用各端工具链编译本目录下的桥接源码，链接 `libsglink_ffi.a`（或加载 `libsglink_ffi.so`）。
-3. 运行 `crates/sglink-cli`/`sglink-control` 或桌面端验证同一套 ABI 行为一致。
+3. 运行 `crates/tools/sglink-cli`/`sglink-control` 或桌面端验证同一套 ABI 行为一致。
 
 ## 许可
 
@@ -52,7 +52,7 @@ ELF 64-bit LSB shared object, ARM aarch64
 用 `CC=<ohos clang> cargo build --target aarch64-unknown-linux-ohos` 即可。
 
 
-## NAPI 模块（`crates/sglink-napi`，2026-12-06）
+## NAPI 模块（`crates/platform/sglink-napi`，2026-12-06）
 
 Rust 直出 NAPI（不经过 C ABI），供 ArkTS 使用；桌面 Node 可先做冒烟验证：
 
@@ -88,5 +88,5 @@ export OHOS_SDK_NATIVE=/path/to/sdk/packages/ohos-sdk/.../native/native
 #    bindings/harmony/libs/arm64-v8a/libsglink_napi.so   (ELF64 AArch64, 导出 napi_register_module_v1)
 ```
 
-说明：`crates/sglink-ffi` 与 `crates/sglink-napi` 均已成功交叉编译；clang 使用 SDK 自带
+说明：`crates/platform/sglink-ffi` 与 `crates/platform/sglink-napi` 均已成功交叉编译；clang 使用 SDK 自带
 `aarch64-unknown-linux-ohos-clang`，sysroot 为 SDK 内 OpenHarmony sysroot。

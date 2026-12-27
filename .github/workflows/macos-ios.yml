@@ -39,7 +39,7 @@ jobs:
           SDK=$(xcrun --sdk iphonesimulator --show-sdk-path)
           xcrun --sdk iphonesimulator swiftc -target arm64-apple-ios15.5-simulator -sdk "$SDK" \
             -import-objc-header bindings/ios/SgLinkCore-Bridging-Header.h \
-            -I crates/sglink-ffi/include \
+            -I crates/platform/sglink-ffi/include \
             -L bindings/ios/SgLinkCore.xcframework/ios-arm64_x86_64-simulator \
             -lsglink_ffi -framework UIKit \
             -o /tmp/SgLinkDemo bindings/ios/app/main.swift bindings/ios/SgLinkDemo.swift

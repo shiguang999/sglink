@@ -1,0 +1,43 @@
+[package]
+name = "sglink-flow"
+description = "SgLink end-to-end connect orchestration: signal + WebRTC (L2/L4) + self TCP relay (L3) + fallback engine"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+authors.workspace = true
+repository.workspace = true
+license.workspace = true
+
+[dependencies]
+sglink-connect = { path = "../sglink-connect" }
+sglink-identity.workspace = true
+sglink-interconnect.workspace = true
+sglink-link = { path = "../sglink-link" }
+sglink-rtc = { path = "../sglink-rtc" }
+serde.workspace = true
+serde_json.workspace = true
+thiserror.workspace = true
+tokio = { workspace = true, features = ["net", "rt", "macros", "time", "sync", "io-util"] }
+
+[dev-dependencies]
+# End-to-end tests run against the real in-process sglink-server (random ports, :memory: DB).
+rcgen = "0.14"
+rustls = { workspace = true, features = ["std", "tls12"] }
+sglink-server = { path = "../../domain/sglink-server" }
+tempfile = "3"
+tokio = { workspace = true, features = ["rt-multi-thread"] }
+tokio-rustls = { version = "0.26", default-features = false, features = ["ring", "tls12"] }
+# Mock TURN fixture for the L4 end-to-end test (STUN/TURN protocol types, same
+# version as sglink-rtc; see tests/support/mock_turn.rs).
+rtc = "=0.21.5"
+# WP9b: `examples/web_host_stream.rs` drives a `HostSession` (H.264 test pattern
+# + MockInjector) against the 9589 browser client. Dev-only; no runtime cycle:
+# sglink-stream depends on sglink-flow, and this is the allowed dev-dependency
+# back edge used by examples/tests.
+sglink-stream = { path = "../sglink-stream" }
+sglink-media = { path = "../sglink-media" }
+sglink-input = { path = "../sglink-input" }
+sglink-interconnect.workspace = true
+
+[lints]
+workspace = true

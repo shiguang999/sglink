@@ -4,7 +4,7 @@
 #
 # 依赖：
 #   - DevEco Studio（~/Applications/DevEco-Studio.app，含 hvigor 6.x / HarmonyOS 26.0.1 SDK / jbr）
-#   - crates/sglink-napi 已交叉编译为 aarch64-unknown-linux-ohos（见 bindings/harmony/build.sh）
+#   - crates/platform/sglink-napi 已交叉编译为 aarch64-unknown-linux-ohos（见 bindings/harmony/build.sh）
 #
 # 产物：bindings/harmony/app/entry/build/default/outputs/default/*.hap（未签名）
 set -euo pipefail
