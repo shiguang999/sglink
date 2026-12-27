@@ -189,7 +189,7 @@ fn clamp_u8(value: i32) -> u8 {
 /// `G = (298·(Y−16) − 100·(U−128) − 208·(V−128) + 128) >> 8`，
 /// `B = (298·(Y−16) + 516·(U−128) + 128) >> 8`。
 ///
-/// 思路参考 `crates/ui/sglink-ui/src/frame.rs::i420_to_rgba`；Android 端独立实现，不依赖 `sglink-ui`。
+/// 思路参考 `packages/ui/sglink-ui/src/frame.rs::i420_to_rgba`；Android 端独立实现，不依赖 `sglink-ui`。
 fn yuv420_to_rgba(yuv: &YuvFrame) -> Vec<u8> {
     let width = yuv.width;
     let height = yuv.height;

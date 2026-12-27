@@ -67,7 +67,7 @@
 
 - **PolyForm Noncommercial 1.0.0**：PiuLink 独立自有程序与材料（rendezvous、host 管理程序、独立客户端前端、文档等；无更具体许可的部分）。仅非商业用途，不能商用，不能整合进 AGPL 代码库，需要商业授权。
 - **GPL-3.0-only**：`engines/rust/` 串流引擎/隧道/web-session，`piulink-android/`（Moonlight 衍生，另有上游 notices），`assist/client-rust`、`assist/client-macos`，`apps/windows-client/rust-client` 等。可复用，按 GPL 履行。
-- **MIT**（部分 Rust crate 的 `Cargo.toml` 明确写 `license = "MIT"`）：`crates/piulink-client-app`、`crates/piulink-host-core`、`crates/piulink-matte-ui`、`apps/linux-client/rust-client`、`apps/linux-host/rust-host`、`apps/windows-host/rust-host`、`apps/linux-suite/rust-suite`、`engines/rust/integration/portable/nix-shim`。可商用、可修改；保留版权和许可。
+- **MIT**（部分 Rust crate 的 `Cargo.toml` 明确写 `license = "MIT"`）：`packages/piulink-client-app`、`packages/piulink-host-core`、`packages/piulink-matte-ui`、`apps/linux-client/rust-client`、`apps/linux-host/rust-host`、`apps/windows-host/rust-host`、`apps/linux-suite/rust-suite`、`engines/rust/integration/portable/nix-shim`。可商用、可修改；保留版权和许可。
   - 这些 MIT 声明与根 LICENSE 中 PolyForm 的默认描述存在范围差异；LICENSE 规定具体声明优先。若要大段复用，建议向上游确认并以仓库 manifest 为准留档。
 - **MS-PL**：`apps/windows-host/audio-driver/`（基于 Microsoft Windows Driver Samples 的修改）。FSF 认为与 GPL 不兼容，别合并进 AGPL 作品。
 - 其他第三方依赖（Opus、OpenSSL、Gradle wrapper、Go 依赖等）按各自许可与 `compliance/THIRD_PARTY_NOTICES.md`。

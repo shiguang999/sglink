@@ -41,10 +41,10 @@ run **51955535866**（commit `7ff900c`）**macOS + Windows + Ubuntu 三个 job �
 | workspace gate (macos-latest) | 13:38:17Z → 13:50:09Z（11m52s） | ✅ |
 
 **CI 暴露并修复的真实问题**（本机 macOS 单平台看不到）：
-1. `crates/platform/sglink-ffi` 的 `cfg(windows) win_link_abi`：`into_raw_socket() as u64` 触发 `unnecessary_cast`（Windows 上 RawSocket 就是 u64）→ 改为直接返回。
-2. `crates/frozen/sglink-p2p/tests/quic_over_punch.rs`：用 `0.0.0.0` 地址打洞，Windows 上不可路由（macOS 恰好走 loopback）→ 复用 `reachable()` 映射 127.0.0.1。
-3. `crates/frozen/sglink-p2p/tests/punch_local.rs`：CI 网络下 `send_to` 返回 HostUnreachable → 容忍发送错误（断言不变）。
-4. `crates/core/sglink-stream/src/source.rs` 的 `min_interval` 单测：CI 冷启动调度慢，150ms 只抓 2 帧 → 改为等 ≥3 帧或 3s 超时。
+1. `packages/platform/sglink-ffi` 的 `cfg(windows) win_link_abi`：`into_raw_socket() as u64` 触发 `unnecessary_cast`（Windows 上 RawSocket 就是 u64）→ 改为直接返回。
+2. `packages/frozen/sglink-p2p/tests/quic_over_punch.rs`：用 `0.0.0.0` 地址打洞，Windows 上不可路由（macOS 恰好走 loopback）→ 复用 `reachable()` 映射 127.0.0.1。
+3. `packages/frozen/sglink-p2p/tests/punch_local.rs`：CI 网络下 `send_to` 返回 HostUnreachable → 容忍发送错误（断言不变）。
+4. `packages/core/sglink-stream/src/source.rs` 的 `min_interval` 单测：CI 冷启动调度慢，150ms 只抓 2 帧 → 改为等 ≥3 帧或 3s 超时。
 5. 三个 `sglink-ui` LinkService 集成测试固定端口在 CI 上 TIME_WAIT/占用 → 改临时端口。
 6. `scripts/check-conventions.sh` **macOS 自带 bash 3.2** 把全角字符并入变量名（`$legacy_present（` → unbound variable）→ 12 处 `$var` 改 `${var}`。
 
@@ -94,7 +94,7 @@ run **51955535866**（commit `7ff900c`）**macOS + Windows + Ubuntu 三个 job �
 
 ## 4. 覆盖 / 不覆盖
 
-**覆盖**（Linux x86_64，debug 测试）：`cargo fmt` 格式、`clippy --workspace --all-targets -D warnings`、`cargo test --workspace`（workspace 25 个成员：24 个 `crates/<group>/sglink-*` + `apps/android/rust` 的 `sglink-android` 宿主单测）、`check-conventions.sh --strict`。
+**覆盖**（Linux x86_64，debug 测试）：`cargo fmt` 格式、`clippy --workspace --all-targets -D warnings`、`cargo test --workspace`（workspace 25 个成员：24 个 `packages/<group>/sglink-*` + `apps/android/rust` 的 `sglink-android` 宿主单测）、`check-conventions.sh --strict`。
 
 **不覆盖**（保持现状，不在本次 CI 范围内）：
 - GitHub 上实际执行结果（本机为 macOS，**未实测** Ubuntu runner / apt 安装 / 完整 `cargo test`；需首次 push/PR 后看 Actions 结果）。

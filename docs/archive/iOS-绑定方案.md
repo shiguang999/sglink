@@ -17,7 +17,7 @@ iOS 手机与 PC（Win/Linux/mac）之间的互联：
 
 ```
 iOS 壳(Swift + SwiftUI)
-   │  C ABI（头文件 crates/platform/sglink-ffi/include/sglink.h）
+   │  C ABI（头文件 packages/platform/sglink-ffi/include/sglink.h）
    ▼
 libsglink_ffi.a（静态库，aarch64-apple-ios / aarch64-apple-ios-sim）
    │

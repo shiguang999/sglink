@@ -8,7 +8,7 @@
 
 - 用户明确要求：**Android 用 Rust 开发**。`docs/技术框架选型-v5` 中 D08=B「Android 控制端 = Kotlin + Jetpack Compose，Rust core 走 JNI」作废；`apps/android-shell`（Java 壳 + `sglink-ffi` JNI）只保留为 legacy。
 - 桌面 `sglink-ui` 已是 **Rust + Slint**（`slint = "1.17"`，Cargo.lock 解析到 1.19.1），团队有 Slint 经验与 UI 源码积累。
-- 约束：AGPL-3.0-or-later；只用最新稳定版；同一能力只保留一套主实现；应用层放 `apps/`、可复用 `crates/` 的 Rust 库；本轮要拿到可构建、可安装启动的骨架。
+- 约束：AGPL-3.0-or-later；只用最新稳定版；同一能力只保留一套主实现；应用层放 `apps/`、可复用 `packages/` 的 Rust 库；本轮要拿到可构建、可安装启动的骨架。
 - 本机可用：Android SDK（platforms 34/36、build-tools 34/36、NDK 26.1/28.2）、Gradle 缓存（8.7 / 9.9.0）、rustup 已装 `x86_64-linux-android` 与 `aarch64-linux-android`、Android Studio JBR 25、Pixel_3a_API_34 x86_64 AVD（已在线 `emulator-5554`）。
 
 ## 候选方案
@@ -37,7 +37,7 @@
 ## 后果
 
 - 正面：
-  - Android UI/逻辑一套 Rust 代码；应用层可复用 `crates/`。
+  - Android UI/逻辑一套 Rust 代码；应用层可复用 `packages/`。
   - 无 Java/Kotlin 源文件；Gradle 配置极小（单模块 AGP 9.1.0，无 Kotlin 插件）。
   - 桌面与 Android 可共享 Slint 组件/主题与 Rust 会话逻辑。
 - 负面/代价：

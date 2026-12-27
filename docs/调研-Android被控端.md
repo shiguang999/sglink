@@ -54,7 +54,7 @@
 | `apps/android/rust/ui/main.slint` | 连接页加「被控端探针 · ScreenCapture（可行性骨架）」卡（3 个按钮）；连接表单卡 386→412px（4 个输入框+按钮不再被卡片底边裁切） |
 | `apps/android/rust/Cargo.toml`、`Cargo.lock` | `[target.'cfg(target_os = "android")'.dependencies] jni = "0.22.4"`（与 android-activity 0.6.1/Slint 同一条线，lock 已有的 `jni 0.22.4`） |
 
-`AndroidManifest.xml`、`apps/android/gradle/**`、`scripts/build-android-rust.sh`、`crates/**` 均未改。
+`AndroidManifest.xml`、`apps/android/gradle/**`、`scripts/build-android-rust.sh`、`packages/**` 均未改。
 
 ### 4.2 实测日志（emulator-5554，Android 14 / API 34，`Pixel_3a_API_34`，新 APK 2026-12-26 11:41 安装）
 
@@ -148,7 +148,7 @@ adb -s emulator-5554 logcat -d -s SgLinkHostProbe
 | `apps/android/rust/ui/main.slint` | 新卡「被控端 HostAgent · 授权 → 抓一帧（MediaProjection）」+ `host-agent-status` + 2 个 callback |
 | `scripts/android-host-probe.sh` | `javac` 同时编 `AgentActivity.java`、`CaptureService.java` 做源码检查；探针 DEX 仍只收 `HostProbe.class`（`InMemoryDexClassLoader` 加载）；注释更新（HostAgent 由 Gradle 打进 APK） |
 
-未改：`crates/**`、`scripts/build-android-rust.sh`、`Cargo.lock`（本次未新增依赖）、根 `Cargo.toml`、`vendor/`（不需要）。
+未改：`packages/**`、`scripts/build-android-rust.sh`、`Cargo.lock`（本次未新增依赖）、根 `Cargo.toml`、`vendor/`（不需要）。
 
 ### 8.3 实测证据（emulator-5554，Android 14 / API 34，`Pixel_3a_API_34`，APK 2026-12-26 12:54 安装后复测；最终一轮 13:04）
 
@@ -194,7 +194,7 @@ adb -s emulator-5554 logcat -d -s SgLinkHostProbe
 ### 8.5 下一步（被控端产品化）
 
 1. **连续采集 + 编码**：`AgentActivity`/`CaptureService` 改成常驻前台服务（`mediaProjection`），`VirtualDisplay` 的 Surface 换成 `MediaCodec.createInputSurface()`（`video/avc`），从 `ImageReader` 抓帧切换到编码输出 `MediaFormat`（SPS/PPS + 帧）——可参考旧 `apps/android-shell` 的 `ScreenCaptureService` 骨架。
-2. **网络对接**：Rust 侧把被控端接入 `sglink-flow`（被控端用 `FlowClient::connect_peer` / `accept_incoming` 一侧等待，控制端是 `connect_peer_as_offerer`，见 `crates/core/sglink-flow/src/flow.rs` 模块注释），把 H.264 帧按 `sglink-stream` 的 Host 会话发给控制端；状态经 `host_capture.json` 之外的通道（或 JNI 回调）通知 Rust。
+2. **网络对接**：Rust 侧把被控端接入 `sglink-flow`（被控端用 `FlowClient::connect_peer` / `accept_incoming` 一侧等待，控制端是 `connect_peer_as_offerer`，见 `packages/core/sglink-flow/src/flow.rs` 模块注释），把 H.264 帧按 `sglink-stream` 的 Host 会话发给控制端；状态经 `host_capture.json` 之外的通道（或 JNI 回调）通知 Rust。
 3. **输入注入**：Java `AccessibilityService`（Manifest `BIND_ACCESSIBILITY_SERVICE` + `canPerformGestures`）→ `dispatchGesture`；Rust 收 `InputEvent::{Tap,Swipe,Key}` 后转发（需处理受限制设置与各 ROM 差异）。
 4. **UI**：连接页可加「本机被控开关」；失败/取消状态回显已具备（`host-agent-status`）。
 5. arm64 真机与多 ROM 验证；如需「多帧/连续」时 `ImageReader` 行拷贝要按 `rowStride` 逐帧处理并可复用 Bitmap/ByteBuffer。
@@ -278,7 +278,7 @@ SgLinkHostAgent: {"status":"ok","mode":"avc","encoder":"video/avc","codec":"c2.a
 6. 模拟器前台服务的时间窗：`startForeground` 用最小通知先满足 5s 约束，再更新通知文案。
 
 ### 9.4 下一步（被控端产品化，按收益排序）
-1. **真机验证硬编**：ARM 真机上 `MediaCodec INFO` `hw=true`（如 qcom/MTK/Exynos AVC 编码器），验证 622×1280→1280×720/1080p、H.264 Annex-B 输出（关键帧+SPS/PPS 缓存），码率/帧率/延迟；接入现有 `crates/core/sglink-media` 的解码验证互通。
+1. **真机验证硬编**：ARM 真机上 `MediaCodec INFO` `hw=true`（如 qcom/MTK/Exynos AVC 编码器），验证 622×1280→1280×720/1080p、H.264 Annex-B 输出（关键帧+SPS/PPS 缓存），码率/帧率/延迟；接入现有 `packages/core/sglink-media` 的解码验证互通。
 2. **编码输出 → Rust**：JNI 回调/共享环形缓冲（或 JNI 读 Java 队列）；Rust 用 `sglink-flow` 被控端会话 + `sglink-stream` Host 会话发给控制端；替代当前「`host_capture.json` 文件交换」。
 3. **帧率驱动**：真机屏幕有变化时，`ImageReader`/编码器自然达 30fps；如需静态屏也 30fps，可在 VDisplay 上叠加无害画面变化或用编码器的 `KEY_REPEAT_PREVIOUS_FRAME_AFTER`（已设，模拟器上实测未补齐）——待真机。
 4. **对齐/颜色**：把编码尺寸向下对齐到 16（622→608/1280→1280）并配置 `KEY_COLOR_FORMAT=COLOR_FormatSurface` + crop；H.264 profile/level 适配控制端解码器（openh264 软解对 4:2:0 8bit level 4.0 兼容）。
@@ -297,7 +297,7 @@ SgLinkHostAgent: {"status":"ok","mode":"avc","encoder":"video/avc","codec":"c2.a
 | `apps/android/rust/src/android_host.rs` | `mode=avc` 摘要追加码流段：`码流 118.7 KB / 15 NAL / 11 帧 / SPS+PPS`（`encoded_bytes=0` 时不追加；`has_sps_pps=0` 显示「缺 SPS/PPS」）。 |
 | `apps/android/rust/src/lib.rs` | `host-codec-clicked` 改传 `CODEC_SAVE_STREAM=true`，状态文案说明「保存 Annex-B 码流」；单测 `host_capture_multi_frame_and_codec_summaries_are_readable` 增码流断言（含 `encoded_bytes=0` 不出码流段）。 |
 | `apps/android/rust/ui/main.slint` | HostAgent 卡标题 → 「被控端 HostAgent · 抓 1 / 10 帧 · H.264 探针（存码流）」（按钮布局不变）。 |
-| `crates/core/sglink-media/examples/decode_h264_file.rs`（新） | 读 `.h264` Annex-B → 按 `00 00 01` 切 NAL（统计 SPS/PPS/IDR/非 IDR 切片）→ 非 VCL 参数集先喂 `VideoDecoder`、再逐 VCL NAL `decode` → 打印字节数/NAL 数/解码帧数/尺寸/首帧非黑比例/平均 Y/Y checksum；`--file`/`--max-frames`/`--dump-pgm`（首帧 Y 平面写 P5 PGM，便于肉眼确认非黑帧）。退出码 0=至少解出一帧。 |
+| `packages/core/sglink-media/examples/decode_h264_file.rs`（新） | 读 `.h264` Annex-B → 按 `00 00 01` 切 NAL（统计 SPS/PPS/IDR/非 IDR 切片）→ 非 VCL 参数集先喂 `VideoDecoder`、再逐 VCL NAL `decode` → 打印字节数/NAL 数/解码帧数/尺寸/首帧非黑比例/平均 Y/Y checksum；`--file`/`--max-frames`/`--dump-pgm`（首帧 Y 平面写 P5 PGM，便于肉眼确认非黑帧）。退出码 0=至少解出一帧。 |
 
 ### 10.2 实测数据（emulator-5554，Pixel_3a_API_34，x86_64；APK 19:21 构建安装，19:22:26 一轮）
 
@@ -315,7 +315,7 @@ codec sample #3..#10: 359, 218, 703, 868, 10297, 25298, 65, 1012 …（P 帧）
 - `encoded_bytes(121579) = total_bytes(121546) + 33`：多出的 33 B 正是 `csd-0`(23B) + `csd-1`(10B) 两个参数集（start code 已在原始 csd 里）。`nal_count=15 = csd 2 + config 包 2（SPS+PPS，33B）+ 11 帧各 1`。
 - `profile=65536`（`AVCProfileConstrainedBaseline`）、`level=4096`（`AVCLevel4`）；尺寸 622×1280，宽 622 非 16 对齐（`crop-right=621`）。
 
-**B. 取回宿主 + 解码（`crates/core/sglink-media/examples/decode_h264_file.rs`）**
+**B. 取回宿主 + 解码（`packages/core/sglink-media/examples/decode_h264_file.rs`）**
 ```bash
 adb exec-out run-as com.sglink.android cat files/host_encoded.h264 > /tmp/android-host-encoded.h264   # 121579 B，sha256 e291b0e8…c577
 cargo run -p sglink-media --example decode_h264_file -- --file /tmp/android-host-encoded.h264

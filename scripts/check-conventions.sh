@@ -4,9 +4,9 @@
 # SgLink 规范只读检查（2026-12-25，对应 docs/架构总览与目录规范.md + ADR-0005）。
 #
 # 检查项：
-#   1. workspace 成员 ↔ 目录一致（crates/[<group>/]sglink-<domain> 或 apps/<platform>/rust）、包名、[lints] workspace
+#   1. workspace 成员 ↔ 目录一致（packages/[<group>/]sglink-<domain> 或 apps/<platform>/rust）、包名、[lints] workspace
 #   2. 分层依赖方向（L0→L3）、运行时环、dev-dependency 回边注释
-#   3. SPDX 头（crates/**.rs、apps/web-v7 前端、apps/android 代码、scripts 脚本）
+#   3. SPDX 头（packages/**.rs、apps/web-v7 前端、apps/android 代码、scripts 脚本）
 #   4. crate README、tests/support 偏差
 #   5. docs 命名 / 索引覆盖 / README 链接 / ADR 编号 / 截图编号
 #
@@ -64,12 +64,12 @@ section() {
   [ "$QUIET" = 1 ] || printf '\n== %s ==\n' "$*"
 }
 
-# 枚举 crates/ 下的全部 crate 目录。兼容两种布局：
-#   - 平铺：crates/sglink-<domain>
-#   - 分组：crates/<group>/sglink-<domain>（v8 目录分层，见 docs/计划-v8-目录分层.md）
-# 分组目录本身（crates/core 等）不是 crate，不在枚举结果里。
+# 枚举 packages/ 下的全部 crate 目录。兼容两种布局：
+#   - 平铺：packages/sglink-<domain>
+#   - 分组：packages/<group>/sglink-<domain>（v8 目录分层，见 docs/计划-v8-目录分层.md）
+# 分组目录本身（packages/core 等）不是 crate，不在枚举结果里。
 _crate_dirs() {
-  for d in crates/sglink-*/ crates/*/sglink-*/; do
+  for d in packages/sglink-*/ packages/*/sglink-*/; do
     [ -d "$d" ] || continue
     [ -f "$d/Cargo.toml" ] || continue
     printf '%s\n' "${d%/}"
@@ -107,7 +107,7 @@ while IFS= read -r m; do
   fi
   pkg="$(sed -n 's/^name[[:space:]]*=[[:space:]]*"\([^"]*\)".*/\1/p' "$m/Cargo.toml" 2>/dev/null | head -1)"
   case "$m" in
-    crates/*)
+    packages/*)
       base="$(basename "$m")"
       case "$base" in
         sglink-*) ;;
@@ -126,7 +126,7 @@ while IFS= read -r m; do
       fi
       ;;
     *)
-      err "workspace member 只能位于 crates/[<group>/]sglink-* 或 apps/<platform>/rust/: $m"
+      err "workspace member 只能位于 packages/[<group>/]sglink-* 或 apps/<platform>/rust/: $m"
       ;;
   esac
   if ! awk '
@@ -156,7 +156,7 @@ done < "$TMP/members"
 
 for d in $(_crate_dirs); do
   if ! grep -qx "$d" "$TMP/members"; then
-    err "crates/ 下的目录未加入 workspace members: $d"
+    err "packages/ 下的目录未加入 workspace members: $d"
   fi
 done
 
@@ -265,7 +265,7 @@ fi
 section "3. SPDX 头"
 
 : > "$TMP/spdx_files"
-find crates -type f -name '*.rs' -not -path '*/target/*' -print 2>/dev/null \
+find packages -type f -name '*.rs' -not -path '*/target/*' -print 2>/dev/null \
   | while IFS= read -r f; do printf '%s|5\n' "$f"; done >> "$TMP/spdx_files"
 find apps/web-v7 -type f \( -name '*.js' -o -name '*.mjs' -o -name '*.css' -o -name '*.html' \) -print 2>/dev/null \
   | while IFS= read -r f; do printf '%s|10\n' "$f"; done >> "$TMP/spdx_files"
@@ -298,7 +298,7 @@ missing_readme=0
 while IFS= read -r m; do
   [ -n "$m" ] || continue
   case "$m" in
-    crates/*) ;;
+    packages/*) ;;
     *) continue ;;  # 平台 app Rust 入口的文档由 apps/<platform>/README 负责
   esac
   if [ -f "$m/README.md" ]; then
@@ -308,13 +308,13 @@ while IFS= read -r m; do
     warn "crate 缺 README: $m/README.md"
   fi
 done < "$TMP/members"
-crate_count="$(grep -cE '^crates/([a-z]+/)?sglink-' "$TMP/members" | tr -d ' ')"
-info "crate README: $(( crate_count - missing_readme )) 有 / $crate_count 个 crates/[<group>/]sglink-*"
+crate_count="$(grep -cE '^packages/([a-z]+/)?sglink-' "$TMP/members" | tr -d ' ')"
+info "crate README: $(( crate_count - missing_readme )) 有 / $crate_count 个 packages/[<group>/]sglink-*"
 
 while IFS= read -r d; do
   [ -n "$d" ] || continue
   warn "tests 夹具目录应为 tests/common（现为 support）: $d"
-done < <(find crates -type d -name support -path '*/tests/*' 2>/dev/null | sort)
+done < <(find packages -type d -name support -path '*/tests/*' 2>/dev/null | sort)
 
 # ---------------------------------------------------------------------------
 # 5. docs 命名 / 索引 / 链接 / ADR / 截图

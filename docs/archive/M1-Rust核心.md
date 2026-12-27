@@ -1,4 +1,4 @@
-# M1：Rust 业务核心（crates/）设计与进度
+# M1：Rust 业务核心（packages/）设计与进度
 
 > 版本：v0.1 ｜ 日期：2026-12-06 ｜ 状态：骨架已建立并通过编译/测试，接线待做
 > 关联：《融合架构 v2.0》《包结构设计》《开发规范》
@@ -30,7 +30,7 @@ sglink-ffi  ──►  sglink-session  ──►  Transport 适配器（iroh / W
 | `sglink-authz` | ✅ 3 测试通过 | 宿端签名限时票据（Scope：view/control/files/clipboard/audio）、离线验签、过期/受众/篡改校验、审计记录结构 |
 | `sglink-session` | ✅ 6 测试通过 | 状态机、流多路复用、抽象 Transport；已接入 proto 的 LEB128 分帧与 CBOR 信封；HELLO 握手 + 版本协商 + **票据/交互确认两种认证**（`send_ticket`/`accept_ticket`/`accept_interactive`） |
 | `sglink-interconnect` | ✅ 2 测试通过 | 互联能力开关（默认保守）、剪贴板/文件/通知/消息/通话事件、能力校验 |
-| `sglink-ffi` | ✅ 3 测试通过 | C ABI：设备身份；**会话**（回调解传输、HELLO 握手、票据/交互认证、帧收发、请求号）；头文件 `crates/platform/sglink-ffi/include/sglink.h` |
+| `sglink-ffi` | ✅ 3 测试通过 | C ABI：设备身份；**会话**（回调解传输、HELLO 握手、票据/交互认证、帧收发、请求号）；头文件 `packages/platform/sglink-ffi/include/sglink.h` |
 
 ## 3. 构建与测试
 
@@ -62,7 +62,7 @@ cargo clippy --workspace --all-targets -- -D warnings
 
 ## 6. FFI 使用（C/C++ 壳）
 
-头文件：`crates/platform/sglink-ffi/include/sglink.h`；传输由壳提供回调（send/recv），Rust 不假设网络栈。
+头文件：`packages/platform/sglink-ffi/include/sglink.h`；传输由壳提供回调（send/recv），Rust 不假设网络栈。
 
 ```c
 static int32_t on_send(void *user, const uint8_t *data, size_t len);          /* 发送一帧 */
@@ -144,7 +144,7 @@ Device ID: 621359144  Status: Online
 
 ## 10. M1 栈端到端回环验证（2026-12-06）
 
-新增集成测试 `crates/core/sglink-session/tests/loopback.rs`，用内存传输把两个 `Session` 对接，覆盖完整链路：
+新增集成测试 `packages/core/sglink-session/tests/loopback.rs`，用内存传输把两个 `Session` 对接，覆盖完整链路：
 
 1. 双向 `HELLO`（设备公钥、能力集）→ 版本协商 → `Handshaking`
 2. 宿主用 `TicketSigner` 签发 **只读票据**（Scope::VIEW_ONLY，TTL 600s）
@@ -237,7 +237,7 @@ SGLINK_CONTROL_ADDR=127.0.0.1:9191 SGLINK_CONTROL_DATA=./sglink-control.json \
 
 ## 14. 移动端/鸿蒙绑定骨架（2026-12-06）
 
-`bindings/` 目录已建立 Android 与 HarmonyOS 的绑定骨架（统一调用 `crates/platform/sglink-ffi/include/sglink.h`）：
+`bindings/` 目录已建立 Android 与 HarmonyOS 的绑定骨架（统一调用 `packages/platform/sglink-ffi/include/sglink.h`）：
 
 | 端 | 文件 | 说明 |
 |---|---|---|
@@ -522,7 +522,7 @@ view-only 票据 -> admission accepted (scope_bits=1) + view-only ticket, input 
 
 ## 28. 控制面 HTTP 层集成测试（2026-12-07）
 
-新增 `crates/domain/sglink-control/tests/http.rs`（tower oneshot，不启端口）：
+新增 `packages/domain/sglink-control/tests/http.rs`（tower oneshot，不启端口）：
 
 - `/health` 200 且返回 service 名
 - `POST /v1/devices` 201，设备 id 由公钥派生；错误 id → 400

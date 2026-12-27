@@ -1,7 +1,7 @@
 # syntax=docker/dockerfile:1.7
 # SPDX-License-Identifier: AGPL-3.0-or-later
 #
-# SgLink v8 服务端镜像（crates/domain/sglink-server）
+# SgLink v8 服务端镜像（packages/domain/sglink-server）
 #
 # 一个二进制、三个 listener（默认 --role all）：
 #   9585/TCP  信令 /ws + 自研 TCP 中继 /relay + /api/*（账号/设备/TURN 凭据）
@@ -38,7 +38,7 @@ RUN apt-get update \
 # 只复制 Cargo 解析所需的清单与源码（.dockerignore 排除 target/、.git/ 等）。
 # workspace 的 members 清单里所有包都必须存在，否则 cargo 解析失败。
 COPY Cargo.toml Cargo.lock rust-toolchain.toml ./
-COPY crates ./crates
+COPY packages ./packages
 # workspace member apps/android/rust 只需要清单（cargo 解析 workspace 要它存在；
 # 它的 5 GB target/ 不复制）。9589 页面的 4 个静态文件由 include_str! 编进二进制。
 COPY apps/android/rust/Cargo.toml apps/android/rust/build.rs ./apps/android/rust/
@@ -74,7 +74,7 @@ COPY --from=build /out/sglink-server /usr/local/bin/sglink-server
 COPY deploy/docker-entrypoint.server.sh /usr/local/bin/docker-entrypoint.sh
 RUN chmod 0755 /usr/local/bin/sglink-server /usr/local/bin/docker-entrypoint.sh
 
-# SGLINK_DB_PATH 是代码里真实的环境变量名（见 crates/domain/sglink-server/src/config.rs）。
+# SGLINK_DB_PATH 是代码里真实的环境变量名（见 packages/domain/sglink-server/src/config.rs）。
 # 注意：不是 SGLINK_DB —— 拼错会静默落回工作目录的 sglink.db。
 ENV SGLINK_DB_PATH=/data/sglink.db \
     RUST_LOG=info

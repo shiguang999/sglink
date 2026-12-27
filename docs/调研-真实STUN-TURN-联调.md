@@ -1,8 +1,8 @@
 # 调研：真实 coturn STUN 9585 / TURN 9586 ↔ webrtc-rs 联调实测（WP7o / task-23）
 
 > 任务：**WP7o / task-23**。日期：**2026-12-25**（实测日志 UTC `2026-12-24T17:07:20–17:07:59` = CST `2026-12-25 01:07`）。
-> 相关：[连接与端口方案-v7-四级回落.md](连接与端口方案-v7-四级回落.md) · [端口规划-v6-9585-简化方案.md](端口规划-v6-9585-简化方案.md) §9–§11 · [调研-coturn-multiplex-peer-实测.md](调研-coturn-multiplex-peer-实测.md) · [deploy/coturn/README.md](../deploy/coturn/README.md) · [crates/core/sglink-rtc/README.md](../crates/core/sglink-rtc/README.md) · [crates/core/sglink-flow/README.md](../crates/core/sglink-flow/README.md)
-> 产出：本文件 · [`scripts/interop-stun-turn/`](../scripts/interop-stun-turn/) · [`crates/core/sglink-flow/examples/interop_stun_turn.rs`](../crates/core/sglink-flow/examples/interop_stun_turn.rs) · [`crates/core/sglink-flow/examples/interop_flow.rs`](../crates/core/sglink-flow/examples/interop_flow.rs) · `deploy/coturn/README.md` 追加「真实联调」小段。
+> 相关：[连接与端口方案-v7-四级回落.md](连接与端口方案-v7-四级回落.md) · [端口规划-v6-9585-简化方案.md](端口规划-v6-9585-简化方案.md) §9–§11 · [调研-coturn-multiplex-peer-实测.md](调研-coturn-multiplex-peer-实测.md) · [deploy/coturn/README.md](../deploy/coturn/README.md) · [packages/core/sglink-rtc/README.md](../packages/core/sglink-rtc/README.md) · [packages/core/sglink-flow/README.md](../packages/core/sglink-flow/README.md)
+> 产出：本文件 · [`scripts/interop-stun-turn/`](../scripts/interop-stun-turn/) · [`packages/core/sglink-flow/examples/interop_stun_turn.rs`](../packages/core/sglink-flow/examples/interop_stun_turn.rs) · [`packages/core/sglink-flow/examples/interop_flow.rs`](../packages/core/sglink-flow/examples/interop_flow.rs) · `deploy/coturn/README.md` 追加「真实联调」小段。
 
 ## 0. 结论（先看）
 
@@ -30,9 +30,9 @@ v7 端口表与 `deploy/coturn/turnserver.conf.example` 都写：`9585/UDP = STU
 
 但当前代码/默认值仍按「9586 是 TURN URL」写：
 
-- `crates/core/sglink-rtc/src/config.rs`：`IceServer::turn(host)` → `turn:{host}:9586?transport=udp`；`RtcConfig::l4(host, …)` 同；
-- `crates/core/sglink-flow/src/config.rs`：`DEFAULT_TURN_PORT = 9586`，`FlowConfig` 默认/回退 `turn:<turn_host>:9586?transport=udp`；
-- `crates/domain/sglink-server/src/config.rs`：`DEFAULT_TURN_URL = "turn:9586?transport=udp"`（`SGLINK_TURN_URLS` 默认）；
+- `packages/core/sglink-rtc/src/config.rs`：`IceServer::turn(host)` → `turn:{host}:9586?transport=udp`；`RtcConfig::l4(host, …)` 同；
+- `packages/core/sglink-flow/src/config.rs`：`DEFAULT_TURN_PORT = 9586`，`FlowConfig` 默认/回退 `turn:<turn_host>:9586?transport=udp`；
+- `packages/domain/sglink-server/src/config.rs`：`DEFAULT_TURN_URL = "turn:9586?transport=udp"`（`SGLINK_TURN_URLS` 默认）；
 - `deploy/coturn/README.md` 验证段与 `docs/连接与端口方案-v7-四级回落.md` 里「TURN 9586」的表述（L4 层级叫 TURN 9586 没问题，但 **URL 端口**要写 9585）。
 
 > 影响：按当前默认值部署（`RtcConfig::l4(host, …)`、`SGLINK_TURN_URLS` 默认、FlowConfig 回退），**L4 在真实 coturn 上会拿到 0 个 relay 候选而失败**。本轮用 `l4_url("turn:127.0.0.1:19585?transport=udp", …)` / `SGLINK_TURN_URLS=turn:127.0.0.1:19585?transport=udp` 绕开。
@@ -68,8 +68,8 @@ Docker 端口映射下 coturn 看到的 peer 是「通告出去的 relay 地址�
 
 `docs/计划-v8-实施计划.md` §17（S6）WP7o：用**真实（打补丁的）coturn**验证 SgLink WebRTC 栈与 v7 端口（9585/UDP STUN+TURN 控制、9586/UDP 同号中继）。此前：
 
-- `crates/core/sglink-rtc` 只有本机回环（无 STUN）与仓库内 **mock TURN** 测试（`tests/mock_turn.rs`）；
-- `crates/core/sglink-flow` 的 L4 端到端测试用的是 `tests/support/mock_turn.rs`；
+- `packages/core/sglink-rtc` 只有本机回环（无 STUN）与仓库内 **mock TURN** 测试（`tests/mock_turn.rs`）；
+- `packages/core/sglink-flow` 的 L4 端到端测试用的是 `tests/support/mock_turn.rs`；
 - 两个 README 都明确写「真实 coturn 9586/UDP（multiplex-peer 补丁）未验证」。
 
 本轮回答：
@@ -556,8 +556,8 @@ scripts/interop-stun-turn/stop.sh
 | `scripts/interop-stun-turn/run.sh` | 一键起 coturn 容器 + 生成凭据 + 跑全部用例 + 抓包 + 清理 |
 | `scripts/interop-stun-turn/stop.sh` | 清理容器并校验端口 |
 | `scripts/interop-stun-turn/README.md` | 脚本说明/端口/输出/踩坑 |
-| `crates/core/sglink-flow/examples/interop_stun_turn.rs` | RTC 级 L2 STUN / L4 TURN（relay-only）示例（两个 RtcPeer，SDP 候选断言） |
-| `crates/core/sglink-flow/examples/interop_flow.rs` | FlowClient + in-process RunningServer + `/api/turn-credentials` 的 L2/L4 端到端示例 |
+| `packages/core/sglink-flow/examples/interop_stun_turn.rs` | RTC 级 L2 STUN / L4 TURN（relay-only）示例（两个 RtcPeer，SDP 候选断言） |
+| `packages/core/sglink-flow/examples/interop_flow.rs` | FlowClient + in-process RunningServer + `/api/turn-credentials` 的 L2/L4 端到端示例 |
 | `deploy/coturn/README.md` | 追加「真实联调」小段（F1/F2 提示 + 指针） |
 
 测试机 `/tmp`（非仓库）：
@@ -596,7 +596,7 @@ scripts/interop-stun-turn/stop.sh
 - 测试容器 `sglink-coturn-interop` 已 `docker rm -f`；`scripts/interop-stun-turn/stop.sh` 校验：
   `ports 19585 19586 19587 19588 19589 19590 19591 19592 19593 19594 19595 19596 19597 19598 19599 are free`（`/tmp/coturn-interop/ports-after.txt`；task-27 起容器发布 19585 + 池段 19586–19599）。
 - 本机既有 `turnserver`（PID 43364，3480）未被停止或改配置；9585/9586 未被占用/修改；`/tmp/turnserver-sglink.conf` 未改。
-- 未修改任何 crate 的 `src/`；新增只有 `crates/core/sglink-flow/examples/interop_stun_turn.rs`、`crates/core/sglink-flow/examples/interop_flow.rs`、`scripts/interop-stun-turn/**`、本文件与 `deploy/coturn/README.md` 的追加段落。
+- 未修改任何 crate 的 `src/`；新增只有 `packages/core/sglink-flow/examples/interop_stun_turn.rs`、`packages/core/sglink-flow/examples/interop_flow.rs`、`scripts/interop-stun-turn/**`、本文件与 `deploy/coturn/README.md` 的追加段落。
 - 未 commit / 未 push（由 lead 统一提交）。
 - 缓存镜像 `sglink-coturn-interop:4.19.2-runtime`（116MB）留在本机 Docker，供 `run.sh` 复用；可 `docker rmi sglink-coturn-interop:4.19.2-runtime` 删除。
 - `/tmp/coturn-src`（补丁源码 + build-linux）与 `/tmp/coturn-test`（上一轮）保留未动。

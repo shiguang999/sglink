@@ -4,7 +4,7 @@
 > 基准参考（C++，未改动）：`desk-gitea-demo/crossdesk/crossdesk-server/src/turn_credentials.{h,cpp}`、
 > `ice_server_config_issuer.{h,cpp}`、`signal_server.cpp` 的 ICE 下发 handler，以及
 > `crossdesk-server/docs/{NATIVE_EN.md,DEPLOYMENT_EN.md}` 里的 coturn 部署段。
-> 本文产出对应改动：`crates/domain/sglink-server/src/turn.rs`（+ 单测/集成测试）、
+> 本文产出对应改动：`packages/domain/sglink-server/src/turn.rs`（+ 单测/集成测试）、
 > `deploy/coturn/{compose.coturn.yaml,README.md,turnserver.conf.example}`、本文件。
 > 相关：[连接与端口方案-v7-四级回落.md](连接与端口方案-v7-四级回落.md) ·
 > [调研-真实STUN-TURN-联调.md](调研-真实STUN-TURN-联调.md) ·
@@ -39,7 +39,7 @@ HMAC(EVP_sha1(), shared_secret_.data(), shared_secret_.size(),
 credentials.password = Base64Encode(digest, digest_size);   // EVP_EncodeBlock，标准字母表带 padding
 ```
 
-| # | 项 | crossdesk | SgLink（`crates/domain/sglink-server/src/turn.rs`） | 判定 |
+| # | 项 | crossdesk | SgLink（`packages/domain/sglink-server/src/turn.rs`） | 判定 |
 |---|---|---|---|---|
 | 1 | 摘要算法 | HMAC-SHA1 | HMAC-SHA1（`hmac::Hmac<Sha1>`） | **一致** |
 | 2 | 被签名串 | `username` 原文（`<expiry>:<user_id>`），不含 secret 前缀 | 同 | **一致** |
@@ -88,7 +88,7 @@ host 小写化后按 `scheme:host:port?transport=` 去重、STUN≤8 / TURN≤8�
 
 ## 3. 本次改动（只改 `turn.rs` + 测试）
 
-`crates/domain/sglink-server/src/turn.rs`：
+`packages/domain/sglink-server/src/turn.rs`：
 
 1. **新增 ICE URL 解析/校验**（crossdesk 语法）：
    `DEFAULT_ICE_PORT=3478`、`MAX_ICE_URL_LEN=512`、`MAX_ICE_URLS=32`、`MAX_STUN_ENDPOINTS=8`、
@@ -120,7 +120,7 @@ host 小写化后按 `scheme:host:port?transport=` 去重、STUN≤8 / TURN≤8�
 
 保留原 4 个测试（HMAC 已知向量、过期边界与饱和 TTL、限速滑窗、name 字符集）不变。
 
-### 4.2 集成测试（`crates/domain/sglink-server/tests/v2.rs`，新增 1 个，纯新增）
+### 4.2 集成测试（`packages/domain/sglink-server/tests/v2.rs`，新增 1 个，纯新增）
 
 `turn_credentials_expose_crossdesk_aligned_ice_servers`：
 - `test_options()` 的 `turn:127.0.0.1:9585?transport=udp` + `turns:...`：
@@ -381,7 +381,7 @@ curl -s -X POST http://127.0.0.1:19586/api/turn-credentials -d '{}' -H 'content-
 
 **F1（必须在下一轮补，写范围外）：`config.rs::parse_turn_urls` 不接受 `stun:`。**
 现状：`SGLINK_TURN_URLS` 只允许 `turn:`/`turns:`，因此 **CLI/env 入口无法配置 STUN 端点**，`ice_servers` 也就装不进 STUN 组
-（集成测试用 `ServerOptions` 直接构造绕开了 CLI 解析）。建议一行级修法（`crates/domain/sglink-server/src/config.rs`）：
+（集成测试用 `ServerOptions` 直接构造绕开了 CLI 解析）。建议一行级修法（`packages/domain/sglink-server/src/config.rs`）：
 
 ```rust
 // 允许 stun:（crossdesk 的 ICE 列表同时承载 STUN/TURN）
@@ -395,7 +395,7 @@ if !(url.starts_with("turn:") || url.starts_with("stun:")) {
 并按 crossdesk 语义撤销 `turns:` 的放行（改为报错或至少告警），同步 `docs/连接与端口方案-v7-四级回落.md`、
 `deploy/.env.server.example`、"`SGLINK_TURN_URLS` 逗号分隔 turn:/turns: URL" 文案。
 
-**F2 客户端接入 `ice_servers`**：`apps/web-v7/app.js` 与 `crates/core/sglink-flow`/`sglink-rtc` 目前仍只用扁平
+**F2 客户端接入 `ice_servers`**：`apps/web-v7/app.js` 与 `packages/core/sglink-flow`/`sglink-rtc` 目前仍只用扁平
 `urls`；建议后续改为优先读 `ice_servers`（W3C 形状，可直接 `new RTCPeerConnection({iceServers})`），
 兼容期回退 `urls`。
 

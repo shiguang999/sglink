@@ -2,7 +2,7 @@
 
 # apps/desktop — 桌面安装包资源
 
-`crates/ui/sglink-ui` 编译出的 `sglink-ui` 二进制的**安装包资源**（不是 workspace member，
+`packages/ui/sglink-ui` 编译出的 `sglink-ui` 二进制的**安装包资源**（不是 workspace member，
 不参与 `cargo build`）。
 
 | 路径 | 用途 |

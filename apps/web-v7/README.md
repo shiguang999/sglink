@@ -36,9 +36,9 @@
 | 截图归档 | **统一在 [`docs/design/live/`](../../docs/design/live/)（50–54、61–63）**；`apps/web-v7/screenshots/` 仅为 CDP 测试脚本的临时输出，**不入库**（见 `.gitignore`）。说明：`50-…-account-devices`（登录+设备列表）、`51-…-interop-connected`（WP9a 与 Rust `web_peer` 互通）、`52/53/54`（WebCodecs 解码/输入/整页）、`61/62/63`（L3 `/relay` WebSocket + WebCodecs 解码/输入/整页）nput.png` / `video-fullpage.png`（WP9b WebCodecs 画面 + 输入）、**`video-l3-relay.png` / `video-l3-input.png` / `video-l3-fullpage.png`（WP9c 强制走 L3 `/relay` 的画面 + 输入）** |
 | [`tests/video-input-cdp.mjs`](tests/video-input-cdp.mjs) | WP9b 端到端脚本（Node 24 + 原生 CDP/WebSocket，无第三方依赖）：起 headless Chrome + `web_host_stream`，验证 canvas 像素、Tap/Swipe/Key/Text、`INPUT`/`SUMMARY` 与截图 |
 | [`tests/l3-relay-cdp.mjs`](tests/l3-relay-cdp.mjs) | WP9c 端到端脚本：必要时自起 `sglink-server`，headless Chrome 打开 `/app?server=…&l3=1`（跳过 L2）+ `web_host_stream --l3-only`；断言 `level=TcpRelay`、WebCodecs 画面、`0x02` 前缀输入到达、`SUMMARY` 与截图 |
-| [`../../crates/domain/sglink-server/src/pages.rs`](../../crates/domain/sglink-server/src/pages.rs) | 9589 静态托管：`include_str!` 内嵌上述文件（**运行时不需要 `apps/web-v7/` 存在**） |
-| [`../../crates/core/sglink-flow/examples/web_peer.rs`](../../crates/core/sglink-flow/examples/web_peer.rs) | 可选示例：Rust `FlowClient` 对端（仅 L2），用于与浏览器做 DataChannel 文本/二进制往返（WP9a） |
-| [`../../crates/core/sglink-flow/examples/web_host_stream.rs`](../../crates/core/sglink-flow/examples/web_host_stream.rs) | WP9b/WP9c 示例：Rust `HostSession`（`TestPatternSource` + OpenH264 `StreamSender` + `MockInjector`）被动接入浏览器 L2 `rtc_offer` 或（`--l3`/`--l3-only`）L3 `relay_token`，发 H.264 帧、收 `InputEvent`，打印 `SUMMARY` / `INPUT <json>` |
+| [`../../packages/domain/sglink-server/src/pages.rs`](../../packages/domain/sglink-server/src/pages.rs) | 9589 静态托管：`include_str!` 内嵌上述文件（**运行时不需要 `apps/web-v7/` 存在**） |
+| [`../../packages/core/sglink-flow/examples/web_peer.rs`](../../packages/core/sglink-flow/examples/web_peer.rs) | 可选示例：Rust `FlowClient` 对端（仅 L2），用于与浏览器做 DataChannel 文本/二进制往返（WP9a） |
+| [`../../packages/core/sglink-flow/examples/web_host_stream.rs`](../../packages/core/sglink-flow/examples/web_host_stream.rs) | WP9b/WP9c 示例：Rust `HostSession`（`TestPatternSource` + OpenH264 `StreamSender` + `MockInjector`）被动接入浏览器 L2 `rtc_offer` 或（`--l3`/`--l3-only`）L3 `relay_token`，发 H.264 帧、收 `InputEvent`，打印 `SUMMARY` / `INPUT <json>` |
 
 页面不加载任何外部资源（无 CDN / 字体 / 图片 / 外链 JS）；CSP 只允许同源脚本、样式与图片，
 `connect-src` 允许 `http/https/ws/wss`（因为默认要连同 host 的 9585 端口，也允许 `?server=` 覆盖）。
@@ -145,7 +145,7 @@ stunUrl = `stun:${location.hostname}:9585`
 ```
 
 - 页面走 `https:` 时默认升级为 `https://…:9585` 与 `wss://…:9585/ws`（生产需 nginx 在 9585 终止 TLS，
-  见 [`crates/domain/sglink-server/README.md`](../../crates/domain/sglink-server/README.md) §11.1）。
+  见 [`packages/domain/sglink-server/README.md`](../../packages/domain/sglink-server/README.md) §11.1）。
 - STUN 固定 `stun:<api host>:9585`（v7 端口方案）；`?server=` 只改 API/信令 host:port，STUN 端口仍是 9585。
 - 9585 的 `/api/*` 已加 CORS（`Access-Control-Allow-Origin: *`、`OPTIONS` 预检、允许
   `Authorization, Content-Type`），所以 9589→9585 可跨源 fetch；`/ws` 的 WebSocket 不受 CORS 限制。
@@ -153,7 +153,7 @@ stunUrl = `stun:${location.hostname}:9585`
 
 ## 5. 信令、WebRTC 与 L3 中继协议（对齐 `sglink-flow`）
 
-### 5.1 `/ws` JSON 文本帧（以 `crates/domain/sglink-server/src/signal.rs` 为准）
+### 5.1 `/ws` JSON 文本帧（以 `packages/domain/sglink-server/src/signal.rs` 为准）
 
 | 方向 | 帧 |
 |---|---|
@@ -241,7 +241,7 @@ offer/answer**；对端 `accept_incoming`（例如 `web_host_stream --l3` / `--l
    响应 `{"ok":true,"token":"<32 hex>","relay_path":"/relay?token=<token>","expires_in_secs":30,"pair_timeout_secs":15,"device_id":"<own>"}`
    （token 一次性、默认 30 s 有效；首个客户端 claim 后等待第二个客户端最多 15 s）。
 2. 经 `/ws` 的 `{"type":"signal","to":"<peer>","data":{...}}` 发送 `RelayTokenOffer`，与
-   `crates/core/sglink-link/src/signal.rs` 的 `RelayTokenOffer` 字段完全一致：
+   `packages/core/sglink-link/src/signal.rs` 的 `RelayTokenOffer` 字段完全一致：
    `{"type":"relay_token","token":"…","relay_path":"/relay?token=…","expires_in_secs":30,"pair_timeout_secs":15,"device_id":"<own>"}`
    （`type` 字段名就是 `type`；Rust 内部字段名 `kind` 由 `#[serde(rename = "type")]` 映射）。
 3. `new WebSocket("ws(s)://<api host>:9585" + relay_path)`：https 页面推导 `wss`，`?server=` 覆盖也
@@ -277,10 +277,10 @@ offer/answer**；对端 `accept_incoming`（例如 `web_host_stream --l3` / `--l
    `transportReady`；`renderConn` / `updateComposer` / `sendInputEvent` / `sendText` /
    `sendBinarySample` 按 `ctx.transport`（`'dc' | 'relay'`）分流；`levelLabel('relay')` =
    `L3 TCP 中继（WebSocket）`。
-7. 与 Rust 侧对齐：`crates/domain/sglink-server/src/signal.rs`（`issue_relay_token` / `relay_ws` /
-   `relay_session`）、`crates/core/sglink-link/src/signal.rs`（`RelayTokenOffer`）、
-   `crates/core/sglink-flow/src/connection.rs`（`Connection::Relay` 的 `0x01`/`0x02`）、
-   `crates/core/sglink-flow/src/flow.rs`（`accept_incoming` 的 `IncomingKind::Relay(token)` →
+7. 与 Rust 侧对齐：`packages/domain/sglink-server/src/signal.rs`（`issue_relay_token` / `relay_ws` /
+   `relay_session`）、`packages/core/sglink-link/src/signal.rs`（`RelayTokenOffer`）、
+   `packages/core/sglink-flow/src/connection.rs`（`Connection::Relay` 的 `0x01`/`0x02`）、
+   `packages/core/sglink-flow/src/flow.rs`（`accept_incoming` 的 `IncomingKind::Relay(token)` →
    `relay.connect_with_token`）。
 8. 限制：浏览器不实现被动接收 `relay_token`（收到入站 `relay_token` 只记日志并忽略）；仅验证
    Chrome 150 headless + `127.0.0.1:19585` 明文 `ws`；`wss` 经 TLS 反代未在本轮实测。详见 §7。
@@ -290,7 +290,7 @@ offer/answer**；对端 `accept_incoming`（例如 `web_host_stream --l3` / `--l
 会话区新增 `<canvas id="remote-video">`：收 `LinkMessage::Media`（H.264 Annex-B）→ **WebCodecs
 `VideoDecoder`** 解码 → canvas；画布上的鼠标/键盘事件编码成 `LinkMessage::Input` 发回 HostSession。
 全部是原生 JS（无构建、无外部库）；最小 CBOR 编解码器内联在 `app.js`（CSP `script-src 'self'`）。
-**不新增 JS/CSS 文件**：`crates/domain/sglink-server/src/pages.rs` 仍只 `include_str!` `app.js` / `styles.css` /
+**不新增 JS/CSS 文件**：`packages/domain/sglink-server/src/pages.rs` 仍只 `include_str!` `app.js` / `styles.css` /
 `index.html`，重新编译 server 即内嵌新内容。
 
 ### 6.1 线上格式（与 `sglink-interconnect` / `sglink-stream` 完全一致）
@@ -310,7 +310,7 @@ DataChannel 每条**二进制**消息 = `uleb128(len) || CBOR(LinkMessage)`；L3
 - 编码（`encodeLinkFrame`）：整数用 uint（`code` / `duration_ms`）、`x/y/from_*/to_*` 用 float64（Rust `f32`
   可接受）、`Text` 用 UTF-8 tstr、`down` 用 true/false。Tap(0.5,0.5) 整帧 41 字节：
   `28 a2 61 74 65 496e707574 61 62 a3 61 6b 63 546170 61 78 fb 3fe0000000000000 ...`。
-- `crates/core/sglink-flow/examples/web_host_stream.rs` 的单测
+- `packages/core/sglink-flow/examples/web_host_stream.rs` 的单测
   `js_encoded_input_frames_deserialize_like_controller_session` 把 app.js 编码出的 5 种帧 hex 喂给
   `LinkMessage::from_frame`，断言与 `ControllerSession::send_input` 的 `InputEvent` 相同
   （Tap/Swipe/Key down/Key up/Text「hello 世界」）；即浏览器帧与 Rust 控制端帧格式等价。
@@ -354,7 +354,7 @@ DataChannel 每条**二进制**消息 = `uleb128(len) || CBOR(LinkMessage)`；L3
 |---|---|
 | 在画布上按下并在原位（位移 < 2% 画布）松开 | `Tap {x, y}` |
 | 按下后拖动（位移 ≥ 2%）再松开（含在画布外松开，监听在 `window`） | `Swipe {from_x, from_y, to_x, to_y, duration_ms}`（duration = 按下到松开毫秒数） |
-| 聚焦画布后按特殊键 | `Key {code: Android keycode, down}`：Enter=66、Backspace=67、Tab=61、Space=62、Esc(BACK)=4、Delete=112、方向 19/20/21/22、Home=3、End=123、PageUp=92、PageDown=93、Shift=59、Ctrl=113、Alt=57、Meta=117（与 `crates/core/sglink-input/src/mapping.rs` 的表一致）；keyup 发 `down:false` |
+| 聚焦画布后按特殊键 | `Key {code: Android keycode, down}`：Enter=66、Backspace=67、Tab=61、Space=62、Esc(BACK)=4、Delete=112、方向 19/20/21/22、Home=3、End=123、PageUp=92、PageDown=93、Shift=59、Ctrl=113、Alt=57、Meta=117（与 `packages/core/sglink-input/src/mapping.rs` 的表一致）；keyup 发 `down:false` |
 | 聚焦画布后按可打印字符（无 Ctrl/Meta/Alt） | `Text {text: key}`（keydown 发一次；Ctrl/Meta/Alt 组合不拦截，留给浏览器快捷键） |
 | 「发送 InputEvent::Text」输入框（Enter 或按钮） | `Text {text: 输入内容}`（与旧文本聊天 `dc.send(string)` 是两条路） |
 
@@ -366,7 +366,7 @@ DataChannel 每条**二进制**消息 = `uleb128(len) || CBOR(LinkMessage)`；L3
 
 ### 6.4 Chrome ↔ Rust `HostSession` 端到端验证（2026-12-25）
 
-- Rust 示例：`crates/core/sglink-flow/examples/web_host_stream.rs` — `accept_incoming` 被动收 L2 offer；
+- Rust 示例：`packages/core/sglink-flow/examples/web_host_stream.rs` — `accept_incoming` 被动收 L2 offer；
   `HostSession` + `TestPatternSource`（320×240@15fps，30 帧，`skip_frames=false`）+ OpenH264 High；
   `MockInjector`；`--input-grace-ms 8000`；打印 `SUMMARY` 与每条 `INPUT <DesktopInput json>`。
 - CDP 脚本：`apps/web-v7/tests/video-input-cdp.mjs`（Node 24；CDP 9362；profile `/tmp/sglink-web-video-chrome`；
@@ -607,7 +607,7 @@ Chrome：`/Applications/Google Chrome.app/Contents/MacOS/Google Chrome` **150.0.
 
 | 要求 | 落点 |
 |---|---|
-| `apps/web-v7/{index.html,styles.css,app.js}`，纯静态无构建 | 见 §1；`crates/domain/sglink-server/src/pages.rs` 用 `include_str!` 内嵌 |
+| `apps/web-v7/{index.html,styles.css,app.js}`，纯静态无构建 | 见 §1；`packages/domain/sglink-server/src/pages.rs` 用 `include_str!` 内嵌 |
 | 登录/注册（9585 `/api/auth/register`、`/api/auth/login`，Bearer） | §3 02；`app.js` `submitLogin/submitRegister`；测试 UI 38/38 |
 | 设备列表（`GET /api/devices`）、点设备连接 | §3 02；`loadDevices/renderDevices`；`../../docs/design/live/50-web-v7-account-devices.png` |
 | 连接目标 + 会话区（状态、收消息、输入框发送） | §3 03/04；`../../docs/design/live/51-web-v7-interop-connected.png` |
@@ -616,7 +616,7 @@ Chrome：`/Applications/Google Chrome.app/Contents/MacOS/Google Chrome` **150.0.
 | 9589 `/`、`/app`、`/app.js`、`/app.css`；保留 `/health`；其它 404 | `pages.rs` + `tests/web.rs` + curl |
 | 9585 `/api/*` CORS + OPTIONS 预检 | `signal.rs` `api_cors` + `tests/web.rs` + curl |
 | `apps/web-v7/README.md` | 本文件 |
-| 可选：`crates/core/sglink-flow/examples/web_peer.rs` + Chrome↔Rust DataChannel 往返 | §2.1、§8.3 B（19/19；两方向 offerer/answerer 各一轮，文本 + 二进制） |
+| 可选：`packages/core/sglink-flow/examples/web_peer.rs` + Chrome↔Rust DataChannel 往返 | §2.1、§8.3 B（19/19；两方向 offerer/answerer 各一轮，文本 + 二进制） |
 
 ## 10. 与 WP9b 验收对应
 
@@ -628,10 +628,10 @@ Chrome：`/Applications/Google Chrome.app/Contents/MacOS/Google Chrome` **150.0.
 | 鼠标 → Tap / Swipe（0–1 归一化）；键盘 → `Key`（Android keycode）/ `Text`；通过 DC 发 `LinkMessage::Input` | §6.3；`onCanvasMouse*` / `onCanvasKey*` / `sendInputEvent` / `sendRemoteTextInput`；`ANDROID_KEYCODES` |
 | 与 Rust `ControllerSession::send_input` 帧格式一致 | §6.1；`web_host_stream` 单测 `js_encoded_input_frames_deserialize_like_controller_session`；端到端 `input_events=6 desktop_events=18` |
 | 保留旧文本消息发送（`dc.send(string)`）、8 字节二进制示例与旧日志窗口 | §6.1、§7；`web_peer` 回归 **20/20**；旧二进制回退 hex 预览 |
-| `crates/core/sglink-flow/examples/web_host_stream.rs`（HostSession + TestPatternSource + MockInjector） | §2.2、§6.4；`SUMMARY` / `INPUT` 输出 |
+| `packages/core/sglink-flow/examples/web_host_stream.rs`（HostSession + TestPatternSource + MockInjector） | §2.2、§6.4；`SUMMARY` / `INPUT` 输出 |
 | Chrome ↔ Rust 端到端 + 截图（`apps/web-v7/screenshots/video-*.png`） | §6.4、§8.4；`tests/video-input-cdp.mjs` **30/30**；`video-host-stream.png`、`video-input.png`、`video-fullpage.png` |
 | 接口同步：点「连接」= 发起方 = offerer（与 `accept_incoming` 被控端 `web_host_stream`/`sglink-ui` 配对）；answerer 分支保留用于暂存 offer | §5.2、§5.3、§7；`performRtcAttempt(..., roleOverride)` / `connectPeer` 的 `attemptRole` / `pendingOffers`；e2e 与 `web_peer` 回归（A 轮 offerer、B 轮暂存 offer→answerer） |
-| 只改 `apps/web-v7/**`、`crates/core/sglink-flow/examples/web_host_stream.rs`（+ flow dev-deps） | `git status`：`apps/web-v7/{index.html,styles.css,app.js,README.md,tests/,screenshots/}`、`crates/core/sglink-flow/{Cargo.toml,examples/web_host_stream.rs}`、`Cargo.lock`（dev-deps 记录） |
+| 只改 `apps/web-v7/**`、`packages/core/sglink-flow/examples/web_host_stream.rs`（+ flow dev-deps） | `git status`：`apps/web-v7/{index.html,styles.css,app.js,README.md,tests/,screenshots/}`、`packages/core/sglink-flow/{Cargo.toml,examples/web_host_stream.rs}`、`Cargo.lock`（dev-deps 记录） |
 
 ## 11. 与 WP9c 验收对应
 
@@ -646,7 +646,7 @@ Chrome：`/Applications/Google Chrome.app/Contents/MacOS/Google Chrome` **150.0.
 | 验证 Chrome ↔ Rust host 走 L3：WebCodecs 解帧、canvas 非空、点击 canvas → Rust `InputEvent`、截图、console 0 error | §8.6；`tests/l3-relay-cdp.mjs` **44/44**；截图 `screenshots/video-l3-{relay,input,fullpage}.png` |
 | 回归旧 L2 互通与 WebCodecs L2 测试 | §8.6 回归：`video-input-cdp.mjs` **30/30**；`/tmp/sglink-web-cdp-interop.mjs` **20/20** |
 | 更新 README（L3 流程/协议/验证/限制） | §1、§2.2、§5.4、§5.5、§6.1、§7、§8.6、本节 |
-| 只改 `apps/web-v7/**` + 可选 `crates/core/sglink-flow/examples/web_host_stream.rs` | 见下方 git 变更清单；未改 sglink-ui/android/media |
+| 只改 `apps/web-v7/**` + 可选 `packages/core/sglink-flow/examples/web_host_stream.rs` | 见下方 git 变更清单；未改 sglink-ui/android/media |
 
 **WP9c 变更清单**（不 commit）：
 
@@ -658,5 +658,5 @@ Chrome：`/Applications/Google Chrome.app/Contents/MacOS/Google Chrome` **150.0.
   `apps/web-v7/tests/l3-relay-cdp.mjs`：新增 WP9c 端到端（含失败链）；
   `apps/web-v7/../../docs/design/live/61-web-v7-l3-relay.png`、`video-l3-input.png`、`video-l3-fullpage.png`（新图，未复制到
   `docs/design/live/`，由 lead 按编号统一入库）。
-- `crates/core/sglink-flow/examples/web_host_stream.rs`：`--l3` / `--l3-only`（默认仍 L2-only）、`l3_enabled` /
+- `packages/core/sglink-flow/examples/web_host_stream.rs`：`--l3` / `--l3-only`（默认仍 L2-only）、`l3_enabled` /
   `l2_enabled`、`ACCEPTED` 已含 `level=TcpRelay`、单测 7/7；L4 仍禁用。

@@ -6,6 +6,7 @@
 
 > **当前阶段（2026-12-26）**：**只做远程控制**（Windows / macOS / Linux / Android + Web 客户端），**互联下一期**。**S0–S18 已完成**（[验收报告](docs/计划-v8-验收报告.md)）：**732 tests**、macOS/Linux/Windows 三平台 CI 全绿、截图 05–89；S18 增加 **macOS/Windows 安装包 + 客户端文件日志（安装目录 `logs/`）+ Docker 一键部署 v8 服务端/Web**（[安装包文档](docs/计划-v8-安装包.md)、[部署文档](deploy/README.md)）。
 > **2026-12-27（WP19h）**：已删除 legacy CrossDesk C++/旧 Web/旧 Android 壳目录（`client/`、`services/`、`bindings/`、`docker/`、`apps/web/`、`apps/android-shell/`）及旧构建脚本、旧 workflow；仓库只保留当前 Rust 技术栈（GitHub 语言统计不再计入 C++）。
+> **2026-12-27（WP19j）**：Rust 工作区目录 `crates` 已改名 `packages/`（包名、分组不变）；顶层目录作用与状态见下方「目录」，24 个包见 [packages/README.md](packages/README.md)。
 > 权威设计：[连接与端口方案 v7](docs/连接与端口方案-v7-四级回落.md) · [技术框架选型 v5](docs/技术框架选型-v5-全平台与音视频.md) · [开发计划 v8](docs/计划-v8-实施计划.md) · [远程页 v4 原型](docs/design/proto/remote-v4.html) · [文档索引](docs/README.md)
 
 许可证：**AGPL-3.0-or-later**（见 [LICENSE](LICENSE)）。第三方许可见 [ATTRIBUTION](third_party/ATTRIBUTION.md)；参考项目许可审计见 [参考-许可审计](docs/参考-许可审计-desk-gitea-demo.md)。
@@ -32,17 +33,17 @@
 
 | 层 | 选型 |
 |---|---|
-| 核心 | **Rust** workspace（24 个共享 crate + `apps/android/rust`，edition 2024；见 [crates/README.md](crates/README.md)） |
-| 桌面 UI | **Slint**（`crates/ui/sglink-ui`，远程页 4 Tab：ID 连接 / IP 连接 / 屏幕墙 / 我的设备） |
+| 核心 | **Rust** workspace（24 个共享 crate + `apps/android/rust`，edition 2024；见 [packages/README.md](packages/README.md)） |
+| 桌面 UI | **Slint**（`packages/ui/sglink-ui`，远程页 4 Tab：ID 连接 / IP 连接 / 屏幕墙 / 我的设备） |
 | Android | **Rust + Slint**（`apps/android/`，android-activity NativeActivity + Skia；Gradle 只打包；旧 Java shell 已于 2026-12-27 WP19h 删除）；ADR-0004 |
 | Web | 浏览器原生 WebRTC + DataChannel（规划） |
-| WebRTC | **webrtc 0.21.5（webrtc-rs）**：DataChannel、H.264/Opus track、STUN/TURN（`crates/core/sglink-rtc`） |
-| 媒体质量 | `crates/core/sglink-media`：码率表（对齐 CrossDesk）、质量偏好、QoS 自适应、OpenH264 封装 |
-| 信令/中继 | `crates/core/sglink-link`：WS `/ws` 信令客户端、`/relay` 配对、relay token、连接码握手 |
-| 服务端 | Rust：axum + tokio + SQLite + Argon2 + admin API/页面 + TURN 临时凭据（`crates/domain/sglink-server`） |
-| 回落引擎 | `crates/core/sglink-connect`：L1→L2→L3→L4 超时/降级/重连/强制/禁用/Web 预设 |
+| WebRTC | **webrtc 0.21.5（webrtc-rs）**：DataChannel、H.264/Opus track、STUN/TURN（`packages/core/sglink-rtc`） |
+| 媒体质量 | `packages/core/sglink-media`：码率表（对齐 CrossDesk）、质量偏好、QoS 自适应、OpenH264 封装 |
+| 信令/中继 | `packages/core/sglink-link`：WS `/ws` 信令客户端、`/relay` 配对、relay token、连接码握手 |
+| 服务端 | Rust：axum + tokio + SQLite + Argon2 + admin API/页面 + TURN 临时凭据（`packages/domain/sglink-server`） |
+| 回落引擎 | `packages/core/sglink-connect`：L1→L2→L3→L4 超时/降级/重连/强制/禁用/Web 预设 |
 | 身份/鉴权 | Ed25519 设备身份 + 6 位连接码 challenge-response（BLAKE3/常量时间/防重放，`sglink-identity`） |
-| 设备档案 | `crates/domain/sglink-devices`：别名/分组/信任/最近连接，原子 JSON |
+| 设备档案 | `packages/domain/sglink-devices`：别名/分组/信任/最近连接，原子 JSON |
 | 采集/硬编/注入 | 规划：RustDesk `scrap` / `enigo` / `hwcodec`（S4+） |
 | 许可 | AGPL-3.0-or-later（第三方 GPL/MPL/Apache 兼容） |
 
@@ -146,23 +147,22 @@ cargo run -p sglink-ui                       # 桌面 UI（Slint，需要图形�
 
 ## 目录
 
-```
-crates/
-  sglink-identity / sglink-authz / sglink-proto / sglink-session / sglink-interconnect / sglink-transport
-  sglink-connect      四级回落引擎（L1→L2→L3→L4）
-  sglink-devices      我的设备档案
-  sglink-link         信令客户端 + 自研 TCP 中继客户端 + 连接码握手
-  sglink-rtc          WebRTC（webrtc-rs）：ICE/DataChannel/媒体轨
-  sglink-media        画质档位/码率表/QoS/OpenH264
-  sglink-flow         端到端连接编排（S3）
-  sglink-server       Rust 服务端：信令 + 中继 + 账号/管理台 + TURN
-  sglink-p2p / sglink-relay / sglink-ble / sglink-control / sglink-ffi / sglink-cli / sglink-napi
-  sglink-ui           Slint 桌面 UI（远程页 4 Tab）
-deploy/               部署（coturn v7 模板、旧部署）
-docs/                 设计/计划/调研/原型（docs/README.md 为索引；archive/ 为归档）
-apps/                 平台客户端：android/（Rust+Slint）、desktop/（安装包）、web-v7/（Web 客户端）
-third_party/          第三方参考工程（只读；许可审计见 docs）
-```
+2026-12-27（WP19j）起 Rust 工作区目录由 `crates` 改名为 `packages/`，包名与分组不变。
+每个包做什么、是否还在用，见 [packages/README.md](packages/README.md)。
+
+| 目录 | 做什么 | 状态 |
+|---|---|---|
+| `packages/` | Rust workspace：24 个共享包，分 `core`（14）/ `platform`（3）/ `domain`（3）/ `ui`（1）/ `tools`（1）/ `frozen`（2）六组 | 活跃（`frozen/sglink-p2p` 冻结；旧契约包只修不扩） |
+| `apps/` | 平台客户端：`android/`（Rust + Slint）、`web-v7/`（9589 Web 客户端）、`desktop/`（桌面安装包资源） | 活跃 |
+| `deploy/` | 服务端容器镜像、compose、coturn、nginx/TLS 配置与部署说明 | 活跃（部署用） |
+| `docs/` | 设计 / 计划 / 调研 / ADR / 协议 / 截图；索引见 [docs/README.md](docs/README.md) | 活跃；`archive/`、`upstream/` 为只读历史 |
+| `scripts/` | 构建、打包、联调与门禁脚本（`verify-all.sh`、`check-conventions.sh`、`check-doc-links.py` 等） | 活跃 |
+| `assets/` | 品牌图标与托盘资源（`assets/brand/`，安装包与 Android 图标源） | 活跃 |
+| `third_party/` | 上游参考工程（只读，不编译进产物）；许可登记见 [ATTRIBUTION](third_party/ATTRIBUTION.md) | 只读参考，不新增 |
+| `.github/` | GitHub Actions：`workspace-ci.yml`（门禁）、`release.yml`（安装包发布） | 活跃 |
+| `.workflow/` | Gitee Go 的 Rust CI 配置 | 活跃（Gitee 镜像用） |
+| `dist/`、`target/` | 本机构建产物与 Cargo 缓存（`.gitignore`） | 生成物，不入库 |
+| `desk-gitea-demo/`、`gitdemo/` | 本地上游克隆的对照参考（`.gitignore`） | 本地参考，不入库 |
 
 ---
 

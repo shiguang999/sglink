@@ -1,0 +1,3105 @@
+// SPDX-License-Identifier: AGPL-3.0-or-later
+// SgLink 新界面（Rust + Slint）：设备首页 / 互联页。
+// 设计稿：docs/design/mockups/01-desktop-home.svg、03-interconnect.svg
+
+export struct LogLine {
+    text: string,
+}
+
+export struct FileLine {
+    text: string,
+}
+
+export struct RecentCard {
+    title: string,
+    subtitle: string,
+    status: string,
+    thumb: image,
+    has-thumb: bool,
+}
+
+export struct ChatBubble {
+    text: string,
+    outgoing: bool,
+    meta: string,
+}
+
+// 远程页 v4：「屏幕墙」设备卡片（WP7ab：由真实设备档案生成；占位画面，非真实会话）
+export struct ScreenWallTile {
+    name: string,
+    device-id: string,
+    group: string,         // 办公 / 家里 / 未分组
+    trusted: bool,         // 档案里的信任标记（不代表在线）
+    kind: int,             // 0 = 手机, 1 = 桌面, 2 = 笔记本, 3 = 平板（由名称推断，仅用于占位画面）
+    tint: color,           // 占位画面色调（由 kind 决定）
+}
+
+// 远程页 v4：「我的设备」本机设备档案
+export struct DeviceRecord {
+    name: string,
+    device-id: string,
+    group: string,         // 办公 / 家里 / 未分组
+    last-seen: string,
+    trusted: bool,
+    kind: int,             // 0 = 手机, 1 = 桌面, 2 = 笔记本, 3 = 平板
+}
+
+// 远程页 v4：「IP 连接」下的近期 IP 记录（示例数据）
+export struct IpRecentCard {
+    address: string,
+    place: string,
+    time-label: string,
+    online: bool,
+    tint: color,
+}
+
+export global Theme {
+    out property <color> accent: #2563EB;
+    out property <color> accent-soft: #DBEAFE;
+    out property <color> canvas: #F6F8FC;
+    out property <color> sidebar: #0F172A;
+    out property <color> card: #FFFFFF;
+    out property <color> text: #0F172A;
+    out property <color> muted: #64748B;
+    out property <color> faint: #94A3B8;
+    out property <color> success: #16A34A;
+    out property <color> field: #F1F5F9;
+    out property <color> border: #E2E8F0;
+    out property <length> radius: 16px;
+}
+
+component NavItem inherits Rectangle {
+    in property <string> label;
+    in property <bool> current;
+    callback clicked();
+    height: 40px;
+    border-radius: 10px;
+    background: current ? #1E293B : transparent;
+
+    // 用绝对定位，避免不同渲染后端（femtovg / 软件渲染）下布局对齐差异
+    Rectangle {
+        x: 12px;
+        y: (parent.height - 8px) / 2;
+        width: 8px;
+        height: 8px;
+        border-radius: 4px;
+        background: root.current ? #38BDF8 : #475569;
+    }
+    Text {
+        x: 30px;
+        y: 0px;
+        width: parent.width - 40px;
+        height: parent.height;
+        text: root.label;
+        color: root.current ? #FFFFFF : #94A3B8;
+        font-size: 13.5px;
+        font-weight: root.current ? 600 : 400;
+        vertical-alignment: TextVerticalAlignment.center;
+        overflow: elide;
+    }
+    TouchArea { clicked => { root.clicked(); } }
+}
+
+// 小型工具按钮（屏幕墙 / 我的设备 工具栏）
+component ToolButton inherits Rectangle {
+    in property <string> label;
+    in property <bool> primary: false;
+    callback clicked();
+    height: 32px;
+    border-radius: 9px;
+    border-width: root.primary ? 0px : 1px;
+    border-color: Theme.border;
+    background: root.primary ? Theme.accent : (btn-touch.has-hover ? #F8FAFC : white);
+    Text {
+        text: root.label;
+        font-size: 12px;
+        font-weight: 600;
+        color: root.primary ? white : #334155;
+        horizontal-alignment: TextHorizontalAlignment.center;
+        vertical-alignment: TextVerticalAlignment.center;
+    }
+    btn-touch := TouchArea {
+        mouse-cursor: pointer;
+        clicked => { root.clicked(); }
+    }
+}
+
+// 远程页顶部 4 个 Tab 之一：白底 active + 蓝色文字，底部与分隔线融合
+component RemoteTab inherits Rectangle {
+    in property <string> label;
+    in property <int> count: 0;
+    in property <bool> active: false;
+    callback clicked();
+    height: 42px;
+    border-top-left-radius: 12px;
+    border-top-right-radius: 12px;
+    border-bottom-left-radius: 0px;
+    border-bottom-right-radius: 0px;
+    background: root.active ? white : transparent;
+    border-width: root.active ? 1px : 0px;
+    border-color: Theme.border;
+    HorizontalLayout {
+        alignment: center;
+        cross-axis-alignment: center;
+        spacing: 6px;
+        padding-left: 12px;
+        padding-right: 12px;
+        Text {
+            text: root.label;
+            font-size: 13.5px;
+            font-weight: 600;
+            color: root.active ? Theme.accent : Theme.muted;
+        }
+        if root.count > 0: Rectangle {
+            width: 20px;
+            height: 18px;
+            border-radius: 9px;
+            background: root.active ? Theme.accent-soft : Theme.field;
+            Text {
+                text: "" + root.count;
+                font-size: 10px;
+                font-weight: 700;
+                color: root.active ? Theme.accent : Theme.muted;
+                horizontal-alignment: TextHorizontalAlignment.center;
+                vertical-alignment: TextVerticalAlignment.center;
+            }
+        }
+    }
+    TouchArea {
+        mouse-cursor: pointer;
+        clicked => { root.clicked(); }
+    }
+}
+
+// 设备类型小图标（纯 Rectangle 绘制，避免依赖 emoji 字体）
+component DeviceAvatar inherits Rectangle {
+    in property <int> kind: 0;
+    width: 36px;
+    height: 36px;
+    border-radius: 10px;
+    background: #F1F5F9;
+
+    // 手机
+    if root.kind == 0: Rectangle {
+        x: 11.5px;
+        y: 7.5px;
+        width: 13px;
+        height: 21px;
+        border-radius: 3.5px;
+        border-width: 1.5px;
+        border-color: #475569;
+        Rectangle {
+            x: 5px;
+            y: 15px;
+            width: 3px;
+            height: 3px;
+            border-radius: 1.5px;
+            background: #475569;
+        }
+    }
+    // 桌面显示器
+    if root.kind == 1: Rectangle {
+        x: 7px;
+        y: 8px;
+        width: 22px;
+        height: 15px;
+        border-radius: 2.5px;
+        border-width: 1.5px;
+        border-color: #475569;
+        Rectangle {
+            x: 9px;
+            y: 15px;
+            width: 4px;
+            height: 3px;
+            background: #475569;
+        }
+        Rectangle {
+            x: 5px;
+            y: 18px;
+            width: 12px;
+            height: 2px;
+            border-radius: 1px;
+            background: #475569;
+        }
+    }
+    // 笔记本
+    if root.kind == 2: Rectangle {
+        x: 8px;
+        y: 9px;
+        width: 20px;
+        height: 13px;
+        border-radius: 2px;
+        border-width: 1.5px;
+        border-color: #475569;
+        Rectangle {
+            x: -2px;
+            y: 14px;
+            width: 24px;
+            height: 2.5px;
+            border-radius: 1.25px;
+            background: #475569;
+        }
+    }
+    // 平板
+    if root.kind == 3: Rectangle {
+        x: 10px;
+        y: 7.5px;
+        width: 16px;
+        height: 21px;
+        border-radius: 3.5px;
+        border-width: 1.5px;
+        border-color: #475569;
+        Rectangle {
+            x: 6.5px;
+            y: 15px;
+            width: 3px;
+            height: 3px;
+            border-radius: 1.5px;
+            background: #475569;
+        }
+    }
+}
+
+// 屏幕墙设备卡片：示例画面（纯 Slint 绘制）+ 状态标签 + 网络信息 + hover 操作
+component ScreenWallTileCard inherits Rectangle {
+    in property <ScreenWallTile> tile;
+    callback clicked();
+
+    height: 196px;
+    // 固定三列宽度：（1016 − 12 × 2）/ 3，三列等宽（Slint 布局按内容 preferred 宽度参与分配）
+    width: 330px;
+    border-radius: 14px;
+    background: white;
+    clip: true;
+
+    VerticalLayout {
+        spacing: 0px;
+
+        // ---- 示例画面（真实画面后续由 Rust 帧填充） ----
+        Rectangle {
+            height: 146px;
+            background: #0F172A;
+            clip: true;
+
+            // 微弱背景装饰
+            Rectangle {
+                x: parent.width - 90px;
+                y: -50px;
+                width: 150px;
+                height: 150px;
+                border-radius: 75px;
+                background: rgba(255, 255, 255, 0.05);
+            }
+
+            // 手机：应用图标网格
+            if root.tile.kind == 0: Rectangle {
+                x: (parent.width - 84px) / 2;
+                y: 16px;
+                width: 84px;
+                height: 160px;
+                border-radius: 16px;
+                background: root.tile.tint;
+
+                Rectangle { x: 31px; y: 5px; width: 22px; height: 4px; border-radius: 2px; background: rgba(15, 23, 42, 0.22); }
+                Text { x: 9px; y: 12px; text: "09:41"; font-size: 9px; font-weight: 700; color: #0F172A; }
+                Rectangle { x: 9px; y: 34px; width: 18px; height: 18px; border-radius: 6px; background: #2563EB; }
+                Rectangle { x: 33px; y: 34px; width: 18px; height: 18px; border-radius: 6px; background: white; }
+                Rectangle { x: 57px; y: 34px; width: 18px; height: 18px; border-radius: 6px; background: rgba(37, 99, 235, 0.35); }
+                Rectangle { x: 9px; y: 58px; width: 18px; height: 18px; border-radius: 6px; background: white; }
+                Rectangle { x: 33px; y: 58px; width: 18px; height: 18px; border-radius: 6px; background: rgba(15, 23, 42, 0.14); }
+                Rectangle { x: 57px; y: 58px; width: 18px; height: 18px; border-radius: 6px; background: #2563EB; }
+                Rectangle { x: 10px; y: 92px; width: 64px; height: 16px; border-radius: 8px; background: rgba(255, 255, 255, 0.78); }
+                Rectangle { x: 15px; y: 96px; width: 8px; height: 8px; border-radius: 4px; background: #2563EB; }
+                Rectangle { x: 27px; y: 96px; width: 8px; height: 8px; border-radius: 4px; background: #0F172A; }
+                Rectangle { x: 39px; y: 96px; width: 8px; height: 8px; border-radius: 4px; background: white; }
+                Rectangle { x: 51px; y: 96px; width: 8px; height: 8px; border-radius: 4px; background: #2563EB; }
+            }
+
+            // 桌面：窗口 + 侧栏 + 连接卡片
+            if root.tile.kind == 1: Rectangle {
+                x: 20px;
+                y: 20px;
+                width: parent.width - 40px;
+                height: 122px;
+                border-radius: 10px;
+                background: #F8FAFC;
+
+                Rectangle {
+                    height: 20px;
+                    border-top-left-radius: 10px;
+                    border-top-right-radius: 10px;
+                    background: #E2E8F0;
+                }
+                Rectangle { x: 8px; y: 7px; width: 6px; height: 6px; border-radius: 3px; background: #F87171; }
+                Rectangle { x: 18px; y: 7px; width: 6px; height: 6px; border-radius: 3px; background: #FBBF24; }
+                Rectangle { x: 28px; y: 7px; width: 6px; height: 6px; border-radius: 3px; background: #4ADE80; }
+                Rectangle { x: 8px; y: 28px; width: 56px; height: 84px; border-radius: 7px; background: root.tile.tint; }
+                Text { x: 14px; y: 34px; text: "SgLink"; font-size: 9px; font-weight: 700; color: #1E3A8A; }
+                Rectangle { x: 14px; y: 52px; width: 40px; height: 5px; border-radius: 2.5px; background: rgba(30, 58, 138, 0.30); }
+                Rectangle { x: 14px; y: 62px; width: 28px; height: 5px; border-radius: 2.5px; background: rgba(30, 58, 138, 0.18); }
+                Rectangle { x: 14px; y: 72px; width: 34px; height: 5px; border-radius: 2.5px; background: rgba(30, 58, 138, 0.18); }
+                Rectangle { x: 72px; y: 28px; width: parent.width - 80px; height: 44px; border-radius: 7px; background: white; border-width: 1px; border-color: #E2E8F0; }
+                Text { x: 80px; y: 33px; text: "连接设备"; font-size: 9px; font-weight: 700; color: #0F172A; }
+                Rectangle { x: 80px; y: 50px; width: 52px; height: 12px; border-radius: 4px; background: #2563EB; }
+                Rectangle { x: 72px; y: 78px; width: (parent.width - 92px) / 3; height: 34px; border-radius: 6px; background: white; border-width: 1px; border-color: #E2E8F0; }
+                Rectangle { x: 72px + ((parent.width - 92px) / 3) + 6px; y: 78px; width: (parent.width - 92px) / 3; height: 34px; border-radius: 6px; background: white; border-width: 1px; border-color: #E2E8F0; }
+                Rectangle { x: 72px + ((parent.width - 92px) / 3) * 2 + 12px; y: 78px; width: (parent.width - 92px) / 3; height: 34px; border-radius: 6px; background: white; border-width: 1px; border-color: #E2E8F0; }
+            }
+
+            // 平板：横屏卡片
+            if root.tile.kind == 2: Rectangle {
+                x: 34px;
+                y: 28px;
+                width: parent.width - 68px;
+                height: 128px;
+                border-radius: 14px;
+                background: root.tile.tint;
+
+                Text { x: 16px; y: 13px; text: "SgLink"; font-size: 11px; font-weight: 700; color: #0F172A; }
+                Rectangle { x: 16px; y: 36px; width: 46px; height: 74px; border-radius: 9px; background: rgba(255, 255, 255, 0.85); }
+                Rectangle { x: 24px; y: 46px; width: 30px; height: 6px; border-radius: 3px; background: rgba(15, 23, 42, 0.30); }
+                Rectangle { x: 24px; y: 58px; width: 22px; height: 6px; border-radius: 3px; background: rgba(15, 23, 42, 0.18); }
+                Rectangle { x: 24px; y: 76px; width: 30px; height: 12px; border-radius: 4px; background: #2563EB; }
+                Rectangle { x: 68px; y: 36px; width: parent.width - 84px; height: 24px; border-radius: 8px; background: rgba(255, 255, 255, 0.85); }
+                Rectangle { x: 68px; y: 66px; width: parent.width - 84px; height: 20px; border-radius: 7px; background: #2563EB; }
+                Rectangle { x: 68px; y: 92px; width: parent.width - 84px; height: 18px; border-radius: 7px; background: rgba(255, 255, 255, 0.65); }
+            }
+
+            // 状态标签：档案信任标记（不是在线/连接状态）—— 已信任 / 未信任
+            Rectangle {
+                x: 8px;
+                y: 8px;
+                width: 60px;
+                height: 22px;
+                border-radius: 11px;
+                background: rgba(255, 255, 255, 0.94);
+                HorizontalLayout {
+                    alignment: center;
+                    cross-axis-alignment: center;
+                    spacing: 4px;
+                    Rectangle {
+                        width: 6px;
+                        height: 6px;
+                        border-radius: 3px;
+                        background: root.tile.trusted ? Theme.success : #94A3B8;
+                    }
+                    Text {
+                        text: root.tile.trusted ? "已信任" : "未信任";
+                        font-size: 10px;
+                        font-weight: 700;
+                        color: root.tile.trusted ? #15803D : #64748B;
+                    }
+                }
+            }
+
+            // 占位提示角标：这不是实时画面
+            Rectangle {
+                x: parent.width - 64px;
+                y: parent.height - 28px;
+                width: 56px;
+                height: 20px;
+                border-radius: 10px;
+                background: rgba(15, 23, 42, 0.55);
+                Text {
+                    text: "档案预览";
+                    font-size: 9.5px;
+                    font-weight: 600;
+                    color: rgba(255, 255, 255, 0.86);
+                    horizontal-alignment: TextHorizontalAlignment.center;
+                    vertical-alignment: TextVerticalAlignment.center;
+                }
+            }
+
+            // 更多按钮（占位）
+            Rectangle {
+                x: parent.width - 32px;
+                y: 8px;
+                width: 24px;
+                height: 24px;
+                border-radius: 12px;
+                background: rgba(255, 255, 255, 0.94);
+                Text {
+                    text: "…";
+                    font-size: 14px;
+                    font-weight: 700;
+                    color: #475569;
+                    horizontal-alignment: TextHorizontalAlignment.center;
+                    vertical-alignment: TextVerticalAlignment.center;
+                }
+            }
+
+            // hover：连接后才会接管操控；这里只提示点击后的行为
+            Rectangle {
+                visible: tile-touch.has-hover;
+                background: rgba(15, 23, 42, 0.52);
+                Rectangle {
+                    x: (parent.width - 112px) / 2;
+                    y: (parent.height - 28px) / 2;
+                    width: 112px;
+                    height: 28px;
+                    border-radius: 9px;
+                    background: Theme.accent;
+                    Text {
+                        text: "去连接 →";
+                        font-size: 11px;
+                        font-weight: 700;
+                        color: white;
+                        horizontal-alignment: TextHorizontalAlignment.center;
+                        vertical-alignment: TextVerticalAlignment.center;
+                    }
+                }
+            }
+        }
+
+        // ---- 卡片信息 ----
+        HorizontalLayout {
+            padding-left: 12px;
+            padding-right: 12px;
+            padding-top: 7px;
+            padding-bottom: 9px;
+            spacing: 8px;
+            VerticalLayout {
+                horizontal-stretch: 1;
+                spacing: 2px;
+                Text {
+                    text: root.tile.name;
+                    font-size: 12.5px;
+                    font-weight: 700;
+                    color: Theme.text;
+                    overflow: elide;
+                }
+                Text {
+                    text: root.tile.device-id;
+                    font-size: 10.5px;
+                    color: Theme.faint;
+                }
+            }
+            VerticalLayout {
+                spacing: 2px;
+                Text {
+                    text: "档案设备";
+                    font-size: 10px;
+                    color: #64748B;
+                    horizontal-alignment: TextHorizontalAlignment.right;
+                }
+                Text {
+                    text: "未建立会话";
+                    font-size: 10px;
+                    color: #64748B;
+                    horizontal-alignment: TextHorizontalAlignment.right;
+                }
+            }
+        }
+    }
+
+    tile-touch := TouchArea {
+        mouse-cursor: pointer;
+        clicked => { root.clicked(); }
+    }
+}
+
+// 屏幕墙网格最后一格：添加设备
+component AddWallTileCard inherits Rectangle {
+    callback clicked();
+    height: 196px;
+    width: 330px;
+    border-radius: 14px;
+    background: #F8FAFC;
+    border-width: 1px;
+    border-color: #CBD5E1;
+    VerticalLayout {
+        alignment: center;
+        cross-axis-alignment: center;
+        spacing: 8px;
+        Rectangle {
+            width: 36px;
+            height: 36px;
+            border-radius: 18px;
+            background: #EFF6FF;
+            Text {
+                text: "＋";
+                font-size: 18px;
+                font-weight: 600;
+                color: Theme.accent;
+                horizontal-alignment: TextHorizontalAlignment.center;
+                vertical-alignment: TextVerticalAlignment.center;
+            }
+        }
+        Text {
+            text: "添加设备到屏幕墙";
+            font-size: 11.5px;
+            color: #64748B;
+        }
+    }
+    TouchArea {
+        mouse-cursor: pointer;
+        clicked => { root.clicked(); }
+    }
+}
+
+// 屏幕墙空态（WP7ab）：左=状态说明，右=添加入口。显式坐标，避免软件渲染下布局错位。
+component EmptyWallState inherits Rectangle {
+    // 档案数（device-total-count）：0 → 「还没有设备」；>0 且屏幕墙为空 → 「没有已信任的设备」
+    in property <int> total-count: 0;
+    in property <string> load-error: "";
+    in property <string> store-path: "";
+    callback add-device();
+
+    width: 992px;
+    height: 442px;
+    background: transparent;
+
+    // 左卡：空态说明
+    Rectangle {
+        x: 0px; y: 0px; width: 658px; height: 442px;
+        border-radius: 14px; background: white;
+        border-width: 1px; border-color: Theme.border;
+        // 图标：2×2 小方格组成的屏幕墙符号（纯 Rectangle，不依赖特殊字形）
+        Rectangle {
+            x: (parent.width - 48px) / 2;
+            y: 118px; width: 48px; height: 48px; border-radius: 24px;
+            background: #EFF6FF;
+            Rectangle { x: 12px; y: 12px; width: 10px; height: 10px; border-radius: 3px; background: Theme.accent; }
+            Rectangle { x: 26px; y: 12px; width: 10px; height: 10px; border-radius: 3px; background: Theme.accent; }
+            Rectangle { x: 12px; y: 26px; width: 10px; height: 10px; border-radius: 3px; background: Theme.accent; }
+            Rectangle { x: 26px; y: 26px; width: 10px; height: 10px; border-radius: 3px; background: Theme.accent; }
+        }
+        Text {
+            x: 24px; y: 184px; width: parent.width - 48px;
+            text: root.total-count == 0
+                ? "还没有设备 · 去「我的设备」添加"
+                : (root.load-error != "" ? "设备档案读取失败" : "没有已信任的设备");
+            font-size: 14px; font-weight: 700; color: Theme.text;
+            horizontal-alignment: TextHorizontalAlignment.center;
+        }
+        Text {
+            x: 24px; y: 212px; width: parent.width - 48px;
+            text: root.total-count == 0
+                ? (root.load-error != ""
+                    ? "读取设备档案失败：" + root.load-error
+                    : "连接一次设备后会自动记录到本机档案 · 档案保存在 " + root.store-path)
+                : "在「我的设备」里点设备行的「…」切换信任，或切回「全部设备」";
+            font-size: 11.5px; color: Theme.faint;
+            horizontal-alignment: TextHorizontalAlignment.center;
+            overflow: elide;
+        }
+    }
+
+    // 右卡：添加入口（与网格里的 AddWallTileCard 同款）
+    Rectangle {
+        x: 670px; y: 0px; width: 322px; height: 196px;
+        border-radius: 14px; background: #F8FAFC;
+        border-width: 1px; border-color: #CBD5E1;
+        AddWallTileCard {
+            x: 0px; y: 0px; width: parent.width; height: parent.height;
+            clicked => { root.add-device(); }
+        }
+    }
+}
+
+// 弹层按钮：primary = 主操作（蓝），danger = 危险操作（红），否则描边次要按钮。
+component DialogButton inherits Rectangle {
+    in property <string> label;
+    in property <bool> primary: false;
+    in property <bool> danger: false;
+    callback clicked();
+
+    height: 34px;
+    border-radius: 9px;
+    border-width: root.primary || root.danger ? 0px : 1px;
+    border-color: Theme.border;
+    background: root.danger
+        ? (dialog-btn-touch.has-hover ? #B91C1C : #DC2626)
+        : (root.primary
+            ? (dialog-btn-touch.has-hover ? #1D4ED8 : Theme.accent)
+            : (dialog-btn-touch.has-hover ? #F8FAFC : white));
+    Text {
+        text: root.label;
+        font-size: 12px;
+        font-weight: 600;
+        color: root.primary || root.danger ? white : #334155;
+        horizontal-alignment: TextHorizontalAlignment.center;
+        vertical-alignment: TextVerticalAlignment.center;
+    }
+    dialog-btn-touch := TouchArea {
+        mouse-cursor: pointer;
+        clicked => { root.clicked(); }
+    }
+}
+
+// 设备「…」菜单的一行（hover 高亮；danger = 删除）。
+component DialogAction inherits Rectangle {
+    in property <string> label;
+    in property <bool> danger: false;
+    callback clicked();
+
+    height: 38px;
+    border-radius: 9px;
+    background: dialog-action-touch.has-hover
+        ? (root.danger ? #FEF2F2 : #F1F5F9)
+        : transparent;
+    Text {
+        x: 12px;
+        width: parent.width - 24px;
+        height: parent.height;
+        text: root.label;
+        font-size: 12.5px;
+        font-weight: 600;
+        color: root.danger ? #B91C1C : #334155;
+        vertical-alignment: TextVerticalAlignment.center;
+        overflow: elide;
+    }
+    dialog-action-touch := TouchArea {
+        mouse-cursor: pointer;
+        clicked => { root.clicked(); }
+    }
+}
+
+export component MainWindow inherits Window {
+    title: "SgLink";
+    width: 1280px;
+    height: 800px;
+    background: Theme.canvas;
+    default-font-family: "Noto Sans CJK SC";
+
+    in-out property <int> page: 0;              // 0=设备 1=互联
+    in-out property <string> device-name: "我的手机 · Pixel 8";
+    in-out property <string> local-id: "000 000 000";
+    in-out property <string> local-password: "Ab12Cd";
+    in-out property <bool> connected: false;
+    in-out property <string> transport: "未连接";
+    in-out property <string> battery: "未知";
+    in-out property <bool> listening: false;
+    in-out property <int> listen-port: 0;
+    in-out property <int> event-count: 0;
+    in-out property <[LogLine]> logs: [];
+    in-out property <[FileLine]> files: [];
+    in-out property <[ChatBubble]> chat-bubbles: [];
+    in-out property <[RecentCard]> recent-cards: [];
+    in-out property <string> chat-draft: "";
+    callback chat-send(string);
+
+    callback toggle-listen();
+    callback allow-firewall();
+    callback open-mirror();
+    callback transport-changed(int);
+    in-out property <string> account-name: "未登录";
+    in-out property <string> account-server: "点此登录";
+    in-out property <string> account-id: "621 359 144";
+    in-out property <int> profile-page: 0;         // 0 = 概览
+    in-out property <string> profile-traffic: "12.4 MB ↑ / 48.7 MB ↓";
+    callback sign-out();
+    in-out property <int> remote-tab: 0;           // 0 = 设备 ID 连接, 1 = IP:端口 连接
+    in-out property <string> relay-address: "sglink.jdouzi.net:9585";  // v7：9585 主入口（信令+自研 TCP 中继+STUN/TURN 控制）
+    in-out property <string> relay-room: "";
+    in-out property <string> relay-host-room-hint: "房间号由两端各自填写，必须一致";
+    callback connect-relay();
+    callback open-relay-input();
+    in-out property <string> remote-id-input: "";
+    in-out property <string> remote-code-input: "";
+    in-out property <string> remote-connect-result: "";
+    callback regenerate-code();
+    callback connect-remote();
+    callback open-remote-input();
+    callback switch-remote-tab(int);
+
+    // ---- 远程页 v4 新增：IP 本机地址 / 近期 IP 记录 / 屏幕墙 / 我的设备 ----
+    // IP 地址 / 近期记录 / 屏幕墙仍是示例数据；「我的设备」由 Rust 侧从
+    // sglink-devices 的真实档案填充（WP5b，见 src/devices.rs）。
+    in-out property <string> local-address: "192.168.1.238:9587";
+    in-out property <[IpRecentCard]> ip-recent-cards: [
+        { address: "192.168.1.20:9587", place: "家里", time-label: "昨天", online: true, tint: #DBEAFE },
+        { address: "office.example.net:9587", place: "办公室", time-label: "3 天前", online: false, tint: #E2E8F0 }
+    ];
+    // 屏幕墙（WP7ab）：默认空 → 空态；由 Rust `refresh_devices` 从真实档案填充（无 demo 数据）。
+    // screen-wall-tiles 只含当前筛选（全部 / 已信任）命中的设备；总数/已信任数始终是整份档案。
+    in-out property <[ScreenWallTile]> screen-wall-tiles: [];
+    in-out property <int> screen-wall-filter-index: 0;    // 0 全部设备 / 1 已信任
+    in-out property <string> screen-wall-filter-label: "全部设备";
+    in-out property <string> screen-wall-status: "0 台档案 · 0 台已信任";
+    in-out property <string> screen-wall-metrics: "0 台档案 · 0 台已信任 · 0 台从未连接";
+    in-out property <string> screen-wall-notice: "";
+    // 真实档案数据：device-records 只含当前过滤/搜索命中的设备（Rust 计算）；
+    // device-total-count / trusted-device-count 是档案总数/已信任数，不受过滤影响。
+    // 空档案由 Rust 清空为 [] → 页面显示空态（不注入 demo 数据）。
+    in-out property <[DeviceRecord]> device-records: [];
+    in-out property <int> device-total-count: 0;
+    in-out property <int> trusted-device-count: 0;
+    in-out property <int> device-filter: 0;       // 0 全部 1 已信任 2 办公 3 家里 4 未分组
+    in-out property <string> device-search-query: "";
+    in-out property <string> device-store-path: "~/.config/sglink/devices.json";
+    // 日志目录（WP18a）：安装目录下的 logs/；由 Rust `logging::log_dir_label()` 写入。
+    in-out property <string> log-dir: "";
+    in-out property <string> device-load-error: "";
+    in-out property <string> device-notice: "";
+    // ---- 「添加设备」表单（WP5c）----
+    // 页内遮罩弹层：字段与 Rust `DeviceArchive::add_device` 一一对应；校验失败
+    // 由 Rust 写回 add-device-error，错误留在表单内（不静默）。
+    in-out property <bool> add-device-open: false;
+    in-out property <string> add-device-name: "";
+    in-out property <string> add-device-id: "";
+    in-out property <string> add-device-group: "";
+    in-out property <bool> add-device-trusted: true;
+    in-out property <string> add-device-error: "";
+    // ---- 设备行「…」菜单（WP5c）----
+    // stage: 0 菜单 / 1 重命名 / 2 改分组 / 3 删除确认；动作由 Rust 落盘后回写。
+    in-out property <bool> device-more-open: false;
+    in-out property <string> device-more-name: "";
+    in-out property <string> device-more-id: "";
+    in-out property <string> device-more-group: "";
+    in-out property <bool> device-more-trusted: false;
+    in-out property <int> device-more-stage: 0;
+    in-out property <string> device-more-draft: "";
+    in-out property <string> device-more-error: "";
+    callback add-device();
+    callback add-device-submit();
+    callback add-device-close();
+    callback screen-wall-filter(int);       // 0 全部设备 → 1 已信任 → 0（循环切换）
+    callback screen-wall-compact();
+    callback screen-wall-fullscreen();
+    callback screen-wall-select();
+    callback screen-wall-tile-open(int);
+    callback device-connect(int);
+    callback device-more(int);              // 打开某台设备的「…」菜单（index = device-records 行）
+    callback device-more-action(int);       // 0 重命名 / 1 改分组 / 2 信任切换 / 3 删除 / 4 确认删除
+    callback device-more-submit();          // 提交重命名或改分组（stage 决定写哪个字段）
+    callback device-more-close();
+    callback device-filter-changed(int);
+    callback device-search-changed(string);
+
+    in-out property <string> ble-status: "检测中";
+    in-out property <int> transport-mode: 0;   // 0=自动（优先局域网） 1=仅局域网 2=仅服务器   // 0 局域网 1 中继 2 蓝牙
+    in-out property <int> ic-tab: 0;              // 0 概览 1 通知 2 剪贴板 3 文件 4 相册 5 镜像
+    in-out property <bool> overview-edit: false;
+    in-out property <[int]> card-order: [0, 1, 2, 3, 4, 5];
+    in-out property <[bool]> card-hidden: [false, false, false, false, false, false];
+    callback ic-switch-tab(int);
+    callback overview-toggle-edit();
+    callback card-move(int, int);                  // (index, delta)
+    callback card-hide(int);
+    callback card-restore(int);
+    in-out property <bool> clipboard-passwords: false;
+    in-out property <bool> start-minimized: false;
+
+    // ---- 设置 → 网络（WP19g）----
+    // 与 src/settings.rs 的 NetworkSettings 一一对应；保存 / 取消回调由 main.rs 处理。
+    in-out property <int> settings-tab: 0;            // 0 = 网络（默认） / 1 = 通用
+    in-out property <string> net-server-address: "sglink.jdouzi.net:9585";
+    in-out property <int> net-connect-mode: 0;        // 0 自动 1 仅局域网 2 仅 P2P 3 仅服务器中转
+    in-out property <bool> net-mode-open: false;      // 连接方式下拉展开状态
+    in-out property <string> net-p2p-timeout-secs: "12"; // 文本输入，保存时由 Rust 解析为 1..=120
+    in-out property <string> net-config-path: "";
+    in-out property <string> net-save-result: "";
+    in-out property <bool> net-save-ok: true;
+    callback net-save();
+    callback net-cancel();
+
+    HorizontalLayout {
+        // ---------------- sidebar ----------------
+        Rectangle {
+            width: 216px;
+            background: Theme.sidebar;
+            VerticalLayout {
+                padding-top: 22px;
+                padding-left: 20px;
+                padding-right: 20px;
+                padding-bottom: 18px;
+                spacing: 8px;
+                HorizontalLayout {
+                    spacing: 12px;
+                    Rectangle {
+                        width: 30px; height: 30px; border-radius: 9px;
+                        background: Theme.accent;
+                        Text { text: "sg"; color: white; font-size: 15px; font-weight: 700;
+                               horizontal-alignment: TextHorizontalAlignment.center;
+
+        }
+                    }
+                    Text { text: "SgLink"; color: #F8FAFC; font-size: 16px; font-weight: 700;
+                           vertical-alignment: TextVerticalAlignment.center; }
+                }
+                Rectangle { height: 20px; }
+                NavItem { label: "远程"; current: root.page == 0; clicked => { root.page = 0; } }
+                NavItem { label: "互联"; current: root.page == 1; clicked => { root.page = 1; } }
+                NavItem { label: "设置"; current: root.page == 3; clicked => { root.page = 3; } }
+                Rectangle { vertical-stretch: 1; }
+                // 传输状态
+                HorizontalLayout {
+                    spacing: 6px;
+                    Rectangle { width: 8px; height: 8px; border-radius: 4px;
+                                background: root.connected ? Theme.success : #64748B; }
+                    Text { text: root.transport; color: #94A3B8; font-size: 11.5px;
+                           vertical-alignment: TextVerticalAlignment.center; }
+                }
+                Rectangle { height: 1px; background: #1E293B; }
+                // 个人中心（侧栏底部）
+                HorizontalLayout {
+                    spacing: 10px;
+                    height: 56px;
+                    Rectangle {
+                        width: 34px; height: 34px; border-radius: 17px; background: Theme.accent;
+                        Text { text: "我"; color: white; font-size: 14px; font-weight: 700;
+                               horizontal-alignment: TextHorizontalAlignment.center;
+                               vertical-alignment: TextVerticalAlignment.center; }
+                    }
+                    VerticalLayout {
+                        spacing: 2px;
+                        Text { text: root.account-name; color: #F8FAFC; font-size: 12.5px; font-weight: 600; }
+                        Text {
+                            text: root.account-server;
+                            color: #64748B; font-size: 10.5px; overflow: elide;
+                        }
+                    }
+                    TouchArea { clicked => { root.page = 4; } }
+                }
+                Text { text: "SgLink 0.2.0"; color: #475569; font-size: 11px; }
+            }
+        }
+
+        // ---------------- content ----------------
+        // ---------------- remote page（v4：ID 连接 / IP 连接 / 屏幕墙 / 我的设备） ----------------
+        if root.page == 0: Rectangle {
+            horizontal-stretch: 1;
+            // 远程页内容需占满右侧主区（窗口 1280 − 侧栏 216）；内容自然最大宽度较小，
+            // 用 min-width 避免页面被内容宽度收窄。
+            min-width: parent.width - 216px;
+            background: transparent;
+            VerticalLayout {
+                padding: 24px;
+                spacing: 12px;
+
+                // ---------- 页头：标题 + 连接状态 ----------
+                HorizontalLayout {
+                    spacing: 10px;
+                    cross-axis-alignment: center;
+                    Text {
+                        text: "远程"; font-size: 22px; font-weight: 700; color: Theme.text;
+                    }
+                    Text {
+                        text: "连接另一台设备 · 自动选择最快链路"; font-size: 12.5px; color: Theme.muted;
+                    }
+                    Rectangle { horizontal-stretch: 1; }
+                    Rectangle {
+                        width: 86px; height: 30px; border-radius: 15px;
+                        background: root.connected ? #ECFDF5 : #F1F5F9;
+                        HorizontalLayout {
+                            padding-left: 10px; padding-right: 10px; spacing: 6px;
+                            alignment: center;
+                            cross-axis-alignment: center;
+                            Rectangle {
+                                width: 8px; height: 8px; border-radius: 4px;
+                                background: root.connected ? Theme.success : #94A3B8;
+                            }
+                            Text {
+                                text: root.connected ? "已连接" : "未连接"; font-size: 12px;
+                                color: root.connected ? Theme.success : #64748B;
+                                vertical-alignment: TextVerticalAlignment.center;
+                            }
+                        }
+                    }
+                    Text {
+                        text: root.connected ? root.transport : "";
+                        font-size: 12px; color: Theme.muted;
+                    }
+                }
+
+                // ---------- Tab 栏：ID 连接 / IP 连接 / 屏幕墙 / 我的设备 ----------
+                Rectangle {
+                    height: 42px;
+                    background: transparent;
+                    // 底部分隔线（active Tab 的白底会盖住它）
+                    Rectangle {
+                        y: parent.height - 1px;
+                        height: 1px;
+                        background: Theme.border;
+                    }
+                    HorizontalLayout {
+                        spacing: 4px;
+                        padding-left: 2px;
+                        cross-axis-alignment: center;
+                        RemoteTab {
+                            width: 104px;
+                            label: "ID 连接";
+                            active: root.remote-tab == 0;
+                            clicked => { root.switch-remote-tab(0); }
+                        }
+                        RemoteTab {
+                            width: 104px;
+                            label: "IP 连接";
+                            active: root.remote-tab == 1;
+                            clicked => { root.switch-remote-tab(1); }
+                        }
+                        RemoteTab {
+                            width: 112px;
+                            label: "屏幕墙";
+                            count: root.screen-wall-tiles.length;
+                            active: root.remote-tab == 2;
+                            clicked => { root.remote-tab = 2; }
+                        }
+                        RemoteTab {
+                            width: 128px;
+                            label: "我的设备";
+                            count: root.device-total-count;
+                            active: root.remote-tab == 3;
+                            clicked => { root.remote-tab = 3; }
+                        }
+                        Rectangle { horizontal-stretch: 1; }
+                        Text {
+                            text: "ID 连接 · IP 连接 · 屏幕墙 · 我的设备";
+                            font-size: 11px; color: Theme.faint;
+                        }
+                    }
+                }
+
+                // ============================================================ ID / IP 连接 ============================================================
+                if root.remote-tab == 0 || root.remote-tab == 1: VerticalLayout {
+                    spacing: 12px;
+
+                    // ---------- 主区：本机 ｜ 连接设备 ----------
+                    HorizontalLayout {
+                        spacing: 16px;
+
+                        // ---- 本机（ID 连接：本机 ID；IP 连接：本机地址 IP:端口） ----
+                        Rectangle {
+                            width: 430px; height: 348px; border-radius: 18px; background: Theme.card;
+                            VerticalLayout {
+                                padding: 22px; spacing: 8px;
+                                HorizontalLayout {
+                                    cross-axis-alignment: center;
+                                    Text {
+                                        text: root.remote-tab == 0 ? "本机" : "本机地址";
+                                        font-size: 17px; font-weight: 700; color: Theme.text;
+                                    }
+                                    Rectangle { horizontal-stretch: 1; }
+                                    Text {
+                                        text: root.remote-tab == 0 ? "让别人连接这台电脑" : "同一 Wi-Fi 可直接连接";
+                                        font-size: 11px; color: Theme.faint;
+                                    }
+                                }
+                                Text {
+                                    text: root.remote-tab == 0 ? "本机 ID" : "IP:端口";
+                                    font-size: 11.5px; color: Theme.faint;
+                                }
+                                Rectangle {
+                                    height: 46px; border-radius: 12px; background: Theme.field;
+                                    Text {
+                                        x: 16px;
+                                        width: parent.width - 32px;
+                                        text: root.remote-tab == 0 ? root.local-id : root.local-address;
+                                        font-size: root.remote-tab == 0 ? 22px : 20px;
+                                        font-weight: 700;
+                                        color: Theme.text;
+                                        vertical-alignment: TextVerticalAlignment.center;
+                                        overflow: elide;
+                                    }
+                                }
+                                HorizontalLayout {
+                                    spacing: 8px;
+                                    cross-axis-alignment: center;
+                                    Text {
+                                        text: "连接码"; font-size: 11.5px; color: Theme.faint;
+                                    }
+                                    Rectangle { horizontal-stretch: 1; }
+                                    Text {
+                                        text: "重新生成"; font-size: 11px; color: Theme.accent;
+                                    }
+                                    TouchArea { mouse-cursor: pointer; clicked => { root.regenerate-code(); } }
+                                }
+                                Rectangle {
+                                    height: 46px; border-radius: 12px; background: Theme.field;
+                                    Text {
+                                        x: 16px;
+                                        width: parent.width - 32px;
+                                        text: root.local-password; font-size: 22px; font-weight: 700;
+                                        color: Theme.text;
+                                        vertical-alignment: TextVerticalAlignment.center;
+                                    }
+                                }
+                                Text {
+                                    text: root.remote-tab == 0
+                                        ? "把这串连接码告诉对方。首次连接需要在本机确认，之后加入信任设备。"
+                                        : "对方输入上面的地址 + 连接码就能连进来；允许“IP 直连”可在设置里开关。";
+                                    font-size: 10.5px; color: Theme.faint; wrap: word-wrap;
+                                }
+                                Rectangle { vertical-stretch: 1; }
+                            }
+                        }
+
+                        // ---- 连接设备（ID：对端 ID；IP：远端 IP / 域名；不再有二级 seg） ----
+                        Rectangle {
+                            horizontal-stretch: 1; height: 348px; border-radius: 18px; background: Theme.card;
+                            VerticalLayout {
+                                padding: 22px; spacing: 7px;
+                                HorizontalLayout {
+                                    cross-axis-alignment: center;
+                                    Text { text: "连接设备"; font-size: 17px; font-weight: 700; color: Theme.text; }
+                                    Rectangle { horizontal-stretch: 1; }
+                                    Text {
+                                        text: root.remote-tab == 0 ? "ID 连接" : "IP 连接";
+                                        font-size: 11px; color: Theme.faint;
+                                    }
+                                }
+                                Text {
+                                    text: root.remote-tab == 0
+                                        ? "输入对方 9 位设备 ID（字母或数字）与 6 位连接码；自动尝试 局域网 → P2P → TCP 中继 → TURN 中继。"
+                                        : "输入远端 IP 或域名（可带端口），例如 192.168.1.20:9587 · home.example.net:9587；需填写对方的 6 位连接码。";
+                                    font-size: 11.5px; color: Theme.muted; wrap: word-wrap;
+                                }
+                                Text {
+                                    text: root.remote-tab == 0 ? "对端 ID" : "远端 IP / 域名";
+                                    font-size: 11.5px; color: Theme.faint;
+                                }
+                                Rectangle {
+                                    height: 46px; border-radius: 12px; background: Theme.field;
+                                    if root.remote-id-input == "": Text {
+                                        x: 14px; width: parent.width - 28px;
+                                        text: root.remote-tab == 0 ? "请输入 9 位设备 ID（字母或数字）" : "例如 192.168.1.20:9587";
+                                        font-size: 13px; color: Theme.faint;
+                                        vertical-alignment: TextVerticalAlignment.center;
+                                    }
+                                    id-field := TextInput {
+                                        x: 14px; width: parent.width - 28px;
+                                        text: root.remote-id-input;
+                                        font-size: 13px; color: Theme.text;
+                                        single-line: true;
+                                        edited => { root.remote-id-input = self.text; }
+                                        accepted => { root.connect-remote(); }
+                                    }
+                                }
+                                Text {
+                                    text: "连接码";
+                                    font-size: 11.5px; color: Theme.faint;
+                                }
+                                Rectangle {
+                                    height: 46px; border-radius: 12px; background: Theme.field;
+                                    if root.remote-code-input == "": Text {
+                                        x: 14px; width: parent.width - 28px;
+                                        text: "6 位连接码（对方本机显示的那串）";
+                                        font-size: 13px; color: Theme.faint;
+                                        vertical-alignment: TextVerticalAlignment.center;
+                                    }
+                                    code-field := TextInput {
+                                        x: 14px; width: parent.width - 28px;
+                                        text: root.remote-code-input;
+                                        font-size: 13px; color: Theme.text;
+                                        single-line: true;
+                                        edited => { root.remote-code-input = self.text; }
+                                        accepted => { root.connect-remote(); }
+                                    }
+                                }
+                                Rectangle {
+                                    height: 42px; border-radius: 12px; background: Theme.accent;
+                                    Text {
+                                        text: "连接"; color: white; font-size: 14px; font-weight: 600;
+                                        horizontal-alignment: TextHorizontalAlignment.center;
+                                        vertical-alignment: TextVerticalAlignment.center;
+                                    }
+                                    TouchArea { mouse-cursor: pointer; clicked => { root.connect-remote(); } }
+                                }
+                                Text {
+                                    text: root.remote-connect-result == ""
+                                        ? (root.remote-tab == 0
+                                            ? "输入后按回车 / 点连接 · 自动尝试 局域网 → P2P → TCP 中继 → TURN 中继"
+                                            : "不经过信令服务器 · 局域网 / 已知公网地址可用")
+                                        : root.remote-connect-result;
+                                    font-size: 11px; color: Theme.muted; wrap: word-wrap;
+                                }
+                                Rectangle { vertical-stretch: 1; }
+                            }
+                        }
+                    }
+
+                    // ---------- 近期连接：ID = 会话缩略图；IP = IP 记录 ----------
+                    Rectangle {
+                        height: 214px; background: transparent;
+                        VerticalLayout {
+                            spacing: 10px;
+                            HorizontalLayout {
+                                cross-axis-alignment: center;
+                                Text {
+                                    text: "近期连接"; font-size: 15px; font-weight: 700; color: Theme.text;
+                                }
+                                Rectangle { horizontal-stretch: 1; }
+                                if root.remote-tab == 0: Rectangle {
+                                    width: 86px; height: 28px; border-radius: 9px;
+                                    background: white; border-width: 1px; border-color: Theme.border;
+                                    Text {
+                                        text: "全部设备 ▾"; font-size: 11.5px; color: #475569;
+                                        horizontal-alignment: TextHorizontalAlignment.center;
+                                        vertical-alignment: TextVerticalAlignment.center;
+                                    }
+                                }
+                                if root.remote-tab == 1: Rectangle {
+                                    width: 76px; height: 28px; border-radius: 9px;
+                                    background: white; border-width: 1px; border-color: Theme.border;
+                                    Text {
+                                        text: "IP 记录 ▾"; font-size: 11.5px; color: #475569;
+                                        horizontal-alignment: TextHorizontalAlignment.center;
+                                        vertical-alignment: TextVerticalAlignment.center;
+                                    }
+                                }
+                            }
+
+                            // ---- ID 连接：沿用 Rust 传来的 recent-cards（真实会话缩略图） ----
+                            if root.remote-tab == 0: HorizontalLayout {
+                                spacing: 12px;
+                                for card in root.recent-cards: Rectangle {
+                                    horizontal-stretch: 1; height: 176px; border-radius: 14px; background: Theme.card;
+                                    VerticalLayout {
+                                        padding: 10px; spacing: 8px;
+                                        Rectangle {
+                                            height: 96px; border-radius: 10px;
+                                            background: card.has-thumb ? #0F172A : #E2E8F0;
+                                            clip: true;
+                                            if card.has-thumb: Image {
+                                                source: card.thumb;
+                                                image-fit: ImageFit.cover;
+                                                width: 100%;
+                                                height: 100%;
+                                            }
+                                            if !card.has-thumb: Text {
+                                                text: "等待第一次会话";
+                                                color: Theme.faint; font-size: 11px;
+                                                horizontal-alignment: TextHorizontalAlignment.center;
+                                                vertical-alignment: TextVerticalAlignment.center;
+                                            }
+                                            // 状态标签
+                                            Rectangle {
+                                                x: 8px; y: 8px; width: 60px; height: 20px;
+                                                border-radius: 10px; background: rgba(255, 255, 255, 0.92);
+                                                HorizontalLayout {
+                                                    alignment: center;
+                                                    cross-axis-alignment: center;
+                                                    spacing: 4px;
+                                                    Rectangle {
+                                                        width: 6px; height: 6px; border-radius: 3px;
+                                                        background: card.has-thumb ? Theme.success : #94A3B8;
+                                                    }
+                                                    Text {
+                                                        text: card.status; font-size: 10px; font-weight: 700;
+                                                        color: card.has-thumb ? #15803D : #64748B;
+                                                    }
+                                                }
+                                            }
+                                            // 更多按钮
+                                            Rectangle {
+                                                x: parent.width - 30px; y: 8px; width: 22px; height: 22px;
+                                                border-radius: 11px; background: rgba(255, 255, 255, 0.92);
+                                                Text {
+                                                    text: "…"; font-size: 13px; font-weight: 700; color: #475569;
+                                                    horizontal-alignment: TextHorizontalAlignment.center;
+                                                    vertical-alignment: TextVerticalAlignment.center;
+                                                }
+                                            }
+                                        }
+                                        HorizontalLayout {
+                                            spacing: 6px;
+                                            cross-axis-alignment: center;
+                                            VerticalLayout {
+                                                horizontal-stretch: 1;
+                                                spacing: 2px;
+                                                Text {
+                                                    text: card.title; font-size: 12.5px; font-weight: 700;
+                                                    color: Theme.text; overflow: elide;
+                                                }
+                                                Text {
+                                                    text: card.subtitle; font-size: 11px; color: Theme.faint;
+                                                    overflow: elide;
+                                                }
+                                            }
+                                            Rectangle {
+                                                width: 30px; height: 30px; border-radius: 9px;
+                                                background: #EFF6FF;
+                                                Text {
+                                                    text: "→"; font-size: 14px; color: Theme.accent;
+                                                    horizontal-alignment: TextHorizontalAlignment.center;
+                                                    vertical-alignment: TextVerticalAlignment.center;
+                                                }
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+
+                            // ---- IP 连接：示例 IP 记录（ip-recent-cards，后续由 Rust 填充） ----
+                            if root.remote-tab == 1: HorizontalLayout {
+                                spacing: 12px;
+                                for record in root.ip-recent-cards: Rectangle {
+                                    horizontal-stretch: 1; height: 176px; border-radius: 14px; background: Theme.card;
+                                    VerticalLayout {
+                                        padding: 10px; spacing: 8px;
+                                        Rectangle {
+                                            height: 96px; border-radius: 10px; background: #0F172A; clip: true;
+                                            // 示例窗口画面
+                                            Rectangle {
+                                                x: 12px; y: 14px;
+                                                width: parent.width - 24px; height: 80px;
+                                                border-radius: 8px; background: record.tint;
+                                                Rectangle {
+                                                    height: 16px;
+                                                    border-top-left-radius: 8px; border-top-right-radius: 8px;
+                                                    background: rgba(255, 255, 255, 0.65);
+                                                }
+                                                Rectangle { x: 7px; y: 6px; width: 4px; height: 4px; border-radius: 2px; background: #F87171; }
+                                                Rectangle { x: 13px; y: 6px; width: 4px; height: 4px; border-radius: 2px; background: #FBBF24; }
+                                                Rectangle { x: 19px; y: 6px; width: 4px; height: 4px; border-radius: 2px; background: #4ADE80; }
+                                                Text { x: 10px; y: 23px; text: "SgLink"; font-size: 11px; font-weight: 700; color: #0F172A; }
+                                                Rectangle { x: 10px; y: 41px; width: parent.width - 20px; height: 20px; border-radius: 5px; background: white; border-width: 1px; border-color: rgba(15, 23, 42, 0.08); }
+                                                Rectangle { x: 10px; y: 65px; width: 56px; height: 13px; border-radius: 4px; background: #2563EB; }
+                                            }
+                                            // 状态标签
+                                            Rectangle {
+                                                x: 8px; y: 8px; width: 48px; height: 20px;
+                                                border-radius: 10px; background: rgba(255, 255, 255, 0.92);
+                                                HorizontalLayout {
+                                                    alignment: center;
+                                                    cross-axis-alignment: center;
+                                                    spacing: 4px;
+                                                    Rectangle {
+                                                        width: 6px; height: 6px; border-radius: 3px;
+                                                        background: record.online ? Theme.success : #94A3B8;
+                                                    }
+                                                    Text {
+                                                        text: record.online ? "在线" : "离线";
+                                                        font-size: 10px; font-weight: 700;
+                                                        color: record.online ? #15803D : #64748B;
+                                                    }
+                                                }
+                                            }
+                                            Rectangle {
+                                                x: parent.width - 30px; y: 8px; width: 22px; height: 22px;
+                                                border-radius: 11px; background: rgba(255, 255, 255, 0.92);
+                                                Text {
+                                                    text: "…"; font-size: 13px; font-weight: 700; color: #475569;
+                                                    horizontal-alignment: TextHorizontalAlignment.center;
+                                                    vertical-alignment: TextVerticalAlignment.center;
+                                                }
+                                            }
+                                        }
+                                        HorizontalLayout {
+                                            spacing: 6px;
+                                            cross-axis-alignment: center;
+                                            VerticalLayout {
+                                                horizontal-stretch: 1;
+                                                spacing: 2px;
+                                                Text {
+                                                    text: record.address; font-size: 12.5px; font-weight: 700;
+                                                    color: Theme.text; overflow: elide;
+                                                }
+                                                Text {
+                                                    text: record.place + " · " + record.time-label;
+                                                    font-size: 11px; color: Theme.faint;
+                                                }
+                                            }
+                                            Rectangle {
+                                                width: 30px; height: 30px; border-radius: 9px;
+                                                background: #EFF6FF;
+                                                Text {
+                                                    text: "→"; font-size: 14px; color: Theme.accent;
+                                                    horizontal-alignment: TextHorizontalAlignment.center;
+                                                    vertical-alignment: TextVerticalAlignment.center;
+                                                }
+                                            }
+                                        }
+                                    }
+                                }
+                                if root.ip-recent-cards.length < 3: Rectangle {
+                                    horizontal-stretch: 1; height: 176px; border-radius: 14px;
+                                    background: #F8FAFC; border-width: 1px; border-color: #CBD5E1;
+                                    Text {
+                                        text: "连接过的 IP 会出现在这里";
+                                        font-size: 11.5px; color: Theme.faint;
+                                        horizontal-alignment: TextHorizontalAlignment.center;
+                                        vertical-alignment: TextVerticalAlignment.center;
+                                    }
+                                }
+                            }
+                        }
+                    }
+
+                    // ---------- 底部说明 ----------
+                    Rectangle {
+                        height: 22px; background: transparent;
+                        HorizontalLayout {
+                            spacing: 8px;
+                            cross-axis-alignment: center;
+                            Text {
+                                text: root.remote-tab == 0
+                                    ? "服务器 sglink.jdouzi.net:9585 · 传输自动：局域网 → P2P → TCP 中继 → TURN 中继"
+                                    : "同一 Wi-Fi 下无需服务器；跨网可用 ID 连接（自动 P2P / TCP 中继 / TURN）";
+                                font-size: 11px; color: Theme.faint;
+                            }
+                            Rectangle { horizontal-stretch: 1; }
+                            Text {
+                                text: "互联功能下一期上线";
+                                font-size: 11px; color: Theme.faint;
+                            }
+                        }
+                    }
+                }
+
+                // ============================================================ 屏幕墙 ============================================================
+                // WP7ab：真实设备档案驱动（空态 = 无档案；卡片 = 档案条目 + 占位画面，非实时会话）。
+                if root.remote-tab == 2: VerticalLayout {
+                    spacing: 10px;
+
+                    // ---------- 顶部工具栏：标题 + 档案状态胶囊 + 指标 + 操作 ----------
+                    HorizontalLayout {
+                        spacing: 8px;
+                        cross-axis-alignment: center;
+                        Text {
+                            text: "屏幕墙"; font-size: 15px; font-weight: 700; color: Theme.text;
+                        }
+                        // 档案状态胶囊（只陈述档案事实：台数 / 已信任数；不宣称在线）
+                        Rectangle {
+                            height: 28px; border-radius: 14px; background: #ECFDF5;
+                            HorizontalLayout {
+                                padding-left: 11px; padding-right: 11px; spacing: 5px;
+                                cross-axis-alignment: center;
+                                Rectangle {
+                                    width: 7px; height: 7px; border-radius: 3.5px; background: Theme.success;
+                                }
+                                Text {
+                                    text: root.screen-wall-status;
+                                    font-size: 12px; font-weight: 700; color: #15803D;
+                                }
+                            }
+                        }
+                        Text {
+                            text: root.screen-wall-metrics;
+                            font-size: 11.5px; color: #64748B;
+                        }
+                        Rectangle { horizontal-stretch: 1; }
+                        ToolButton {
+                            width: 92px; label: root.screen-wall-filter-label + " ▾";
+                            clicked => {
+                                root.screen-wall-filter(root.screen-wall-filter-index == 0 ? 1 : 0);
+                            }
+                        }
+                        ToolButton {
+                            width: 82px; label: "精简模式";
+                            clicked => { root.screen-wall-compact(); }
+                        }
+                        ToolButton {
+                            width: 56px; label: "全屏";
+                            clicked => { root.screen-wall-fullscreen(); }
+                        }
+                        ToolButton {
+                            width: 56px; label: "选择";
+                            clicked => { root.screen-wall-select(); }
+                        }
+                        ToolButton {
+                            width: 100px; label: "＋ 添加设备"; primary: true;
+                            clicked => { root.add-device(); }
+                        }
+                    }
+
+                    // ---------- 有空档案时：网格（每行 3 张；超过 6 台显示页内提示） ----------
+                    // 说明：不改用 `Flickable` + 嵌套 `for` 的 `HorizontalLayout`（软件渲染下约束
+                    // 不稳），这里用显式行列坐标：每格 322×196（与 ScreenWallTileCard 同高），列步进
+                    // 334（3 × 322 + 2 × 12 = 990，主区 1040 − 两侧 24 内边距 = 992），行步进 208（+12 间距）。
+                    // 第 6 格之后的档案仍计入指标，但不在本页卡片区出现（见下方提示条）。
+                    if root.screen-wall-tiles.length > 0: VerticalLayout {
+                        spacing: 0px;
+                        Rectangle {
+                            width: 100%;
+                            height: 404px;
+                            background: transparent;
+                            for index in Math.min(6, root.screen-wall-tiles.length): ScreenWallTileCard {
+                                x: Math.mod(index, 3) * 334px;
+                                y: Math.floor(index / 3) * 208px;
+                                width: 322px;
+                                tile: root.screen-wall-tiles[index];
+                                clicked => { root.screen-wall-tile-open(index); }
+                            }
+                        }
+                        // 超过 6 台：提示未在本页展示的台数（不静默截断）。
+                        if root.screen-wall-tiles.length > 6: Text {
+                            text: "还有 " + (root.screen-wall-tiles.length - 6) + " 台档案未在屏幕墙展示（屏幕墙最多显示 6 台）· 全部 " + root.screen-wall-tiles.length + " 台可在「我的设备」查看";
+                            font-size: 11px; color: Theme.muted; overflow: elide;
+                        }
+                    }
+
+                    // 档案 ≤ 5 台时（未满 3×2 六格）：行内添加入口 + 档案来源说明。
+                    if root.screen-wall-tiles.length > 0 && root.screen-wall-tiles.length < 6: HorizontalLayout {
+                        padding-left: 2px;
+                        spacing: 8px;
+                        cross-axis-alignment: center;
+                        ToolButton {
+                            width: 124px; label: "＋ 添加设备"; primary: true;
+                            clicked => { root.add-device(); }
+                        }
+                        Text {
+                            text: "连接成功后会写入最近连接时间并刷新屏幕墙；名称 / 分组 / 信任在「我的设备」管理。";
+                            font-size: 11px; color: Theme.muted; overflow: elide;
+                        }
+                    }
+
+                    // ---------- 空态：无档案 / 已信任筛选无命中 / 加载失败 ----------
+                    if root.screen-wall-tiles.length == 0: EmptyWallState {
+                        total-count: root.device-total-count;
+                        load-error: root.device-load-error;
+                        store-path: root.device-store-path;
+                        add-device => { root.add-device(); }
+                    }
+
+                    // ---------- 页内提示（连接 / 信任切换 / 工具占位） ----------
+                    if root.screen-wall-notice != "": Text {
+                        text: root.screen-wall-notice;
+                        font-size: 11px; color: Theme.accent; overflow: elide;
+                    }
+
+                    Rectangle { vertical-stretch: 1; }
+                }
+
+
+                // ============================================================ 我的设备 ============================================================
+                if root.remote-tab == 3: VerticalLayout {
+                    spacing: 10px;
+
+                    // ---------- 工具栏：标题 + 数量 + 搜索 + 添加 ----------
+                    HorizontalLayout {
+                        spacing: 10px;
+                        cross-axis-alignment: center;
+                        Text {
+                            text: "我的设备"; font-size: 15px; font-weight: 700; color: Theme.text;
+                        }
+                        Text {
+                            text: root.device-total-count + " 台 · " + root.trusted-device-count + " 已信任"
+                                + (root.device-records.length == root.device-total-count
+                                    ? "" : " · 当前显示 " + root.device-records.length);
+                            font-size: 11.5px; color: Theme.faint;
+                        }
+                        Rectangle { horizontal-stretch: 1; }
+                        // 搜索框：输入写入 device-search-query，并通知 Rust 过滤（名称 / ID / 备注）。
+                        Rectangle {
+                            width: 360px; height: 34px; border-radius: 10px;
+                            background: white; border-width: 1px; border-color: Theme.border;
+                            if root.device-search-query == "": Text {
+                                x: 12px;
+                                text: "搜索名称 / ID / 备注";
+                                font-size: 12px; color: Theme.faint;
+                                vertical-alignment: TextVerticalAlignment.center;
+                            }
+                            TextInput {
+                                x: 12px; width: parent.width - 24px; height: parent.height;
+                                text: root.device-search-query;
+                                font-size: 12px; color: Theme.text;
+                                single-line: true;
+                                edited => {
+                                    root.device-search-query = self.text;
+                                    root.device-search-changed(self.text);
+                                }
+                            }
+                        }
+                        ToolButton {
+                            width: 100px; label: "＋ 添加设备"; primary: true;
+                            clicked => { root.add-device(); }
+                        }
+                    }
+
+                    // ---------- 筛选 chips ----------
+                    HorizontalLayout {
+                        spacing: 6px;
+                        cross-axis-alignment: center;
+                        for chip[index] in ["全部", "已信任", "办公", "家里", "未分组"]: Rectangle {
+                            height: 28px;
+                            width: index == 0 ? 78px : index == 1 ? 86px : index == 2 ? 58px : index == 3 ? 58px : 70px;
+                            border-radius: 14px;
+                            background: root.device-filter == index ? Theme.accent : white;
+                            border-width: root.device-filter == index ? 0px : 1px;
+                            border-color: Theme.border;
+                            Text {
+                                text: index == 0 ? chip + " " + root.device-total-count
+                                    : index == 1 ? chip + " " + root.trusted-device-count
+                                    : chip;
+                                font-size: 11.5px; font-weight: 600;
+                                color: root.device-filter == index ? white : #475569;
+                                horizontal-alignment: TextHorizontalAlignment.center;
+                                vertical-alignment: TextVerticalAlignment.center;
+                            }
+                            TouchArea {
+                                mouse-cursor: pointer;
+                                clicked => {
+                                    root.device-filter = index;
+                                    root.device-filter-changed(index);
+                                }
+                            }
+                        }
+                        Rectangle { horizontal-stretch: 1; }
+                    }
+
+                    // ---------- 设备列表（可滚动；真实档案可能超过 4 台） ----------
+                    // 过滤/搜索由 Rust 计算后写进 device-records，这里只渲染。
+                    Rectangle {
+                        height: 232px;
+                        border-radius: 14px;
+                        background: white;
+                        clip: true;
+
+                        // 空态：档案为空 / 无匹配。加载失败时显示原因（不覆盖原档案）。
+                        if root.device-records.length == 0: VerticalLayout {
+                            width: parent.width;
+                            height: parent.height;
+                            alignment: center;
+                            cross-axis-alignment: center;
+                            spacing: 6px;
+                            Text {
+                                text: root.device-total-count == 0 ? "还没有设备档案" : "没有匹配的设备";
+                                font-size: 14px; font-weight: 700; color: Theme.text;
+                            }
+                            Text {
+                                text: root.device-total-count == 0
+                                    ? (root.device-load-error != ""
+                                        ? "读取设备档案失败：" + root.device-load-error
+                                        : "连接一次设备后会自动记录最近连接 · 档案保存在本机")
+                                    : "试试清空搜索或切换分组";
+                                font-size: 11.5px; color: Theme.faint;
+                                width: parent.width - 48px;
+                                horizontal-alignment: TextHorizontalAlignment.center;
+                                overflow: elide;
+                            }
+                            if root.device-total-count == 0: Text {
+                                text: root.device-store-path;
+                                font-size: 10.5px; color: Theme.faint;
+                                width: parent.width - 48px;
+                                horizontal-alignment: TextHorizontalAlignment.center;
+                                overflow: elide;
+                            }
+                        }
+
+                        if root.device-records.length > 0: devices-list := Flickable {
+                            width: parent.width;
+                            height: parent.height;
+                            content-width: self.width;
+                            VerticalLayout {
+                                width: parent.width;
+                                for record[index] in root.device-records: Rectangle {
+                                    height: 58px;
+                                    background: white;
+                                    HorizontalLayout {
+                                        padding-left: 14px; padding-right: 14px;
+                                        spacing: 12px;
+                                        cross-axis-alignment: center;
+                                        DeviceAvatar { kind: record.kind; }
+                                        VerticalLayout {
+                                            horizontal-stretch: 1;
+                                            spacing: 2px;
+                                            Text {
+                                                text: record.name; font-size: 13px; font-weight: 700;
+                                                color: Theme.text; overflow: elide;
+                                            }
+                                            Text {
+                                                text: "设备 ID " + record.device-id;
+                                                font-size: 11px; color: Theme.faint;
+                                            }
+                                        }
+                                        // 分组 tag
+                                        Rectangle {
+                                            width: 62px; height: 22px; border-radius: 11px; background: #F1F5F9;
+                                            Text {
+                                                text: record.group; font-size: 10.5px; font-weight: 600;
+                                                color: #475569;
+                                                horizontal-alignment: TextHorizontalAlignment.center;
+                                                vertical-alignment: TextVerticalAlignment.center;
+                                            }
+                                        }
+                                        // 最近连接时间
+                                        Text {
+                                            width: 84px;
+                                            text: record.last-seen; font-size: 11px; color: Theme.faint;
+                                            vertical-alignment: TextVerticalAlignment.center;
+                                        }
+                                        // 信任徽标
+                                        Rectangle {
+                                            width: 62px; height: 22px; border-radius: 11px;
+                                            background: record.trusted ? #ECFDF5 : #F8FAFC;
+                                            border-width: record.trusted ? 0px : 1px;
+                                            border-color: Theme.border;
+                                            Text {
+                                                text: record.trusted ? "已信任" : "未信任";
+                                                font-size: 10.5px; font-weight: 700;
+                                                color: record.trusted ? #15803D : Theme.faint;
+                                                horizontal-alignment: TextHorizontalAlignment.center;
+                                                vertical-alignment: TextVerticalAlignment.center;
+                                            }
+                                        }
+                                        // 操作：连接 / ⋯
+                                        Rectangle {
+                                            width: 54px; height: 28px; border-radius: 8px; background: #EFF6FF;
+                                            Text {
+                                                text: "连接"; font-size: 11.5px; font-weight: 700;
+                                                color: Theme.accent;
+                                                horizontal-alignment: TextHorizontalAlignment.center;
+                                                vertical-alignment: TextVerticalAlignment.center;
+                                            }
+                                            TouchArea {
+                                                mouse-cursor: pointer;
+                                                clicked => { root.device-connect(index); }
+                                            }
+                                        }
+                                        Rectangle {
+                                            width: 34px; height: 28px; border-radius: 8px;
+                                            background: #F8FAFC; border-width: 1px; border-color: Theme.border;
+                                            Text {
+                                                text: "…"; font-size: 14px; font-weight: 700; color: #64748B;
+                                                horizontal-alignment: TextHorizontalAlignment.center;
+                                                vertical-alignment: TextVerticalAlignment.center;
+                                            }
+                                            TouchArea {
+                                                mouse-cursor: pointer;
+                                                clicked => { root.device-more(index); }
+                                            }
+                                        }
+                                    }
+                                    if index < root.device-records.length - 1: Rectangle {
+                                        y: parent.height - 1px;
+                                        height: 1px;
+                                        background: Theme.border;
+                                    }
+                                }
+                            }
+                        }
+                    }
+
+                    // 页内提示（添加设备 / 管理菜单尚未接入时的文案；由 Rust 写入）
+                    if root.device-notice != "": HorizontalLayout {
+                        padding-left: 2px;
+                        Text {
+                            text: root.device-notice;
+                            font-size: 11px; color: Theme.accent; overflow: elide;
+                            horizontal-stretch: 1;
+                        }
+                    }
+
+                    // ---------- 底部说明 ----------
+                    HorizontalLayout {
+                        spacing: 6px;
+                        cross-axis-alignment: center;
+                        Text {
+                            text: "设备记录保存在本机："; font-size: 11px; color: Theme.faint;
+                        }
+                        Rectangle {
+                            width: 206px; height: 22px; border-radius: 5px; background: #EEF2F7;
+                            Text {
+                                text: root.device-store-path;
+                                font-size: 10.5px; color: #475569;
+                                horizontal-alignment: TextHorizontalAlignment.center;
+                                vertical-alignment: TextVerticalAlignment.center;
+                                overflow: elide;
+                            }
+                        }
+                        if root.device-records.length > 4: Text {
+                            text: "共 " + root.device-records.length + " 台 · 滚动查看全部";
+                            font-size: 11px; color: Theme.faint;
+                        }
+                        Rectangle { horizontal-stretch: 1; }
+                        Text {
+                            text: "分组 / 别名 / 信任 保存在本机档案"; font-size: 11px; color: Theme.faint;
+                        }
+                    }
+                    HorizontalLayout {
+                        spacing: 8px;
+                        cross-axis-alignment: center;
+                        Text {
+                            text: "「我的设备」= 本机保存的设备档案；账号与云同步下一阶段再做";
+                            font-size: 11px; color: Theme.faint;
+                        }
+                        Rectangle { horizontal-stretch: 1; }
+                        Text {
+                            text: "互联功能下一期上线"; font-size: 11px; color: Theme.faint;
+                        }
+                    }
+                    Rectangle { vertical-stretch: 1; }
+                }
+            }
+        }
+
+        // ---------------- interconnect page ----------------
+        if root.page == 1: Rectangle {
+            background: transparent;
+            VerticalLayout {
+                padding: 28px;
+                spacing: 14px;
+
+                // 标题 + 监听状态 + 操作
+                HorizontalLayout {
+                    VerticalLayout {
+                        spacing: 4px;
+                        Text { text: "互联"; font-size: 22px; font-weight: 700; color: Theme.text; }
+                        Text {
+                            text: root.listening
+                                ? "监听中 · TCP " + root.listen-port + " · 已收事件 " + root.event-count
+                                : "未监听 · 点右侧按钮启动";
+                            font-size: 12.5px;
+                            color: root.listening ? Theme.success : Theme.muted;
+                        }
+                    }
+                    Rectangle { horizontal-stretch: 1; }
+                    HorizontalLayout {
+                        spacing: 10px;
+                        Rectangle {
+                            width: 120px; height: 34px; border-radius: 10px;
+                            background: root.listening ? #E2E8F0 : Theme.accent;
+                            Text {
+                                text: root.listening ? "停止互联" : "启动互联";
+                                color: root.listening ? #334155 : white; font-size: 12.5px;
+                                horizontal-alignment: TextHorizontalAlignment.center;
+                                vertical-alignment: TextVerticalAlignment.center;
+                            }
+                            TouchArea { clicked => { root.toggle-listen(); } }
+                        }
+                        Rectangle {
+                            width: 120px; height: 34px; border-radius: 10px;
+                            background: white; border-width: 1px; border-color: Theme.border;
+                            Text { text: "放行防火墙"; font-size: 12.5px; color: #334155;
+                                   horizontal-alignment: TextHorizontalAlignment.center;
+                                   vertical-alignment: TextVerticalAlignment.center; }
+                            TouchArea { clicked => { root.allow-firewall(); } }
+                        }
+                        Rectangle {
+                            width: 104px; height: 34px; border-radius: 10px;
+                            background: root.overview-edit ? Theme.accent : white;
+                            border-width: 1px; border-color: root.overview-edit ? Theme.accent : Theme.border;
+                            Text {
+                                text: root.overview-edit ? "完成" : "编辑概览";
+                                font-size: 12.5px;
+                                color: root.overview-edit ? white : #334155;
+                                horizontal-alignment: TextHorizontalAlignment.center;
+                                vertical-alignment: TextVerticalAlignment.center;
+                            }
+                            TouchArea { clicked => { root.overview-toggle-edit(); } }
+                        }
+                    }
+                }
+
+                // Tab 栏
+                Rectangle {
+                    height: 44px; border-radius: 12px; background: #E8EEF8;
+                    HorizontalLayout {
+                        padding: 4px; spacing: 6px;
+                        for tab[index] in ["概览", "通知", "剪贴板", "文件", "相册", "镜像", "聊天"]: Rectangle {
+                            width: 96px; border-radius: 9px;
+                            background: root.ic-tab == index ? white : transparent;
+                            Text {
+                                text: tab; font-size: 12.5px;
+                                font-weight: root.ic-tab == index ? 600 : 400;
+                                color: root.ic-tab == index ? Theme.text : Theme.muted;
+                                horizontal-alignment: TextHorizontalAlignment.center;
+                                vertical-alignment: TextVerticalAlignment.center;
+                            }
+                            TouchArea { clicked => { root.ic-switch-tab(index); } }
+                        }
+                    }
+                }
+
+                // ---- 概览：6 张卡片（可编辑：上下移 / 隐藏 / 恢复） ----
+                if root.ic-tab == 0: Rectangle {
+                    vertical-stretch: 1; background: transparent;
+                    VerticalLayout {
+                        spacing: 10px;
+                        HorizontalLayout {
+                            spacing: 12px;
+                            for slot in 3: Rectangle {
+                                horizontal-stretch: 1; height: 150px; border-radius: 16px;
+                                background: Theme.card;
+                                property <int> card-index: slot < root.card-order.length ? root.card-order[slot] : -1;
+                                visible: card-index >= 0 && card-index < root.card-hidden.length && !root.card-hidden[card-index];
+                                VerticalLayout {
+                                    padding: 16px; spacing: 6px;
+                                    Text {
+                                        text: card-index == 0 ? "通知镜像" : card-index == 1 ? "剪贴板"
+                                            : card-index == 2 ? "文件传输" : card-index == 3 ? "相册"
+                                            : card-index == 4 ? "镜像画面" : "电量与状态";
+                                        font-size: 14px; font-weight: 700; color: Theme.text;
+                                    }
+                                    Text {
+                                        text: card-index == 0 ? "3 条未读 · 验证码可复制"
+                                            : card-index == 1 ? "双向同步 · 历史"
+                                            : card-index == 2 ? "拖拽 · 断点续传"
+                                            : card-index == 3 ? "手机照片与截图"
+                                            : card-index == 4 ? "手机屏幕 → 电脑"
+                                            : "86% · 充电中";
+                                        font-size: 11px; color: Theme.muted; wrap: word-wrap;
+                                    }
+                                    Rectangle { vertical-stretch: 1; }
+                                    if root.overview-edit: HorizontalLayout {
+                                        spacing: 8px;
+                                        Rectangle {
+                                            width: 30px; height: 26px; border-radius: 8px; background: #E2E8F0;
+                                            Text { text: "↑"; font-size: 12px; horizontal-alignment: TextHorizontalAlignment.center;
+                                                   vertical-alignment: TextVerticalAlignment.center; color: #334155; }
+                                            TouchArea { clicked => { root.card-move(card-index, -1); } }
+                                        }
+                                        Rectangle {
+                                            width: 30px; height: 26px; border-radius: 8px; background: #E2E8F0;
+                                            Text { text: "↓"; font-size: 12px; horizontal-alignment: TextHorizontalAlignment.center;
+                                                   vertical-alignment: TextVerticalAlignment.center; color: #334155; }
+                                            TouchArea { clicked => { root.card-move(card-index, 1); } }
+                                        }
+                                        Rectangle {
+                                            width: 30px; height: 26px; border-radius: 8px; background: #FEE2E2;
+                                            Text { text: "×"; font-size: 13px; color: #B91C1C;
+                                                   horizontal-alignment: TextHorizontalAlignment.center;
+                                                   vertical-alignment: TextVerticalAlignment.center; }
+                                            TouchArea { clicked => { root.card-hide(card-index); } }
+                                        }
+                                        Rectangle { horizontal-stretch: 1; }
+                                    }
+                                    if !root.overview-edit: Rectangle {
+                                        height: 26px; border-radius: 8px; background: #EFF6FF;
+                                        Text {
+                                            text: card-index == 4 ? "打开镜像窗口 →" : "进入 →";
+                                            font-size: 11px; color: #1D4ED8;
+                                            horizontal-alignment: TextHorizontalAlignment.center;
+                                            vertical-alignment: TextVerticalAlignment.center;
+                                        }
+                                        TouchArea { clicked => { root.ic-switch-tab(card-index + 1); } }
+                                    }
+                                }
+                            }
+                        }
+                        HorizontalLayout {
+                            spacing: 12px;
+                            for slot in 3: Rectangle {
+                                horizontal-stretch: 1; height: 150px; border-radius: 16px;
+                                background: Theme.card;
+                                property <int> card-index: (slot + 3) < root.card-order.length ? root.card-order[slot + 3] : -1;
+                                visible: card-index >= 0 && card-index < root.card-hidden.length && !root.card-hidden[card-index];
+                                VerticalLayout {
+                                    padding: 16px; spacing: 6px;
+                                    Text {
+                                        text: card-index == 0 ? "通知镜像" : card-index == 1 ? "剪贴板"
+                                            : card-index == 2 ? "文件传输" : card-index == 3 ? "相册"
+                                            : card-index == 4 ? "镜像画面" : "电量与状态";
+                                        font-size: 14px; font-weight: 700; color: Theme.text;
+                                    }
+                                    Text {
+                                        text: card-index == 0 ? "3 条未读 · 验证码可复制"
+                                            : card-index == 1 ? "双向同步 · 历史"
+                                            : card-index == 2 ? "拖拽 · 断点续传"
+                                            : card-index == 3 ? "手机照片与截图"
+                                            : card-index == 4 ? "手机屏幕 → 电脑"
+                                            : "86% · 充电中";
+                                        font-size: 11px; color: Theme.muted; wrap: word-wrap;
+                                    }
+                                    Rectangle { vertical-stretch: 1; }
+                                    if root.overview-edit: HorizontalLayout {
+                                        spacing: 8px;
+                                        Rectangle {
+                                            width: 30px; height: 26px; border-radius: 8px; background: #E2E8F0;
+                                            Text { text: "↑"; font-size: 12px; horizontal-alignment: TextHorizontalAlignment.center;
+                                                   vertical-alignment: TextVerticalAlignment.center; color: #334155; }
+                                            TouchArea { clicked => { root.card-move(card-index, -1); } }
+                                        }
+                                        Rectangle {
+                                            width: 30px; height: 26px; border-radius: 8px; background: #E2E8F0;
+                                            Text { text: "↓"; font-size: 12px; horizontal-alignment: TextHorizontalAlignment.center;
+                                                   vertical-alignment: TextVerticalAlignment.center; color: #334155; }
+                                            TouchArea { clicked => { root.card-move(card-index, 1); } }
+                                        }
+                                        Rectangle {
+                                            width: 30px; height: 26px; border-radius: 8px; background: #FEE2E2;
+                                            Text { text: "×"; font-size: 13px; color: #B91C1C;
+                                                   horizontal-alignment: TextHorizontalAlignment.center;
+                                                   vertical-alignment: TextVerticalAlignment.center; }
+                                            TouchArea { clicked => { root.card-hide(card-index); } }
+                                        }
+                                        Rectangle { horizontal-stretch: 1; }
+                                    }
+                                    if !root.overview-edit: Rectangle {
+                                        height: 26px; border-radius: 8px; background: #EFF6FF;
+                                        Text {
+                                            text: card-index == 4 ? "打开镜像窗口 →" : "进入 →";
+                                            font-size: 11px; color: #1D4ED8;
+                                            horizontal-alignment: TextHorizontalAlignment.center;
+                                            vertical-alignment: TextVerticalAlignment.center;
+                                        }
+                                        TouchArea { clicked => { root.ic-switch-tab(card-index + 1); } }
+                                    }
+                                }
+                            }
+                        }
+                        // 已隐藏的卡片（编辑模式下显示恢复入口）
+                        if root.overview-edit: HorizontalLayout {
+                            spacing: 8px;
+                            Text { text: "已隐藏："; font-size: 11.5px; color: Theme.muted;
+                                   vertical-alignment: TextVerticalAlignment.center; }
+                            for index in 6: Rectangle {
+                                visible: root.card-hidden[index];
+                                width: 112px; height: 30px; border-radius: 9px;
+                                background: #F1F5F9; border-width: 1px; border-color: Theme.border;
+                                Text {
+                                    text: "+ " + (index == 0 ? "通知" : index == 1 ? "剪贴板" : index == 2 ? "文件"
+                                              : index == 3 ? "相册" : index == 4 ? "镜像" : "电量");
+                                    font-size: 11px; color: #334155;
+                                    horizontal-alignment: TextHorizontalAlignment.center;
+                                    vertical-alignment: TextVerticalAlignment.center;
+                                }
+                                TouchArea { clicked => { root.card-restore(index); } }
+                            }
+                            Rectangle { horizontal-stretch: 1; }
+                        }
+                        Rectangle { vertical-stretch: 1; }
+                    }
+                }
+
+                // ---- 聊天 Tab（纯文本） ----
+                if root.ic-tab == 6: Rectangle {
+                    vertical-stretch: 1; border-radius: 16px; background: Theme.card;
+                    VerticalLayout {
+                        padding: 18px; spacing: 10px;
+                        Text { text: "聊天（纯文本 · 仅已连接设备可见）"; font-size: 13px; font-weight: 700; color: Theme.text; }
+                        for bubble in root.chat-bubbles: HorizontalLayout {
+                            Rectangle { horizontal-stretch: 1; }
+                            Rectangle {
+                                min-width: 120px; max-width: 480px;
+                                border-radius: 14px;
+                                background: bubble.outgoing ? Theme.accent : #F1F5F9;
+                                VerticalLayout {
+                                    padding: 10px; spacing: 2px;
+                                    bubble-text := Text {
+                                        text: bubble.text; font-size: 12px;
+                                        color: bubble.outgoing ? white : #0F172A;
+                                        wrap: word-wrap;
+                                    }
+                                    Text { text: bubble.meta; font-size: 9.5px;
+                                           color: bubble.outgoing ? #BFDBFE : Theme.faint; }
+                                }
+                            }
+                            Rectangle { horizontal-stretch: 1; visible: bubble.outgoing; }
+                        }
+                        Text {
+                            text: root.chat-bubbles.length == 0 ? "暂无消息：连接手机后即可互发文本" : "";
+                            font-size: 12px; color: Theme.faint;
+                        }
+                        Rectangle { vertical-stretch: 1; }
+                        HorizontalLayout {
+                            spacing: 8px;
+                            Rectangle {
+                                horizontal-stretch: 1; height: 40px; border-radius: 10px;
+                                background: Theme.field;
+                                chat-input := TextInput {
+                                    text: root.chat-draft;
+                                    font-size: 12.5px;
+                                    color: Theme.text;
+                                    single-line: true;
+                                    edited => { root.chat-draft = self.text; }
+                                    accepted => { root.chat-send(root.chat-draft); }
+                                }
+                            }
+                            Rectangle {
+                                width: 84px; height: 40px; border-radius: 10px; background: Theme.accent;
+                                Text { text: "发送"; color: white; font-size: 12.5px;
+                                       horizontal-alignment: TextHorizontalAlignment.center;
+                                       vertical-alignment: TextVerticalAlignment.center; }
+                                TouchArea { clicked => { root.chat-send(root.chat-draft); } }
+                            }
+                        }
+                    }
+                }
+
+                // ---- 其它 Tab：事件流 / 文件列表 ----
+                if root.ic-tab != 0 && root.ic-tab != 6: Rectangle {
+                    vertical-stretch: 1; border-radius: 16px; background: Theme.card;
+                    VerticalLayout {
+                        padding: 18px; spacing: 8px;
+                        HorizontalLayout {
+                            Text {
+                                text: root.ic-tab == 1 ? "通知" : root.ic-tab == 2 ? "剪贴板"
+                                    : root.ic-tab == 3 ? "文件" : root.ic-tab == 4 ? "相册"
+                                    : root.ic-tab == 5 ? "镜像" : "聊天";
+                                font-size: 14px; font-weight: 700; color: Theme.text;
+                            }
+                            Rectangle { horizontal-stretch: 1; }
+                            if root.ic-tab == 5: Rectangle {
+                                width: 96px; height: 28px; border-radius: 8px; background: Theme.accent;
+                                Text { text: "开始镜像"; font-size: 11.5px; color: white;
+                                       horizontal-alignment: TextHorizontalAlignment.center;
+                                       vertical-alignment: TextVerticalAlignment.center; }
+                                TouchArea { clicked => { root.open-mirror(); } }
+                            }
+                        }
+                        if root.ic-tab == 4: Text {
+                            text: "相册：手机照片与截图浏览（P3 接入 MediaStore 缩略图）";
+                            font-size: 12px; color: Theme.faint; wrap: word-wrap;
+                        }
+                        if root.files.length > 0 && root.ic-tab == 3: Text {
+                            text: "收到的文件（" + root.files.length + "）";
+                            font-size: 12px; font-weight: 600; color: Theme.text;
+                        }
+                        for entry in root.files: Rectangle {
+                            visible: root.ic-tab == 3;
+                            height: 30px; border-radius: 8px; background: #ECFDF5;
+                            Text { text: entry.text; font-size: 11.5px; color: #065F46;
+                                   padding-left: 12px; vertical-alignment: TextVerticalAlignment.center; }
+                        }
+                        for line in root.logs: Rectangle {
+                            visible: root.ic-tab != 3 && root.ic-tab != 4;
+                            height: 30px; border-radius: 8px; background: #F8FAFC;
+                            Text { text: line.text; font-size: 12px; color: #334155;
+                                   padding-left: 12px; vertical-alignment: TextVerticalAlignment.center; }
+                        }
+                        Text {
+                            text: root.logs.length == 0 && root.files.length == 0
+                                ? "暂无数据：启动互联后这里显示事件"
+                                : "";
+                            font-size: 12px; color: Theme.faint;
+                        }
+                        Rectangle { vertical-stretch: 1; }
+                    }
+                }
+            }
+        }
+
+        // ---------------- profile page ----------------
+        if root.page == 4: Rectangle {
+            background: transparent;
+            VerticalLayout {
+                padding: 28px;
+                spacing: 18px;
+                HorizontalLayout {
+                    spacing: 16px;
+                    Rectangle {
+                        width: 64px; height: 64px; border-radius: 32px; background: Theme.accent;
+                        Text { text: "我"; color: white; font-size: 26px; font-weight: 700;
+                               horizontal-alignment: TextHorizontalAlignment.center;
+                               vertical-alignment: TextVerticalAlignment.center; }
+                    }
+                    VerticalLayout {
+                        spacing: 4px;
+                        Text { text: root.account-name; font-size: 20px; font-weight: 700; color: Theme.text; }
+                        Text { text: root.account-server; font-size: 12px; color: Theme.muted; }
+                        Text { text: "设备 ID " + root.account-id; font-size: 11px; color: Theme.faint; }
+                    }
+                    Rectangle { horizontal-stretch: 1; }
+                    Rectangle {
+                        width: 104px; height: 36px; border-radius: 10px;
+                        background: white; border-width: 1px; border-color: Theme.border;
+                        Text { text: "退出登录"; font-size: 12.5px; color: #B91C1C;
+                               horizontal-alignment: TextHorizontalAlignment.center;
+                               vertical-alignment: TextVerticalAlignment.center; }
+                        TouchArea { clicked => { root.sign-out(); } }
+                    }
+                }
+
+                // 概览卡
+                HorizontalLayout {
+                    spacing: 14px;
+                    for item[index] in ["已配对设备", "今日传输", "安全状态", "当前链路"]: Rectangle {
+                        horizontal-stretch: 1; height: 116px; border-radius: 16px; background: Theme.card;
+                        VerticalLayout {
+                            padding: 16px; spacing: 6px;
+                            Text { text: item; font-size: 12px; color: Theme.muted; }
+                            Text {
+                                text: index == 0 ? "2 台"
+                                    : index == 1 ? root.profile-traffic
+                                    : index == 2 ? "已加密 · Ed25519"
+                                    : root.transport;
+                                font-size: 15px; font-weight: 700; color: Theme.text;
+                            }
+                            Text {
+                                text: index == 0 ? "手机 + 笔记本"
+                                    : index == 1 ? "本周累计"
+                                    : index == 2 ? "QUIC / TLS 1.3"
+                                    : "局域网优先";
+                                font-size: 10.5px; color: Theme.faint;
+                            }
+                        }
+                    }
+                }
+
+                // 已配对设备
+                Rectangle {
+                    height: 262px; border-radius: 16px; background: Theme.card;
+                    VerticalLayout {
+                        padding: 18px; spacing: 10px;
+                        HorizontalLayout {
+                            Text { text: "已配对设备"; font-size: 14px; font-weight: 700; color: Theme.text; }
+                            Rectangle { horizontal-stretch: 1; }
+                            Text { text: "＋ 配对新设备"; font-size: 12px; color: Theme.accent; }
+                        }
+                        for entry[index] in ["我的手机 · Pixel 8", "公司电脑 · Win11"]: Rectangle {
+                            height: 62px; border-radius: 12px; background: #F8FAFC;
+                            HorizontalLayout {
+                                padding-left: 14px; padding-right: 14px; spacing: 10px;
+                                Rectangle {
+                                    width: 34px; height: 34px; border-radius: 17px; background: Theme.accent-soft;
+                                    Text { text: index == 0 ? "📱" : "💻"; font-size: 15px;
+                                           horizontal-alignment: TextHorizontalAlignment.center;
+                                           vertical-alignment: TextVerticalAlignment.center; }
+                                }
+                                VerticalLayout {
+                                    spacing: 2px;
+                                    Text { text: entry; font-size: 12.5px; font-weight: 600; color: Theme.text; }
+                                    Text {
+                                        text: index == 0 ? "已连接 · 局域网 6 ms" : "上次连接 2 小时前";
+                                        font-size: 10.5px; color: index == 0 ? Theme.success : Theme.muted; }
+                                }
+                                Rectangle { horizontal-stretch: 1; }
+                                Text { text: "管理"; font-size: 11.5px; color: Theme.accent;
+                                       vertical-alignment: TextVerticalAlignment.center; }
+                            }
+                        }
+                        Rectangle { vertical-stretch: 1; }
+                    }
+                }
+
+                // 安全与隐私
+                Rectangle {
+                    vertical-stretch: 1; border-radius: 16px; background: Theme.card;
+                    VerticalLayout {
+                        padding: 18px; spacing: 10px;
+                        Text { text: "安全与隐私"; font-size: 14px; font-weight: 700; color: Theme.text; }
+                        for item in ["端到端加密（QUIC + TLS 1.3）", "密码类剪贴板默认不同步", "设备名单需手动批准", "会话结束自动清理临时数据"]: HorizontalLayout {
+                            spacing: 8px;
+                            Rectangle { width: 6px; height: 6px; border-radius: 3px; background: Theme.success; }
+                            Text { text: item; font-size: 12px; color: #334155; }
+                        }
+                        Rectangle { vertical-stretch: 1; }
+                    }
+                }
+            }
+        }
+
+        // ---------------- settings page ----------------
+        // WP19g：设置页分两个 tab ——「网络」（默认：信令服务器 / 连接方式 / P2P 超时）
+        // 与「通用」（原有 传输方式 / 安全 / 日志）。网络表单的保存 / 取消由 Rust 处理：
+        // on_net_save 校验 + 写 settings.json + 应用；on_net_cancel 恢复已保存值。
+        if root.page == 3: Rectangle {
+            background: transparent;
+            VerticalLayout {
+                padding: 28px;
+                spacing: 12px;
+
+                // 页头 + 分区 tab（网络 / 通用）
+                HorizontalLayout {
+                    height: 34px;
+                    spacing: 10px;
+                    cross-axis-alignment: center;
+                    Text { text: "设置"; font-size: 22px; font-weight: 700; color: Theme.text; }
+                    Rectangle { horizontal-stretch: 1; }
+                    for tab[index] in ["网络", "通用"]: Rectangle {
+                        width: 92px; height: 32px; border-radius: 16px;
+                        background: root.settings-tab == index ? Theme.accent : white;
+                        border-width: root.settings-tab == index ? 0px : 1px;
+                        border-color: Theme.border;
+                        Text {
+                            text: tab; font-size: 12.5px; font-weight: 600;
+                            color: root.settings-tab == index ? white : #475569;
+                            horizontal-alignment: TextHorizontalAlignment.center;
+                            vertical-alignment: TextVerticalAlignment.center;
+                        }
+                        TouchArea { mouse-cursor: pointer; clicked => { root.settings-tab = index; } }
+                    }
+                }
+                Text {
+                    text: root.settings-tab == 0
+                        ? "信令服务器与连接方式 · 修改后点「保存」生效"
+                        : "传输、安全与启动行为";
+                    font-size: 12.5px; color: Theme.muted;
+                }
+
+                // ================= 网络 =================
+                if root.settings-tab == 0: Rectangle {
+                    border-radius: 16px;
+                    background: Theme.card;
+                    VerticalLayout {
+                        padding: 20px;
+                        spacing: 8px;
+
+                        // 标题行 + 保存结果
+                        HorizontalLayout {
+                            height: 22px;
+                            spacing: 10px;
+                            cross-axis-alignment: center;
+                            Text { text: "网络"; font-size: 14px; font-weight: 700; color: Theme.text; }
+                            Text { text: "默认服务器 sglink.jdouzi.net:9585 · 修改后点「保存」生效"; font-size: 11px; color: Theme.faint; }
+                            Rectangle { horizontal-stretch: 1; }
+                            if root.net-save-result != "": Text {
+                                text: root.net-save-result;
+                                font-size: 11px;
+                                color: root.net-save-ok ? Theme.success : #B91C1C;
+                                overflow: elide;
+                            }
+                        }
+
+                        // ---- 连接方式（下拉 4 档：循环选项列表 + open 状态）----
+                        HorizontalLayout {
+                            spacing: 10px;
+                            cross-axis-alignment: start;
+                            Text {
+                                width: 190px;
+                                text: "连接方式";
+                                font-size: 12.5px; font-weight: 600; color: #334155;
+                            }
+                            VerticalLayout {
+                                horizontal-stretch: 1;
+                                spacing: 4px;
+                                Rectangle {
+                                    height: 36px;
+                                    border-radius: 9px;
+                                    background: #F8FAFC;
+                                    border-width: 1px;
+                                    border-color: root.net-mode-open ? Theme.accent : Theme.border;
+                                    Text {
+                                        x: 10px;
+                                        width: parent.width - 34px;
+                                        height: parent.height;
+                                        text: root.net-connect-mode == 0 ? "自动（推荐）"
+                                            : root.net-connect-mode == 1 ? "仅局域网（不连服务器）"
+                                            : root.net-connect-mode == 2 ? "局域网 + 公网仅 P2P 穿透"
+                                            : "局域网 + 公网仅服务器中转";
+                                        font-size: 12px; color: Theme.text;
+                                        vertical-alignment: TextVerticalAlignment.center;
+                                        overflow: elide;
+                                    }
+                                    Text {
+                                        x: parent.width - 26px;
+                                        height: parent.height;
+                                        text: root.net-mode-open ? "▴" : "▾";
+                                        font-size: 12px; color: Theme.muted;
+                                        vertical-alignment: TextVerticalAlignment.center;
+                                    }
+                                    TouchArea {
+                                        mouse-cursor: pointer;
+                                        clicked => { root.net-mode-open = !root.net-mode-open; }
+                                    }
+                                }
+                                if root.net-mode-open: VerticalLayout {
+                                    spacing: 4px;
+                                    for label[index] in ["自动（推荐）", "仅局域网（不连服务器）", "局域网 + 公网仅 P2P 穿透", "局域网 + 公网仅服务器中转"]: Rectangle {
+                                        height: 42px;
+                                        border-radius: 9px;
+                                        background: root.net-connect-mode == index ? Theme.accent-soft : white;
+                                        border-width: 1px;
+                                        border-color: root.net-connect-mode == index ? Theme.accent : Theme.border;
+                                        VerticalLayout {
+                                            padding-left: 10px; padding-right: 10px;
+                                            alignment: center;
+                                            spacing: 1px;
+                                            Text { text: label; font-size: 12px; font-weight: 600; color: Theme.text; }
+                                            Text {
+                                                text: index == 0 ? "局域网直连 + 公网 P2P，不通自动中转"
+                                                    : index == 1 ? "只允许局域网直连（L1），不回落 P2P / 中转；仅局域网请用 IP 连接"
+                                                    : index == 2 ? "只允许局域网直连与 P2P，不通不回落到服务器中转"
+                                                    : "只允许 TCP 中继 / TURN 中继，不做局域网直连与 P2P";
+                                                font-size: 10.5px; color: Theme.muted; overflow: elide;
+                                            }
+                                        }
+                                        TouchArea {
+                                            mouse-cursor: pointer;
+                                            clicked => {
+                                                root.net-connect-mode = index;
+                                                root.net-mode-open = false;
+                                                root.net-save-result = "";
+                                            }
+                                        }
+                                    }
+                                }
+                                if !root.net-mode-open: Text {
+                                    text: root.net-connect-mode == 0 ? "局域网直连 + 公网 P2P，不通自动中转"
+                                        : root.net-connect-mode == 1 ? "只允许局域网直连（L1），不回落 P2P / 中转；仅局域网请用 IP 连接"
+                                        : root.net-connect-mode == 2 ? "只允许局域网直连与 P2P，不通不回落到服务器中转"
+                                        : "只允许 TCP 中继 / TURN 中继，不做局域网直连与 P2P";
+                                    font-size: 10.5px; color: Theme.faint; overflow: elide;
+                                }
+                            }
+                        }
+
+                        // ---- 服务器 ----
+                        HorizontalLayout {
+                            spacing: 10px;
+                            cross-axis-alignment: center;
+                            Text { width: 190px; text: "服务器"; font-size: 12.5px; font-weight: 600; color: #334155; }
+                            Rectangle {
+                                horizontal-stretch: 1;
+                                height: 36px; border-radius: 9px;
+                                background: #F8FAFC; border-width: 1px; border-color: Theme.border;
+                                TextInput {
+                                    x: 10px; width: parent.width - 20px; height: parent.height;
+                                    text: root.net-server-address;
+                                    font-size: 12px; color: Theme.text;
+                                    single-line: true;
+                                    edited => { root.net-server-address = self.text; }
+                                }
+                            }
+                            Text { width: 250px; text: "host:port，或 ws:// / wss:// / https://（端口必填）"; font-size: 10.5px; color: Theme.faint; overflow: elide; }
+                        }
+
+                        // ---- 本机 ID（只读，由设备密钥派生）----
+                        HorizontalLayout {
+                            spacing: 10px;
+                            cross-axis-alignment: center;
+                            Text { width: 190px; text: "本机 ID"; font-size: 12.5px; font-weight: 600; color: #334155; }
+                            Rectangle {
+                                width: 180px; height: 36px; border-radius: 9px;
+                                background: #F1F5F9; border-width: 1px; border-color: Theme.border;
+                                Text { x: 10px; text: root.local-id; font-size: 12.5px; font-weight: 600; color: #475569; vertical-alignment: TextVerticalAlignment.center; }
+                            }
+                            Text { horizontal-stretch: 1; text: "由设备密钥派生，只读（9 位字母数字）；不能手动修改"; font-size: 10.5px; color: Theme.faint; overflow: elide; }
+                        }
+
+                        // ---- 配对凭据（6 位连接码，只读）----
+                        HorizontalLayout {
+                            spacing: 10px;
+                            cross-axis-alignment: center;
+                            Text { width: 190px; text: "配对凭据（连接码）"; font-size: 12.5px; font-weight: 600; color: #334155; }
+                            Rectangle {
+                                width: 180px; height: 36px; border-radius: 9px;
+                                background: #F1F5F9; border-width: 1px; border-color: Theme.border;
+                                Text { x: 10px; text: root.local-password; font-size: 13px; font-weight: 700; color: #475569; vertical-alignment: TextVerticalAlignment.center; }
+                            }
+                            Text { horizontal-stretch: 1; text: "6 位连接码，对端连接时填写；在「远程」页可重新生成"; font-size: 10.5px; color: Theme.faint; overflow: elide; }
+                        }
+
+                        // ---- 额外 STUN / 服务器密钥（未实现 → 灰显，不放假输入）----
+                        HorizontalLayout {
+                            spacing: 10px;
+                            cross-axis-alignment: center;
+                            Text { width: 190px; text: "额外 STUN"; font-size: 12.5px; color: Theme.faint; }
+                            Text { width: 180px; text: "暂未支持"; font-size: 11px; color: Theme.faint; }
+                            Text { horizontal-stretch: 1; text: "STUN 主机由信令服务器主机名推导（中转服务器自带 STUN），自定义 STUN 未实现"; font-size: 10.5px; color: Theme.faint; overflow: elide; }
+                        }
+                        HorizontalLayout {
+                            spacing: 10px;
+                            cross-axis-alignment: center;
+                            Text { width: 190px; text: "服务器密钥（准入密钥）"; font-size: 12.5px; color: Theme.faint; }
+                            Text { width: 180px; text: "暂未支持"; font-size: 11px; color: Theme.faint; }
+                            Text { horizontal-stretch: 1; text: "当前没有服务器准入密钥机制"; font-size: 10.5px; color: Theme.faint; overflow: elide; }
+                        }
+
+                        // ---- P2P 穿透最多等（映射到 L2 P2P 超时）----
+                        HorizontalLayout {
+                            spacing: 10px;
+                            cross-axis-alignment: center;
+                            Text { width: 190px; text: "P2P 穿透最多等"; font-size: 12.5px; font-weight: 600; color: #334155; }
+                            Rectangle {
+                                width: 110px; height: 36px; border-radius: 9px;
+                                background: #F8FAFC; border-width: 1px; border-color: Theme.border;
+                                TextInput {
+                                    x: 10px; width: parent.width - 20px; height: parent.height;
+                                    text: root.net-p2p-timeout-secs;
+                                    font-size: 12px; color: Theme.text;
+                                    single-line: true;
+                                    edited => { root.net-p2p-timeout-secs = self.text; }
+                                }
+                            }
+                            Text { text: "秒（1–120，默认 12）"; font-size: 11px; color: Theme.muted; }
+                            Text { horizontal-stretch: 1; text: "映射到 L2（P2P）的连接超时；超时后按连接方式继续回落"; font-size: 10.5px; color: Theme.faint; overflow: elide; }
+                        }
+
+                        // ---- 局域网端口（固定 9587，只读）----
+                        HorizontalLayout {
+                            spacing: 10px;
+                            cross-axis-alignment: center;
+                            Text { width: 190px; text: "局域网端口"; font-size: 12.5px; font-weight: 600; color: #334155; }
+                            Rectangle {
+                                width: 110px; height: 36px; border-radius: 9px;
+                                background: #F1F5F9; border-width: 1px; border-color: Theme.border;
+                                Text { x: 10px; text: "9587"; font-size: 12px; color: #475569; vertical-alignment: TextVerticalAlignment.center; }
+                            }
+                            Text { horizontal-stretch: 1; text: "固定端口，只读：被控端监听 0.0.0.0:9587，IP 连接填「对方 IP:9587」"; font-size: 10.5px; color: Theme.faint; overflow: elide; }
+                        }
+
+                        // ---- 画面 UDP + 纠错码（未实现 → 只灰显说明，不做可点的假开关）----
+                        HorizontalLayout {
+                            spacing: 10px;
+                            cross-axis-alignment: center;
+                            Text { width: 190px; text: "被控时画面走 UDP + 纠错码"; font-size: 12.5px; color: Theme.faint; }
+                            Text { width: 180px; text: "暂未支持"; font-size: 11px; color: Theme.faint; }
+                            Text { horizontal-stretch: 1; text: "UDP 媒体 + FEC 未实现（当前媒体走 TCP）"; font-size: 10.5px; color: Theme.faint; overflow: elide; }
+                        }
+                        HorizontalLayout {
+                            spacing: 10px;
+                            cross-axis-alignment: center;
+                            Text { width: 190px; text: "控制别人时画面走 UDP + 纠错码"; font-size: 12.5px; color: Theme.faint; }
+                            Text { width: 180px; text: "暂未支持"; font-size: 11px; color: Theme.faint; }
+                            Text { horizontal-stretch: 1; text: "同上：UDP 媒体 + FEC 暂未实现"; font-size: 10.5px; color: Theme.faint; overflow: elide; }
+                        }
+
+                        Rectangle { height: 1px; background: Theme.border; }
+
+                        // 配置文件路径 + 保存结果（底部）
+                        HorizontalLayout {
+                            spacing: 10px;
+                            cross-axis-alignment: center;
+                            Text { text: "配置文件"; font-size: 11.5px; font-weight: 600; color: #475569; }
+                            Text { horizontal-stretch: 1; text: root.net-config-path; font-size: 11px; color: Theme.faint; overflow: elide; }
+                        }
+                        HorizontalLayout {
+                            spacing: 8px;
+                            cross-axis-alignment: center;
+                            Text { horizontal-stretch: 1; text: "保存后新的 ID 连接立即使用该配置；在线保活 / 被控接入在重启后切换到新服务器。"; font-size: 10.5px; color: Theme.faint; overflow: elide; }
+                            DialogButton { width: 92px; label: "取消"; clicked => { root.net-cancel(); } }
+                            DialogButton { width: 92px; label: "保存"; primary: true; clicked => { root.net-save(); } }
+                        }
+                    }
+                }
+
+                // ================= 通用（原有 传输方式 / 安全 / 日志） =================
+                if root.settings-tab == 1: VerticalLayout {
+                    vertical-stretch: 1;
+                    spacing: 18px;
+
+                    // 传输方式（旧版占位：不影响 ID 连接；实际连接方式见「网络」页）
+                    Rectangle {
+                        height: 210px; border-radius: 16px; background: Theme.card;
+                        VerticalLayout {
+                            padding: 20px; spacing: 12px;
+                            Text { text: "传输方式（按优先级自动选择）"; font-size: 14px; font-weight: 700; color: Theme.text; }
+                            HorizontalLayout {
+                                spacing: 12px;
+                                for item[index] in ["自动（优先局域网）", "仅局域网", "蓝牙（配对/唤醒）"]: Rectangle {
+                                    horizontal-stretch: 1;
+                                    height: 92px;
+                                    border-radius: 12px;
+                                    background: root.transport-mode == index ? Theme.accent-soft : #F8FAFC;
+                                    border-width: root.transport-mode == index ? 2px : 1px;
+                                    border-color: root.transport-mode == index ? Theme.accent : Theme.border;
+                                    VerticalLayout {
+                                        padding: 14px; spacing: 4px;
+                                        Text { text: item; font-size: 13px; font-weight: 600; color: Theme.text; }
+                                        Text {
+                                            text: index == 0 ? "局域网优先，失败自动走服务器"
+                                                : index == 1 ? "只允许同一 Wi-Fi 内直连"
+                                                : "状态 " + root.ble-status + "（不承载视频）";
+                                            font-size: 10.5px; color: Theme.muted; wrap: word-wrap;
+                                        }
+                                    }
+                                    TouchArea { clicked => { root.transport-changed(index); } }
+                                }
+                            }
+                            Text {
+                                text: "旧版传输优先级占位；ID 连接实际使用「网络」页的连接方式。";
+                                font-size: 11px; color: Theme.faint;
+                            }
+                        }
+                    }
+
+                    // 安全
+                    Rectangle {
+                        height: 190px; border-radius: 16px; background: Theme.card;
+                        VerticalLayout {
+                            padding: 20px; spacing: 14px;
+                            Text { text: "安全"; font-size: 14px; font-weight: 700; color: Theme.text; }
+                            HorizontalLayout {
+                                spacing: 12px;
+                                Text { text: "同步密码类剪贴板内容"; font-size: 12.5px; color: #334155; vertical-alignment: TextVerticalAlignment.center; }
+                                Rectangle { horizontal-stretch: 1; }
+                                Rectangle {
+                                    width: 92px; height: 30px; border-radius: 15px;
+                                    background: root.clipboard-passwords ? Theme.accent : #E2E8F0;
+                                    Text {
+                                        text: root.clipboard-passwords ? "已开启" : "关闭";
+                                        color: root.clipboard-passwords ? white : #475569;
+                                        font-size: 11.5px;
+                                        horizontal-alignment: TextHorizontalAlignment.center;
+                                        vertical-alignment: TextVerticalAlignment.center;
+                                    }
+                                    TouchArea { clicked => { root.clipboard-passwords = !root.clipboard-passwords; } }
+                                }
+                            }
+                            HorizontalLayout {
+                                spacing: 12px;
+                                Text { text: "开机后最小化到托盘"; font-size: 12.5px; color: #334155; vertical-alignment: TextVerticalAlignment.center; }
+                                Rectangle { horizontal-stretch: 1; }
+                                Rectangle {
+                                    width: 92px; height: 30px; border-radius: 15px;
+                                    background: root.start-minimized ? Theme.accent : #E2E8F0;
+                                    Text {
+                                        text: root.start-minimized ? "已开启" : "关闭";
+                                        color: root.start-minimized ? white : #475569;
+                                        font-size: 11.5px;
+                                        horizontal-alignment: TextHorizontalAlignment.center;
+                                        vertical-alignment: TextVerticalAlignment.center;
+                                    }
+                                    TouchArea { clicked => { root.start-minimized = !root.start-minimized; } }
+                                }
+                            }
+                            Text {
+                                text: "连接全程 QUIC + TLS 1.3 端到端加密；设备身份为 Ed25519 密钥，配对后互信。";
+                                font-size: 11px; color: Theme.faint; wrap: word-wrap;
+                            }
+                        }
+                    }
+
+                    Rectangle { vertical-stretch: 1; }
+                    // 日志（WP18a）：安装目录 logs/，实机验证/反馈问题时把整个目录打包发回。
+                    // 日志内容不含连接码 / 密码 / token（见 packages/ui/sglink-ui/README.md「日志」）。
+                    Text {
+                        text: "logs 目录：" + root.log-dir;
+                        font-size: 11px; color: Theme.faint; overflow: elide;
+                    }
+                    Text {
+                        text: "反馈问题时请把该目录整体打包发给开发（日志不含连接码 / 密码）。";
+                        font-size: 10.5px; color: Theme.faint;
+                    }
+                    Text { text: "SgLink 0.2.0 · Rust 核心 + Slint 界面"; font-size: 11px; color: Theme.faint; }
+                }
+            }
+        }
+    }
+
+    // ============================================================ 添加设备表单（页内遮罩弹层） ============================================================
+    // 字段：名称（必填）/ 设备 ID（9 位，canonical 校验）/ 分组（可选）/ 是否信任（默认开）。
+    // 提交 → Rust `DeviceArchive::add_device`（校验 + 去重 + 原子保存）；校验或保存失败
+    // 由 Rust 写回 `add-device-error`，错误留在表单内（不静默关闭）。
+    if root.add-device-open: Rectangle {
+        x: 0; y: 0;
+        width: 100%;
+        height: 100%;
+        // Slint 颜色字面量为 #RRGGBBAA，最后一字节是透明度。
+        background: #0F172A99;
+
+        // 遮罩点击 = 关闭表单；同时吞掉事件，避免穿透到底层按钮。
+        TouchArea {
+            clicked => { root.add-device-close(); }
+        }
+
+        Rectangle {
+            x: (parent.width - 460px) / 2;
+            y: (parent.height - 384px) / 2;
+            width: 460px;
+            height: 384px;
+            border-radius: 16px;
+            background: white;
+            border-width: 1px;
+            border-color: Theme.border;
+            // 卡片自身吞掉点击：点卡片空白不关闭表单。
+            TouchArea {}
+
+            Text {
+                x: 22px; y: 18px;
+                text: "添加设备";
+                font-size: 16px; font-weight: 700; color: Theme.text;
+            }
+            Text {
+                x: 22px; y: 42px; width: 416px;
+                text: "写入本机档案 · 设备 ID 为对方「本机 ID」的 9 位字母数字";
+                font-size: 11px; color: Theme.faint; overflow: elide;
+            }
+
+            // ---- 名称（必填） ----
+            Text {
+                x: 22px; y: 68px;
+                text: "名称（必填）";
+                font-size: 11.5px; font-weight: 600; color: #475569;
+            }
+            Rectangle {
+                x: 22px; y: 88px; width: 416px; height: 34px;
+                border-radius: 9px;
+                background: #F8FAFC;
+                border-width: 1px; border-color: Theme.border;
+                if root.add-device-name == "": Text {
+                    x: 10px;
+                    text: "例如 我的手机 · Pixel 8";
+                    font-size: 12px; color: Theme.faint;
+                    vertical-alignment: TextVerticalAlignment.center;
+                }
+                TextInput {
+                    x: 10px; width: parent.width - 20px; height: parent.height;
+                    text: root.add-device-name;
+                    font-size: 12px; color: Theme.text;
+                    single-line: true;
+                    edited => { root.add-device-name = self.text; }
+                }
+            }
+
+            // ---- 设备 ID（必填，9 位） ----
+            Text {
+                x: 22px; y: 130px;
+                text: "设备 ID（必填，9 位）";
+                font-size: 11.5px; font-weight: 600; color: #475569;
+            }
+            Rectangle {
+                x: 22px; y: 150px; width: 416px; height: 34px;
+                border-radius: 9px;
+                background: #F8FAFC;
+                border-width: 1px; border-color: Theme.border;
+                if root.add-device-id == "": Text {
+                    x: 10px;
+                    text: "例如 621 359 144（空格/连字符可有可无）";
+                    font-size: 12px; color: Theme.faint;
+                    vertical-alignment: TextVerticalAlignment.center;
+                }
+                TextInput {
+                    x: 10px; width: parent.width - 20px; height: parent.height;
+                    text: root.add-device-id;
+                    font-size: 12px; color: Theme.text;
+                    single-line: true;
+                    edited => { root.add-device-id = self.text; }
+                }
+            }
+
+            // ---- 分组（可选） ----
+            Text {
+                x: 22px; y: 192px;
+                text: "分组（可选）";
+                font-size: 11.5px; font-weight: 600; color: #475569;
+            }
+            Rectangle {
+                x: 22px; y: 212px; width: 200px; height: 34px;
+                border-radius: 9px;
+                background: #F8FAFC;
+                border-width: 1px; border-color: Theme.border;
+                if root.add-device-group == "": Text {
+                    x: 10px;
+                    text: "留空 = 未分组";
+                    font-size: 12px; color: Theme.faint;
+                    vertical-alignment: TextVerticalAlignment.center;
+                }
+                TextInput {
+                    x: 10px; width: parent.width - 20px; height: parent.height;
+                    text: root.add-device-group;
+                    font-size: 12px; color: Theme.text;
+                    single-line: true;
+                    edited => { root.add-device-group = self.text; }
+                }
+            }
+            // 常用分组快捷填充（点一下写入分组输入框）。
+            HorizontalLayout {
+                x: 230px; y: 212px; width: 208px;
+                spacing: 6px;
+                for chip[index] in ["办公", "家里", "未分组"]: Rectangle {
+                    width: index == 2 ? 72px : 58px;
+                    height: 34px;
+                    border-radius: 9px;
+                    background: white;
+                    border-width: 1px;
+                    border-color: (index == 2 ? root.add-device-group == "" : root.add-device-group == chip)
+                        ? Theme.accent : Theme.border;
+                    Text {
+                        text: chip;
+                        font-size: 11.5px; font-weight: 600;
+                        color: (index == 2 ? root.add-device-group == "" : root.add-device-group == chip)
+                            ? Theme.accent : #475569;
+                        horizontal-alignment: TextHorizontalAlignment.center;
+                        vertical-alignment: TextVerticalAlignment.center;
+                    }
+                    TouchArea {
+                        mouse-cursor: pointer;
+                        clicked => { root.add-device-group = index == 2 ? "" : chip; }
+                    }
+                }
+            }
+
+            // ---- 是否信任（默认开启） ----
+            Text {
+                x: 22px; y: 256px;
+                text: "信任此设备";
+                font-size: 11.5px; font-weight: 600; color: #475569;
+            }
+            Text {
+                x: 22px; y: 273px; width: 300px;
+                text: "默认信任：连接时跳过首次信任提示（不影响连接码校验）";
+                font-size: 10.5px; color: Theme.faint; overflow: elide;
+            }
+            Rectangle {
+                x: 346px; y: 260px; width: 92px; height: 30px;
+                border-radius: 15px;
+                background: root.add-device-trusted ? Theme.accent : #E2E8F0;
+                Text {
+                    text: root.add-device-trusted ? "已信任" : "不信任";
+                    font-size: 11.5px;
+                    color: root.add-device-trusted ? white : #475569;
+                    horizontal-alignment: TextHorizontalAlignment.center;
+                    vertical-alignment: TextVerticalAlignment.center;
+                }
+                TouchArea {
+                    mouse-cursor: pointer;
+                    clicked => { root.add-device-trusted = !root.add-device-trusted; }
+                }
+            }
+
+            // ---- 校验 / 保存错误（内联，不静默） ----
+            if root.add-device-error != "": Text {
+                x: 22px; y: 296px; width: 416px; height: 30px;
+                text: root.add-device-error;
+                font-size: 11px; color: #B91C1C;
+                wrap: word-wrap;
+                overflow: elide;
+            }
+
+            // ---- 取消 / 添加 ----
+            HorizontalLayout {
+                x: 22px; y: 330px; width: 416px;
+                spacing: 8px;
+                DialogButton {
+                    width: 100px;
+                    label: "取消";
+                    clicked => { root.add-device-close(); }
+                }
+                Rectangle { horizontal-stretch: 1; }
+                DialogButton {
+                    width: 106px;
+                    label: "添加";
+                    primary: true;
+                    clicked => { root.add-device-submit(); }
+                }
+            }
+        }
+    }
+
+    // ============================================================ 设备「…」菜单 ============================================================
+    // stage 0 菜单（重命名 / 改分组 / 信任切换 / 删除）→ 1 重命名 / 2 改分组 / 3 删除确认。
+    // 所有写入都走 Rust（`DeviceArchive::add_device` 系列的同族方法），落盘后刷新列表与屏幕墙。
+    if root.device-more-open: Rectangle {
+        x: 0; y: 0;
+        width: 100%;
+        height: 100%;
+        background: #0F172A99;
+
+        TouchArea {
+            clicked => { root.device-more-close(); }
+        }
+
+        Rectangle {
+            x: (parent.width - 440px) / 2;
+            y: (parent.height - 340px) / 2;
+            width: 440px;
+            height: 340px;
+            border-radius: 16px;
+            background: white;
+            border-width: 1px;
+            border-color: Theme.border;
+            TouchArea {}
+
+            Text {
+                x: 18px; y: 16px; width: 404px;
+                text: root.device-more-name;
+                font-size: 15px; font-weight: 700; color: Theme.text;
+                overflow: elide;
+            }
+            Text {
+                x: 18px; y: 40px; width: 404px;
+                text: "设备 ID " + root.device-more-id + " · " + root.device-more-group + " · "
+                    + (root.device-more-trusted ? "已信任" : "未信任");
+                font-size: 11px; color: Theme.faint;
+                overflow: elide;
+            }
+
+            // ---- stage 0：动作菜单 ----
+            if root.device-more-stage == 0: VerticalLayout {
+                x: 18px; y: 72px; width: parent.width - 36px;
+                spacing: 4px;
+                DialogAction {
+                    label: "重命名";
+                    clicked => { root.device-more-action(0); }
+                }
+                DialogAction {
+                    label: "修改分组";
+                    clicked => { root.device-more-action(1); }
+                }
+                DialogAction {
+                    label: root.device-more-trusted ? "取消信任" : "信任此设备";
+                    clicked => { root.device-more-action(2); }
+                }
+                DialogAction {
+                    label: "删除设备";
+                    danger: true;
+                    clicked => { root.device-more-action(3); }
+                }
+            }
+
+            // ---- stage 1：重命名 ----
+            if root.device-more-stage == 1: VerticalLayout {
+                x: 18px; y: 72px; width: parent.width - 36px;
+                spacing: 6px;
+                Text {
+                    text: "新名称";
+                    font-size: 11.5px; font-weight: 600; color: #475569;
+                }
+                Rectangle {
+                    height: 34px;
+                    border-radius: 9px;
+                    background: #F8FAFC;
+                    border-width: 1px; border-color: Theme.border;
+                    if root.device-more-draft == "": Text {
+                        x: 10px;
+                        text: "例如 主力机 Pixel 8";
+                        font-size: 11.5px; color: Theme.faint;
+                        vertical-alignment: TextVerticalAlignment.center;
+                    }
+                    TextInput {
+                        x: 10px; width: parent.width - 20px; height: parent.height;
+                        text: root.device-more-draft;
+                        font-size: 12px; color: Theme.text;
+                        single-line: true;
+                        edited => { root.device-more-draft = self.text; }
+                    }
+                }
+                Text {
+                    text: "名称必填，最多 48 个字符";
+                    font-size: 10.5px; color: Theme.faint;
+                }
+            }
+
+            // ---- stage 2：改分组 ----
+            if root.device-more-stage == 2: VerticalLayout {
+                x: 18px; y: 72px; width: parent.width - 36px;
+                spacing: 6px;
+                Text {
+                    text: "分组（留空 = 未分组）";
+                    font-size: 11.5px; font-weight: 600; color: #475569;
+                }
+                Rectangle {
+                    height: 34px;
+                    border-radius: 9px;
+                    background: #F8FAFC;
+                    border-width: 1px; border-color: Theme.border;
+                    if root.device-more-draft == "": Text {
+                        x: 10px;
+                        text: "例如 办公 / 家里";
+                        font-size: 11.5px; color: Theme.faint;
+                        vertical-alignment: TextVerticalAlignment.center;
+                    }
+                    TextInput {
+                        x: 10px; width: parent.width - 20px; height: parent.height;
+                        text: root.device-more-draft;
+                        font-size: 12px; color: Theme.text;
+                        single-line: true;
+                        edited => { root.device-more-draft = self.text; }
+                    }
+                }
+                HorizontalLayout {
+                    spacing: 6px;
+                    for chip[index] in ["办公", "家里", "未分组"]: Rectangle {
+                        width: index == 2 ? 72px : 58px;
+                        height: 28px;
+                        border-radius: 14px;
+                        background: white;
+                        border-width: 1px;
+                        border-color: (index == 2 ? root.device-more-draft == "" : root.device-more-draft == chip)
+                            ? Theme.accent : Theme.border;
+                        Text {
+                            text: chip;
+                            font-size: 11px; font-weight: 600;
+                            color: (index == 2 ? root.device-more-draft == "" : root.device-more-draft == chip)
+                                ? Theme.accent : #475569;
+                            horizontal-alignment: TextHorizontalAlignment.center;
+                            vertical-alignment: TextVerticalAlignment.center;
+                        }
+                        TouchArea {
+                            mouse-cursor: pointer;
+                            clicked => { root.device-more-draft = index == 2 ? "" : chip; }
+                        }
+                    }
+                }
+                Text {
+                    text: "最多 16 个字符；分组只影响本机筛选，不改变连接";
+                    font-size: 10.5px; color: Theme.faint;
+                }
+            }
+
+            // ---- stage 3：删除确认 ----
+            if root.device-more-stage == 3: VerticalLayout {
+                x: 18px; y: 80px; width: parent.width - 36px;
+                spacing: 8px;
+                Text {
+                    text: "确认删除这台设备？";
+                    font-size: 13px; font-weight: 700; color: #B91C1C;
+                }
+                Text {
+                    text: "将从本机档案移除「" + root.device-more-name + "」（" + root.device-more-id + "）。"
+                        + "删除只影响本机记录，不影响对方设备，且不可撤销。";
+                    font-size: 11.5px; color: Theme.muted;
+                    wrap: word-wrap;
+                }
+            }
+
+            // ---- 错误（内联，不静默） ----
+            if root.device-more-error != "": Text {
+                x: 18px; y: 240px; width: 404px; height: 32px;
+                text: root.device-more-error;
+                font-size: 11px; color: #B91C1C;
+                wrap: word-wrap;
+                overflow: elide;
+            }
+
+            // ---- 底部按钮（随 stage 变化） ----
+            if root.device-more-stage == 0: DialogButton {
+                x: 18px; y: 286px; width: parent.width - 36px;
+                label: "关闭";
+                clicked => { root.device-more-close(); }
+            }
+            if root.device-more-stage == 1 || root.device-more-stage == 2: HorizontalLayout {
+                x: 18px; y: 286px; width: parent.width - 36px;
+                spacing: 8px;
+                DialogButton {
+                    width: 92px;
+                    label: "返回";
+                    clicked => {
+                        root.device-more-stage = 0;
+                        root.device-more-error = "";
+                    }
+                }
+                Rectangle { horizontal-stretch: 1; }
+                DialogButton {
+                    width: 92px;
+                    label: "保存";
+                    primary: true;
+                    clicked => { root.device-more-submit(); }
+                }
+            }
+            if root.device-more-stage == 3: HorizontalLayout {
+                x: 18px; y: 286px; width: parent.width - 36px;
+                spacing: 8px;
+                DialogButton {
+                    width: 92px;
+                    label: "取消";
+                    clicked => {
+                        root.device-more-stage = 0;
+                        root.device-more-error = "";
+                    }
+                }
+                Rectangle { horizontal-stretch: 1; }
+                DialogButton {
+                    width: 110px;
+                    label: "确认删除";
+                    danger: true;
+                    clicked => { root.device-more-action(4); }
+                }
+            }
+        }
+    }
+}
+
+// ---------------- mirror window（手机画面镜像到电脑） ----------------
+export component MirrorWindow inherits Window {
+    // 反向控制：点击画面时把归一化坐标发回 Rust（0.0–1.0）
+    callback frame-tap(float, float);
+    // 反向控制：系统按键（4=返回 3=主页 187=最近）
+    callback frame-key(int);
+    title: "SgLink 镜像";
+    width: 1280px;
+    height: 800px;
+    background: #0B1220;
+    default-font-family: "Noto Sans CJK SC";
+
+    in-out property <string> device-name: "我的手机 · Pixel 8";
+    in-out property <string> stat: "1080p · 60fps";
+    in-out property <string> latency: "6.2 ms";
+    in-out property <bool> mirroring: true;
+    in-out property <image> frame;
+    in-out property <string> fps: "0 fps";
+    callback stop();
+
+    HorizontalLayout {
+        // 左侧控制
+        Rectangle {
+            width: 268px;
+            background: #0F172A;
+            VerticalLayout {
+                padding: 18px; spacing: 14px;
+                Text { text: "镜像控制"; font-size: 14px; font-weight: 700; color: #F1F5F9; }
+                Text { text: "画质"; font-size: 11px; color: #64748B; }
+                Rectangle { height: 8px; border-radius: 4px; background: #1E293B;
+                    Rectangle { width: 70%; height: 8px; border-radius: 4px; background: Theme.accent; } }
+                Text { text: "帧率 60 fps"; font-size: 11px; color: #64748B; }
+                Rectangle { height: 8px; border-radius: 4px; background: #1E293B;
+                    Rectangle { width: 80%; height: 8px; border-radius: 4px; background: Theme.accent; } }
+                Text { text: "编码器"; font-size: 11px; color: #64748B; }
+                HorizontalLayout {
+                    spacing: 8px;
+                    Rectangle { horizontal-stretch: 1; height: 30px; border-radius: 8px; background: #1E293B;
+                        Text { text: "H.264 硬编"; font-size: 11px; color: #93C5FD;
+                               horizontal-alignment: TextHorizontalAlignment.center; vertical-alignment: TextVerticalAlignment.center; } }
+                    Rectangle { horizontal-stretch: 1; height: 30px; border-radius: 8px; background: #111827;
+                        Text { text: "H.265"; font-size: 11px; color: #64748B;
+                               horizontal-alignment: TextHorizontalAlignment.center; vertical-alignment: TextVerticalAlignment.center; } }
+                }
+                for item in ["截图到剪贴板", "录制 MP4", "手机声音 → 电脑"]: Rectangle {
+                    height: 36px; border-radius: 9px; background: #1E293B;
+                    Text { text: item; font-size: 12px; color: #CBD5E1;
+                           padding-left: 12px; vertical-alignment: TextVerticalAlignment.center; }
+                }
+                // 反向控制：系统按键（电脑键盘 → 手机）
+                Text { text: "电脑键盘 → 手机"; font-size: 11px; color: #64748B; }
+                HorizontalLayout {
+                    spacing: 6px;
+                    for entry[index] in ["返回", "主页", "最近"]: Rectangle {
+                        horizontal-stretch: 1;
+                        height: 34px; border-radius: 9px;
+                        background: #1E293B; border-width: 1px; border-color: #334155;
+                        Text { text: entry; font-size: 11.5px; color: #E2E8F0;
+                               horizontal-alignment: TextHorizontalAlignment.center;
+                               vertical-alignment: TextVerticalAlignment.center; }
+                        TouchArea {
+                            clicked => {
+                                root.frame-key(index == 0 ? 4 : index == 1 ? 3 : 187);
+                            }
+                        }
+                    }
+                }
+                Rectangle {
+                    height: 36px; border-radius: 9px; background: Theme.accent;
+                    Text { text: "停止镜像"; font-size: 12px; color: white;
+                           horizontal-alignment: TextHorizontalAlignment.center; vertical-alignment: TextVerticalAlignment.center; }
+                    TouchArea { clicked => { root.stop(); } }
+                }
+                Rectangle { vertical-stretch: 1; }
+                Text { text: "当前链路"; font-size: 11px; color: #64748B; }
+                Text { text: "局域网直连 · 1920×1080"; font-size: 12px; color: #A7F3D0; }
+            }
+        }
+
+        // 中间画面
+        Rectangle {
+            horizontal-stretch: 1;
+            background: #0B1220;
+            VerticalLayout {
+                padding: 18px;
+                spacing: 10px;
+                alignment: LayoutAlignment.center;
+                Text { text: root.device-name + " — 镜像"; font-size: 13px; color: #E2E8F0;
+                       horizontal-alignment: TextHorizontalAlignment.center; }
+                Rectangle {
+                    width: 340px; height: 604px; border-radius: 26px;
+                    background: #000; border-width: 2px; border-color: #1F2937;
+                    clip: true;
+                    Image {
+                        source: root.frame;
+                        width: parent.width;
+                        height: parent.height;
+                        image-fit: ImageFit.contain;
+                    }
+                }
+                HorizontalLayout {
+                    spacing: 12px;
+                    Text { text: root.stat; font-size: 11px; color: #93C5FD; vertical-alignment: TextVerticalAlignment.center; }
+                    Text { text: root.fps; font-size: 11px; color: #FCA5A5; vertical-alignment: TextVerticalAlignment.center; }
+                    Text { text: "延迟 " + root.latency; font-size: 11px; color: #A7F3D0; vertical-alignment: TextVerticalAlignment.center; }
+                }
+            }
+        }
+
+        // 右侧通知/剪贴板
+        Rectangle {
+            width: 300px;
+            background: #0F172A;
+            VerticalLayout {
+                padding: 18px; spacing: 12px;
+                Text { text: "来自手机"; font-size: 14px; font-weight: 700; color: #F1F5F9; }
+                Rectangle { height: 86px; border-radius: 12px; background: #1E293B;
+                    VerticalLayout { padding: 12px; spacing: 4px;
+                        Text { text: "微信 · 3 分钟前"; font-size: 11px; color: #93C5FD; }
+                        Text { text: "张三：晚上一起吃饭吗？"; font-size: 11.5px; color: #E2E8F0; }
+                    }
+                }
+                Rectangle { height: 86px; border-radius: 12px; background: #1E293B;
+                    VerticalLayout { padding: 12px; spacing: 4px;
+                        Text { text: "短信 · 验证码"; font-size: 11px; color: #93C5FD; }
+                        Text { text: "482913（一键复制）"; font-size: 11.5px; color: #E2E8F0; }
+                    }
+                }
+                Text { text: "剪贴板"; font-size: 11px; color: #64748B; }
+                Rectangle { height: 64px; border-radius: 12px; background: #111827;
+                    Text { text: "https://sglink.jdouzi.net"; font-size: 11px; color: #94A3B8;
+                           padding: 10px; wrap: word-wrap; }
+                }
+                Rectangle { vertical-stretch: 1; }
+            }
+        }
+    }
+}

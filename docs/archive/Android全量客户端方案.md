@@ -29,7 +29,7 @@ JAVA_HOME="$HOME/Applications/Android Studio.app/Contents/jbr/Contents/Home" \
 
 ## 3. 与 SgLink 核心整合（分步）
 
-1. **身份/票据**：把 `crates/platform/sglink-ffi` 的 `libsglink_ffi.so` 打进 `app/src/main/jniLibs/<abi>/`，
+1. **身份/票据**：把 `packages/platform/sglink-ffi` 的 `libsglink_ffi.so` 打进 `app/src/main/jniLibs/<abi>/`，
    通过 `System.loadLibrary("sglink_ffi")` 调用（JNI 声明见 `bindings/android/jni/sglink_jni.cpp`）。
 2. **互联面板**：在设备列表页加「互联」入口，复用 `LinkService` 思路（TCP/QUIC 双通道）：
    - 通知镜像：`NotificationListenerService`（已在精简壳验证）

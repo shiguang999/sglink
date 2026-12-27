@@ -35,7 +35,7 @@
 | 宿主 | macOS（Docker Desktop 28.1.1，linuxkit 内核 6.10.14） |
 | nginx | `nginx:alpine`（image `1ee6c31b8203…`），`Server: nginx/1.31.11`，容器内 `nginx -t` |
 | sglink-server | 工作区 `target/debug/sglink-server`（`--role all`，`0.1.0`，`127.0.0.1:9585/9588/9589`，`--db /tmp/sglink-nginx-e2e.db`） |
-| 客户端 A | `target/debug/examples/nginx_tls_e2e`（`crates/core/sglink-flow/examples/nginx_tls_e2e.rs`） |
+| 客户端 A | `target/debug/examples/nginx_tls_e2e`（`packages/core/sglink-flow/examples/nginx_tls_e2e.rs`） |
 | 客户端 B | Google Chrome `150.0.7871.125` headless=new，Node `v24.23.0`（驱动 `scripts/interop-nginx-tls/chrome_cdp.mjs`） |
 | Host B | `target/debug/examples/web_host_stream --l3-only --server wss://127.0.0.1:9443` |
 | TLS 库 | Rust：`rustls`（系统 roots + 额外 CA，`SGLINK_TLS_EXTRA_CA` / `with_tls_extra_ca`）；Chrome：`--ignore-certificate-errors` |
@@ -240,7 +240,7 @@ cd "$REPO" && SGLINK_NGINX_DIR=/tmp/sglink-nginx-tls TLS_PORT=9443 WEB_TLS_PORT=
 | [`scripts/interop-nginx-tls/chrome_cdp.mjs`](../scripts/interop-nginx-tls/chrome_cdp.mjs) | Chrome 驱动与 15 项断言 |
 | [`scripts/interop-nginx-tls/README.md`](../scripts/interop-nginx-tls/README.md) | 用法与拓扑 |
 | [`deploy/nginx-sglink-tls.conf`](../deploy/nginx-sglink-tls.conf) | 生产 TLS 反代模板（443 API/WS/relay、8443 页面） |
-| [`crates/core/sglink-flow/examples/nginx_tls_e2e.rs`](../crates/core/sglink-flow/examples/nginx_tls_e2e.rs) | 实测 A 的 Rust 示例（`FlowClient` wss + https） |
+| [`packages/core/sglink-flow/examples/nginx_tls_e2e.rs`](../packages/core/sglink-flow/examples/nginx_tls_e2e.rs) | 实测 A 的 Rust 示例（`FlowClient` wss + https） |
 | [`docs/design/live/70-nginx-tls-web.png`](design/live/70-nginx-tls-web.png) | Chrome 实测截图 |
 
 ## 7. 遗留（建议后续）

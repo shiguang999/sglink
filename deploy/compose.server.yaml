@@ -1,6 +1,6 @@
 # SPDX-License-Identifier: AGPL-3.0-or-later
 #
-# SgLink v8 服务端（crates/domain/sglink-server）—— Docker Compose
+# SgLink v8 服务端（packages/domain/sglink-server）—— Docker Compose
 #
 #   9585/TCP  信令 /ws + 自研 TCP 中继 /relay + /api/*   ← 必须对外
 #   9589/TCP  Web 客户端（apps/web-v7）                  ← 建议对外（或交给 nginx/443）
@@ -25,7 +25,7 @@ name: sglink-v8
 services:
   sglink-v8-server:
     build:
-      # 上下文必须是仓库根：Dockerfile 要 COPY Cargo.toml / crates / apps/web-v7。
+      # 上下文必须是仓库根：Dockerfile 要 COPY Cargo.toml / packages / apps/web-v7。
       context: ..
       dockerfile: deploy/Dockerfile.server
     image: sglink/server:v8

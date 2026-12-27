@@ -3,7 +3,7 @@
 # 调研：Android 音频（sglink-audio / cpal 0.18.2 可行性）
 
 > 日期：2026-12-26 · 状态：**只做交叉编译可行性验证，未改 cpal、未改 sglink-audio 代码**。
-> 相关：[sglink-audio README](../crates/core/sglink-audio/README.md)、
+> 相关：[sglink-audio README](../packages/core/sglink-audio/README.md)、
 > [Android Rust 方案](调研-Android-Rust方案.md)、[Android 被控端](调研-Android被控端.md)。
 
 ## 1. 结论（TL;DR）
@@ -51,11 +51,11 @@ cargo check -p sglink-audio --target x86_64-linux-android
    Compiling ndk v0.9.0
    Compiling jni v0.22.4
    Compiling opus v0.4.0
-    Checking sglink-audio v0.1.0 (/Volumes/HDD_1T/WorkSpace/my/sglink/crates/core/sglink-audio)
+    Checking sglink-audio v0.1.0 (/Volumes/HDD_1T/WorkSpace/my/sglink/packages/core/sglink-audio)
     Finished `dev` profile [unoptimized + debuginfo] target(s) in 1m 13s
 ```
 
-（完整日志见本轮执行记录 `/tmp/audio-check/check.log`；`crates/core/sglink-audio` 源码与 `Cargo.toml` 未改。）
+（完整日志见本轮执行记录 `/tmp/audio-check/check.log`；`packages/core/sglink-audio` 源码与 `Cargo.toml` 未改。）
 
 ## 3. cpal 0.18.2 Android 后端细节（源码阅读）
 
@@ -133,7 +133,7 @@ cargo check -p sglink-audio --target x86_64-linux-android
   统一 `trim`）；`on_connect_clicked` 改为读 `get_live_*()` 经 `live_or_bound` 取值，校验 / 建连均用此值。
   其余（连接编排、worker、界面布局、host 探针卡片）未动。新增单测
   `live_or_bound_prefers_live_mirror_and_falls_back_to_bound`。
-- 未改 `crates/core/sglink-audio`、未改 cpal、未改 `apps/android/host/**`。
+- 未改 `packages/core/sglink-audio`、未改 cpal、未改 `apps/android/host/**`。
 
 ### 7.3 验证
 

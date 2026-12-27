@@ -1,8 +1,8 @@
 # SgLink 部署目录
 
-> 本文以 **v8 服务端（`crates/domain/sglink-server`，端口 9585/9588/9589）** 为主。
+> 本文以 **v8 服务端（`packages/domain/sglink-server`，端口 9585/9588/9589）** 为主。
 > 旧版 443/9090/19090 relay 方案保留在 [§6 历史](#6-历史旧版-443909019090-勿用)（容器 `sglink_relay` 仍在跑，本文不动它）。
-> 端口总表：[docs/端口映射清单.md](../docs/端口映射清单.md) · 端口方案：[docs/连接与端口方案-v7-四级回落.md](../docs/连接与端口方案-v7-四级回落.md) · 服务端细节：[crates/domain/sglink-server/README.md](../crates/domain/sglink-server/README.md)
+> 端口总表：[docs/端口映射清单.md](../docs/端口映射清单.md) · 端口方案：[docs/连接与端口方案-v7-四级回落.md](../docs/连接与端口方案-v7-四级回落.md) · 服务端细节：[packages/domain/sglink-server/README.md](../packages/domain/sglink-server/README.md)
 
 ## 0. 这个目录里有什么
 
@@ -25,7 +25,7 @@
 
 ### 1.1 它是什么
 
-`crates/domain/sglink-server` 一个二进制、三个 listener（默认 `--role all`）：
+`packages/domain/sglink-server` 一个二进制、三个 listener（默认 `--role all`）：
 
 | 端口 | 协议 | 内容 | 对外 |
 |---|---|---|---|
@@ -56,7 +56,7 @@ docker build -f deploy/Dockerfile.server -t sglink/server:v8 .
 - `apps/web-v7/` 的 4 个文件由 `include_str!` 编进二进制 —— 运行镜像**不需要**这些文件。
 - `deploy/Dockerfile.server.dockerignore` 排除了宿主的 `target/`（几 GB）、`.git/`、`docs/`、`apps/android/rust/target/`（5 GB），否则构建上下文传输会非常慢。
 - 依赖下载与编译都用 BuildKit cache mount：**第二次构建**基本只重编 `sglink-server` 自己。首次端到端 **8–20 分钟**（本机实测 8 分钟：拉基础镜像 ~3 分钟 + 依赖/编译 5m49s），之后改一行 `pages.rs` 重新构建约 1 分钟。
-- ⚠️ 改动 `crates/**` 任意文件都会让 `COPY crates` 层失效 → 触发重新编译（工作区在改代码时不要在高峰期重建）。
+- ⚠️ 改动 `packages/**` 任意文件都会让 `COPY packages` 层失效 → 触发重新编译（工作区在改代码时不要在高峰期重建）。
 - 升级 Rust/依赖后如出现「cache 里是旧依赖」，`docker builder prune` 或 `docker compose build --no-cache`。
 
 ### 1.3 启动
@@ -212,8 +212,8 @@ docker compose -f deploy/compose.server.yaml start sglink-v8-server
 - **管理台永远不要对公网开 9588**。
 
 > **代码事实（别被文档带偏）**：
-> * 数据库环境变量名是 **`SGLINK_DB_PATH`**（`crates/domain/sglink-server/src/config.rs`），**不是** `SGLINK_DB`。写成 `SGLINK_DB` 会被忽略并静默落回容器工作目录的 `sglink.db`（`/data` 卷里看不到数据 → 看起来像「重启丢库」）。
-> * TURN 默认 URL 在代码里是 `turn:9585?transport=udp`（`config.rs` 的 `DEFAULT_TURN_URL`），`crates/domain/sglink-server/README.md` §2.1 表格里写的是 9586 —— 以代码为准；**但生产必须显式设 `SGLINK_TURN_URLS=turn:<你的域名>:9585?transport=udp`**，默认值没有主机名，客户端用不了。
+> * 数据库环境变量名是 **`SGLINK_DB_PATH`**（`packages/domain/sglink-server/src/config.rs`），**不是** `SGLINK_DB`。写成 `SGLINK_DB` 会被忽略并静默落回容器工作目录的 `sglink.db`（`/data` 卷里看不到数据 → 看起来像「重启丢库」）。
+> * TURN 默认 URL 在代码里是 `turn:9585?transport=udp`（`config.rs` 的 `DEFAULT_TURN_URL`），`packages/domain/sglink-server/README.md` §2.1 表格里写的是 9586 —— 以代码为准；**但生产必须显式设 `SGLINK_TURN_URLS=turn:<你的域名>:9585?transport=udp`**，默认值没有主机名，客户端用不了。
 > * v8 服务端**只签发 TURN 凭据**（HMAC-SHA1，coturn REST 约定），**不发 STUN 响应、不转发 TURN 数据**。
 
 ---
@@ -265,7 +265,7 @@ docker compose -f deploy/compose.server.yaml start sglink-v8-server
 | **SELinux**（RHEL/CentOS/Fedora）容器读不到 bind mount | `:z`/`:Z` 重挂：`- ./data:/data:z`；或 `setsebool -P container_manage_cgroup on` 类策略；也可改用 named volume（`sglink-v8-data:/data`）避开 SELinux 标签问题 |
 | macOS/Windows Docker Desktop 上「宿主机 curl 127.0.0.1:9585 不通」 | 端口没映射或映射到了别的接口；`docker port sglink-v8-server` 核对 |
 | 中文/时区不对 | 镜像没装 tzdata，`TZ` 只影响 libc 的一部分；日志时间是容器内 UTC 决定不了 → 以 `docker logs -t` 的宿主时间为准 |
-| 构建时 `failed to load manifest for workspace member` | 构建上下文缺成员目录；本 Dockerfile 只 COPY 了 `crates/`、`apps/android/rust/{Cargo.toml,build.rs,src}`、`apps/web-v7/{4 files}`。新增 workspace 成员时要同步 COPY |
+| 构建时 `failed to load manifest for workspace member` | 构建上下文缺成员目录；本 Dockerfile 只 COPY 了 `packages/`、`apps/android/rust/{Cargo.toml,build.rs,src}`、`apps/web-v7/{4 files}`。新增 workspace 成员时要同步 COPY |
 | 构建很慢 / 上下文几个 GB | 没走 BuildKit 的 `.dockerignore`：确认 `DOCKER_BUILDKIT=1`（Docker 23+ 默认）、且用 `-f deploy/Dockerfile.server`（配套 `deploy/Dockerfile.server.dockerignore`） |
 
 ---
@@ -312,7 +312,7 @@ printf 'SGLINK-LOOKUP 621359144\n' | nc -q1 127.0.0.1 19090
 #17 1.667 info: syncing channel updates for 1.100.1-x86_64-unknown-linux-gnu
 #17 3.000 info: latest update on 2026-11-27 for version 1.100.1 (20ddd0171 2026-11-25)
 #17 348.7    Compiling rusqlite v0.44.0
-#17 350.4    Compiling sglink-server v0.1.0 (/src/crates/domain/sglink-server)
+#17 350.4    Compiling sglink-server v0.1.0 (/src/packages/domain/sglink-server)
 #17 359.3     Finished `release` profile [optimized] target(s) in 5m 49s
 #17 359.6 sglink-server 0.1.0
 #22 [sglink-v8-server] exporting to image
