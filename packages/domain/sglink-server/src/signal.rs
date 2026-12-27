@@ -46,6 +46,7 @@ pub(crate) fn router(state: AppState) -> Router {
         .route("/health", get(health))
         .route("/ws", get(signal_ws))
         .route("/relay", get(relay_ws))
+        .merge(crate::mxpyrd_ws::router())
         .route("/api/relay-token", post(issue_relay_token))
         .merge(auth::routes())
         .merge(devices::routes())

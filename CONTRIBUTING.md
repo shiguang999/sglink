@@ -57,7 +57,7 @@ build(scope)/ci(scope)/chore(scope): ...
 
 ## 5. 复用外部代码
 
-- 只允许 AGPL-3.0 兼容的代码；在 `third_party/ATTRIBUTION.md` 登记来源、版本、许可、修改点。
+- 只允许 AGPL-3.0 兼容的代码；在 `LICENSE-files-inventory.md` 登记来源、版本、许可、修改点。
 - 保留原版权头；MPL 文件改动单独标注。
 - 引用 demo（RustDesk/CrossDesk/NectarLink）代码前先看《技术框架》8.3 与《参考项目》。
 

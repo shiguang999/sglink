@@ -14,6 +14,8 @@ axum = { workspace = true, features = ["ws"] }
 hyper = { version = "1", features = ["http1"] }
 hyper-util = { version = "0.1", features = ["tokio", "server-auto", "service"] }
 tower-service = "0.3"
+# `/mxpyrd` WS 载具：split 读/写半 + Sink/Stream 扩展。
+futures-util = "0.3"
 tokio = { workspace = true, features = ["net", "rt-multi-thread", "signal", "sync", "time"] }
 serde.workspace = true
 serde_json.workspace = true

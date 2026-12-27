@@ -16,6 +16,7 @@ mod auth;
 mod config;
 mod db;
 mod devices;
+mod mxpyrd_ws;
 mod pages;
 mod relay;
 mod server;

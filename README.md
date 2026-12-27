@@ -9,7 +9,7 @@
 > **2026-12-27（WP19j）**：Rust 工作区目录 `crates` 已改名 `packages/`（包名、分组不变）；顶层目录作用与状态见下方「目录」，24 个包见 [packages/README.md](packages/README.md)。
 > 权威设计：[连接与端口方案 v7](docs/连接与端口方案-v7-四级回落.md) · [技术框架选型 v5](docs/技术框架选型-v5-全平台与音视频.md) · [开发计划 v8](docs/计划-v8-实施计划.md) · [远程页 v4 原型](docs/design/proto/remote-v4.html) · [文档索引](docs/README.md)
 
-许可证：**AGPL-3.0-or-later**（见 [LICENSE](LICENSE)）。第三方许可见 [ATTRIBUTION](third_party/ATTRIBUTION.md)；参考项目许可审计见 [参考-许可审计](docs/参考-许可审计-desk-gitea-demo.md)。
+许可证：**AGPL-3.0-or-later**（见 [LICENSE](LICENSE)）。第三方许可审计见 [参考-许可审计](docs/参考-许可审计-desk-gitea-demo.md)。
 
 ---
 
@@ -158,7 +158,6 @@ cargo run -p sglink-ui                       # 桌面 UI（Slint，需要图形�
 | `docs/` | 设计 / 计划 / 调研 / ADR / 协议 / 截图；索引见 [docs/README.md](docs/README.md) | 活跃；`archive/`、`upstream/` 为只读历史 |
 | `scripts/` | 构建、打包、联调与门禁脚本（`verify-all.sh`、`check-conventions.sh`、`check-doc-links.py` 等） | 活跃 |
 | `assets/` | 品牌图标与托盘资源（`assets/brand/`，安装包与 Android 图标源） | 活跃 |
-| `third_party/` | 只保留许可登记 [ATTRIBUTION.md](third_party/ATTRIBUTION.md)；上游参考源码已于 2026-12-27 删除（参考代码见本地 `desk-gitea-demo/`，不入库） | 仅许可文件 |
 | `.github/` | GitHub Actions：`workspace-ci.yml`（门禁）、`release.yml`（安装包发布） | 活跃 |
 | `.workflow/` | Gitee Go 的 Rust CI 配置 | 活跃（Gitee 镜像用） |
 | `dist/`、`target/` | 本机构建产物与 Cargo 缓存（`.gitignore`） | 生成物，不入库 |

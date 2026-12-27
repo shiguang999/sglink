@@ -20,6 +20,14 @@
 //! | `client` 函数组 | `client.go` / `host.go`（viewer 与 host 两端的最小客户端） |
 //!
 //! 会话内容始终由两端自己做密码握手与端到端加密，中继只搬字节，永远看不到口令。
+//!
+//! ## 载具（Web 客户端）
+//!
+//! 状态机本身只依赖「一条双向字节流」，不假定它是 TCP：`TcpStream` 走
+//! [`ByteStream`] 的默认实现，浏览器则通过 `GET /mxpyrd` WebSocket 端点
+//! （见 `sglink-server` 的 `mxpyrd_ws.rs`）把同一条帧协议塞进二进制消息。
+//! 两者的房间表是同一份 [`MxpyrdRelay`] 状态，所以「桌面端裸 TCP 注册 +
+//! 浏览器 WS 连接」可以直接配对。详见 `docs/调研-Web端L3迁移mxpyrd.md`。
 
 use std::collections::HashMap;
 use std::io::{self, BufReader, Read, Write};
@@ -31,6 +39,46 @@ use std::time::{Duration, SystemTime, UNIX_EPOCH};
 use ed25519_dalek::{Signature, VerifyingKey};
 
 use crate::protocol::{self, Frame, ProtocolError, frame_type};
+
+/// mxpyrd 状态机看到的一条双向字节流。
+///
+/// 状态机（[`MxpyrdRelay::handle_stream`]）只要求 `Read + Write + Send + 'static`；
+/// [`duplicate`](ByteStream::duplicate) 再要一个「只用来写」的等价句柄（TCP 用
+/// `try_clone`，WebSocket 适配器克隆发送端），这样写半可以放进 [`Signal`] 的锁里，
+/// 读半留在 `BufReader` 里被阻塞读——与 Go 版 `net.Conn` 的读写分离一致。
+///
+/// [`shutdown`](ByteStream::shutdown) 与 [`set_read_timeout`](ByteStream::set_read_timeout)
+/// 默认是空实现：没有 socket 语义的载具（WS 通道）不需要它们。
+pub trait ByteStream: Read + Write + Send + std::fmt::Debug + 'static {
+    /// 复制出一个只用于写的句柄（与原始流共享同一条连接）。
+    fn duplicate(&self) -> io::Result<Box<dyn ByteStream>>;
+
+    /// 关掉整条连接的两个方向，把阻塞在读/写里的线程放出来。
+    fn shutdown(&self) {}
+
+    /// 设置读超时（没有 socket 语义的载具可忽略）。
+    fn set_read_timeout(&self, _timeout: Option<Duration>) {}
+}
+
+impl ByteStream for TcpStream {
+    fn duplicate(&self) -> io::Result<Box<dyn ByteStream>> {
+        Ok(Box::new(self.try_clone()?))
+    }
+
+    fn shutdown(&self) {
+        // 显式走 `TcpStream`，否则会解析到本 trait 的同名方法而无限递归。
+        let _ = TcpStream::shutdown(self, Shutdown::Both);
+    }
+
+    fn set_read_timeout(&self, timeout: Option<Duration>) {
+        let _ = TcpStream::set_read_timeout(self, timeout);
+    }
+}
+
+/// 装箱后的双向字节流（写半存进 [`Signal`]）。
+pub type BoxStream = Box<dyn ByteStream>;
+/// 帧读半：`BufReader` 包着任意 [`ByteStream`]。
+pub type FrameReader = BufReader<BoxStream>;
 
 /// 被控端静默多久后不再独占房间（对应 Go `hostStaleAfter = 45s`）。
 pub const HOST_STALE_AFTER: Duration = Duration::from_secs(45);
@@ -249,17 +297,17 @@ impl MxpyrdConfig {
 /// 一条帧通道的写半（对应 Go 的 `signal`：连接 + 写锁）。
 #[derive(Debug)]
 pub struct Signal {
-    write: Mutex<TcpStream>,
+    write: Mutex<BoxStream>,
 }
 
 impl Signal {
-    fn new(stream: &TcpStream) -> io::Result<Self> {
-        Ok(Self {
-            write: Mutex::new(stream.try_clone()?),
-        })
+    fn new(stream: BoxStream) -> Self {
+        Self {
+            write: Mutex::new(stream),
+        }
     }
 
-    fn lock(&self) -> MutexGuard<'_, TcpStream> {
+    fn lock(&self) -> MutexGuard<'_, BoxStream> {
         self.write
             .lock()
             .unwrap_or_else(|poisoned| poisoned.into_inner())
@@ -279,12 +327,12 @@ impl Signal {
 
     /// 关掉这条连接（两个方向），把阻塞在读写里的线程放出来。
     pub fn shutdown(&self) {
-        let _ = self.lock().shutdown(Shutdown::Both);
+        self.lock().shutdown();
     }
 
     /// 设置读超时（作用在同一 socket 上，读半会一起生效）。
     fn set_read_timeout(&self, timeout: Option<Duration>) {
-        let _ = self.lock().set_read_timeout(timeout);
+        self.lock().set_read_timeout(timeout);
     }
 }
 
@@ -334,7 +382,7 @@ struct PendingSess {
 #[derive(Debug)]
 struct HostSide {
     signal: Arc<Signal>,
-    reader: BufReader<TcpStream>,
+    reader: FrameReader,
     ver: i32,
 }
 
@@ -343,13 +391,13 @@ struct HostSide {
 struct JoinWait {
     side: String,
     signal: Arc<Signal>,
-    reader: Mutex<Option<BufReader<TcpStream>>>,
+    reader: Mutex<Option<FrameReader>>,
     /// 先到者用它把「后到者自己」递给等待中的线程（对应 Go 的 `peer chan`）。
     peer: std::sync::mpsc::Sender<Arc<JoinWait>>,
 }
 
 impl JoinWait {
-    fn take_reader(&self) -> Option<BufReader<TcpStream>> {
+    fn take_reader(&self) -> Option<FrameReader> {
         self.reader
             .lock()
             .unwrap_or_else(|poisoned| poisoned.into_inner())
@@ -537,18 +585,35 @@ impl MxpyrdRelay {
         }
     }
 
-    /// 处理一条新连接（对应 Go `(*Server).handle`）。
+    /// 处理一条新 TCP 连接（对应 Go `(*Server).handle`）。
+    ///
+    /// 只是 [`handle_stream`](Self::handle_stream) 的薄封装：补上 `TCP_NODELAY`
+    /// 与 peer 地址，其余逻辑与被控端/浏览器走哪条载具无关。
     pub fn handle(self: &Arc<Self>, stream: TcpStream) {
         let _ = stream.set_nodelay(true);
-        let _ = stream.set_read_timeout(Some(Duration::from_secs(20)));
-        let Ok(signal) = Signal::new(&stream) else {
+        let peer = stream.peer_addr().ok();
+        self.handle_stream(stream, peer);
+    }
+
+    /// 在任意双向字节流上跑同一套 mxpyrd 状态机（`GET /mxpyrd` WebSocket 用）。
+    ///
+    /// `stream` 只需要 `Read + Write + Send + 'static`（见 [`ByteStream`]）；
+    /// `peer` 只用于日志。裸 TCP 与 WS 会话共享同一个房间表，所以「桌面端用
+    /// mxpyrd 帧注册、浏览器用 WS 消息连接」可以正常配对。
+    pub fn handle_stream<S: ByteStream>(self: &Arc<Self>, stream: S, peer: Option<SocketAddr>) {
+        self.handle_boxed(Box::new(stream), peer);
+    }
+
+    fn handle_boxed(self: &Arc<Self>, stream: BoxStream, peer: Option<SocketAddr>) {
+        if let Some(peer) = peer {
+            self.log(&format!("connection from {peer}"));
+        }
+        stream.set_read_timeout(Some(Duration::from_secs(20)));
+        let Ok(write_half) = stream.duplicate() else {
             return;
         };
-        let signal = Arc::new(signal);
-        let Ok(read_half) = stream.try_clone() else {
-            return;
-        };
-        let mut reader = BufReader::with_capacity(32 << 10, read_half);
+        let signal = Arc::new(Signal::new(write_half));
+        let mut reader = BufReader::with_capacity(32 << 10, stream);
 
         let Ok(frame) = protocol::read_frame(&mut reader) else {
             return;
@@ -632,12 +697,7 @@ impl MxpyrdRelay {
     }
 
     /// 被控端注册（对应 Go `serveHost`）。
-    fn serve_host(
-        self: &Arc<Self>,
-        signal: Arc<Signal>,
-        mut reader: BufReader<TcpStream>,
-        request: Frame,
-    ) {
+    fn serve_host(self: &Arc<Self>, signal: Arc<Signal>, mut reader: FrameReader, request: Frame) {
         let key = request.key().to_string();
         if !self.claim_host_room(&request, &signal) {
             return;
@@ -727,12 +787,7 @@ impl MxpyrdRelay {
     }
 
     /// viewer 想连某个房间（对应 Go `serveViewer`）。
-    fn serve_viewer(
-        self: &Arc<Self>,
-        signal: Arc<Signal>,
-        reader: BufReader<TcpStream>,
-        request: Frame,
-    ) {
+    fn serve_viewer(self: &Arc<Self>, signal: Arc<Signal>, reader: FrameReader, request: Frame) {
         let key = request.key().to_string();
         let host = self.lock_state().hosts.get(&key).cloned();
         let Some(host) = host else {
@@ -784,12 +839,7 @@ impl MxpyrdRelay {
     }
 
     /// 被控端接单（对应 Go `acceptSession`）。
-    fn accept_session(
-        self: &Arc<Self>,
-        signal: Arc<Signal>,
-        reader: BufReader<TcpStream>,
-        frame: Frame,
-    ) {
+    fn accept_session(self: &Arc<Self>, signal: Arc<Signal>, reader: FrameReader, frame: Frame) {
         let sid = frame.sid().to_string();
         let pending = {
             let mut state = self.lock_state();
@@ -814,7 +864,7 @@ impl MxpyrdRelay {
         self: &Arc<Self>,
         sid: String,
         viewer_signal: Arc<Signal>,
-        viewer_reader: BufReader<TcpStream>,
+        viewer_reader: FrameReader,
         host_side: HostSide,
         can_redirect: bool,
     ) {
@@ -885,7 +935,7 @@ impl MxpyrdRelay {
     fn pump(
         &self,
         sid: &str,
-        mut reader: BufReader<TcpStream>,
+        mut reader: FrameReader,
         src: &Arc<Signal>,
         dst: &Arc<Signal>,
         switch_on: &str,
@@ -1031,7 +1081,7 @@ impl MxpyrdRelay {
     }
 
     /// 远端中继上的 `join` 配对（对应 Go `serveJoin`）。
-    fn serve_join(&self, signal: Arc<Signal>, reader: BufReader<TcpStream>, frame: Frame) {
+    fn serve_join(&self, signal: Arc<Signal>, reader: FrameReader, frame: Frame) {
         let Some(secret) = self.config.relay_secret.clone() else {
             let _ = signal.send(&Frame::new(frame_type::ERROR).with_msg(MSG_NO_RELAY_SECRET));
             return;
@@ -1310,17 +1360,17 @@ pub fn access_mac(key: &[u8], frame: &Frame) -> String {
 #[derive(Debug)]
 pub struct FrameIo {
     signal: Arc<Signal>,
-    reader: BufReader<TcpStream>,
+    reader: FrameReader,
 }
 
 impl FrameIo {
     /// 连到 `addr`。
     pub fn connect(addr: &str, timeout: Duration) -> Result<Self, MxpyrdError> {
         let stream = connect_tcp(addr, timeout)?;
-        let read_half = stream.try_clone()?;
+        let write_half = stream.try_clone()?;
         Ok(Self {
-            signal: Arc::new(Signal::new(&stream)?),
-            reader: BufReader::with_capacity(32 << 10, read_half),
+            signal: Arc::new(Signal::new(Box::new(write_half))),
+            reader: BufReader::with_capacity(32 << 10, Box::new(stream) as BoxStream),
         })
     }
 
@@ -1358,7 +1408,7 @@ impl FrameIo {
 #[derive(Debug)]
 pub struct Pipe {
     signal: Arc<Signal>,
-    reader: BufReader<TcpStream>,
+    reader: FrameReader,
 }
 
 impl Pipe {

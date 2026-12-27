@@ -21,7 +21,7 @@
 ## 2. 代码与提交
 
 - 只使用最新稳定版依赖；禁止 pre-release；安全公告 7 天内响应。
-- 复制第三方代码必须登记 `third_party/ATTRIBUTION.md`，保留版权头，最小 diff。
+- 复制第三方代码必须在 `LICENSE-files-inventory.md` 与本文件所在仓库的 PR 说明里登记来源/版本/许可/修改点，保留版权头，最小 diff。
 - 同一能力只保留一套主实现；架构决策写入 `docs/adr/`。
 - 提交前跑 `./scripts/verify-all.sh`（fmt/clippy/test/控制面/NAPI 冒烟）。
 
