@@ -1,7 +1,8 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
-//! 统一连接句柄：[`Connection`]（WebRTC DataChannel 的 L2/L4 与 TCP 中继的 L3）。
+//! 统一连接句柄：[`Connection`]（WebRTC DataChannel 的 L2/L4、TCP 中继的 L3 与
+//! 局域网直连的 L1）。
 //!
-//! 两种传输都提供相同的 `send_text` / `send_bytes` / `recv` / `close`：
+//! 各类传输都提供相同的 `send_text` / `send_bytes` / `recv` / `close`：
 //!
 //! - **RTC（L2 / L4）**：直接映射 DataChannel 的文本/二进制消息；`Message::Text`
 //!   对应 `binary == false`，`Message::Bytes` 对应 `binary == true`。
@@ -9,6 +10,9 @@
 //!   （[`RELAY_TEXT_TAG`] = `0x01` / [`RELAY_BYTES_TAG`] = `0x02`），以便统一句柄
 //!   仍能区分文本与二进制。首字节不是这两个标记的帧按原始 `Message::Bytes`
 //!   交付（方便与直接 `send_raw` 的对端做最小互通）。
+//! - **Mxpyrd（L3，9585/TCP 原生帧）**：裸字节管道上包 `tag(1) || u32 BE len || payload`
+//!   帧（[`crate::mxpyrd::MXPYRD_TEXT_TAG`] / [`crate::mxpyrd::MXPYRD_BYTES_TAG`]，与 L1 相同）；
+//!   见 [`crate::mxpyrd`]。
 
 use std::time::Duration;
 
@@ -18,6 +22,7 @@ use sglink_rtc::{PeerEvent, RtcPeer};
 
 use crate::error::FlowError;
 use crate::lan::LanConnection;
+use crate::mxpyrd::MxpyrdConnection;
 
 /// 中继帧的文本标记：`0x01 || UTF-8`。
 pub const RELAY_TEXT_TAG: u8 = 0x01;
@@ -147,8 +152,10 @@ impl Drop for RtcConnection {
 pub enum Connection {
     /// WebRTC DataChannel：L2 P2P 或 L4 TURN。
     Rtc(RtcConnection),
-    /// L3 自研 TCP 中继（`/relay` WebSocket）。
+    /// L3 自研 TCP 中继（旧 WS `/relay?token=`，legacy 回退用）。
     Relay(RelayConnection),
+    /// L3 自研 TCP 中继（9585/TCP 同端口的 mxpyrd 原生帧管道）。
+    Mxpyrd(MxpyrdConnection),
     /// L1 局域网直连（9587/TCP，连接码握手；见 [`crate::lan`]）。
     Lan(LanConnection),
 }
@@ -158,7 +165,7 @@ impl Connection {
     pub fn level(&self) -> Level {
         match self {
             Self::Rtc(rtc) => rtc.level(),
-            Self::Relay(_) => Level::TcpRelay,
+            Self::Relay(_) | Self::Mxpyrd(_) => Level::TcpRelay,
             Self::Lan(_) => Level::LanDirect,
         }
     }
@@ -175,7 +182,12 @@ impl Connection {
 
     /// 是否为 L3 TCP 中继连接。
     pub fn is_relay(&self) -> bool {
-        matches!(self, Self::Relay(_))
+        matches!(self, Self::Relay(_) | Self::Mxpyrd(_))
+    }
+
+    /// 是否为 mxpyrd 原生帧中继（L3 的默认/首选传输）。
+    pub fn is_mxpyrd(&self) -> bool {
+        matches!(self, Self::Mxpyrd(_))
     }
 
     /// 是否为 L1 局域网直连。
@@ -188,6 +200,7 @@ impl Connection {
         match self {
             Self::Rtc(rtc) => rtc.is_closed(),
             Self::Relay(relay) => relay.is_closed(),
+            Self::Mxpyrd(mxpyrd) => mxpyrd.is_closed(),
             Self::Lan(lan) => lan.is_closed(),
         }
     }
@@ -196,7 +209,7 @@ impl Connection {
     pub fn as_rtc(&self) -> Option<&RtcConnection> {
         match self {
             Self::Rtc(rtc) => Some(rtc),
-            Self::Relay(_) | Self::Lan(_) => None,
+            Self::Relay(_) | Self::Mxpyrd(_) | Self::Lan(_) => None,
         }
     }
 
@@ -204,15 +217,16 @@ impl Connection {
     pub fn as_rtc_mut(&mut self) -> Option<&mut RtcConnection> {
         match self {
             Self::Rtc(rtc) => Some(rtc),
-            Self::Relay(_) | Self::Lan(_) => None,
+            Self::Relay(_) | Self::Mxpyrd(_) | Self::Lan(_) => None,
         }
     }
 
-    /// 借用底层中继连接（非中继返回 `None`）；可直接收发 `LinkMessage`。
+    /// 借用底层**旧 WS** 中继连接（legacy / mxpyrd 连接都返回 `None`）；可直接收发
+    /// `LinkMessage`。mxpyrd 连接用 [`Connection::as_mxpyrd`]。
     pub fn as_relay(&self) -> Option<&RelayConnection> {
         match self {
             Self::Relay(relay) => Some(relay),
-            Self::Rtc(_) | Self::Lan(_) => None,
+            Self::Rtc(_) | Self::Mxpyrd(_) | Self::Lan(_) => None,
         }
     }
 
@@ -220,7 +234,23 @@ impl Connection {
     pub fn as_relay_mut(&mut self) -> Option<&mut RelayConnection> {
         match self {
             Self::Relay(relay) => Some(relay),
-            Self::Rtc(_) | Self::Lan(_) => None,
+            Self::Rtc(_) | Self::Mxpyrd(_) | Self::Lan(_) => None,
+        }
+    }
+
+    /// 借用底层 mxpyrd 中继连接（非 mxpyrd 返回 `None`）。
+    pub fn as_mxpyrd(&self) -> Option<&MxpyrdConnection> {
+        match self {
+            Self::Mxpyrd(mxpyrd) => Some(mxpyrd),
+            Self::Rtc(_) | Self::Relay(_) | Self::Lan(_) => None,
+        }
+    }
+
+    /// 可变借用底层 mxpyrd 中继连接（非 mxpyrd 返回 `None`）。
+    pub fn as_mxpyrd_mut(&mut self) -> Option<&mut MxpyrdConnection> {
+        match self {
+            Self::Mxpyrd(mxpyrd) => Some(mxpyrd),
+            Self::Rtc(_) | Self::Relay(_) | Self::Lan(_) => None,
         }
     }
 
@@ -228,7 +258,7 @@ impl Connection {
     pub fn as_lan(&self) -> Option<&LanConnection> {
         match self {
             Self::Lan(lan) => Some(lan),
-            Self::Rtc(_) | Self::Relay(_) => None,
+            Self::Rtc(_) | Self::Relay(_) | Self::Mxpyrd(_) => None,
         }
     }
 
@@ -242,6 +272,7 @@ impl Connection {
                     .await?;
                 Ok(())
             }
+            Self::Mxpyrd(mxpyrd) => mxpyrd.send_text(text).await,
             Self::Lan(lan) => lan.send_text(text).await,
         }
     }
@@ -256,6 +287,7 @@ impl Connection {
                     .await?;
                 Ok(())
             }
+            Self::Mxpyrd(mxpyrd) => mxpyrd.send_bytes(data).await,
             Self::Lan(lan) => lan.send_bytes(data).await,
         }
     }
@@ -268,6 +300,7 @@ impl Connection {
                 None => Ok(None),
                 Some(payload) => Ok(Some(decode_relay_payload(payload)?)),
             },
+            Self::Mxpyrd(mxpyrd) => mxpyrd.recv().await,
             Self::Lan(lan) => lan.recv().await,
         }
     }
@@ -293,6 +326,7 @@ impl Connection {
                 relay.close().await?;
                 Ok(())
             }
+            Self::Mxpyrd(mxpyrd) => mxpyrd.close().await,
             Self::Lan(lan) => lan.close().await,
         }
     }

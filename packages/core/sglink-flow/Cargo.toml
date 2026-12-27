@@ -13,9 +13,12 @@ sglink-connect = { path = "../sglink-connect" }
 sglink-identity.workspace = true
 sglink-interconnect.workspace = true
 sglink-link = { path = "../sglink-link" }
+sglink-relay = { path = "../sglink-relay" }
 sglink-rtc = { path = "../sglink-rtc" }
+rand.workspace = true
 serde.workspace = true
 serde_json.workspace = true
+sha2.workspace = true
 thiserror.workspace = true
 tokio = { workspace = true, features = ["net", "rt", "macros", "time", "sync", "io-util"] }
 

@@ -22,7 +22,7 @@ use std::time::Duration;
 
 use common::mock_turn::MockTurn;
 use sglink_connect::{AttemptOutcome, ConnectConfig, Level};
-use sglink_flow::{Connection, Endpoint, FlowConfig, Message};
+use sglink_flow::{Connection, Endpoint, FlowConfig, Message, RelayProto};
 use sglink_server::{Role, RunningServer, ServerConfig, ServerOptions};
 
 const TURN_SECRET: &str = "sglink-flow-test-turn-secret";
@@ -57,6 +57,7 @@ async fn l4_turn_forced_relay_through_mock_turn() {
 
     // L4-only：L1 未实现、L2/L3 禁用 → 只有 L4 会成功。
     let base = FlowConfig::default()
+        .with_relay_proto(RelayProto::Auto)
         .with_connect_config(
             ConnectConfig::new()
                 .disable(Level::P2p)
@@ -199,6 +200,7 @@ async fn l4_reports_turn_disabled_when_server_has_no_secret() {
     let addr = server.signal_addr().expect("signal listener bound");
 
     let flow_config = FlowConfig::default()
+        .with_relay_proto(RelayProto::Auto)
         .with_connect_config(
             ConnectConfig::new()
                 .disable(Level::P2p)
@@ -254,6 +256,7 @@ async fn accept_incoming_answers_l4_turn_offer_with_credentials() {
     let (server, addr) = start_turn_server().await;
 
     let base = FlowConfig::default()
+        .with_relay_proto(RelayProto::Auto)
         .with_connect_config(
             ConnectConfig::new()
                 .disable(Level::P2p)
@@ -365,6 +368,7 @@ async fn forced_offerer_connects_to_smaller_id_acceptor_l4() {
     let (server, addr) = start_turn_server().await;
 
     let base = FlowConfig::default()
+        .with_relay_proto(RelayProto::Auto)
         .with_connect_config(
             ConnectConfig::new()
                 .disable(Level::P2p)

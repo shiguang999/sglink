@@ -14,7 +14,7 @@ use std::path::PathBuf;
 use std::time::Duration;
 
 use sglink_connect::{AttemptOutcome, ConnectConfig, Level};
-use sglink_flow::{Connection, Endpoint, FlowClient, FlowConfig, FlowError, Message};
+use sglink_flow::{Connection, Endpoint, FlowClient, FlowConfig, FlowError, Message, RelayProto};
 use sglink_rtc::RtcConfig;
 use sglink_server::{Role, RunningServer, ServerConfig, ServerOptions};
 
@@ -47,6 +47,7 @@ async fn register(addr: SocketAddr, device_id: &str, config: FlowConfig) -> Flow
 
 fn l2_config() -> FlowConfig {
     FlowConfig::default()
+        .with_relay_proto(RelayProto::Auto)
         .with_l2_rtc(RtcConfig::loopback())
         .with_connect_config(ConnectConfig::new().with_timeout(Level::P2p, Duration::from_secs(10)))
 }
@@ -114,6 +115,7 @@ async fn wrong_code_fails_authentication_and_level() {
 async fn correct_code_authenticates_l3_relay() {
     let (server, addr) = start_server().await;
     let config = FlowConfig::default()
+        .with_relay_proto(RelayProto::Auto)
         .with_connection_code(CODE)
         .with_connect_config(
             ConnectConfig::new()
@@ -144,6 +146,7 @@ async fn wrong_code_falls_through_levels_then_fails() {
     let (server, addr) = start_server().await;
     // 两端连接码不一致 → 每一级建连后的认证都失败；回落引擎继续试下一级。
     let alice_config = FlowConfig::default()
+        .with_relay_proto(RelayProto::Auto)
         .with_l2_rtc(RtcConfig::loopback())
         .with_connection_code(CODE)
         .with_connect_config(
@@ -152,6 +155,7 @@ async fn wrong_code_falls_through_levels_then_fails() {
                 .with_timeout(Level::TcpRelay, Duration::from_secs(6)),
         );
     let bob_config = FlowConfig::default()
+        .with_relay_proto(RelayProto::Auto)
         .with_l2_rtc(RtcConfig::loopback())
         .with_connection_code("ZZZZZZ")
         .with_connect_config(

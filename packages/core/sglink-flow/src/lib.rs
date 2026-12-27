@@ -20,8 +20,13 @@
 //!     未配置 `lan_target` 时返回 `UnimplementedLevel`；
 //!   - **L2 `P2p`**：`RtcConfig::l2(stun_host)` → offer/answer 经 `/ws` signal 交换 →
 //!     等 `ChannelOpen` → [`Connection::Rtc`]（`level() == Level::P2p`）；
-//!   - **L3 `TcpRelay`**：`pair_via_signal`（或复用已暂存的 `relay_token`）→
-//!     [`Connection::Relay`]；
+//!   - **L3 `TcpRelay`**：双方从信令 `relay_token` 得到同一随机 token → 房间键
+//!     `sha256("mxpyrd-room-v1\0sglink\0" + token)`。offerer（控制端）是 **viewer**
+//!     （`connect_viewer` → `paired` → `RELAY` → `RELAY_ACK`），answerer（被控端）是
+//!     **host**（`register_host` → `incoming` → `accept_session` → `RELAY` → `RELAY_ACK`）
+//!     → [`Connection::Mxpyrd`]（9585/TCP 同端口的 mxpyrd 原生帧）。默认 `auto` 失败后
+//!     回退旧 WS `/relay?token=`（[`Connection::Relay`]）；`FlowConfig::relay_proto`
+//!     或 `SGLINK_RELAY_PROTO` 可选 `auto` / `mxpyrd` / `legacy`。
 //!   - **L4 `Turn`**：`POST /api/turn-credentials` 取临时凭据 →
 //!     `RtcConfig::l4`（`Relay` 策略）→ 同一套 SDP 交换（`level: "turn"`）→
 //!     [`Connection::Rtc`]（`level() == Level::Turn`）。
@@ -35,7 +40,8 @@
 //!   `connect_peer_as_offerer` + 对方 `accept_incoming`，与被控端 `device_id` 大小
 //!   无关；对等双端并发仍用 `connect_peer`（按字典序自动分工）。
 //! - [`Connection`]：统一句柄，`send_text` / `send_bytes` / `recv` / `recv_timeout` /
-//!   `close` / `level` / `transport_label`；RTC / 中继 / LAN 语义一致。
+//!   `close` / `level` / `transport_label` / `is_mxpyrd`；RTC / 中继（旧 WS 或 mxpyrd）/
+//!   LAN 语义一致。
 //! - [`lan`]：L1 局域网直连模块 —— [`LanListener`]（被控端 9587 监听）与
 //!   [`lan_connect`]（控制端直连），连接码握手 + `tag||len||payload` 帧。
 //! - [`FlowClient::last_report`]：最近一次回落的 [`sglink_connect::ConnectReport`]
@@ -51,7 +57,8 @@
 //! - **offerer 由 `device_id` 字典序决定**（较小者 offer，与 `pair_via_signal` 一致）；
 //!   两端同时 `connect_peer` 时角色自动互补。
 //! - L4 复用 `rtc_offer` / `rtc_answer`，但额外带 `"level":"turn"`；L2 不带 `level`。
-//! - L3 的 `relay_token` 仍由 `sglink_link::pair_via_signal` 生成/消费。
+//! - L3 的 `relay_token` 由 offerer 取（`POST /api/relay-token`；legacy 端点被服务端
+//!   关闭时本地生成随机 token）并发给 answerer；answerer 只用它派生房间键。
 //! - 等待 SDP 时收到的其它信令（例如先到的 `relay_token`）不会丢：进入 flow backlog，
 //!   进入 L3 时优先复用。
 //!
@@ -77,7 +84,7 @@
 //! // 并发连接：L2 被禁用 → 落到 L3 TCP 中继。
 //! let (a, b) = tokio::join!(alice.connect_peer("bob"), bob.connect_peer("alice"));
 //! let (mut a, mut b) = (a?, b?);
-//! assert!(matches!(a, Connection::Relay(_)));
+//! assert!(matches!(a, Connection::Mxpyrd(_) | Connection::Relay(_)));
 //! assert_eq!(a.level(), Level::TcpRelay);
 //!
 //! a.send_text("hello").await?;
@@ -144,9 +151,12 @@
 //!   重新连接是干净的；若上一次尝试失败并残留 `rtc_offer` / `rtc_answer`，下一次
 //!   尝试可能先读到残留信令（协议未带 session id）。需要严格隔离时请为每次尝试
 //!   新建 `FlowClient`。
-//! - **中继帧带 1 字节 flow 标记**：`Connection::Relay` 的 `send_text` / `send_bytes`
-//!   用 `0x01` / `0x02` 前缀区分文本与二进制；需要直接收发 `LinkMessage` 时用
-//!   `Connection::as_relay_mut()`（不要混用两种 framing）。
+//! - **中继帧带 flow 私有 framing**：`Connection::Relay`（旧 WS）的 `send_text` /
+//!   `send_bytes` 用 `0x01` / `0x02` 前缀区分文本与二进制；`Connection::Mxpyrd` 在裸
+//!   TCP 管道上用 `tag(1) || len(u32 BE) || payload`（同 L1）。需要直接收发
+//!   `LinkMessage` 时用 `Connection::as_relay_mut()`（不要混用两种 framing）。
+//! - **L3 mxpyrd 的已知限制**：明文裸 TCP（不走 TLS）；阻塞 `Pipe` 由专属线程按 5ms
+//!   读轮询（写请求最迟约 5ms 被处理）；`auto` 回退原因见 `FlowClient::last_relay_fallback`。
 
 mod auth;
 mod config;
@@ -155,9 +165,11 @@ mod error;
 mod flow;
 mod http;
 pub mod lan;
+pub mod mxpyrd;
 
 pub use config::{
     DEFAULT_STUN_PORT, DEFAULT_TURN_HTTP_TIMEOUT, DEFAULT_TURN_PORT, Endpoint, FlowConfig,
+    RelayProto,
 };
 pub use connection::{Connection, Message, RELAY_BYTES_TAG, RELAY_TEXT_TAG, RtcConnection};
 pub use error::FlowError;
@@ -166,4 +178,8 @@ pub use http::TurnCredentials;
 pub use lan::{
     LAN_BYTES_TAG, LAN_HANDSHAKE_TIMEOUT, LAN_MAX_FRAME, LAN_TEXT_TAG, LanAccept, LanConnection,
     LanListener, lan_connect,
+};
+pub use mxpyrd::{
+    MXPYRD_BYTES_TAG, MXPYRD_MAX_MESSAGE, MXPYRD_ROOM, MXPYRD_TEXT_TAG, MXPYRD_VIEWER_MODE,
+    MXPYRD_VIEWER_RETRY_INTERVAL, MxpyrdConnection, mxpyrd_room_key, mxpyrd_room_key_for,
 };

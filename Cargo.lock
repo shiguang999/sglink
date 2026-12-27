@@ -6261,6 +6261,7 @@ dependencies = [
 name = "sglink-flow"
 version = "0.1.0"
 dependencies = [
+ "rand 0.9.5",
  "rcgen",
  "rtc",
  "rustls",
@@ -6272,9 +6273,11 @@ dependencies = [
  "sglink-interconnect",
  "sglink-link",
  "sglink-media",
+ "sglink-relay",
  "sglink-rtc",
  "sglink-server",
  "sglink-stream",
+ "sha2 0.10.9",
  "tempfile",
  "thiserror 2.0.21",
  "tokio",

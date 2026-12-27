@@ -9,6 +9,10 @@
 > **TLS（WP7r）**：`Endpoint::new("wss://host:port", ...)` / `"https://host:port"` 走
 > `wss://` 信令与中继、`https://` TURN 凭据；系统 roots + 可选
 > `SGLINK_TLS_EXTRA_CA` / `FlowConfig::with_tls_extra_ca` 私有 CA。
+> **L3 原生帧（WP19k）**：默认把 L3 中继从旧 WS `/relay?token=` 迁到 **9585/TCP
+> 同端口的 mxpyrd 原生帧**（`Connection::Mxpyrd`，`sglink-relay` 的 `register_host` /
+> `connect_viewer` / `accept_session` 客户端助手）；旧 WS 保留为 `auto` 的回退与
+> `legacy` 强制路径（`Connection::Relay`）。
 > 对应 [连接与端口方案 v7 · 四级回落](../../../docs/连接与端口方案-v7-四级回落.md)、
 > [实施计划 v8 · §11 WP7f / §17 WP7m](../../../docs/计划-v8-实施计划.md)。许可：AGPL-3.0-or-later。
 
@@ -21,12 +25,13 @@
 | **TLS（WP7r）** | `Endpoint::new("wss://host:port", ...)` 或 `"https://host:port"`：信令 `wss://`、中继 `wss://`、TURN 凭据 `https://`；系统 roots + `SGLINK_TLS_EXTRA_CA`（PEM）或 `FlowConfig::with_tls_extra_ca(path)`；`FlowClient::server()` 返回归一化 endpoint（TLS 为 `wss://host:port`） |
 | **L1 `LanDirect`（9587/TCP，S9 / WP7s）** | **已实现**：`FlowConfig::with_lan_target(addr)` + `with_lan_code(code)` → `lan_connect`（6 位连接码握手，`Connection::Lan`）；未配置时仍 `UnimplementedLevel` 快速失败。另有 `LanListener` 被控端监听（`accept()`，错码继续等） |
 | **L2 `P2p`（WebRTC）** | `RtcConfig::l2(stun_host)`（`stun:<host>:9585`，策略 `All`，不带 TURN）；SDP/ICE 经 `/ws` `signal` 交换；等 `ChannelOpen` → `Connection::Rtc`（`level() == P2p`） |
-| **L3 `TcpRelay`** | 复用 `sglink_link::pair_via_signal`（字典序分角、`relay_token` 经 signal 交换）→ `Connection::Relay(RelayConnection)`；等待 SDP 时暂存的 `relay_token` 优先复用 |
+| **L3 `TcpRelay`（mxpyrd 原生帧 + legacy 回退，WP19k）** | 两端从信令 `relay_token` 得到同一随机 token → 房间键 `sha256("mxpyrd-room-v1\0" + "sglink" + "\0" + token)`。offerer（控制端）= **viewer**：`connect_viewer` → `paired` → 发 `RELAY` → 收 `RELAY_ACK` → 裸字节管道；answerer（被控端）= **host**：`register_host` → `incoming` → `accept_session` → 收 `RELAY` → 回 `RELAY_ACK` → 管道。成功即 `Connection::Mxpyrd`；auto 先试 mxpyrd，失败记录原因后回退旧 WS `/relay?token=`（`Connection::Relay`） |
 | **L4 `Turn`（WebRTC，Relay 策略）** | `POST /api/turn-credentials` 取临时凭据 → `RtcConfig::l4_url(url, username, password)`（等价于 `RtcConfig::l4`，策略 `Relay`）→ 同一套 SDP 交换（带 `"level":"turn"`）→ `Connection::Rtc`（`level() == Turn`） |
-| 统一连接句柄 | `Connection::{Rtc, Relay, Lan}`：`send_text` / `send_bytes` / `recv` / `recv_timeout` / `close` / `level` / `transport_label` / `is_closed` / `as_rtc[_mut]` / `as_relay[_mut]` |
+| 统一连接句柄 | `Connection::{Rtc, Relay, Mxpyrd, Lan}`：`send_text` / `send_bytes` / `recv` / `recv_timeout` / `close` / `level` / `transport_label` / `is_closed` / `is_relay` / `is_mxpyrd` / `as_rtc[_mut]` / `as_relay[_mut]` / `as_mxpyrd[_mut]` |
 | 连接报告 | `FlowClient::last_report() -> Option<&ConnectReport>`；全部失败返回 `FlowError::ConnectFailed(ConnectReport)`（`attempts` / `final_level` / `elapsed_ms`） |
+| **L3 协议选择 / 回退可观测** | `FlowConfig::with_relay_proto(RelayProto)`（`Auto` 默认 / `Mxpyrd` 强制 / `Legacy` 强制；`None` 时读 `SGLINK_RELAY_PROTO`）；`FlowClient::last_relay_fallback()` 给出最近一次 auto 回退时 mxpyrd 的失败原因 |
 | **被动接收入站（被控端，S6 / WP7m）** | `FlowClient::accept_incoming(timeout)`：等待任意 peer 的 L2/L4 `rtc_offer` 或 L3 `relay_token` → 强制以 **answerer** 建连 → `IncomingConnection { peer_id, connection }`；超时 `Ok(None)`；无关 / 计划外信令忽略并缓存 |
-| **强制 offerer（控制端连被控端，S6 / WP7m）** | `FlowClient::connect_peer_as_offerer(peer_id)`：与 `connect_peer` 同计划/预检/报告，但强制 offerer（L2/L4 `rtc_offer`、L3 `offer_relay_token`），不按 `device_id` 字典序选举；与 `accept_incoming` 配对时被控端 id 大小无关 |
+| **强制 offerer（控制端连被控端，S6 / WP7m）** | `FlowClient::connect_peer_as_offerer(peer_id)`：与 `connect_peer` 同计划/预检/报告，但强制 offerer（L2/L4 `rtc_offer`、L3 发 `relay_token` 并作为 mxpyrd viewer），不按 `device_id` 字典序选举；与 `accept_incoming` 配对时被控端 id 大小无关 |
 | TURN 凭据 | `TurnCredentials { username, password, urls, ttl, expires_at }`；`FlowClient::last_turn_credentials()` 可观测；`Debug` 对密码打码 |
 | 错误模型 | `FlowError`：`Link` / `Rtc` / `Io` / `Tls` / `PeerOffline` / `ConnectFailed(ConnectReport)` / `Protocol` / `UnimplementedLevel` / `TurnCredentials{status,body}` / `TurnResponse` / `ConnectionFailed` / `Timeout` |
 | 预检 | `connect_peer` 默认先 `lookup(peer_id)`：离线快速返回 `FlowError::PeerOffline`（可用 `with_preflight_lookup(false)` 关闭） |
@@ -202,11 +207,16 @@ impl Endpoint {
 | `tls_extra_ca: Option<PathBuf>` | `None` | TLS 额外受信任 root 的 PEM 文件（优先于 `SGLINK_TLS_EXTRA_CA`）；同时用于 wss 信令 / 中继与 https TURN 凭据 |
 | `turn_http_timeout: Duration` | 5s | TURN 凭据 HTTP 超时 |
 | `preflight_lookup: bool` | `true` | `connect_peer` 前 `lookup` 对端是否在线 |
+| `relay_proto: Option<RelayProto>` | `None` | L3 客户端协议：`None` → 读 `SGLINK_RELAY_PROTO`（`mxpyrd` / `legacy` / `auto`，未设置时 `auto`）；显式 `Some(...)` 优先于环境变量。`auto` = 先 mxpyrd，失败回退旧 WS `/relay` |
 
 便捷构造：`FlowConfig::new()`、`with_connect_config`、`force_level`、`disable_level`、
 `with_stun_host`、`with_turn_host`、`with_turn_url`、`with_turn_credentials_url`、
 `with_udp_addrs`、`with_l2_rtc`、`with_tls_extra_ca`、`with_turn_http_timeout`、
-`with_preflight_lookup`。
+`with_preflight_lookup`、`with_relay_proto`（`RelayProto::{Auto, Mxpyrd, Legacy}`）。
+`RelayProto::parse` 接受 `auto` / `mxpyrd`（别名 `native`）/ `legacy`（别名 `old`、`sglink`）；
+未知的 `SGLINK_RELAY_PROTO` 按 `auto` 处理并打印提示。`FlowClient::config().relay_proto`
+仍保留原始配置（`None`）；实际走哪条传输看 `Connection::is_mxpyrd()`，是否发生过 auto
+回退看 `FlowClient::last_relay_fallback()`。
 
 **L4 TURN URL 选择**（`ResolvedFlowConfig::turn_url`）：
 
@@ -231,6 +241,7 @@ impl FlowClient {
     pub fn server(&self) -> &str;                 // 明文 host:port；TLS 为 wss://host:port
     pub fn config(&self) -> &FlowConfig;
     pub fn last_report(&self) -> Option<&ConnectReport>;
+    pub fn last_relay_fallback(&self) -> Option<&str>; // auto 回退 legacy 时 mxpyrd 的失败原因
     pub async fn last_turn_credentials(&self) -> Option<TurnCredentials>;
     pub fn signal_client(&self) -> &tokio::sync::Mutex<SignalClient>; // 高级用法
 
@@ -269,13 +280,16 @@ pub struct IncomingConnection {
 - 默认预检：`lookup(peer_id)` 返回 `device_not_found` → `FlowError::PeerOffline(peer_id)`，
   此时 `last_report()` 为 `None`（引擎未运行）。预检本身失败（信令错误/关闭）→
   `FlowError::Link`。
+- L3 的 `auto` 回退（mxpyrd 失败 → 旧 WS 成功）不改变 `last_report()` 的 L3 成功记录；
+  回退原因（mxpyrd 的错误文本）单独放在 `last_relay_fallback()`，最终传输用
+  `connection.is_mxpyrd()` 判断。`last_report()` 仍只记录该级整体结果。
 
 `connect_peer_as_offerer` 的保证：
 
 - 与 `connect_peer` 同一套参数校验、`lookup` 预检、回落计划/超时、`last_report()` 与
   错误模型；唯一区别是角色：L2/L4 总是 offerer（`create_offer` → 发 `rtc_offer` →
-  等 `rtc_answer`），L3 总是 `offer_relay_token`（取 token → 发 `relay_token` →
-  连 `/relay`），不按 `device_id` 字典序选举。
+  等 `rtc_answer`），L3 总是**发 token 的一方**（取 token → 发 `relay_token` →
+  mxpyrd viewer / legacy `/relay`），不按 `device_id` 字典序选举。
 - 与 `accept_incoming` 配对时，控制端 `device_id` 可大于被控端（真实「被控端」场景）。
 - 对等双端并发仍用 `connect_peer`：若双方都调 `connect_peer_as_offerer` 会同时 offer，
   不是受支持的用法。
@@ -286,7 +300,8 @@ pub struct IncomingConnection {
   （`level:"turn"`）、L3 `relay_token`；`timeout` 内没有 → `Ok(None)`。
 - 收到后**强制作为 answerer**（不按 `device_id` 重新选举）：L2/L4 复用 `connect_peer`
   的 SDP 交换 + DataChannel 等待；L4 answerer 同样先 `POST /api/turn-credentials`；
-  L3 直接用 `relay_token` 连 `/relay`。
+  L3 用 `relay_token` 作为 **mxpyrd host**（`register_host` → `incoming` →
+  `accept_session` → `RELAY`/`RELAY_ACK`）；auto 失败时回退旧 `/relay`。
 - 只接受 `FlowConfig::connect.plan()` 内的层级；普通聊天、`rtc_answer`、未知 `level`、
   缺字符串 `sdp` 的 offer、以及被禁用层级的请求都被忽略并按到达顺序缓存（之后
   `recv_signal()` 可取回），不会误接。
@@ -313,19 +328,24 @@ pub enum Message {
 
 pub enum Connection {
     Rtc(RtcConnection),          // L2 P2P 或 L4 TURN（看 level()）
-    Relay(RelayConnection),      // L3 /relay
+    Relay(RelayConnection),      // L3 旧 WS /relay（legacy / auto 回退）
+    Mxpyrd(MxpyrdConnection),    // L3 mxpyrd 原生帧（9585/TCP 同端口，默认）
+    Lan(LanConnection),          // L1 局域网直连（9587/TCP）
 }
 
 impl Connection {
     pub fn level(&self) -> Level;                  // P2p / TcpRelay / Turn
     pub fn transport_label(&self) -> &'static str; // "P2P 直连" / "TCP 中继" / "TURN 中继"
     pub fn is_rtc(&self) -> bool;
-    pub fn is_relay(&self) -> bool;
+    pub fn is_relay(&self) -> bool;               // Relay | Mxpyrd（都是 L3）
+    pub fn is_mxpyrd(&self) -> bool;
     pub fn is_closed(&self) -> bool;
     pub fn as_rtc(&self) -> Option<&RtcConnection>;
     pub fn as_rtc_mut(&mut self) -> Option<&mut RtcConnection>;
-    pub fn as_relay(&self) -> Option<&RelayConnection>;
+    pub fn as_relay(&self) -> Option<&RelayConnection>;       // 仅旧 WS
     pub fn as_relay_mut(&mut self) -> Option<&mut RelayConnection>;
+    pub fn as_mxpyrd(&self) -> Option<&MxpyrdConnection>;
+    pub fn as_mxpyrd_mut(&mut self) -> Option<&mut MxpyrdConnection>;
 
     pub async fn send_text(&mut self, text: &str) -> Result<(), FlowError>;
     pub async fn send_bytes(&mut self, data: &[u8]) -> Result<(), FlowError>;
@@ -342,7 +362,12 @@ impl Connection {
   `ConnectionState` / `ChannelOpen` 等事件；`ChannelClose` / `Closed` / 流结束 →
   `Ok(None)`；`Failed` → `FlowError::ConnectionFailed`。
 - **Relay（L3）**：见 §5 的 1 字节标记；`recv()` 读 `recv_raw()` 后解码。
-- `recv_timeout` 是取消安全的（RTC 的 mpsc 与中继的 WebSocket 读取都不会丢已到达消息）。
+- **Mxpyrd（L3）**：见 §5 的 `tag || len || payload` 帧；`send_text` / `send_bytes` 与
+  `recv()` 的 `Message::Text` / `Message::Bytes` 语义和 RTC 一致。`level()` 仍是
+  `TcpRelay`、`transport_label()` 仍是 `"TCP 中继"`；`is_relay()` 为 `true`、
+  `is_mxpyrd()` 为 `true`，而 `as_relay()` 返回 `None`（旧 WS 专属）。
+- `recv_timeout` 是取消安全的（RTC 的 mpsc、旧中继的 WebSocket 读取与 mxpyrd 的
+  `mpsc` + 持久缓冲都不会丢已到达消息）。
 - `RtcConnection` 暴露 `peer() -> &RtcPeer`（事件流 / 媒体轨 / SDP 调试等高级用法）。
 - **关闭与清理**：`close().await` 幂等。`RtcConnection` / 探针内部的 `RtcPeer` 在 `Drop`
   时若尚未关闭会 spawn 一个任务调用 `RtcPeer::close()`（webrtc-rs 的 driver task 只有
@@ -400,13 +425,43 @@ answerer（等 `rtc_offer` → `accept_offer` → 发 `rtc_answer`）。两端�
 
 ### 4.3 L3 relay token
 
-- 复用 `sglink_link::pair_via_signal(&mut signal, &relay, peer_id)`：字典序较小者
-  `POST /api/relay-token` → 发 `RelayTokenOffer`（`{"type":"relay_token",...}`）→
-  `connect_with_token`；较大者等 `relay_token` → `connect_with_token`。
+`relay_token` 信令（`RelayTokenOffer`：`{"type":"relay_token","token":"..."}`）只负责
+把两端共享的**同一个随机 token** 传给 answerer；真正的传输按
+`FlowConfig::relay_proto` 选择：
+
+- **角色**：offerer（`connect_peer_as_offerer`，或 `connect_peer` 中 `device_id` 字典序
+  较小者）是 **viewer**；answerer（`accept_incoming`，或 `connect_peer` 的较大者）是
+  **host**。等待 L2/L4 SDP 时先收到对端 `relay_token` 的 backlog 一侧自动成为 host
+  （与旧 `pair_via_signal` / accept 侧一致）。
+- **token 获取**（offerer）：先 `POST /api/relay-token`（与 legacy 共用的单次 token，
+  这样 auto 回退旧 WS 仍有效）。若服务端已经 `--legacy-relay off`（`/api/relay-token`
+  返回 404/405/410）且协议不是强制 legacy，则 offerer **本地生成** 64 位十六进制随机
+  token（32 字节熵）——mxpyrd 房间键只需要两端共享随机 token，不依赖服务端签发。
+  offerer 发 `relay_token` 信令（`delivered == 0` → `device_offline` 错误）。
+- **房间键**：`sha256("mxpyrd-room-v1\0" + "sglink" + "\0" + token)` 的小写十六进制
+  （`mxpyrd_room_key(token)`，room 常量 `MXPYRD_ROOM = "sglink"`；与 mxpyrd 客户端
+  `Config.roomKey` 一致）。两端从同一 token 得到同一 64 字符键。
+- **viewer（offerer）**：`connect_viewer(addr, key, "relay", None)` → 收 `paired` →
+  发 `RELAY` → 收 `RELAY_ACK` → `Pipe`。host 还没注册时服务器回 `offline`，viewer 按
+  `MXPYRD_VIEWER_RETRY_INTERVAL`（200ms）重试到该级预算用完。
+- **host（answerer）**：`register_host(addr, key, instance, None)`（instance 用本机
+  `device_id`）→ 等 `incoming`（带 `sid`）→ `accept_session(addr, key, sid)` →
+  等 `RELAY` → 回 `RELAY_ACK` → `Pipe`。等 `incoming` / `RELAY` 用剩余预算做读超时。
+- **服务器地址**：信令 endpoint 的 `host:port` 部分（`ResolvedFlowConfig::mxpyrd_addr`；
+  TLS 信令 endpoint 也去掉 scheme，mxpyrd 是 9585/TCP 裸帧不走 TLS）。
+- **预算**：整体 deadline = `ConnectConfig::timeout_for(TcpRelay)` 留 10%（最多 150ms）
+  余量；`auto` 的 mxpyrd 子预算 = 该级超时的 3/5，剩下时间留给 legacy 回退；强制
+  `mxpyrd` 用满。全部握手在 `tokio::task::spawn_blocking` 里复用
+  `sglink_relay::mxpyrd` 的阻塞客户端助手，切到 `Pipe` 后交给专属线程做裸字节搬运。
+- **回退**：`auto` 下 mxpyrd 失败（非 `offline` 的服务器错误、协议错误/HTTP 400 之类、
+  超时）→ 把 `mxpyrd failed: <原因>` 写入 `FlowClient::last_relay_fallback()` 的可观测槽
+  → 用**同一个 token** `RelayClient::connect_with_token` 连旧 WS `/relay?token=`。
+  `mxpyrd` 强制模式失败即该级失败（不回退）；`legacy` 强制模式完全不试 mxpyrd。
+  若两边都失败，probe 错误文本同时包含 mxpyrd 与 legacy 两条原因（进
+  `last_report().attempts[].detail`）。
 - **暂存复用**：若在 L2/L4 等待 SDP 期间已经收到对端的 `relay_token`（例如 offerer 的 L2
-  快速失败先进入 L3），它会被暂存进 flow backlog。进入 L3 时先查 backlog：有就直接
-  `relay.connect_with_token(token)`，不再等第二次；没有才调 `pair_via_signal`。
-  这样 L2→L3 回落时不会因为信令被提前消费而互相等死。
+  快速失败先进入 L3），它会被暂存进 flow backlog。进入 L3 时先查 backlog：有就直接作为
+  host 用该 token，不再等第二次；这样 L2→L3 回落时不会因为信令被提前消费而互相等死。
 
 ### 4.4 等待期间的 backlog 与回落
 
@@ -441,13 +496,15 @@ answerer（等 `rtc_offer` → `accept_offer` → 发 `rtc_answer`）。两端�
 |---|---|---|
 | `{"type":"rtc_offer","sdp":"..."}`（无 `level`） | L2 `P2p` | `accept_offer` → 回 `rtc_answer`（无 level）→ 等 `ChannelOpen` |
 | `{"type":"rtc_offer","sdp":"...","level":"turn"}` | L4 `Turn` | 先 `POST /api/turn-credentials` → `RtcConfig::l4_url`（`Relay`）→ 同上（answer 带 `level:"turn"`） |
-| `{"type":"relay_token","token":"..."}`（`RelayTokenOffer`） | L3 `TcpRelay` | `relay.connect_with_token(token)` 连 `/relay` |
+| `{"type":"relay_token","token":"..."}`（`RelayTokenOffer`） | L3 `TcpRelay` | 作为 mxpyrd **host**：`register_host` → `incoming` → `accept_session` → `RELAY`/`RELAY_ACK` → `Connection::Mxpyrd`；auto 失败回退旧 `/relay`（`Connection::Relay`） |
 
 - **不重新选举角色**：`connect_peer` 的 offerer 由 `device_id` 字典序决定；`accept_incoming`
   收到 offer 后直接作为 answerer 应答（`exchange_rtc` 的 answerer 分支抽成
   `answer_rtc_offer`，与 `connect_peer` 共用）。L4 answerer 与 `connect_peer` 一样先取
   `/api/turn-credentials` 凭据。控制端可用 `connect_peer_as_offerer` 强制 offerer
-  （L2/L4 `create_offer`；L3 `offer_relay_token`），因此被控端 `device_id` 更小时也能接。
+  （L2/L4 `create_offer`；L3 发 `relay_token` 并作为 viewer），因此被控端 `device_id`
+  更小时也能接。入站 L3 只用 `relay_token`（`classify_incoming` 不关心它是 mxpyrd 还是
+  legacy）。
 - **候选判定**：`classify_incoming` 只认上表三种；`is_incoming_candidate` 再要求层级在
   `ConnectConfig::plan()` 内。其它信令（聊天 / `rtc_answer` / 未知 level / 缺 `sdp` /
   被禁用层级）进 flow backlog（按到达顺序），不丢也不误接。
@@ -460,11 +517,13 @@ answerer（等 `rtc_offer` → `accept_offer` → 发 `rtc_answer`）。两端�
   `POST /api/turn-credentials`（`last_turn_credentials()` 可观测；测试断言 username 以
   `:bob` 结尾）。
 
-## 5. 中继帧 framing（`Connection::Relay`）
+## 5. L3 中继帧 framing（`Connection::Relay` 与 `Connection::Mxpyrd`）
+
+### 5.1 旧 WS `/relay`（`Connection::Relay`，legacy）
 
 `/relay` 是透明二进制 WebSocket 管道（`sglink-link` 用 `LinkMessage::to_frame()` 或裸
-`send_raw`）。为了让统一句柄在 L3 上也能区分文本/二进制，`Connection::Relay` 的
-`send_text` / `send_bytes` 在原始帧前加 1 字节标记：
+`send_raw`），**每个 WebSocket 消息就是一个边界**。为了让统一句柄在 L3 上也能区分
+文本/二进制，`Connection::Relay` 的 `send_text` / `send_bytes` 在原始帧前加 1 字节标记：
 
 | 标记 | 含义 |
 |---|---|
@@ -475,6 +534,26 @@ answerer（等 `rtc_offer` → `accept_offer` → 发 `rtc_answer`）。两端�
 - 首字节为 `0x01` 但后续不是合法 UTF-8 → `FlowError::Protocol`。
 - 需要直接收发 `LinkMessage`（Media/Input/Chat/…）时用 `Connection::as_relay_mut()`；
   **不要混用**两种 framing（裸 `LinkMessage` 帧首字节是 ULEB128 长度，可能被误判为标记）。
+
+### 5.2 mxpyrd 裸管道（`Connection::Mxpyrd`）
+
+mxpyrd 切中继后是**裸 TCP 字节流**，没有消息边界。`Connection::Mxpyrd` 在管道上再包
+一层与 L1 相同的帧（`tag(1) || length(u32 BE) || payload`）：
+
+| 字段 | 含义 |
+|---|---|
+| `tag = 0x01`（`MXPYRD_TEXT_TAG`） | 后接 UTF-8 文本（`Message::Text`） |
+| `tag = 0x02`（`MXPYRD_BYTES_TAG`） | 后接任意二进制（`Message::Bytes`） |
+| `length` | `u32` 大端负载长度；单条最大 `MXPYRD_MAX_MESSAGE = 16 MiB` |
+
+- `send_text` / `send_bytes` 各写一条完整帧；`recv()` 拼出完整帧再返回一条 `Message`
+  （未知 tag → `FlowError::Protocol`；超长 → `FlowError::Protocol`）。
+- **安全**：`as_mxpyrd_mut()` 只暴露 `send_text/send_bytes/recv/close` 这些带 framing 的
+  方法，没有“裸写管道”的入口；想直接收发 `LinkMessage` 字节时用 `send_bytes` 把
+  `LinkMessage::to_frame()` 结果作为二进制负载。
+- 帧格式是 flow 私有约定（与 LAN 的 `tag || len || payload` 相同）——**Web/其它语言**
+  客户端接入 mxpyrd 时必须实现同样的 framing；它不是 mxpyrd 的帧协议（握手帧才是
+  mxpyrd 的 `protocol::{Frame, read_frame, write_frame}`）。
 - RTC 侧没有这层标记：直接映射 DataChannel 的文本/二进制。
 
 ## 6. 四级回落行为与报告
@@ -483,7 +562,7 @@ answerer（等 `rtc_offer` → `accept_offer` → 发 `rtc_answer`）。两端�
 |---|---|---|
 | L1 `LanDirect` | `FlowConfig::lan_target` 已设 → `lan_connect(target, lan_code, local_id)`（6 位码握手）；未设 → `Err(UnimplementedLevel)` | `Connection::Lan`，`level() == LanDirect` |
 | L2 `P2p` | `RtcConfig::l2(stun_host)`（或 `l2_rtc` 覆盖）→ SDP 交换 → `ChannelOpen` | `Connection::Rtc`，`level() == P2p` |
-| L3 `TcpRelay` | 复用暂存 `relay_token` 或 `pair_via_signal` → `/relay` 配对 | `Connection::Relay` |
+| L3 `TcpRelay` | 经信令取/发 `relay_token`；`auto` 先 mxpyrd（viewer/host 握手），失败回退旧 `/relay`；`mxpyrd`/`legacy` 强制对应一条 | `Connection::Mxpyrd`（或 auto 回退后的 `Connection::Relay`） |
 | L4 `Turn` | `/api/turn-credentials` → `RtcConfig::l4_url`（`Relay`）→ SDP 交换（`level:"turn"`）→ `ChannelOpen` | `Connection::Rtc`，`level() == Turn` |
 
 - 计划/超时/禁用/强制全部由 `sglink_connect::ConnectConfig` 决定（`connect_with` +
@@ -496,6 +575,10 @@ answerer（等 `rtc_offer` → `accept_offer` → 发 `rtc_answer`）。两端�
   `turn credentials request returned HTTP 503: {...}`）。
 - 全部失败：`FlowError::ConnectFailed(report)`，`Display` 形如
   `connection failed at every level: L1 局域网直连=失败 (...); L2 P2P 直连=超时 (...); ...`。
+- L3 的 auto 回退成功时，L3 仍是 `Succeeded`（report 不区分传输，回退原因见
+  `FlowClient::last_relay_fallback()`）；`mxpyrd` 强制失败、`legacy` 不可用等错误文本都
+  进 `attempts[].detail`（例如 `mxpyrd failed: protocol: ...` 或
+  `mxpyrd failed: ...; legacy /relay fallback failed: ...`）。
 
 ## 7. 测试
 
@@ -507,19 +590,26 @@ cargo clippy -p sglink-flow --all-targets -- -D warnings
 cargo fmt -p sglink-flow -- --check
 ```
 
-最近一次结果：**32 unit + 16 e2e + 4 L4(mock TURN) + 2 TLS + 3 doctest = 57 passed, 0 failed**
-（`cargo test -p sglink-flow`；e2e 约 1.1s、L4 约 2.1s、TLS 约 6s）。
+最近一次结果：**43 unit + 6 code_auth + 16 e2e + 4 L4(mock TURN) + 4 LAN + 10 mxpyrd
++ 2 TLS + 3 doctest = 88 passed, 0 failed**（`cargo test -p sglink-flow`；e2e 约 8s、
+L4 约 2s、mxpyrd 约 1.4s、TLS 约 6s）；同轮 `cargo test -p sglink-link` 为
+**13 unit + 10 relay + 9 signal + 2 TLS + 1 TLS-env + 4 doctest = 39 passed**。
 clippy / fmt 干净。
 
-### 7.1 单元测试（`src/**`，32 个）
+### 7.1 单元测试（`src/**`，43 个）
 
 - `config`：authority → host 提取（含 `[::1]`）、TURN URL 是否带主机、默认 host / 凭据地址
   推导、`stun_host` / `turn_host` / `turn_url` / `turn_credentials_url` 覆盖、默认 L2 配置
   （`stun:<host>:9585` + 策略 `All` + 无 TURN 凭据）与 `l2_rtc` 覆盖、L4 配置（`Relay` +
   临时凭据 + URL 选择）、`turn_request_body` name 校验、`Endpoint` builder；
-  TLS endpoint（`wss://` / `https://`）推导 `https://` TURN 凭据地址、`with_tls_extra_ca`。
+  TLS endpoint（`wss://` / `https://`）推导 `https://` TURN 凭据地址、`with_tls_extra_ca`；
+  `RelayProto::parse` / `.name()` 与别名、`with_relay_proto` 覆盖、`mxpyrd_addr()` 从
+  `wss://host:port` / `127.0.0.1:9585` / `[::1]:9585` 取 authority。
 - `connection`：中继 `0x01` / `0x02` 标记往返（含空 payload）、未知标记 / 空帧按原始
   `Bytes`、非法 UTF-8 文本 → `Protocol`、层级中文文案。
+- `mxpyrd`：房间键公式（`sha256("mxpyrd-room-v1\0"+"sglink"\0+token)`，64 位十六进制，
+  room 不同 / token 不同 → 键不同，room 首尾空白 trim）、本地随机 token（64 位 hex、唯一）、
+  `MxpyrdConnectError` 的 Display。
 - `flow`：L2 payload 恰为 `type`+`sdp`；L4 payload 带 `level:"turn"`；RTC 信令谓词
   （peer / type / level）；无关信令不匹配；`sdp` 字段校验；入站分类（只认 L2/L4
   `rtc_offer` 与 `relay_token`，拒绝 `rtc_answer` / 聊天 / 未知 level / 缺 sdp）与
@@ -535,11 +625,14 @@ clippy / fmt 干净。
 夹具：`RunningServer::start_with(ServerConfig { role: Role::Signal, bind_signal: 127.0.0.1:0, ..Default::default() }, ServerOptions { db_path: ":memory:", ..Default::default() })`
 → `signal_addr()` 随机端口；不读 `SGLINK_*` 环境变量、不落盘。两端各注册一个
 `FlowClient` 后 `tokio::join!(alice.connect_peer("bob"), bob.connect_peer("alice"))`。
+本文件用 `RelayTcp::Off`（没有 mxpyrd 分派），所有 flow 测试客户端显式
+`RelayProto::Auto` → L3 都会先尝试 mxpyrd、失败后回退旧 WS `/relay`；因此下表的
+`Connection::Relay` 断言在 WP19k 后仍然成立（mxpyrd 路径的测试见 §7.5）。
 
 | 测试 | 覆盖 |
 |---|---|
 | `l2_p2p_connects_and_exchanges_text_and_bytes` | L1 失败 → L2 WebRTC（`RtcConfig::loopback()` 覆盖，同一套 SDP 交换/DataChannel）→ 双向文本 + 二进制；`Connection::Rtc`、`level == P2p`、`transport_label == "P2P 直连"`；报告 `attempts = [L1 Failed, L2 Succeeded]`、`final_level = P2p`、`to_json()` |
-| `l3_tcp_relay_when_l2_disabled` | 禁用 L2 → L1 失败 → L3 `pair_via_signal` → `/relay`；双向文本 + 二进制；对端 close 后 `recv_timeout` 返回 `Ok(None)`；报告无 L2 记录 |
+| `l3_tcp_relay_when_l2_disabled` | 禁用 L2 → L1 失败 → L3 auto（mxpyrd 失败 → 回退旧 `/relay`）→ `Connection::Relay`；双向文本 + 二进制；对端 close 后 `recv_timeout` 返回 `Ok(None)`；报告无 L2 记录 |
 | `l2_failure_on_answerer_falls_back_to_l3` | answerer 的 L2 指向不可达 STUN（`192.0.2.1`），gathering 在 500ms 预算内未完成 → L2 超时 → 两端自动回落 L3；报告含 L2 TimedOut + L3 Succeeded |
 | `l2_failure_on_offerer_stashes_relay_token_for_l3` | offerer 的 L2 因非法 UDP 绑定立即失败 → 先进入 L3 发 `relay_token`；answerer 还在 L2 等 `rtc_offer`，把它暂存；answerer L2 超时后从 backlog 复用该 token → 两端 L3 成功（覆盖 §4.3 暂存路径） |
 | `flow_clients_can_connect_again_after_closing_a_relay_connection` | 同一对 `FlowClient` 关闭 L3 连接后再次 `connect_peer`：信令连接保持、backlog/槽清空、报告刷新、消息可收发 |
@@ -549,11 +642,11 @@ clippy / fmt 干净。
 | `accept_incoming_times_out_without_any_signal` | 无入站信号：`accept_incoming(300ms)` → `Ok(None)`（约 300ms 返回，< 3s） |
 | `accept_incoming_ignores_unrelated_signals_and_caches_them` | 先发其它 peer 聊天 / 迟到 `rtc_answer` / 未知 level / 缺 sdp / 计划外 L4 offer（bob 仅 `force_level(P2p)`）→ 均被忽略且 `recv_signal_timeout` 按序取回；随后真正 L2 offer 仍接上 |
 | `accept_incoming_handles_sequential_connections` | 同一对 `FlowClient` 连续两轮 `alice.connect_peer` + `bob.accept_incoming` → 两轮都 L2 成功、收发正常 |
-| `accept_incoming_answers_l3_relay_token` | 被动接收 L3：禁用 L2 → alice 发 `relay_token` → bob `accept_incoming` 用它连 `/relay` → 双向文本/二进制 |
+| `accept_incoming_answers_l3_relay_token` | 被动接收 L3：禁用 L2 → alice 发 `relay_token` → bob `accept_incoming` 用它作 host（auto 回退 `/relay`）→ 双向文本/二进制 |
 | `accept_incoming_falls_back_to_l3_after_l2_answer_times_out` | accept 侧 L2 应答 500ms 超时（不可达 STUN）→ `accept_incoming` 继续等待 → 承接 alice 回落的 `relay_token` → 两端 L3 成功 |
 | `accept_incoming_reports_last_answer_error_after_timeout` | 收到 offer 但应答失败（非法 UDP 绑定）、之后无新请求 → 等到 `timeout` 后返回最后一次失败原因（非 `Ok(None)`）；发起方单级 L2 失败返回 `ConnectFailed` |
 | `forced_offerer_connects_to_smaller_id_acceptor` | 发起方 id 更大（"zoe" > "alex"）：`zoe.connect_peer_as_offerer("alex")` 强制 offerer + `alex.accept_incoming` → L2 成功、双向收发；报告 `[L1 Failed, L2 Succeeded]` |
-| `forced_offerer_connects_to_smaller_id_acceptor_l3` | 同上但禁用 L2 → L3 `offer_relay_token`（强制 offerer）→ 被控端 `accept_incoming` 用 `relay_token` 配对成功 |
+| `forced_offerer_connects_to_smaller_id_acceptor_l3` | 同上但禁用 L2 → L3 发 `relay_token`（强制 offerer/viewer）→ 被控端 `accept_incoming` 用 `relay_token` 作 host 配对成功（auto 回退旧 `/relay`） |
 
 ### 7.3 L4（`tests/l4_mock_turn.rs` + `tests/support/mock_turn.rs`，4 个）
 
@@ -588,7 +681,28 @@ username 动态派生密码**（`sglink_server::turn_password(secret, username)`
 另在 `src/http.rs` 的单元测试里直接对 `fetch_turn_credentials("https://...")` 验证
 额外 CA 成功 / 错 CA 失败（见 §7.1）。**未做真实公网 / nginx TLS 实测**（见 §11）。
 
-### 7.5 测试说明
+### 7.5 mxpyrd 原生帧（`tests/relay_mxpyrd_e2e.rs`，10 个）
+
+夹具：`RunningServer::start_with_relay_tcp_mode(config, options, RelayTcp::SamePort)` →
+9585 同端口：首字节 `0x00` 走 mxpyrd 状态机，其余按 HTTP/WS 交给 axum（`/ws`、`/health`）。
+`start_with(...)`（`RelayTcp::Off`）模拟尚未启用 mxpyrd 的旧 server。所有 flow 测试客户端的
+`FlowConfig` 都显式 `.with_relay_proto(RelayProto::Auto)`（不依赖进程环境变量
+`SGLINK_RELAY_PROTO`）。
+
+| 测试 | 覆盖 |
+|---|---|
+| `mxpyrd_l3_connect_peer_exchanges_text_and_bytes` | SamePort + 强制 mxpyrd：`connect_peer` 双端 → alice(offerer)=viewer、bob(answerer)=host → 双方 `Connection::Mxpyrd`、`level()==TcpRelay`、`transport_label=="TCP 中继"`、`is_relay() && is_mxpyrd()`、`as_relay().is_none()`、`as_mxpyrd().is_some()`；报告 L3 Succeeded、无回退记录；双向文本+二进制；`recv_timeout(150ms)` 超时后连接仍可用；`close()` 后对端 `recv_timeout` 返回 `Ok(None)`、关闭后 `send_bytes` 报错 |
+| `mxpyrd_forced_offerer_connects_to_accept_incoming` | `zoe`(>"alex") `connect_peer_as_offerer` → viewer + `alex.accept_incoming` → host：双方 `Connection::Mxpyrd`、`IncomingConnection.peer_id=="zoe"`、双向收发 |
+| `mxpyrd_viewer_retries_until_host_registers` | offerer 先发 token 并 `connect_viewer`（host 还没注册 → `offline`），host 延迟 700ms 才 `accept_incoming`；viewer 每 200ms 重试到成功（耗时 ≥700ms）→ 双向收发 |
+| `mxpyrd_auto_prefers_native_when_server_supports_it` | `RelayProto::Auto` + SamePort：双端直接 `Connection::Mxpyrd`，`last_relay_fallback()` 为 `None` |
+| `mxpyrd_auto_falls_back_to_legacy_ws` | `Auto` + 旧 server（`Off`）：mxpyrd 失败 → `last_relay_fallback()` 含 mxpyrd 原因 → 双端 `Connection::Relay` 旧 WS 成功、双向收发；报告 L3 Succeeded |
+| `mxpyrd_legacy_forced_uses_ws_relay` | `RelayProto::Legacy` + SamePort：双端 `Connection::Relay`（`!is_mxpyrd()`）、无回退记录 |
+| `mxpyrd_works_with_legacy_relay_disabled` | SamePort + `ServerOptions { legacy_relay: false }`（`/api/relay-token` 与 WS `/relay` 均 410）：`Auto` 本地生成随机 token → 双端 `Connection::Mxpyrd` 成功，无回退 |
+| `mxpyrd_forced_fails_when_server_has_no_mxpyrd` | `RelayProto::Mxpyrd` + 旧 server（L1/L2/L4 禁用）：双端 `FlowError::ConnectFailed`，L3 记录 `Failed` 且 detail 含 `mxpyrd`，`last_relay_fallback()` 为 `None`（不回退） |
+| `mxpyrd_forced_times_out_when_host_never_accepts` | 对端在线但从不接单：viewer 按 200ms 重试到 L3 预算（1.5s 级超时 → 约 1.3s），返回 `ConnectFailed`，L3 Failed detail 含 `offline` / `timed out` |
+| `mxpyrd_wrong_room_key_cannot_pair` | 直接对 SamePort 服务器用 `sglink_relay::mxpyrd`：host 用 token-a 键注册、viewer 用 token-b 键 → viewer 报 `offline`、host 等不到 `incoming`（读超时） |
+
+### 7.6 测试说明
 
 - **L2 本机测试用 `RtcConfig::loopback()` 覆盖**：本机没有 9585/UDP STUN 服务，
   默认 `RtcConfig::l2("127.0.0.1")` 的 STUN 无法响应。默认 L2 配置构造（`stun:<host>:9585`、
@@ -601,7 +715,10 @@ username 动态派生密码**（`sglink_server::turn_password(secret, username)`
   STUN 触发 accept 侧 L2 应答 500ms 超时，随后由发起方回落的 `relay_token` 在剩余 10s
   accept 窗口内被接收；强制 offerer 测试用 "zoe"（发起方，字典序更大）与 "alex"（被控端）
   验证与 `device_id` 顺序无关。e2e + L4 连续跑 3 次均通过（不 flake）。
-- 全部测试不读 `SGLINK_*` 环境变量；`ServerOptions { db_path: ":memory:" }` 不落盘。
+- 测试的 L3 协议由 `FlowConfig::with_relay_proto(...)` 显式给出（`RelayProto::Auto` /
+  `Mxpyrd` / `Legacy`），不依赖 `SGLINK_RELAY_PROTO`；只有生产路径在
+  `FlowConfig::relay_proto == None` 时读取该环境变量。
+  `ServerOptions { db_path: ":memory:" }` 不落盘。
 
 ## 8. 设计 / 实现要点
 
@@ -615,12 +732,24 @@ username 动态派生密码**（`sglink_server::turn_password(secret, username)`
 - **不丢信令**：flow 级 backlog + `wait_for_signal`；L3 进入时先复用暂存 token。
 - **被动接收复用同一条建连路径**：`accept_incoming` 把收到的 `rtc_offer` 直接交给
   `establish_rtc(..., Some(&offer))`（强制 answerer 的 `answer_rtc_offer`）；L4 仍走
-  `obtain_turn_credentials`；L3 用 `relay.connect_with_token`。`connect_peer` 的路径
-  （`exchange_rtc` 按字典序选举）不受影响。
+  `obtain_turn_credentials`；L3 用 `relay_token` 作为 host（`open_relay_with_token(..., viewer=false)`）。
+  `connect_peer` 的路径（`exchange_rtc` 按字典序选举）不受影响。
 - **角色模式**：`RoleMode::{Auto, Offerer}` 经 `probe_level` 传入 `exchange_rtc` /
   `establish_relay`；`connect_peer` 用 `Auto`（字典序），`connect_peer_as_offerer`
-  用 `Offerer`（L3 直接 `offer_relay_token`），`accept_incoming` 用
+  用 `Offerer`（L3 发 `relay_token` 并作为 viewer），`accept_incoming` 用
   `establish_rtc(..., Some(&offer))` 强制 answerer。
+- **L3 mxpyrd 封装**：握手复用 `sglink_relay::mxpyrd` 的阻塞 `FrameIo` 助手
+  （`connect_viewer` / `register_host` / `accept_session`）并放进
+  `tokio::task::spawn_blocking`；切中继后的阻塞 `Pipe` 由专属 std 线程持有，读按 5ms
+  短超时轮询、每轮先处理 `mpsc` 写请求；异步侧用 `tokio::sync::mpsc` 事件通道 + 持久
+  接收缓冲拼帧（`tag || len || payload`）。因此 `recv()` / `recv_timeout()` 是取消安全的。
+- **L3 重试 / 预算 / 回退**：viewer 收到 `server: offline`（host 未注册）每 200ms 重试；
+  `relay_deadlines` 用 L3 级超时留余量，`auto` 的 mxpyrd 子预算占 3/5，失败原因写
+  `Shared::relay_fallback` → `FlowClient::last_relay_fallback()`，再用同一 token
+  `connect_with_token` 回退旧 WS；强制 mxpyrd 不回退，强制 legacy 不试 mxpyrd。
+- **token 来源**：优先 `POST /api/relay-token`（legacy 与 mxpyrd 共用 token，保证 auto
+  回退有效）；legacy 端点被服务端关闭（404/405/410）时 offerer 本地生成随机 token
+  （mxpyrd 不校验 token，只要两端派生出同一房间键）。
 - **入站候选 / backlog**：`classify_incoming` + `ConnectConfig::plan()` 过滤；无关信令
   进 flow backlog；`accept_incoming` 开始先复用 backlog 里已有的候选。
 - **L4 才取 TURN 凭据**（符合 v7）：L2 的 `RtcConfig::l2` 不含 TURN 用户名/凭据；
@@ -644,9 +773,11 @@ packages/core/sglink-flow/
 │   ├── connection.rs # Connection / RtcConnection / Message / 中继帧标记与编解码
 │   ├── error.rs      # FlowError + ConnectReport 汇总
 │   ├── flow.rs       # FlowClient / Shared / 探针（L2、L3、L4）/ 信令谓词与 backlog
-│   └── http.rs       # 手写 HTTP POST + TurnCredentials + chunked 解析
+│   ├── http.rs       # 手写 HTTP POST + TurnCredentials + chunked 解析
+│   └── mxpyrd.rs     # L3 mxpyrd 原生帧客户端：房间键、viewer/host 握手、阻塞 Pipe 线程、MxpyrdConnection
 └── tests/
     ├── e2e.rs               # 真实 sglink-server 回环：L2 / L3 / L2→L3 回落 / 重连 / 预检 / 非法 peer_id / accept_incoming / 强制 offerer（16）
+    ├── relay_mxpyrd_e2e.rs  # L3 mxpyrd（SamePort）+ legacy 回退 / 强制协议 / 重试 / 超时 / 错键（10）
     ├── l4_mock_turn.rs      # L4 mock TURN 端到端 + TURN 未配置 + accept_incoming L4 + 强制 offerer L4（4）
     ├── tls_e2e.rs           # wss/https + 自签 CA + TLS 终结代理：L3 中继与 L4 TURN 凭据（2）
     └── support/
@@ -659,8 +790,10 @@ packages/core/sglink-flow/
 
 - 许可：**AGPL-3.0-or-later**（与仓库一致；所有源文件首行带 SPDX 头）。
 - 运行时依赖（crate 内部）：`sglink-connect`、`sglink-link`（TLS 复用其 `tls` 模块）、`sglink-rtc`、
-  `serde` / `serde_json`、`thiserror`、`tokio`（`net` / `rt` / `macros` / `time` / `sync` /
-  `io-util`）。**没有引入新的第三方运行时 crate**。
+  `sglink-relay`（mxpyrd 帧协议 + 客户端助手/`Pipe`，WP19k 起）、`serde` / `serde_json`、
+  `thiserror`、`tokio`（`net` / `rt` / `macros` / `time` / `sync` / `io-util`）、`sha2`
+  （房间键）、`rand`（legacy 端点关闭时的本地 token）。`sha2` / `rand` 已在 workspace
+  依赖与 `Cargo.lock` 中（`sglink-relay` 也使用），**没有引入新的第三方 crate**。
 - dev-dependencies：`sglink-server`（端到端测试）、`tokio` 的 `rt-multi-thread`、
   `rcgen`（测试 CA / 证书）、`rustls` / `tokio-rustls`（TLS HTTP 测试服务器）、`tempfile`
   （CA PEM 临时文件）、
@@ -698,8 +831,10 @@ packages/core/sglink-flow/
    （需要多个客户端或多个 `Endpoint`）。同一 `FlowClient` 可顺序重连 / 顺序 accept
    多条连接（已有测试）。
 7. **中继 framing 是 flow 私有约定**：`Connection::Relay` 的 `send_text` / `send_bytes`
-   带 `0x01` / `0x02` 标记；与直接 `LinkMessage` / `send_raw` 对端互通需使用
-   `as_relay_mut()` 并自行保持 framing 一致（见 §5）。
+   带 `0x01` / `0x02` 标记（WebSocket 消息即边界）；`Connection::Mxpyrd` 在裸管道上是
+   `tag(1) || len(u32 BE) || payload`。与直接 `LinkMessage` / `send_raw` 对端互通需使用
+   `as_relay_mut()` 并自行保持 framing 一致（见 §5）。其它语言客户端接 mxpyrd 时也必须
+   实现相同的 `tag||len||payload`。
 8. **仅 DataChannel**：`RtcConfig` 未开启媒体（`data_channel_only = true`）；媒体轨
    （`sglink-media` ↔ `sglink-rtc`）不在本 crate 范围。
 9. **TURN URL 推断**：服务端默认 `urls: ["turn:9586?transport=udp"]` 不含主机，客户端
@@ -732,3 +867,21 @@ packages/core/sglink-flow/
 16. **`accept_incoming` 与 stale offer**：同第 4 条的「无 session id」限制——上一次
     失败尝试残留的 `rtc_offer` 仍在 backlog / 信令队列里时，`accept_incoming` 会把它
     当作入站请求（无法区分新旧）。需要严格隔离时新建 `FlowClient`。
+17. **L3 mxpyrd 的已知限制（WP19k）**：
+    - 握手复用 `sglink_relay::mxpyrd` 的阻塞 `FrameIo` 助手（`spawn_blocking`）。若服务器
+      接受 TCP 后一直不回应，助手的阻塞读没有自带超时：async 探针会按 L3 预算返回，
+      但阻塞线程要等服务器 `pair_timeout` / socket 关闭才回收（最坏约 20–30s）。
+    - 切中继后的阻塞 `Pipe` 由单线程持有并轮询（读超时 5ms，每轮先处理写请求）：写请求
+      最迟约 5ms 被处理、读方向不受影响；对延迟极敏感的媒体路径应优先 L2/L4。
+    - mxpyrd 是明文裸 TCP（9585 同端口），不支持 TLS。TLS 信令 endpoint（例如 nginx
+      TLS 终结反代）下，mxpyrd 会连到 TLS 端口并失败 → `auto` 回退 legacy
+      `wss://<proxy>/relay`（仍可用）；若服务端同时 `--legacy-relay off`，则这种
+      TLS-only 反代部署下 L3 不可用（需要直连 9585 明文端口或后续增加 TLS 方案）。
+    - legacy 端点被服务端关闭（404/405/410）时 offerer 本地生成随机 token（仅 mxpyrd
+      有效）；此时 `legacy` 强制模式不可用，`auto` 若回退 legacy 也会失败（服务端已经
+      没有旧 WS 可回退）。
+    - 服务端旧 WS `/relay` 与 `/api/relay-token` 的最终删除/关闭由 `sglink-server` 的
+      `--legacy-relay off` 控制（不在本 crate 范围）；本 crate 只保证客户端优先 mxpyrd、
+      可回退、并能识别 404/405/410 后用本地 token 继续 mxpyrd。
+    - `auto` 回退原因记录在 `FlowClient::last_relay_fallback()`，不写进
+      `last_report()` 的成功 `AttemptRecord.detail`（成功时约定为 `None`）。

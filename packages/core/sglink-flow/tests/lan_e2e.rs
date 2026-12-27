@@ -9,7 +9,9 @@ use std::path::PathBuf;
 use std::time::Duration;
 
 use sglink_connect::{AttemptOutcome, Level};
-use sglink_flow::{Endpoint, FlowClient, FlowConfig, LanListener, Message, lan_connect};
+use sglink_flow::{
+    Endpoint, FlowClient, FlowConfig, LanListener, Message, RelayProto, lan_connect,
+};
 use sglink_rtc::RtcConfig;
 use sglink_server::{Role, RunningServer, ServerConfig, ServerOptions};
 
@@ -186,7 +188,7 @@ async fn connect_peer_with_lan_target_uses_l1() {
     let lan_addr = listener.local_addr().expect("addr");
     let accept_task = tokio::spawn(async move { listener.accept().await });
 
-    let alice_config = lan_config(FlowConfig::default())
+    let alice_config = lan_config(FlowConfig::default().with_relay_proto(RelayProto::Auto))
         .with_lan_target(lan_addr.to_string())
         .with_lan_code(CODE);
     let mut alice = register_with(addr, "alice", alice_config).await;
@@ -244,10 +246,10 @@ async fn connect_peer_falls_back_to_l2_when_l1_fails() {
     let dead_addr = dead.local_addr().expect("dead addr");
     drop(dead);
 
-    let alice_config = lan_config(FlowConfig::default())
+    let alice_config = lan_config(FlowConfig::default().with_relay_proto(RelayProto::Auto))
         .with_lan_target(dead_addr.to_string())
         .with_lan_code(CODE);
-    let bob_config = lan_config(FlowConfig::default());
+    let bob_config = lan_config(FlowConfig::default().with_relay_proto(RelayProto::Auto));
     let mut alice = register_with(addr, "alice", alice_config).await;
     let mut bob = register_with(addr, "bob", bob_config).await;
 

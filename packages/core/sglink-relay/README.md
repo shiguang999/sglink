@@ -59,12 +59,17 @@ cargo run -p sglink-relay --example mxpyrd_relay_e2e -- 127.0.0.1:9585 demo-room
 - `SGLINK_BIND_RELAY_TCP` 等价于 `--bind-relay-tcp`；`SGLINK_RELAY_MAX_SESSIONS` 设并发上限（0=不限）。
 - 独立二进制 `sglink-relay <addr>` 仍可把同一状态机当作独立中继跑（默认 `0.0.0.0:19090` 旧端口），
   `SGLINK_RELAY_PROTO=mxpyrd|legacy` 选择协议（默认 mxpyrd；legacy 为旧 `SGLINK-JOIN` 行协议）。
-- **9585/TCP 的 `GET /relay?token=…`（WebSocket）保持不变**，是给现有客户端的载具兼容层；
-  原生 mxpyrd 帧默认走 **9585/TCP**（与 HTTP/WS 同端口，首字节 0x00 分流）。两者共享 `RelayLoad`：WS 会话在 `status.n` 里计 1 次。
+- **9585/TCP 的 `GET /relay?token=…`（WebSocket）与 `POST /api/relay-token` 是 legacy 兼容层**：
+  原生 mxpyrd 帧默认走 **9585/TCP**（与 HTTP/WS 同端口，首字节 0x00 分流）；两者共享
+  `RelayLoad`（WS 会话在 `status.n` 里计 1 次）。`sglink-flow` 的 L3 客户端已迁到该
+  mxpyrd 原生帧（默认 auto，失败回退旧 WS；见 `packages/core/sglink-flow/README.md` §4.3/§5.2），
+  Web / Android 仍在旧路径（下一波）。`sglink-server --legacy-relay off` 可关闭旧 WS 与
+  token 端点（返回 410）；mxpyrd 与 `/ws` 不受影响。
 
 ### 与 Go 实现的已知差异
 
-- 传输载体不同：Go 直接监听裸 TCP；我们把它挂在 `sglink-server` 进程内的 9586，9585 仍是
-  WS 载具（`sglink-flow` / Web / Android 的 L3 迁移是下一波，见 `docs/计划-v8-实施计划.md`）。
+- 传输载体不同：Go 直接监听裸 TCP；我们默认把它挂在 `sglink-server` 的 9585/TCP 同端口
+  （首字节 `0x00` 分流，其余 HTTP/WS），也可 `--bind-relay-tcp 0.0.0.0:9586` 独立监听或
+  `off` 关闭（见 `docs/计划-v8-实施计划.md`）。
 - `access` 仅校验 HMAC（`SGLINK_RELAY_ACCESS_KEY`）；`relay_nodes` 列表由 `SGLINK_RELAY_NODES` 提供。
 - 日志走 `eprintln!`（`[mxpyrd] …`），不是 Go 的 slog。

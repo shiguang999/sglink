@@ -27,6 +27,60 @@ pub const DEFAULT_TURN_HTTP_TIMEOUT: Duration = Duration::from_secs(5);
 /// 默认的连接码认证（challenge-response）超时：建连成功后等挑战 / 等响应的时间。
 pub const DEFAULT_AUTH_TIMEOUT: Duration = Duration::from_secs(5);
 
+/// L3 中继客户端使用的协议（9585/TCP 同端口上的 mxpyrd 原生帧，或旧 WS `/relay`）。
+///
+/// 默认 [`RelayProto::Auto`]：先走 mxpyrd 原生帧，失败后回退旧 WS `/relay?token=`。
+/// 可用 [`FlowConfig::with_relay_proto`] 显式指定，或由环境变量
+/// `SGLINK_RELAY_PROTO=mxpyrd|legacy|auto` 选择（显式配置优先）。
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub enum RelayProto {
+    /// 先 mxpyrd，失败回退 legacy WS（默认）。
+    #[default]
+    Auto,
+    /// 只用 mxpyrd 原生帧（强制；失败即该级失败，不回退）。
+    Mxpyrd,
+    /// 只用旧 WS `/relay?token=`。
+    Legacy,
+}
+
+impl RelayProto {
+    /// 解析协议名（大小写不敏感；`native` 同 `mxpyrd`，`old` / `sglink` 同 `legacy`）。
+    pub fn parse(value: &str) -> Option<Self> {
+        match value.trim().to_ascii_lowercase().as_str() {
+            "auto" | "" => Some(Self::Auto),
+            "mxpyrd" | "native" => Some(Self::Mxpyrd),
+            "legacy" | "sglink" | "old" => Some(Self::Legacy),
+            _ => None,
+        }
+    }
+
+    /// 从 `SGLINK_RELAY_PROTO` 读（`mxpyrd` / `legacy` / `auto`，缺省 `auto`；未知值按
+    /// `auto` 并打印提示）。
+    pub fn from_env() -> Self {
+        match std::env::var("SGLINK_RELAY_PROTO") {
+            Ok(value) => match Self::parse(&value) {
+                Some(proto) => proto,
+                None => {
+                    eprintln!(
+                        "[flow] 未知的 SGLINK_RELAY_PROTO={value:?}，按 auto（先 mxpyrd 后 legacy）处理"
+                    );
+                    Self::Auto
+                }
+            },
+            Err(_) => Self::Auto,
+        }
+    }
+
+    /// 配置 / 日志里用的名字。
+    pub fn name(self) -> &'static str {
+        match self {
+            Self::Auto => "auto",
+            Self::Mxpyrd => "mxpyrd",
+            Self::Legacy => "legacy",
+        }
+    }
+}
+
 /// 一次 `connect_peer` 的配置：四级回落计划/超时 + L2/L4 的 RTC 参数。
 ///
 /// 默认值：
@@ -86,6 +140,10 @@ pub struct FlowConfig {
     pub connection_code: Option<String>,
     /// 连接码认证超时（默认 [`DEFAULT_AUTH_TIMEOUT`] = 5s）。
     pub auth_timeout: Duration,
+    /// L3 中继客户端协议；`None` = 按 `SGLINK_RELAY_PROTO`（未设置时 `auto`）。
+    ///
+    /// 显式设置优先于环境变量；`auto` 先尝试 mxpyrd 原生帧，失败后回退旧 WS `/relay`。
+    pub relay_proto: Option<RelayProto>,
 }
 
 impl Default for FlowConfig {
@@ -105,6 +163,7 @@ impl Default for FlowConfig {
             lan_code: None,
             connection_code: None,
             auth_timeout: DEFAULT_AUTH_TIMEOUT,
+            relay_proto: None,
         }
     }
 }
@@ -229,6 +288,13 @@ impl FlowConfig {
         self.auth_timeout = timeout;
         self
     }
+
+    /// 选择 L3 中继客户端协议（`auto` / `mxpyrd` / `legacy`）；优先于
+    /// `SGLINK_RELAY_PROTO` 环境变量。
+    pub fn with_relay_proto(mut self, proto: RelayProto) -> Self {
+        self.relay_proto = Some(proto);
+        self
+    }
 }
 
 /// 解析后的配置：把 `None` 的主机/URL 从信令 endpoint 推导出来。
@@ -239,6 +305,8 @@ pub(crate) struct ResolvedFlowConfig {
     pub(crate) stun_host: String,
     pub(crate) turn_host: String,
     pub(crate) turn_credentials_url: String,
+    /// 实际生效的 L3 协议（显式 `FlowConfig::relay_proto` 优先，否则环境变量，缺省 auto）。
+    pub(crate) relay_proto: RelayProto,
 }
 
 impl ResolvedFlowConfig {
@@ -259,12 +327,20 @@ impl ResolvedFlowConfig {
             .clone()
             .unwrap_or_else(|| format!("{scheme}://{authority}/api/turn-credentials"));
         Self {
+            relay_proto: flow.relay_proto.unwrap_or_else(RelayProto::from_env),
             flow,
             signal_endpoint: signal_endpoint.to_string(),
             stun_host,
             turn_host,
             turn_credentials_url,
         }
+    }
+
+    /// mxpyrd 原生帧中继的服务器地址：信令 endpoint 的 `host:port` 部分（去掉
+    /// `ws://` / `wss://` / `http://` / `https://`）。mxpyrd 是 9585/TCP 同端口上的
+    /// 裸 TCP 帧，不走 TLS，所以 TLS 信令 endpoint 也只取 authority。
+    pub(crate) fn mxpyrd_addr(&self) -> &str {
+        endpoint_authority(&self.signal_endpoint)
     }
 
     /// L2 的 `RtcConfig`：默认 [`RtcConfig::l2`]（只 STUN、策略 `All`）。
@@ -695,5 +771,47 @@ mod tests {
             endpoint.config().tls_extra_ca.as_deref(),
             Some(std::path::Path::new("/etc/sglink/ca.pem"))
         );
+    }
+
+    #[test]
+    fn relay_proto_parses_names_and_aliases() {
+        assert_eq!(RelayProto::default(), RelayProto::Auto);
+        assert_eq!(RelayProto::parse("auto"), Some(RelayProto::Auto));
+        assert_eq!(RelayProto::parse(""), Some(RelayProto::Auto));
+        assert_eq!(RelayProto::parse(" MxPyRd "), Some(RelayProto::Mxpyrd));
+        assert_eq!(RelayProto::parse("native"), Some(RelayProto::Mxpyrd));
+        assert_eq!(RelayProto::parse("legacy"), Some(RelayProto::Legacy));
+        assert_eq!(RelayProto::parse("old"), Some(RelayProto::Legacy));
+        assert_eq!(RelayProto::parse("sglink"), Some(RelayProto::Legacy));
+        assert_eq!(RelayProto::parse("nope"), None);
+        assert_eq!(RelayProto::Auto.name(), "auto");
+        assert_eq!(RelayProto::Mxpyrd.name(), "mxpyrd");
+        assert_eq!(RelayProto::Legacy.name(), "legacy");
+    }
+
+    #[test]
+    fn relay_proto_override_and_mxpyrd_address_resolution() {
+        // `None` = 环境变量 / auto；显式 `with_relay_proto` 优先于环境变量。
+        assert_eq!(FlowConfig::default().relay_proto, None);
+        let configured = FlowConfig::default().with_relay_proto(RelayProto::Mxpyrd);
+        assert_eq!(configured.relay_proto, Some(RelayProto::Mxpyrd));
+
+        let resolved = ResolvedFlowConfig::resolve("wss://relay.example.com:9585", configured);
+        assert_eq!(resolved.relay_proto, RelayProto::Mxpyrd);
+        // mxpyrd 是 9585/TCP 裸帧，不走 TLS：TLS endpoint 也只取 host:port。
+        assert_eq!(resolved.mxpyrd_addr(), "relay.example.com:9585");
+
+        let resolved = ResolvedFlowConfig::resolve(
+            "127.0.0.1:9585",
+            FlowConfig::default().with_relay_proto(RelayProto::Legacy),
+        );
+        assert_eq!(resolved.relay_proto, RelayProto::Legacy);
+        assert_eq!(resolved.mxpyrd_addr(), "127.0.0.1:9585");
+
+        let resolved = ResolvedFlowConfig::resolve(
+            "wss://[::1]:9585",
+            FlowConfig::default().with_relay_proto(RelayProto::Auto),
+        );
+        assert_eq!(resolved.mxpyrd_addr(), "[::1]:9585");
     }
 }

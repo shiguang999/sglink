@@ -28,7 +28,7 @@ use std::path::PathBuf;
 use std::time::Duration;
 
 use sglink_connect::{AttemptOutcome, ConnectConfig, Level};
-use sglink_flow::{Connection, Endpoint, FlowClient, FlowConfig, FlowError, Message};
+use sglink_flow::{Connection, Endpoint, FlowClient, FlowConfig, FlowError, Message, RelayProto};
 use sglink_rtc::RtcConfig;
 use sglink_server::{Role, RunningServer, ServerConfig, ServerOptions};
 
@@ -52,17 +52,20 @@ async fn start_server() -> (RunningServer, SocketAddr) {
 /// L2 用本机回环 `RtcConfig`（不访问 STUN），并把 L2 超时放宽到 10s。
 fn l2_config() -> FlowConfig {
     FlowConfig::default()
+        .with_relay_proto(RelayProto::Auto)
         .with_l2_rtc(RtcConfig::loopback())
         .with_connect_config(ConnectConfig::new().with_timeout(Level::P2p, Duration::from_secs(10)))
 }
 
 /// 禁用 L2；L3 超时放宽到 10s。
 fn l3_config() -> FlowConfig {
-    FlowConfig::default().with_connect_config(
-        ConnectConfig::new()
-            .disable(Level::P2p)
-            .with_timeout(Level::TcpRelay, Duration::from_secs(10)),
-    )
+    FlowConfig::default()
+        .with_relay_proto(RelayProto::Auto)
+        .with_connect_config(
+            ConnectConfig::new()
+                .disable(Level::P2p)
+                .with_timeout(Level::TcpRelay, Duration::from_secs(10)),
+        )
 }
 
 async fn register(addr: SocketAddr, device_id: &str, config: FlowConfig) -> FlowClient {
@@ -230,6 +233,7 @@ async fn l2_failure_on_answerer_falls_back_to_l3() {
 
     // Alice 的 L2 正常：会 create_offer 并发送 rtc_offer，然后等 answer（超时 500ms）。
     let alice_config = FlowConfig::default()
+        .with_relay_proto(RelayProto::Auto)
         .with_l2_rtc(RtcConfig::loopback())
         .with_connect_config(
             ConnectConfig::new()
@@ -239,6 +243,7 @@ async fn l2_failure_on_answerer_falls_back_to_l3() {
     // Bob 的 L2 指向不可达 STUN（TEST-NET 192.0.2.1）：收到 offer 后 accept_offer 的
     // ICE gathering 在 500ms 的 L2 预算内无法完成 → L2 超时 → 落到 L3 acceptor。
     let bob_config = FlowConfig::default()
+        .with_relay_proto(RelayProto::Auto)
         .with_l2_rtc(RtcConfig::l2("192.0.2.1"))
         .with_connect_config(
             ConnectConfig::new()
@@ -296,6 +301,7 @@ async fn l2_failure_on_offerer_stashes_relay_token_for_l3() {
     // Alice（字典序较小 = offerer）的 L2 在绑定 UDP 时立即失败 → 直接进入 L3 并发送
     // relay_token；此时 Bob 还在 L2 等 rtc_offer，必须把 relay_token 暂存下来。
     let alice_config = FlowConfig::default()
+        .with_relay_proto(RelayProto::Auto)
         .with_l2_rtc(RtcConfig::loopback().with_udp_addrs(["not a socket address".to_owned()]))
         .with_connect_config(
             ConnectConfig::new()
@@ -303,6 +309,7 @@ async fn l2_failure_on_offerer_stashes_relay_token_for_l3() {
                 .with_timeout(Level::TcpRelay, Duration::from_secs(10)),
         );
     let bob_config = FlowConfig::default()
+        .with_relay_proto(RelayProto::Auto)
         .with_l2_rtc(RtcConfig::loopback())
         .with_connect_config(
             ConnectConfig::new()
@@ -652,6 +659,7 @@ async fn accept_incoming_falls_back_to_l3_after_l2_answer_times_out() {
 
     // Alice 的 L2 正常：create_offer → 500ms 等不到 answer → 回落 L3。
     let alice_config = FlowConfig::default()
+        .with_relay_proto(RelayProto::Auto)
         .with_l2_rtc(RtcConfig::loopback())
         .with_connect_config(
             ConnectConfig::new()
@@ -661,6 +669,7 @@ async fn accept_incoming_falls_back_to_l3_after_l2_answer_times_out() {
     // Bob 的 L2 指向不可达 STUN（TEST-NET 192.0.2.1）：accept_offer 的 gathering 在
     // 500ms 的 L2 预算内无法完成 → accept 侧该次应答超时 → 继续等下一个入站请求。
     let bob_config = FlowConfig::default()
+        .with_relay_proto(RelayProto::Auto)
         .with_l2_rtc(RtcConfig::l2("192.0.2.1"))
         .with_connect_config(
             ConnectConfig::new()
@@ -710,6 +719,7 @@ async fn accept_incoming_reports_last_answer_error_after_timeout() {
     // 时间余量放大：全量 `cargo test --workspace` 并行时调度可能被拖慢，若 Alice 的
     // L2 超时/睡醒时刻与 Bob 的 accept 截止太接近，Bob 可能一个候选都没看到（Ok(None)）。
     let alice_config = FlowConfig::default()
+        .with_relay_proto(RelayProto::Auto)
         .with_l2_rtc(RtcConfig::loopback())
         .with_connect_config(
             ConnectConfig::new()
@@ -717,6 +727,7 @@ async fn accept_incoming_reports_last_answer_error_after_timeout() {
                 .with_timeout(Level::P2p, Duration::from_millis(800)),
         );
     let bob_config = FlowConfig::default()
+        .with_relay_proto(RelayProto::Auto)
         .with_l2_rtc(RtcConfig::loopback().with_udp_addrs(["not a socket address".to_owned()]))
         .force_level(Level::P2p);
 

@@ -15,7 +15,7 @@ use std::time::Duration;
 use common::mock_turn::MockTurn;
 use common::tls_proxy::{TlsProxy, test_pki};
 use sglink_connect::{AttemptOutcome, ConnectConfig, Level};
-use sglink_flow::{Connection, Endpoint, FlowConfig, Message};
+use sglink_flow::{Connection, Endpoint, FlowConfig, Message, RelayProto};
 use sglink_server::{Role, RunningServer, ServerConfig, ServerOptions};
 
 const TURN_SECRET: &str = "sglink-flow-test-turn-secret";
@@ -78,6 +78,7 @@ async fn wss_l3_relay_through_tls_proxy() {
     let endpoint = format!("wss://{}", proxy.addr());
 
     let base = FlowConfig::default()
+        .with_relay_proto(RelayProto::Auto)
         .with_tls_extra_ca(&pki.ca_path)
         .with_connect_config(
             ConnectConfig::new()
@@ -146,6 +147,7 @@ async fn wss_l4_turn_fetches_https_credentials_through_tls_proxy() {
     // L4-only: L1 unimplemented, L2/L3 disabled. The default
     // turn_credentials_url is derived as https://<endpoint>/api/turn-credentials.
     let base = FlowConfig::default()
+        .with_relay_proto(RelayProto::Auto)
         .with_tls_extra_ca(&pki.ca_path)
         .with_connect_config(
             ConnectConfig::new()
