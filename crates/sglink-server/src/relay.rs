@@ -7,6 +7,7 @@
 //! between them until one side closes. Token state lives in memory only.
 
 use std::collections::HashMap;
+use std::net::SocketAddr;
 use std::sync::Mutex;
 use std::sync::MutexGuard;
 use std::time::{Duration, Instant};
@@ -146,4 +147,102 @@ fn random_token() -> String {
         token.push(HEX[(byte & 0x0f) as usize] as char);
     }
     token
+}
+
+// ---------------------------------------------------------------------------
+// WP19a：原生 mxpyrd 中继（裸 TCP，默认 9586）
+// ---------------------------------------------------------------------------
+//
+// 用户要求「自研 TCP 中继按 desk-gitea-demo/mxpyrd 的代码实现」，因此 9586/TCP
+// 直接跑 mxpyrd 的帧协议（`sglink_relay::mxpyrd`，与 Go 实现逐帧对齐），
+// 9585 的 `GET /relay?token=...`（WebSocket 载具）保留给旧客户端，两者**共享**
+// 同一个 `RelayLoad`：9586 的会话在 claim 计入，9585 的 WS 会话也计入，
+// 因此 mxpyrd `status` 的 `n` 反映整个进程的中继负载。
+
+use std::sync::Arc;
+
+use sglink_relay::mxpyrd::{MxpyrdConfig, MxpyrdRelay, RelayLoad};
+
+/// 原生 mxpyrd 中继（9586/TCP）的运行时：绑定地址 + 共享负载计数。
+#[derive(Clone, Debug)]
+pub(crate) struct MxpyrdRuntime {
+    relay: Arc<MxpyrdRelay>,
+    load: Arc<RelayLoad>,
+    addr: SocketAddr,
+}
+
+impl MxpyrdRuntime {
+    /// 绑定并启动 9586 里的 mxpyrd 帧协议监听（在独立线程里 accept）。
+    pub(crate) fn spawn(addr: SocketAddr, max_sessions: usize) -> std::io::Result<Self> {
+        let load = Arc::new(RelayLoad::new(max_sessions));
+        let mut config = MxpyrdConfig::from_env(Arc::clone(&load));
+        config.relay_here = true;
+        let relay = MxpyrdRelay::new(config);
+        let listener = std::net::TcpListener::bind(addr)?;
+        listener.set_nonblocking(false)?;
+        let bound = listener.local_addr()?;
+        let relay_for_thread = Arc::clone(&relay);
+        std::thread::Builder::new()
+            .name("sglink-mxpyrd".to_string())
+            .spawn(move || {
+                for stream in listener.incoming() {
+                    match stream {
+                        Ok(stream) => {
+                            let relay = Arc::clone(&relay_for_thread);
+                            std::thread::spawn(move || relay.handle(stream));
+                        }
+                        Err(error) => {
+                            eprintln!("[mxpyrd] accept 失败：{error}");
+                            std::thread::sleep(std::time::Duration::from_millis(50));
+                        }
+                    }
+                }
+            })
+            .map_err(std::io::Error::other)?;
+        Ok(Self {
+            relay,
+            load,
+            addr: bound,
+        })
+    }
+
+    /// 实际监听地址（测试用 `127.0.0.1:0` 时读回内核分配的端口）。
+    pub(crate) fn addr(&self) -> SocketAddr {
+        self.addr
+    }
+
+    /// 共享负载计数（9585 WS 会话也要计入）。
+    pub(crate) fn load(&self) -> &Arc<RelayLoad> {
+        &self.load
+    }
+
+    /// 会话计数（`status.n` 的来源）。
+    #[allow(dead_code)]
+    pub(crate) fn sessions(&self) -> usize {
+        self.load.current()
+    }
+
+    /// 上限（0 = 不限）。
+    #[allow(dead_code)]
+    pub(crate) fn max_sessions(&self) -> usize {
+        self.load.max()
+    }
+
+    #[allow(dead_code)]
+    pub(crate) fn relay(&self) -> &Arc<MxpyrdRelay> {
+        &self.relay
+    }
+}
+
+/// 单条 WS 中继会话的负载占位：9585 的 WS 中继也计入 mxpyrd 的 `status.n`。
+/// 会话期间占一个中继名额；`Drop` 时由 [`sglink_relay::mxpyrd::RelayGuard`] 归还。
+#[derive(Debug)]
+pub(crate) struct RelayLoadGuard(#[allow(dead_code)] Option<sglink_relay::mxpyrd::RelayGuard>);
+
+impl RelayLoadGuard {
+    /// 计入当前进程的中继负载；名额已满时 WS 路径仍然继续（旧通道不因 mxpyrd 上限被拒），
+    /// 只是不计入 `status.n`。
+    pub(crate) fn acquire(load: Option<&Arc<RelayLoad>>) -> Self {
+        Self(load.and_then(|load| load.try_acquire()))
+    }
 }

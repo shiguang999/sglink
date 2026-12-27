@@ -59,7 +59,7 @@ openssl req -x509 ... -subj "/CN=Unrelated Wrong Root" ... -out wrong.crt   # �
 实测：`openssl verify -CAfile ca.crt server.crt → OK`；`subject=CN=sglink-nginx-test`，
 `issuer=CN=SgLink Test CA`，SAN `DNS:localhost, IP Address:127.0.0.1`。
 
-nginx 配置（生产模板 [`deploy/nginx-sglink-tls.conf`](../../deploy/nginx-sglink-tls.conf)，
+nginx 配置（生产模板 [`deploy/nginx-sglink-tls.conf`](../deploy/nginx-sglink-tls.conf)，
 容器实测版由 `run.sh` 生成到 `/tmp/sglink-nginx-tls/nginx/sglink-nginx-tls.conf`，仅把
 `127.0.0.1` 换成 `host.docker.internal`）。要点：
 
@@ -235,12 +235,12 @@ cd "$REPO" && SGLINK_NGINX_DIR=/tmp/sglink-nginx-tls TLS_PORT=9443 WEB_TLS_PORT=
 
 | 文件 | 说明 |
 |---|---|
-| [`scripts/interop-nginx-tls/run.sh`](../../scripts/interop-nginx-tls/run.sh) | 起 nginx 容器 + 宿主 server，跑 A/B，自动清理；日志到 `/tmp/sglink-nginx-tls` |
-| [`scripts/interop-nginx-tls/stop.sh`](../../scripts/interop-nginx-tls/stop.sh) | 停 `KEEP=1` 留下的容器/进程（只动自己的） |
-| [`scripts/interop-nginx-tls/chrome_cdp.mjs`](../../scripts/interop-nginx-tls/chrome_cdp.mjs) | Chrome 驱动与 15 项断言 |
-| [`scripts/interop-nginx-tls/README.md`](../../scripts/interop-nginx-tls/README.md) | 用法与拓扑 |
-| [`deploy/nginx-sglink-tls.conf`](../../deploy/nginx-sglink-tls.conf) | 生产 TLS 反代模板（443 API/WS/relay、8443 页面） |
-| [`crates/sglink-flow/examples/nginx_tls_e2e.rs`](../../crates/sglink-flow/examples/nginx_tls_e2e.rs) | 实测 A 的 Rust 示例（`FlowClient` wss + https） |
+| [`scripts/interop-nginx-tls/run.sh`](../scripts/interop-nginx-tls/run.sh) | 起 nginx 容器 + 宿主 server，跑 A/B，自动清理；日志到 `/tmp/sglink-nginx-tls` |
+| [`scripts/interop-nginx-tls/stop.sh`](../scripts/interop-nginx-tls/stop.sh) | 停 `KEEP=1` 留下的容器/进程（只动自己的） |
+| [`scripts/interop-nginx-tls/chrome_cdp.mjs`](../scripts/interop-nginx-tls/chrome_cdp.mjs) | Chrome 驱动与 15 项断言 |
+| [`scripts/interop-nginx-tls/README.md`](../scripts/interop-nginx-tls/README.md) | 用法与拓扑 |
+| [`deploy/nginx-sglink-tls.conf`](../deploy/nginx-sglink-tls.conf) | 生产 TLS 反代模板（443 API/WS/relay、8443 页面） |
+| [`crates/sglink-flow/examples/nginx_tls_e2e.rs`](../crates/sglink-flow/examples/nginx_tls_e2e.rs) | 实测 A 的 Rust 示例（`FlowClient` wss + https） |
 | [`docs/design/live/70-nginx-tls-web.png`](design/live/70-nginx-tls-web.png) | Chrome 实测截图 |
 
 ## 7. 遗留（建议后续）

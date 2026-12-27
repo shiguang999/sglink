@@ -6385,6 +6385,12 @@ dependencies = [
 name = "sglink-relay"
 version = "0.1.0"
 dependencies = [
+ "ed25519-dalek",
+ "hmac 0.12.1",
+ "rand 0.9.5",
+ "serde",
+ "serde_json",
+ "sha2 0.10.9",
  "thiserror 2.0.21",
 ]
 
@@ -6413,6 +6419,7 @@ dependencies = [
  "rusqlite",
  "serde",
  "serde_json",
+ "sglink-relay",
  "sha1 0.10.7",
  "sha2 0.10.9",
  "tempfile",

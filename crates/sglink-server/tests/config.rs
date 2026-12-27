@@ -231,7 +231,8 @@ fn v2_options_parse_from_env_and_cli_and_validate() {
     // Invalid v2 CLI values are rejected too.
     for case in [
         &["--db", ""][..],
-        &["--turn-urls", "stun:example.com:3478"],
+        // WP19b（F1）：`stun:` 现在合法（与 crossdesk 的 ICE 列表一致）；非法 scheme 仍报错。
+        &["--turn-urls", "http:example.com:3478"],
         &["--turn-urls", ""],
         &["--turn-ttl-secs", "0"],
         &["--turn-ttl-secs", "3601"],

@@ -13,6 +13,7 @@
 | [架构总览与目录规范.md](架构总览与目录规范.md) | **分层与依赖方向（L0–L4）、目录规范、命名规范、新代码决策树、本次盘点与整改优先级** |
 | [adr/0005-工作区目录与命名规范.md](adr/0005-工作区目录与命名规范.md) | ADR：工作区目录与命名规范（已接受）；0000 模板与 0001–0004 见 `adr/` |
 | [调研-目录清理清单.md](调研-目录清理清单.md) | **只读盘点**：legacy 目录 / 脚本 / 文档 / 截图现状 + 归档/移动/删除建议 + 迁移顺序（本次未移动文件） |
+| [调研-文档精简清单.md](调研-文档精简清单.md) | **文档/图片精简（2026-12-27，WP19c）**：已删 10 个零引用渲染副本（-3.2 MB，-10.2%）；保留清单与理由；4 类待批准项（app 截图去重 3.0 MB、live 零引用历史截图 5.6 MB、upstream 第三方图 10.6 MB、旧端口文档归档）+ 截图缺号与 `--strict` 的技术约束 |
 | [计划-v8-验收报告.md](计划-v8-验收报告.md) | **S0–S17 验收报告**：要求→实现→证据逐项对账（核心/服务端/媒体/客户端/部署）；722 tests、三平台 CI 全绿、截图 05–89；含未完成/未验证清单与下一步 |
 | [计划-v8-安装包.md](计划-v8-安装包.md) | **桌面安装包（2026-12-27，WP18c）**：macOS `.app`/`.dmg`/`.zip`（ad-hoc 签名、`Info.plist`、`Contents/MacOS/logs`）+ Windows NSIS `.exe`（per-user 安装、`%LOCALAPPDATA%\SgLink\logs`）+ `release.yml`；含安装布局/日志位置/卸载/未验证项 |
 | [调研-CI门禁现状.md](调研-CI门禁现状.md) | **CI 现状（2026-12-26）**：`workspace-ci.yml` 全 workspace 门禁（fmt/clippy/test/conventions --strict）+ Linux 依赖评估 + 旧 M1/CrossDesk workflow 停用保留 + 未验证项 |
@@ -83,18 +84,18 @@
 | 目录 | 内容 |
 |---|---|
 | `design/proto/` | **v4 原型**（`remote-v4.html`） |
-| `design/mockups/` | v1/v2 UI 设计稿（9 张 SVG + HTML 预览，历史） |
+| `design/mockups/` | v1/v2 UI 设计稿（9 张 SVG + 8 个 HTML 预览，历史）；**PNG 渲染副本已于 2026-12-27 清理**（见 [调研-文档精简清单](调研-文档精简清单.md) §2，可由 SVG 重建） |
 | `design/live/` | **运行截图唯一入库归档**，运行截图 84 张（编号 05–39、41–89；**40 为历史缺号**，01–04 在 `mockups/`；`41` 为 v3 远程页；`42–45` 为 v4 原型；`46–49` 为 Slint 远程页；`50–54` 为 Web 客户端；`55–58` 为我的设备页；`59–60`、`64–66`、`67–69` 为 Android Rust；`61–63` 为 Web L3（WebSocket + WebCodecs）；`70` 为 nginx TLS 反代、`71–75` 为 Android 被控端探针、`76–79` 为 S14 被控端抓帧、`80–83` 为屏幕墙真实档案、`84–87` 为 Android 被控多帧/MediaCodec 探针、`88–89` 为 Android 编码码流/首帧；**下一张 90**） |
 | `archive/` | 归档文档 |
 | `adr/` | 架构决策（0000 模板；0001–0005，含 0004 Android Rust 路线） |
 | `protocol/`、`upstream/` | 线协议 + golden 向量 / 上游 README、LICENSE 参考 |
-| `images/` | 其他截图 |
+| `images/` | e2e 运行截图（`e2e-host-xvfb.png`；评审页截图已于 2026-12-27 清理，本体见 `产品设计-v3-评审页.html`） |
 
 ## 文档维护规则
 
 1. **连接/端口以《连接与端口方案-v7》为准**；技术方案/计划以 v4 为底、v5 为全景选型；需求变动先改权威文档。
 2. 旧文档一旦被取代 → 移入 `docs/archive/` 并在 `archive/README.md` 登记。
 3. 不要新增「第 N 版方案」——直接改权威文档（历史交给 git）。
-4. 运行截图统一归档 `docs/design/live/`（`NN-描述.png`；**唯一入库归档、编号只增不改，下一张 90**）；原型放 `docs/design/proto/`；设计稿放 `docs/design/mockups/`。app 目录的 `screenshots/` 只保留 app 自有截图（如 `apps/android/screenshots/`）；与 `live/` 重复的副本不入库（`apps/web-v7/screenshots/` 的 5 张与 `live/50–54` 重复，去重待统一处理）。
+4. 运行截图统一归档 `docs/design/live/`（`NN-描述.png`；**唯一入库归档、编号只增不改，下一张 90**）；原型放 `docs/design/proto/`；设计稿放 `docs/design/mockups/`。app 目录的 `screenshots/` 只保留 app 自有截图；与 `live/` 逐字节重复的副本不入库（`apps/web-v7/screenshots/` 已随 legacy 冻结移除；`apps/android/screenshots/` 仍有 13 张与 `live/59–60/64–69/77–78/86–89` 重复，去重需先改 `计划-v8-实施计划.md` 等 3 处路径引用，见 [调研-文档精简清单](调研-文档精简清单.md) §4.1）。
 5. 架构分层、目录、命名、新代码放置以 [架构总览与目录规范.md](架构总览与目录规范.md) + [ADR-0005](adr/0005-工作区目录与命名规范.md) 为准；提交前跑 `./scripts/check-conventions.sh`（只读；`--strict` 将 WARN 视为失败，清理后接入 CI）。
 6. 旧端口/旧服务端文档（`端口映射清单`、`部署-nginx-中继配置`、`自建服务器部署`、`远程与信令配置`、`端口规划-v6`）仅作历史参考，**当前一律以《连接与端口方案 v7》为准**；归档动作见清理清单 P1/P2。

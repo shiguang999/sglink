@@ -313,9 +313,14 @@ where
                 let value = flag_value(&flag, inline, &args, &mut index)?;
                 options.session_ttl = parse_secs(&flag, &value)?;
             }
+            // WP19a：原生 mxpyrd 中继（裸 TCP）。值由 binary 自己解析（`off` 也合法，
+            // 而 `SocketAddr` 解析不接受 `off`），这里只消费参数值、避免报未知参数。
+            "--bind-relay-tcp" => {
+                let _ = flag_value(&flag, inline, &args, &mut index)?;
+            }
             other => {
                 return Err(ConfigError(format!(
-                    "unexpected argument {other:?}: expected --role, --bind-signal, --bind-admin, --bind-web, --relay-token-ttl-secs, --relay-pair-timeout-secs, --db, --turn-urls, --turn-ttl-secs or --session-ttl-secs"
+                    "unexpected argument {other:?}: expected --role, --bind-signal, --bind-admin, --bind-web, --bind-relay-tcp, --relay-token-ttl-secs, --relay-pair-timeout-secs, --db, --turn-urls, --turn-ttl-secs or --session-ttl-secs"
                 )));
             }
         }
@@ -425,9 +430,11 @@ fn parse_turn_urls(key: &str, value: &str) -> Result<Vec<String>, ConfigError> {
         )));
     }
     for url in &urls {
-        if !(url.starts_with("turn:") || url.starts_with("turns:")) {
+        // WP19b（turn-align F1）：crossdesk 的 ICE 配置允许 `stun:` 与 `turn:` 混排，
+        // 之前这里只放行 turn/turns，导致 `SGLINK_TURN_URLS=stun:…,turn:…` 启动即报错。
+        if !(url.starts_with("turn:") || url.starts_with("turns:") || url.starts_with("stun:")) {
             return Err(ConfigError(format!(
-                "invalid {key} value {value:?}: URL {url:?} must start with `turn:` or `turns:`"
+                "invalid {key} value {value:?}: URL {url:?} must start with `stun:`, `turn:` or `turns:`"
             )));
         }
         if url.len() > 512 {

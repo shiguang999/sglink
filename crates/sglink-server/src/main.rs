@@ -21,6 +21,7 @@ OPTIONS:
     --bind-web <IP:PORT>                 Web client listener (default: 0.0.0.0:9589)
     --relay-token-ttl-secs <SECS>        Relay token lifetime (default: 30)
     --relay-pair-timeout-secs <SECS>     First relay client's wait for the second (default: 15)
+    --bind-relay-tcp <IP:PORT|off>       Native mxpyrd relay (bare TCP, default: 0.0.0.0:9586; `off` disables)
     --db <PATH>                          SQLite database file (default: sglink.db; `:memory:` supported)
     --turn-urls <CSV>                    Comma-separated TURN URLs (default: turn:9585?transport=udp)
     --turn-ttl-secs <SECS>               Default TURN credential TTL, 1-3600 (default: 600)
@@ -35,6 +36,7 @@ ENVIRONMENT (CLI flags take precedence over these; defaults apply when neither i
     SGLINK_BIND_WEB                      default 0.0.0.0:9589
     SGLINK_RELAY_TOKEN_TTL_SECS          default 30
     SGLINK_RELAY_PAIR_TIMEOUT_SECS       default 15
+    SGLINK_BIND_RELAY_TCP                default 0.0.0.0:9586; `off` disables the native mxpyrd listener
     SGLINK_DB_PATH                       default sglink.db (parent directories are created)
     SGLINK_TURN_URLS                     comma-separated turn:/turns: URLs, default turn:9585?transport=udp
     SGLINK_TURN_TTL_SECS                 default 600 (1-3600)
@@ -64,6 +66,14 @@ async fn main() -> ExitCode {
         return ExitCode::SUCCESS;
     }
 
+    let relay_tcp = match relay_tcp_addr(&args) {
+        Ok(addr) => addr,
+        Err(message) => {
+            eprintln!("error: {message}\n\n{USAGE}");
+            return ExitCode::from(2);
+        }
+    };
+
     let (config, options) = match ServerOptions::from_sources(args, |key| std::env::var(key).ok()) {
         Ok(parsed) => parsed,
         Err(error) => {
@@ -76,7 +86,7 @@ async fn main() -> ExitCode {
     let admin_enabled = options.admin_token.is_some();
     let turn_enabled = options.turn_secret.is_some();
 
-    let server = match RunningServer::start_with(config, options).await {
+    let server = match RunningServer::start_with_relay_tcp(config, options, relay_tcp).await {
         Ok(server) => server,
         Err(error) => {
             eprintln!("error: {error}");
@@ -106,6 +116,11 @@ async fn main() -> ExitCode {
             }
         );
     }
+    if let Some(addr) = server.relay_tcp_addr() {
+        println!(
+            "[sglink-server] native mxpyrd relay listening on {addr} (bare TCP: register/connect/paired/relay, relay-to/join/status)"
+        );
+    }
     if let Some(addr) = server.web_addr() {
         println!(
             "[sglink-server] web client listening on {addr} (/, /app, /app.js, /app.css, /favicon.svg, /health)"
@@ -118,4 +133,31 @@ async fn main() -> ExitCode {
     println!("[sglink-server] shutting down");
     server.shutdown().await;
     ExitCode::SUCCESS
+}
+
+/// 解析 `--bind-relay-tcp` / `SGLINK_BIND_RELAY_TCP`（默认 `0.0.0.0:9586`，`off`/空 = 关闭）。
+fn relay_tcp_addr(args: &[String]) -> Result<Option<std::net::SocketAddr>, String> {
+    const DEFAULT: &str = "0.0.0.0:9586";
+    let mut value: Option<String> = None;
+    let mut iter = args.iter();
+    while let Some(arg) = iter.next() {
+        if let Some(rest) = arg.strip_prefix("--bind-relay-tcp=") {
+            value = Some(rest.to_string());
+        } else if arg == "--bind-relay-tcp" {
+            match iter.next() {
+                Some(next) => value = Some(next.clone()),
+                None => return Err("--bind-relay-tcp needs a value (IP:PORT or `off`)".to_string()),
+            }
+        }
+    }
+    let raw = value
+        .or_else(|| std::env::var("SGLINK_BIND_RELAY_TCP").ok())
+        .unwrap_or_else(|| DEFAULT.to_string());
+    let raw = raw.trim();
+    if raw.is_empty() || raw.eq_ignore_ascii_case("off") || raw.eq_ignore_ascii_case("none") {
+        return Ok(None);
+    }
+    raw.parse::<std::net::SocketAddr>()
+        .map(Some)
+        .map_err(|error| format!("invalid --bind-relay-tcp {raw:?}: {error}"))
 }

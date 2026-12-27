@@ -30,7 +30,7 @@
 
 ### 1.2 远程页（沿用你给的图1布局）
 
-![远程页](mockups/05-desktop-v2-remote.svg)
+![远程页](../design/mockups/05-desktop-v2-remote.svg)
 
 | 区域 | 内容 |
 |---|---|
@@ -44,7 +44,7 @@
 
 ### 1.3 互联页（原文件/相册/镜像都收进来）
 
-![互联页](mockups/06-desktop-v2-interconnect.svg)
+![互联页](../design/mockups/06-desktop-v2-interconnect.svg)
 
 - 顶部 Tab：**概览 / 通知 / 剪贴板 / 文件 / 相册 / 镜像**
 - 概览：6 张功能卡片（通知镜像、剪贴板、文件传输、相册、镜像画面、电量与状态），每张卡带「进入 →」
@@ -72,7 +72,7 @@
 
 ### 2.1 底部导航：远程 / 互联 / 聊天 / 我的
 
-![Android 底部导航（玻璃拟态）](mockups/07-android-v2-bottombar.svg)
+![Android 底部导航（玻璃拟态）](../design/mockups/07-android-v2-bottombar.svg)
 
 - **4 个底部 Tab**：`远程`、`互联`、`聊天`、`我的`
 - 导航栏用**玻璃拟态**（半透明渐变 + 1px 高光描边 + 背景模糊），选中项为蓝色圆角胶囊
@@ -119,7 +119,7 @@
 
 ### 5.1 聊天页参考（RustDesk）
 
-![聊天页](mockups/08-android-chat.svg)
+![聊天页](../design/mockups/08-android-chat.svg)
 
 RustDesk 的做法（`flutter/lib/common/widgets/chat_page.dart` + `chat_model.dart`）：
 - 每个连接会话一条消息流，可切换会话（下拉/弹窗）
@@ -129,7 +129,7 @@ RustDesk 的做法（`flutter/lib/common/widgets/chat_page.dart` + `chat_model.d
 
 ### 5.2 底部导航图标三种风格对比
 
-![图标风格对比](mockups/09-glass-icons.svg)
+![图标风格对比](../design/mockups/09-glass-icons.svg)
 
 | 风格 | 特点 | 适用 |
 |---|---|---|

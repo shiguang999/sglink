@@ -504,10 +504,19 @@ async fn relay_ws(
         return api::bad_request("missing_token", "query parameter `token` is required");
     };
     let relay = Arc::clone(&state.relay);
-    ws.on_upgrade(move |socket| relay_session(socket, relay, token))
+    // WP19a：9585 的 WS 中继会话也计入 mxpyrd 的 `status.n`（与 9586 共享负载计数）。
+    let load = state.relay_load();
+    ws.on_upgrade(move |socket| relay_session(socket, relay, load, token))
 }
 
-async fn relay_session(mut socket: WebSocket, relay: Arc<RelayHub>, token: String) {
+async fn relay_session(
+    mut socket: WebSocket,
+    relay: Arc<RelayHub>,
+    load: Option<Arc<sglink_relay::mxpyrd::RelayLoad>>,
+    token: String,
+) {
+    // 会话期间占一个中继名额；`Drop` 时归还。
+    let _load_guard = crate::relay::RelayLoadGuard::acquire(load.as_ref());
     match relay.claim(&token) {
         Err(ClaimError::Invalid) => {
             close_with_error(

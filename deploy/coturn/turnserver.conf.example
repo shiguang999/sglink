@@ -1,17 +1,20 @@
 # SgLink coturn 配置（v7 定稿端口）
 # 对应文档：docs/连接与端口方案-v7-四级回落.md、docs/端口规划-v6-9585-简化方案.md §9–§11
+#           docs/调研-coturn-crossdesk对齐.md（与 crossdesk 的逐项对齐 + Docker 实测）
 #
-# 端口：
-#   9585/UDP  STUN + TURN 控制（--listening-port=9585）
-#   9586/UDP  TURN 中继（仅 multiplex-peer 备选模式；IPv4+IPv6 同号需补丁）
-#   9587/UDP  TURN 中继（仅 multiplex-peer relay-threads=2 备选模式）
-#   9585/TCP  ❌ 不能用（是 sglink-server 的信令 WSS / 自研 TCP 中继）→ 必须 --no-tcp
-#   50000–60000/UDP 标准 TURN 端口池（**默认**，推荐；每个 allocation 独立端口）
+# 端口（本示例 = A 方案，标准 TURN 端口池，**默认推荐**）：
+#   9585/UDP  STUN + TURN 控制（listening-port=9585）
+#   9585/TCP  ❌ 不能用（是 sglink-server 的信令 WSS / 自研 TCP 中继）→ 必须 no-tcp
+#   50000–60000/UDP 标准 TURN 端口池（每个 allocation 独立端口）
 #
 # TURN 客户端 URL 必须写控制端口：turn:<host>:9585?transport=udp
-# （9586/9587 是 XOR-RELAYED-ADDRESS 下发的中继端口，不是 TURN URL）
+# （中继端口由 XOR-RELAYED-ADDRESS 下发，不是 TURN URL）
+#
+# 备选 B 方案（multiplex-peer，省端口）：9586/UDP 每 relay 线程 1 个中继端口，见文末注释。
+# 备选 C 方案（crossdesk 默认端口）：listening-port=3478 + 中继池 50000–60000，见文末注释。
 #
 # 把 <PUBLIC_IPV4>、<TURN_SECRET> 换成实际值（TURN_SECRET 必须 = sglink-server 的 SGLINK_TURN_SECRET）。
+# NAT 后部署用两段式 external-ip=<公网IP>/<本机IP>（crossdesk 文档同款写法）。
 
 listening-ip=0.0.0.0
 listening-port=9585
@@ -25,18 +28,33 @@ fingerprint
 # 仅 IPv4 中继（v7 默认 A 方案）
 relay-ip=<PUBLIC_IPV4>
 external-ip=<PUBLIC_IPV4>
+# NAT 后（公网 IP 不在网卡上）改成两段式：
+# external-ip=<PUBLIC_IPV4>/<LOCAL_IPV4>
 # 需要 IPv4 + IPv6 同号（C 方案）时：取消注释 IPv6 relay-ip，并打补丁
 #   deploy/coturn/coturn-multiplex-peer-same-port.patch（见 README「实测」/ v6 §11）
 # relay-ip=<PUBLIC_IPV6>
 
-# ===== 默认：标准 TURN 端口池（推荐；2026-12-25 实测双 relay-only 通过）=====
-# 每个 allocation 拿独立 relay 端口 → 无共享 peer 冲突；放开 50000–60000/UDP。
+# ===== A 方案（默认）：标准 TURN 端口池 =====
+# 每个 allocation 拿独立 relay 端口 → 无共享 peer 冲突；2026-12-25/27 实测双 relay-only 通过。
 # coturn 4.19.2 没有 --no-multiplex-peer：不写 multiplex-peer 即关闭。
 min-port=50000
 max-port=60000
 relay-threads=1
 
-# ===== 备选：multiplex-peer（每 relay 线程一个中继端口，节省端口）=====
+# TURN REST API 鉴权（与 sglink-server POST /api/turn-credentials 的 HMAC-SHA1 对应）
+use-auth-secret
+static-auth-secret=<TURN_SECRET>
+realm=sglink
+
+# 生产加固（对齐 crossdesk 的 turnserver.conf）：禁止中继到内网/元数据地址。
+# ⚠️ 打开后 relay 对端若是 RFC1918 地址会被拒（局域网/TURN 自测会失败），云上公网部署再打开。
+# denied-peer-ip=10.0.0.0-10.255.255.255
+# denied-peer-ip=172.16.0.0-172.31.255.255
+# denied-peer-ip=192.168.0.0-192.168.255.255
+# denied-peer-ip=169.254.0.0-169.254.255.255
+
+# ===== B 方案（备选）：multiplex-peer，每 relay 线程一个中继端口 =====
+# 关掉上面的 min-port/max-port（multiplex-peer 模式下不生效）后启用：
 # ⚠️ 实测：`relay-threads=1` 单端口下两个 relay-only peer 的 relay 候选相同 →
 #    coturn 400 "Peer address already used by another multiplex-peer allocation"。
 #    `relay-threads=2` → 9586+9587：线程按 hash(客户端 UDP 源端口) % threads 选，**不是轮询**
@@ -47,21 +65,11 @@ relay-threads=1
 # relay-threads=2
 # multiplex-peer-max-peers=256
 
-# TURN REST API 鉴权（与 sglink-server POST /api/turn-credentials 的 HMAC-SHA1 对应）
-use-auth-secret
-static-auth-secret=<TURN_SECRET>
-realm=sglink
-
-# multiplex-peer：每个 relay 线程一个中继承端口。
-# 线程数=2 → 9586、9587（已实测：两个 relay-only peer 可建连；同线程仍会冲突）
-multiplex-peer
-multiplex-peer-port=9586
-relay-threads=2
-multiplex-peer-max-peers=256
-
-# 标准 TURN 模式（关掉 multiplex-peer 时）才生效：
-# min-port=50000
-# max-port=60000
+# ===== C 方案（备选）：crossdesk / coturn 默认端口 =====
+# crossdesk 文档（NATIVE_EN.md / DEPLOYMENT_EN.md）用 3478/udp+tcp + 50000–60000/udp。
+# 与 A 方案只差 listening-port；SGLINK_TURN_URLS 写 turn:<host>:3478?transport=udp。
+# listening-port=3478
+# （C 方案可保留 TCP：3478/TCP 不与 sglink-server 的 9585/TCP 冲突，去掉上面的 no-tcp）
 
 # 日志（按需）
 # log-file=/var/log/turnserver.log

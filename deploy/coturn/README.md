@@ -8,6 +8,78 @@
 > → **模板默认改为标准 TURN 端口池（`min-port=50000 max-port=60000`，不开 multiplex-peer）**，已实测两 relay-only 通过；multiplex-peer 仅作节省端口的备选（见 docs §10）。
 > 同号补丁：[`coturn-multiplex-peer-same-port.patch`](coturn-multiplex-peer-same-port.patch)（**已实测**，见下「实测（2026-12-25）」）；
 > 完整过程/证据：[`docs/调研-coturn-multiplex-peer-实测.md`](../../docs/调研-coturn-multiplex-peer-实测.md)。
+>
+> 🆕 2026-12-27：**Docker 化 + 与 crossdesk 对齐**（[`compose.coturn.yaml`](compose.coturn.yaml)，三套端口方案；审计/实测见
+> [调研-coturn-crossdesk对齐.md](../../docs/调研-coturn-crossdesk对齐.md)）。要点：服务端只签发短期 HMAC-SHA1 凭据
+> （`use-auth-secret` = `static-auth-secret` 语义），STUN/TURN 全由 coturn 提供，和 crossdesk 一致。
+
+## Docker 化（`compose.coturn.yaml`，2026-12-27 实测）
+
+`compose.coturn.yaml` 提供 **三套端口方案**，用 compose profile 显式选择（三者互斥，同时起会抢端口）：
+
+| profile | 控制端口 | 中继端口 | 对应 | 建议 |
+|---|---|---|---|---|
+| `v7`（**默认推荐**） | 9585/UDP（`--no-tcp`） | 50000–50199/UDP（`min-port`/`max-port`，每 allocation 独立端口） | SgLink v7 A 方案 | ✅ 端口池方案已实测（双 relay-only 2026-12-25；compose + uclient 分配/收发 2026-12-27） |
+| `multiplex` | 9585/UDP | 9586/UDP（`--multiplex-peer`，每 relay 线程 1 端口） | SgLink v7 B 方案 | ⚠️ 单实例双 relay-only 会冲突（见下） |
+| `crossdesk` | 3478/UDP+TCP | 50000–50199/UDP | crossdesk / coturn 默认 | ✅ fork 的常规运维习惯 |
+
+### 启动
+
+```bash
+cd <repo>   # 仓库根目录
+cp deploy/.env.server.example deploy/.env    # 首次：填 SGLINK_TURN_SECRET（与 sglink-server 同源）
+
+# SGLINK_TURN_EXTERNAL_IP 必须是客户端可达的公网/宿主 IP；NAT 后可用 <PUBLIC>/<LOCAL> 两段式
+export SGLINK_TURN_EXTERNAL_IP=203.0.113.10
+
+docker compose -f deploy/coturn/compose.coturn.yaml --env-file deploy/.env \
+  --profile v7 up -d          # 或 --profile multiplex / --profile crossdesk
+docker compose -f deploy/coturn/compose.coturn.yaml --env-file deploy/.env ps
+```
+
+关键环境变量（都可写进 `deploy/.env`，只影响 compose，不进入容器）：
+
+| 变量 | 默认 | 说明 |
+|---|---|---|
+| `SGLINK_TURN_SECRET` | —（必填） | **必须**与 `sglink-server` 的 `SGLINK_TURN_SECRET` 相同；compose 用 `${SGLINK_TURN_SECRET:?}` 强制 |
+| `SGLINK_TURN_EXTERNAL_IP` | —（必填） | `--external-ip`；NAT 后写 `<公网IP>/<本机IP>` |
+| `SGLINK_TURN_LISTEN_PORT` | 9585 | v7 profile 的控制端口（`--listening-port`） |
+| `SGLINK_TURN_MIN_PORT` / `SGLINK_TURN_MAX_PORT` | 50000 / 50199 | 中继端口池范围（生产可放到 50000–60000，与 `turnserver.conf.example` 一致）；**宿主上被占用的端口会导致容器起不来**（实测 50101 被占 → 改小范围即可） |
+| `SGLINK_TURN_REALM` | `sglink` | `--realm`；REST 鉴权只校验 HMAC，realm 值仅供日志/审计 |
+| `SGLINK_TURN_RELAY_THREADS` | 1 | `--relay-threads` |
+| `COTURN_IMAGE` | `coturn/coturn:4.19.2` | 换镜像/自建补丁版时覆盖 |
+
+### 健康检查
+
+容器 healthcheck 用镜像自带的 `turnutils_stunclient` 对本机控制端口做一次 STUN Binding（<15s 内 `healthy`）：
+
+```bash
+docker inspect sglink-coturn --format 'status={{.State.Health.Status}}'   # healthy
+docker exec sglink-coturn turnutils_stunclient -p 9585 127.0.0.1         # exit 0
+```
+
+### Docker 化注意事项
+
+1. **`--no-tcp`**：v7/multiplex 方案里 9585/TCP 属于 `sglink-server`，compose 只发布 UDP，但仍显式 `--no-tcp`。
+2. **`--external-ip` 必填**：容器在 bridge 网络里，coturn 自动探测到的是 `172.x` 容器 IP，不写 `external-ip` 客户端会拿到不可达的 relay 候选；
+   实测单 IP 形式 `--external-ip=192.168.1.100` + `-p 50000-50020:50000-50020/udp` 即可（NAT 改写端口时用两段式）。
+3. **中继端口池要发布**：`50000-50199/udp` 必须 1:1 映射（NAT 不能改端口号），端口多时启动会慢；只调小 `MAX_PORT` 即可。
+4. **`--no-tls`**：`turns:` 会被 `sglink-server` 的 ICE 校验拒绝，无需 TURN/TLS；镜像仍会打两条 `Certificate file not found` 的 WARNING，无害。
+5. **不要 `network_mode: host`**：Docker Desktop / 多宿主场景下 1:1 发布 + `external-ip` 已验证可用，host 网络反而更难复现。
+6. **生产加固**：`crossdesk` 的 `turnserver.conf` 用 `denied-peer-ip` 封内网/元数据网段。模板里以注释给出（局域网自测会被它拦掉），云上公网部署建议打开。
+
+### 与 crossdesk 的端口取舍（3478 vs 9585/9586）
+
+| 维度 | crossdesk（3478 + 50000–60000） | SgLink v7（9585 + 50000–50199） | 结论 |
+|---|---|---|---|
+| 控制端口 | 3478（STUN/TURN 标准） | 9585（与信令同号、仅 UDP） | 9585 省得再开一个「显眼」端口；用 3478 更符合既有 coturn 运维习惯 → 两个 profile 都保留 |
+| 中继端口 | 端口池（每 allocation 独立） | 端口池（默认）；9586 multiplex-peers 备选 | 双方都用端口池；SgLink 另有 multiplex 备选但**双 relay-only 不可用** |
+| 鉴权 | `use-auth-secret` + `static-auth-secret`，TTL 60–86400 | 同（HMAC-SHA1），TTL 1–3600（`MAX_TURN_TTL_SECS`） | 算法一致；TTL 上限不同（见对齐文档） |
+| URL 格式 | `turn:host:3478`（默认端口 3478） | `turn:host:9585?transport=udp` | 显式写端口，避免默认端口歧义 |
+
+**选型建议**：新部署用 `--profile v7`（9585/UDP 控制 + 50000–50199/UDP 中继）；已按 crossdesk 文档开了 3478 的环境用
+`--profile crossdesk`，`SGLINK_TURN_URLS` 同步写 `turn:<host>:3478?transport=udp`。需要「只开 2 个 UDP 端口」时才考虑
+`--profile multiplex`（且接受它只适合单边 TURN / `relay-threads=2` 概率性可用）。
 
 ## 端口（v7）
 

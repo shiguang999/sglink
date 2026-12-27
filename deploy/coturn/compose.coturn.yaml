@@ -1,0 +1,165 @@
+# SgLink coturn (STUN + TURN) — Docker Compose
+#
+# 基准：desk-gitea-demo/crossdesk 的做法 —— **服务端只签发短期 TURN 凭据
+# （HMAC-SHA1，coturn `use-auth-secret`），STUN/TURN 由 coturn 提供**。
+# 对齐审计与实测见 docs/调研-coturn-crossdesk对齐.md。
+#
+# 三种端口方案（**必须显式选一个 profile**，三者不能同时起，会抢 9585/3478）：
+#
+#   v7（默认推荐）      9585/UDP = STUN + TURN 控制；50000–50199/UDP = 标准 TURN 中继端口池
+#   multiplex           9585/UDP = 控制；9586/UDP = 中继（multiplex-peer，每 relay 线程 1 端口）
+#   crossdesk           3478/UDP+TCP = 控制（crossdesk / coturn 默认端口）；50000–50199/UDP 中继
+#
+# 用法（在仓库根目录执行；`--env-file deploy/.env` 同时给 SGLINK_TURN_SECRET，
+# 与 sglink-server 的 `SGLINK_TURN_SECRET` **必须同源**）：
+#
+#   cp deploy/.env.server.example deploy/.env       # 首次：填 SGLINK_TURN_SECRET
+#   export SGLINK_TURN_EXTERNAL_IP=<公网IP>          # 或写进 .env
+#   docker compose -f deploy/coturn/compose.coturn.yaml --env-file deploy/.env \
+#     --profile v7 up -d
+#
+# 中继端口池：模板默认 50000–50199（发布 200 个 UDP 端口即可起步）。
+# 生产可放到 50000–60000（与 turnserver.conf.example / v7 文档一致），用 SGLINK_TURN_MIN_PORT /
+# SGLINK_TURN_MAX_PORT 覆盖；⚠️ 宿主上被占用的端口会让容器起不来，按实际占用调整。
+#
+# 需要 compose v2.20+（顶层 `name:`）。校验：
+#   docker compose -f deploy/coturn/compose.coturn.yaml --env-file deploy/.env \
+#     --profile v7 ps            # STATUS 应为 healthy
+#   docker exec sglink-coturn turnutils_stunclient -p "${SGLINK_TURN_LISTEN_PORT:-9585}" 127.0.0.1
+#
+# 端口/选项取舍见同目录 README.md §Docker 化；⚠️ 9585/TCP 是 sglink-server 的信令，
+# 所以 v7 / multiplex 方案必须 `--no-tcp`（挂在 UDP 上，不额外占用 TCP 端口）。
+
+name: sglink-coturn
+
+x-turn-common: &turn-common
+  image: "${COTURN_IMAGE:-coturn/coturn:4.19.2}"
+  restart: unless-stopped
+  # coturn 需要可写的 /var/run（pid）与 /var/tmp；镜像默认已处理，不额外挂卷。
+  logging:
+    driver: json-file
+    options:
+      max-size: "10m"
+      max-file: "3"
+  healthcheck:
+    # 镜像自带 turnutils_stunclient：对本机控制端口做一次 STUN Binding。
+    # 绑定失败/端口未开 → 非 0，容器标记 unhealthy（不自动重启）。
+    test:
+      [
+        "CMD",
+        "turnutils_stunclient",
+        "-p",
+        "${SGLINK_TURN_LISTEN_PORT:-9585}",
+        "127.0.0.1",
+      ]
+    interval: 30s
+    timeout: 5s
+    retries: 3
+    start_period: 15s
+
+services:
+  # ---------------------------------------------------------------------------
+  # 方案 A（默认推荐）：v7 标准端口池 —— 9585/UDP 控制 + 50000–50199/UDP 中继
+  # ---------------------------------------------------------------------------
+  coturn-v7:
+    <<: *turn-common
+    profiles: ["v7"]
+    container_name: sglink-coturn
+    ports:
+      - "${SGLINK_TURN_LISTEN_PORT:-9585}:${SGLINK_TURN_LISTEN_PORT:-9585}/udp"
+      - "${SGLINK_TURN_MIN_PORT:-50000}-${SGLINK_TURN_MAX_PORT:-50199}:${SGLINK_TURN_MIN_PORT:-50000}-${SGLINK_TURN_MAX_PORT:-50199}/udp"
+    command:
+      - "--log-file=stdout"
+      - "--cli=no"
+      - "--no-multicast-peers"
+      - "--fingerprint"
+      - "--no-tls" # 不需要 TURN/TLS（`turns:` 会被 sglink-server 拒绝）
+      - "--no-tcp" # 9585/TCP 属于 sglink-server 的信令/自研中继
+      - "--use-auth-secret"
+      - "--static-auth-secret=${SGLINK_TURN_SECRET:?set SGLINK_TURN_SECRET (must match sglink-server)}"
+      - "--realm=${SGLINK_TURN_REALM:-sglink}"
+      - "--external-ip=${SGLINK_TURN_EXTERNAL_IP:?set SGLINK_TURN_EXTERNAL_IP to the publicly reachable IP}"
+      - "--listening-port=${SGLINK_TURN_LISTEN_PORT:-9585}"
+      - "--min-port=${SGLINK_TURN_MIN_PORT:-50000}"
+      - "--max-port=${SGLINK_TURN_MAX_PORT:-50199}"
+      - "--relay-threads=${SGLINK_TURN_RELAY_THREADS:-1}"
+    # 生产加固（对齐 crossdesk 的 turnserver.conf）：禁止中继到内网/元数据地址。
+    # ⚠️ 打开后，relay 对端若是 RFC1918 地址会被拒（局域网/TURN 自测会失败）；
+    # 云上公网部署建议打开，内网测试环境保持注释。
+    #  - "--denied-peer-ip=10.0.0.0-10.255.255.255"
+    #  - "--denied-peer-ip=172.16.0.0-172.31.255.255"
+    #  - "--denied-peer-ip=192.168.0.0-192.168.255.255"
+    #  - "--denied-peer-ip=169.254.0.0-169.254.255.255"
+
+  # ---------------------------------------------------------------------------
+  # 方案 B：multiplex-peer 省端口 —— 9585/UDP 控制 + 9586/UDP 中继
+  # ---------------------------------------------------------------------------
+  # ⚠️ 已知限制（实测，见 docs/调研-真实STUN-TURN-联调.md）：
+  #    `relay-threads=1` 时同一实例上两个 relay-only peer 的 relay 候选相同，
+  #    coturn 会 400 "Peer address already used by another multiplex-peer allocation"。
+  #    → 仅适合「单边 TURN」或端口段无法放开的场景；双端 relay-only 请用方案 A。
+  # ⚠️ 未打补丁的官方镜像在 IPv4+IPv6 双栈下会占用 9586(v4)+9587(v6)；
+  #    要「同号 9586」需用 deploy/coturn/coturn-multiplex-peer-same-port.patch 自行构建。
+  coturn-multiplex:
+    <<: *turn-common
+    profiles: ["multiplex"]
+    container_name: sglink-coturn-multiplex
+    healthcheck:
+      test: ["CMD", "turnutils_stunclient", "-p", "9585", "127.0.0.1"]
+      interval: 30s
+      timeout: 5s
+      retries: 3
+      start_period: 15s
+    ports:
+      - "9585:9585/udp"
+      - "9586:9586/udp"
+    command:
+      - "--log-file=stdout"
+      - "--cli=no"
+      - "--no-multicast-peers"
+      - "--fingerprint"
+      - "--no-tls"
+      - "--no-tcp"
+      - "--use-auth-secret"
+      - "--static-auth-secret=${SGLINK_TURN_SECRET:?set SGLINK_TURN_SECRET (must match sglink-server)}"
+      - "--realm=${SGLINK_TURN_REALM:-sglink}"
+      - "--external-ip=${SGLINK_TURN_EXTERNAL_IP:?set SGLINK_TURN_EXTERNAL_IP to the publicly reachable IP}"
+      - "--listening-port=9585"
+      - "--multiplex-peer"
+      - "--multiplex-peer-port=9586"
+      - "--relay-threads=${SGLINK_TURN_RELAY_THREADS:-1}"
+
+  # ---------------------------------------------------------------------------
+  # 方案 C：crossdesk / coturn 默认端口 —— 3478/UDP+TCP 控制 + 50000–50199/UDP 中继
+  # ---------------------------------------------------------------------------
+  # 与 crossdesk 文档（`COTURN_PORT=3478`、`min-port=50000 max-port=60000`）一致，
+  # 适合已有 coturn 运维习惯 / 需要 3478 默认端口的部署；SgLink 的
+  # `SGLINK_TURN_URLS` 写 `turn:<host>:3478?transport=udp` 即可。
+  coturn-crossdesk:
+    <<: *turn-common
+    profiles: ["crossdesk"]
+    container_name: sglink-coturn-crossdesk
+    healthcheck:
+      test: ["CMD", "turnutils_stunclient", "-p", "3478", "127.0.0.1"]
+      interval: 30s
+      timeout: 5s
+      retries: 3
+      start_period: 15s
+    ports:
+      - "3478:3478/udp"
+      - "3478:3478/tcp"
+      - "${SGLINK_TURN_MIN_PORT:-50000}-${SGLINK_TURN_MAX_PORT:-50199}:${SGLINK_TURN_MIN_PORT:-50000}-${SGLINK_TURN_MAX_PORT:-50199}/udp"
+    command:
+      - "--log-file=stdout"
+      - "--cli=no"
+      - "--no-multicast-peers"
+      - "--fingerprint"
+      - "--no-tls"
+      - "--use-auth-secret"
+      - "--static-auth-secret=${SGLINK_TURN_SECRET:?set SGLINK_TURN_SECRET (must match sglink-server)}"
+      - "--realm=${SGLINK_TURN_REALM:-sglink}"
+      - "--external-ip=${SGLINK_TURN_EXTERNAL_IP:?set SGLINK_TURN_EXTERNAL_IP to the publicly reachable IP}"
+      - "--listening-port=3478"
+      - "--min-port=${SGLINK_TURN_MIN_PORT:-50000}"
+      - "--max-port=${SGLINK_TURN_MAX_PORT:-50199}"
+      - "--relay-threads=${SGLINK_TURN_RELAY_THREADS:-1}"

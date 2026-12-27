@@ -3,6 +3,16 @@
 //!
 //! 用于「不在同一局域网」的场景：双方都主动连到中继服务器（出站连接，无需公网端口映射），
 //! 由中继完成配对与串流转发。
+//!
+//! 两种协议并存，用 [`RelayProtocol`]（环境变量 `SGLINK_RELAY_PROTO`）选择：
+//!
+//! - [`RelayProtocol::Mxpyrd`]（默认）：[`protocol`] + [`mxpyrd`]，1:1 复刻 mxpyrd 的
+//!   裸 TCP 帧协议（register/connect/paired/relay/relay-to/join/status…）。
+//! - [`RelayProtocol::Legacy`]：本 crate 早期的 `SGLINK-JOIN` / `SGLINK-REGISTER` /
+//!   `SGLINK-LOOKUP` / `SGLINK-SIGNAL` 文本行协议（冻结，仅为老客户端保留）。
+
+pub mod mxpyrd;
+pub mod protocol;
 
 use std::io::{Read, Write};
 use std::net::{TcpListener, TcpStream};
@@ -22,6 +32,48 @@ pub struct DirectoryEntry {
 
 /// 房间头最大长度。
 pub const MAX_JOIN_HEADER: usize = 256;
+
+/// 一个监听端口上跑的协议。
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum RelayProtocol {
+    /// mxpyrd 裸 TCP 帧协议（默认）。同端口上以 `SGLINK-` 开头的旧文本命令仍按 legacy 处理。
+    Mxpyrd,
+    /// 只跑本 crate 早期的文本行协议。
+    Legacy,
+}
+
+impl RelayProtocol {
+    /// 从 `SGLINK_RELAY_PROTO` 读（`mxpyrd` / `legacy`，缺省 `mxpyrd`）。
+    pub fn from_env() -> Self {
+        match std::env::var("SGLINK_RELAY_PROTO") {
+            Ok(value) => match Self::parse(&value) {
+                Some(protocol) => protocol,
+                None => {
+                    eprintln!("[relay] 未知的 SGLINK_RELAY_PROTO={value:?}，按 mxpyrd 处理");
+                    Self::Mxpyrd
+                }
+            },
+            Err(_) => Self::Mxpyrd,
+        }
+    }
+
+    /// 解析协议名（大小写不敏感）。
+    pub fn parse(value: &str) -> Option<Self> {
+        match value.trim().to_ascii_lowercase().as_str() {
+            "" | "mxpyrd" | "native" => Some(Self::Mxpyrd),
+            "legacy" | "sglink" | "old" => Some(Self::Legacy),
+            _ => None,
+        }
+    }
+
+    /// 配置/日志里用的名字。
+    pub fn name(self) -> &'static str {
+        match self {
+            Self::Mxpyrd => "mxpyrd",
+            Self::Legacy => "legacy",
+        }
+    }
+}
 
 /// 中继错误。
 #[derive(Debug, thiserror::Error)]
@@ -76,15 +128,36 @@ impl Relay {
         Ok(self.listener.local_addr()?)
     }
 
-    /// 接受连接并在后台线程里处理配对与转发。
+    /// 接受连接并在后台线程里处理配对与转发（只跑 legacy 文本协议）。
     pub fn spawn(self: &Arc<Self>) -> Arc<Mutex<Vec<std::net::SocketAddr>>> {
+        self.spawn_with(RelayProtocol::Legacy).0
+    }
+
+    /// 按 [`RelayProtocol`] 服务：返回配对记录与（mxpyrd 模式的）服务端句柄。
+    ///
+    /// `Mxpyrd` 模式下，连接的第一个字节为 `0x00`（4 字节大端长度前缀的首字节，
+    /// 因为一帧最多 64 KiB）时按 mxpyrd 帧处理；以 `SGLINK-` 开头的文本命令仍按
+    /// legacy 处理，方便老客户端过渡。
+    pub fn spawn_with(
+        self: &Arc<Self>,
+        protocol: RelayProtocol,
+    ) -> (
+        Arc<Mutex<Vec<std::net::SocketAddr>>>,
+        Arc<mxpyrd::MxpyrdRelay>,
+    ) {
         let paired = Arc::new(Mutex::new(Vec::new()));
+        let max_sessions = std::env::var("SGLINK_RELAY_MAX_SESSIONS")
+            .ok()
+            .and_then(|value| value.trim().parse::<usize>().ok())
+            .unwrap_or(0);
+        let mxpyrd = mxpyrd::MxpyrdRelay::from_env(Arc::new(mxpyrd::RelayLoad::new(max_sessions)));
         let rooms = self.rooms.clone();
         let directory = self.directory.clone();
         let directory_ttl = self.directory_ttl.clone();
         let signal_mailbox = self.signal_mailbox.clone();
         let listener = self.listener.try_clone().expect("clone listener");
         let paired_for_thread = paired.clone();
+        let mxpyrd_for_thread = Arc::clone(&mxpyrd);
         std::thread::spawn(move || {
             for stream in listener.incoming() {
                 let Ok(stream) = stream else { continue };
@@ -93,7 +166,15 @@ impl Relay {
                 let directory_ttl = directory_ttl.clone();
                 let signal_mailbox = signal_mailbox.clone();
                 let paired = paired_for_thread.clone();
+                let mxpyrd = Arc::clone(&mxpyrd_for_thread);
                 std::thread::spawn(move || {
+                    let mut first = [0u8; 1];
+                    let is_frame = protocol == RelayProtocol::Mxpyrd
+                        && matches!(stream.peek(&mut first), Ok(1) if first[0] == 0);
+                    if is_frame {
+                        mxpyrd.handle(stream);
+                        return;
+                    }
                     if let Err(error) = handle_command(
                         stream,
                         &rooms,
@@ -107,7 +188,7 @@ impl Relay {
                 });
             }
         });
-        paired
+        (paired, mxpyrd)
     }
 }
 

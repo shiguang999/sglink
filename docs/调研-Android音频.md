@@ -3,7 +3,7 @@
 # 调研：Android 音频（sglink-audio / cpal 0.18.2 可行性）
 
 > 日期：2026-12-26 · 状态：**只做交叉编译可行性验证，未改 cpal、未改 sglink-audio 代码**。
-> 相关：[sglink-audio README](../../crates/sglink-audio/README.md)、
+> 相关：[sglink-audio README](../crates/sglink-audio/README.md)、
 > [Android Rust 方案](调研-Android-Rust方案.md)、[Android 被控端](调研-Android被控端.md)。
 
 ## 1. 结论（TL;DR）

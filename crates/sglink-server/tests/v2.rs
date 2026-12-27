@@ -1490,3 +1490,92 @@ async fn sqlite_state_survives_a_server_restart() {
 
     server.shutdown().await;
 }
+
+// ---------------------------------------------------------------------------
+// TURN credentials: crossdesk-aligned `ice_servers` / `turn` view
+// ---------------------------------------------------------------------------
+
+/// `POST /api/turn-credentials` keeps the legacy flat fields and adds the
+/// crossdesk-shaped `ice_servers` / `turn` / `warnings` view:
+/// `turns:` is rejected from `ice_servers` (but still passes through `urls`),
+/// and the TURN group carries the same username/credential as the top level.
+#[tokio::test]
+async fn turn_credentials_expose_crossdesk_aligned_ice_servers() {
+    let server = RunningServer::start_with(base_config(Role::Signal), test_options())
+        .await
+        .expect("start server");
+    let addr = server.signal_addr().expect("signal listener");
+
+    let reply = post_json(addr, "/api/turn-credentials", None, "{}").await;
+    assert_eq!(reply.status, 200, "turn: {}", reply.body);
+    let body = reply.json();
+
+    // Legacy passthrough is unchanged (`turns:` included).
+    assert_eq!(
+        body["urls"],
+        json!([
+            "turn:127.0.0.1:9585?transport=udp",
+            "turns:turn.example.com:5349?transport=tcp"
+        ])
+    );
+
+    // `ice_servers` holds only validated endpoints, shaped like RTCIceServer.
+    let ice = body["ice_servers"]
+        .as_array()
+        .expect("ice_servers must be an array");
+    assert_eq!(ice.len(), 1, "ice_servers: {}", body["ice_servers"]);
+    assert_eq!(ice[0]["urls"], json!(["turn:127.0.0.1:9585?transport=udp"]));
+    assert_eq!(ice[0]["username"], body["username"]);
+    assert_eq!(ice[0]["credential"], body["password"]);
+    assert_eq!(ice[0]["expires_at"], body["expires_at"]);
+
+    // The flat `turn` object mirrors crossdesk's `message["turn"]`.
+    assert_eq!(body["turn"]["host"], json!("127.0.0.1"));
+    assert_eq!(body["turn"]["port"], json!(9585));
+    assert_eq!(body["turn"]["username"], body["username"]);
+    assert_eq!(body["turn"]["password"], body["password"]);
+    assert_eq!(body["turn"]["expires_at"], body["expires_at"]);
+
+    // `turns:` is reported instead of silently disappearing.
+    let warnings = body["warnings"]
+        .as_array()
+        .expect("the rejected `turns:` URL must be reported");
+    assert_eq!(warnings.len(), 1, "warnings: {warnings:?}");
+    assert!(
+        warnings[0].as_str().unwrap().contains("turns:"),
+        "warnings: {warnings:?}"
+    );
+
+    // --- multiple ICE servers: one STUN group + one credentialed TURN group.
+    let options = ServerOptions {
+        turn_urls: vec![
+            "stun:stun.example.com:3478".to_string(),
+            "turn:relay-a.example.com:3478?transport=udp".to_string(),
+            "turn:relay-b.example.com:3478?transport=tcp".to_string(),
+            "turn:RELAY-A.example.com:3478?transport=udp".to_string(), // duplicate
+        ],
+        ..test_options()
+    };
+    let server = RunningServer::start_with(base_config(Role::Signal), options)
+        .await
+        .expect("start server");
+    let addr = server.signal_addr().expect("signal listener");
+    let body = post_json(addr, "/api/turn-credentials", None, "{}")
+        .await
+        .json();
+    let ice = body["ice_servers"].as_array().expect("ice_servers");
+    assert_eq!(ice.len(), 2, "ice_servers: {}", body["ice_servers"]);
+    assert_eq!(ice[0]["urls"], json!(["stun:stun.example.com:3478"]));
+    assert!(ice[0].get("username").is_none());
+    assert_eq!(
+        ice[1]["urls"],
+        json!([
+            "turn:relay-a.example.com:3478?transport=udp",
+            "turn:relay-b.example.com:3478?transport=tcp"
+        ])
+    );
+    assert_eq!(ice[1]["username"], body["username"]);
+    assert!(body.get("warnings").is_none(), "no warnings: {}", body);
+
+    server.shutdown().await;
+}

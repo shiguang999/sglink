@@ -7,7 +7,7 @@ use std::time::{Duration, Instant};
 
 use crate::config::{Role, ServerConfig, ServerOptions};
 use crate::db::{Store, StoreError};
-use crate::relay::RelayHub;
+use crate::relay::{MxpyrdRuntime, RelayHub};
 use crate::signal::SignalHub;
 use crate::turn::TurnRuntime;
 
@@ -24,6 +24,8 @@ pub(crate) struct AppState {
     pub(crate) signal: Arc<SignalHub>,
     /// In-memory relay token table.
     pub(crate) relay: Arc<RelayHub>,
+    /// 原生 mxpyrd 中继（9586/TCP）：`None` 表示未启用。与 `relay` 共享负载计数。
+    pub(crate) mxpyrd: Option<Arc<MxpyrdRuntime>>,
     /// SQLite persistence.
     pub(crate) store: Arc<Store>,
     /// Process start instant, for `/health` and admin stats.
@@ -52,6 +54,7 @@ impl AppState {
                 config.relay_token_ttl,
                 config.relay_pair_timeout,
             )),
+            mxpyrd: None,
             store: Arc::new(store),
             started_at,
             role: config.role,
@@ -62,5 +65,16 @@ impl AppState {
             turn: Arc::new(TurnRuntime::from_options(options)),
             session_ttl: options.session_ttl,
         })
+    }
+    /// 挂上原生 mxpyrd 中继（9586/TCP）。必须在把 state 克隆进各个 router 之前调用。
+    pub(crate) fn attach_mxpyrd(&mut self, runtime: Arc<MxpyrdRuntime>) {
+        self.mxpyrd = Some(runtime);
+    }
+
+    /// 共享的中继负载计数（9586 的会话与 9585 的 WS 会话都计入）。
+    pub(crate) fn relay_load(&self) -> Option<Arc<sglink_relay::mxpyrd::RelayLoad>> {
+        self.mxpyrd
+            .as_ref()
+            .map(|runtime| Arc::clone(runtime.load()))
     }
 }
