@@ -18,7 +18,7 @@
 | [调研-coturn-crossdesk对齐.md](调研-coturn-crossdesk对齐.md) | **STUN/TURN 与 crossdesk 对齐（2026-12-27，WP19b）**：HMAC 凭据/ICE 列表/URL 校验逐项审计；补齐 `ice_servers`/`turn`/`warnings`；`deploy/coturn/compose.coturn.yaml` 三拓扑实测（3478 池 / v7 multiplex 9585+9586 / v7 池 + 本服务凭据；relay 5/5 包 0 丢） |
 | [计划-v8-目录分层.md](计划-v8-目录分层.md) | **各端目录分层设计（2026-12-27，WP19d；历史快照，正文里的 `crates` 即现在的 `packages/`）**：24 crate 命名由来 + 平台矩阵（macOS/Linux/Windows=A，Android/Web=B，鸿蒙=C）；单仓库按端分层（`packages/{core,platform,domain,ui,tools,frozen}` + `apps/*`，保留 `sglink-*` 包名 → 0 `use` 改动）；3 批迁移与 D1–D12 决策 |
 | [调研-文档精简清单.md](调研-文档精简清单.md) | **文档/图片精简（2026-12-27，WP19c）**：已删 10 个零引用渲染副本（-3.2 MB，-10.2%）；保留清单与理由；4 类待批准项（app 截图去重 3.0 MB、live 零引用历史截图 5.6 MB、upstream 第三方图 10.6 MB、旧端口文档归档）+ 截图缺号与 `--strict` 的技术约束 |
-| [计划-v8-验收报告.md](计划-v8-验收报告.md) | **S0–S17 验收报告**：要求→实现→证据逐项对账（核心/服务端/媒体/客户端/部署）；722 tests、三平台 CI 全绿、截图 05–89；含未完成/未验证清单与下一步 |
+| [计划-v8-验收报告.md](计划-v8-验收报告.md) | **S0–S17 验收报告**：要求→实现→证据逐项对账（核心/服务端/媒体/客户端/部署）；722 tests、三平台 CI 全绿、截图 `docs/design/live/`（2026-12-27 精简后 53 张，缺号已登记）；含未完成/未验证清单与下一步 |
 | [计划-v8-安装包.md](计划-v8-安装包.md) | **桌面安装包（2026-12-27，WP18c）**：macOS `.app`/`.dmg`/`.zip`（ad-hoc 签名、`Info.plist`、`Contents/MacOS/logs`）+ Windows NSIS `.exe`（per-user 安装、`%LOCALAPPDATA%\SgLink\logs`）+ `release.yml`；含安装布局/日志位置/卸载/未验证项 |
 | [调研-CI门禁现状.md](调研-CI门禁现状.md) | **CI 现状（2026-12-26）**：`workspace-ci.yml` 全 workspace 门禁（fmt/clippy/test/conventions --strict）+ Linux 依赖评估 + 旧 M1/CrossDesk workflow 停用保留 + 未验证项 |
 | [调研-跨平台验证.md](调研-跨平台验证.md) | **跨平台验证结论与平台矩阵（2026-12-26，WP7ad）**：macOS/Linux = A（全量测试）；Windows = B（仅交叉 `cargo check`，24 个 crate 中 12 个通过，其余缺 Windows SDK）；Android/Web = B（模拟器/单浏览器）；鸿蒙 = C（仅构建）；含未验证清单与复现命令 |
@@ -46,7 +46,7 @@
 | [调研-传输方案与端口对比.md](调研-传输方案与端口对比.md) | **T05 追加调研**：需要开放的端口（最少 443 + 19090，可选 3480/UDP）；MiniRTC / WebRTC / sglink-p2p 对比 |
 | [调研-Android控制端开源项目.md](调研-Android控制端开源项目.md) | **T06 追加调研**：哪些开源项目支持 Android 控制端（CrossDesk / RustDesk / NectarLink / PiuLink / mxpyrd / DD-Remote）与借鉴建议 |
 | [design/proto/remote-v4.html](design/proto/remote-v4.html) | **远程页 v4 原型**（HTML，可点击切换 4 个 Tab）：ID 连接 / IP 连接 / 屏幕墙 / 我的设备 |
-| 原型截图 | HTML 原型：`design/live/42-…-id.png`、`43-…-ip.png`、`44-…-wall.png`、`45-…-devices.png`；**Slint 落地（2026-12-24）**：`46-slint-remote-v4-id.png`、`47-…-ip.png`、`48-…-wall.png`、`49-…-devices.png` |
+| 原型截图 | HTML 原型本体见 [design/proto/remote-v4.html](design/proto/remote-v4.html)；**Slint 落地（2026-12-24）**：`46-slint-remote-v4-id.png`；原型截图 42–45 与 Slint 47–49 已于 2026-12-27 精简（零引用历史截图，见 [调研-文档精简清单](调研-文档精简清单.md) §3.1） |
 
 > 2026-12-25：**T01–T14 已确认**；开发已进入 S9（进行中），当前进度/遗留以《计划-v8》与根 README 为准；架构/目录/命名以上方「架构与规范」为准。
 
@@ -73,7 +73,7 @@
 | [参考-实测问题-CrossDesk模糊与mxpyrd内网IP.md](参考-实测问题-CrossDesk模糊与mxpyrd内网IP.md) | 实测问题排查：CrossDesk 内网画面糊（中继/已知 bug/默认码率）、mxpyrd 内网 IP 连不上（防火墙 9527/IP 填错） |
 | [调研-CrossDesk-vs-mxpyrd-画质与框架对比.md](调研-CrossDesk-vs-mxpyrd-画质与框架对比.md) | 画质差异原因（默认码率策略）+ 两者技术框架/优缺点对比 + 对 SgLink 的借鉴 |
 | [连接与端口方案-v7-四级回落.md](连接与端口方案-v7-四级回落.md) | **最新：四级回落 + 端口定稿（2026-12-24）**：局域网直连 → P2P 直连 → **自研 TCP 中继（9585/TCP）** → TURN 中继（9586/UDP 默认；按需 50000–60000）；Web 端跳过 L3；含状态机与实现要点 |
-| [apps/web-v7/README.md](../apps/web-v7/README.md) | **Web 客户端（9589）**：登录/设备列表/WebRTC（flow 协议）、Chrome 测试；截图 `design/live/50–54` |
+| [apps/web-v7/README.md](../apps/web-v7/README.md) | **Web 客户端（9589）**：登录/设备列表/WebRTC（flow 协议）、Chrome 测试；截图 `design/live/50–52` |
 | [deploy/coturn/README.md](../deploy/coturn/README.md) | coturn v7 配置模板（9585 STUN/TURN 控制 + 9586 multiplex-peer 中继 + `--no-tcp`；IPv4+IPv6 同号补丁） |
 | [端口规划-v6-9585-简化方案.md](端口规划-v6-9585-简化方案.md) | **（已被 v7 取代，细节仍有效；归档候选）** 端口定稿（2026-12-24 C 方案）：服务端 **9585 TCP+UDP**（信令/STUN/TURN控制）· **9586/UDP**（TURN 中继，IPv4+IPv6 同号，coturn multiplex-peer 补丁）· **9588 管理台** · **9589 Web 客户端**；客户端 9587 TCP+UDP（局域网直连）。含 §9 multiplex-peer、§10 IPv4/IPv6 同号、§11 补丁实现 |
 | [调研-端口对比-三家与SgLink.md](调研-端口对比-三家与SgLink.md) | **端口对比（供你确定）**：CrossDesk / RustDesk / mxpyrd / SgLink 要放开的端口；SgLink 三个套餐 P1 WebRTC（推荐）/ P2 保守 / P3 混合 |
@@ -89,17 +89,21 @@
 |---|---|
 | `design/proto/` | **v4 原型**（`remote-v4.html`） |
 | `design/mockups/` | v1/v2 UI 设计稿（9 张 SVG + 8 个 HTML 预览，历史）；**PNG 渲染副本已于 2026-12-27 清理**（见 [调研-文档精简清单](调研-文档精简清单.md) §2，可由 SVG 重建） |
-| `design/live/` | **运行截图唯一入库归档**，运行截图 85 张（编号 05–39、41–90；**40 为历史缺号**，01–04 在 `mockups/`；`41` 为 v3 远程页；`42–45` 为 v4 原型；`46–49` 为 Slint 远程页；`50–54` 为 Web 客户端；`55–58` 为我的设备页；`59–60`、`64–66`、`67–69` 为 Android Rust；`61–63` 为 Web L3（WebSocket + WebCodecs）；`70` 为 nginx TLS 反代、`71–75` 为 Android 被控端探针、`76–79` 为 S14 被控端抓帧、`80–83` 为屏幕墙真实档案、`84–87` 为 Android 被控多帧/MediaCodec 探针、`88–89` 为 Android 编码码流/首帧、`90` 为 UI 设置-网络页；**下一张 91**） |
+| `design/live/` | **运行截图唯一入库归档**，运行截图 53 张（编号 05、12、14–26、28–29、31–33、35–39、41、46、50–52、59–61、64–66、70–79、84–90；**已登记缺号 33 个**（编号只增不改、缺号不回头补）：06–11、13、27、30、34、40、42–45、47–49、53–58、62–63、67–69、80–83 —— 见下方「截图缺号登记」；01–04 在 `mockups/`；`41` 为 v3 远程页；`46` 为 Slint 远程页（`47–49` 已精简）；`50–52` 为 Web 客户端；`59–60`、`64–66` 为 Android Rust；`61` 为 Web L3（WebSocket + WebCodecs）；`70` 为 nginx TLS 反代、`71–75` 为 Android 被控端探针、`76–79` 为 S14 被控端抓帧、`84–87` 为 Android 被控多帧/MediaCodec 探针、`88–89` 为 Android 编码码流/首帧、`90` 为 UI 设置-网络页；**下一张 91**） |
 | `archive/` | 归档文档 |
 | `adr/` | 架构决策（0000 模板；0001–0005，含 0004 Android Rust 路线） |
 | `protocol/`、`upstream/` | 线协议 + golden 向量 / 上游 README、LICENSE 参考 |
 | `images/` | e2e 运行截图（`e2e-host-xvfb.png`；评审页截图已于 2026-12-27 清理，本体见 `产品设计-v3-评审页.html`） |
+
+**截图缺号登记（2026-12-27，WP19c）**：编号只增不改、缺号不回头补。已登记缺号 33 个 —— 06–11、13、27、30、34、40、42–45、47–49、53–58、62–63、67–69、80–83。其中 **40** 是 v3 时代的历史缺号，其余 32 个是 2026-12-27 精简掉的零引用历史截图（见 [调研-文档精简清单](调研-文档精简清单.md) §3.1）。`scripts/check-conventions.sh` §5.7 读下一行的机器可读标记判断缺号是否已登记；**改缺号只改这一行**（不要改脚本）：
+
+<!-- shot-gaps: 06 07 08 09 10 11 13 27 30 34 40 42 43 44 45 47 48 49 53 54 55 56 57 58 62 63 67 68 69 80 81 82 83 -->
 
 ## 文档维护规则
 
 1. **连接/端口以《连接与端口方案-v7》为准**；技术方案/计划以 v4 为底、v5 为全景选型；需求变动先改权威文档。
 2. 旧文档一旦被取代 → 移入 `docs/archive/` 并在 `archive/README.md` 登记。
 3. 不要新增「第 N 版方案」——直接改权威文档（历史交给 git）。
-4. 运行截图统一归档 `docs/design/live/`（`NN-描述.png`；**唯一入库归档、编号只增不改，下一张 91**）；原型放 `docs/design/proto/`；设计稿放 `docs/design/mockups/`。app 目录的 `screenshots/` 只保留 app 自有截图；与 `live/` 逐字节重复的副本不入库（`apps/web-v7/screenshots/` 已随 legacy 冻结移除；`apps/android/screenshots/` 仍有 13 张与 `live/59–60/64–69/77–78/86–89` 重复，去重需先改 `计划-v8-实施计划.md` 等 3 处路径引用，见 [调研-文档精简清单](调研-文档精简清单.md) §4.1）。
+4. 运行截图统一归档 `docs/design/live/`（`NN-描述.png`；**唯一入库归档、编号只增不改，下一张 91**；已登记缺号见上方「截图缺号登记」，删图后必须同步该登记）；原型放 `docs/design/proto/`；设计稿放 `docs/design/mockups/`。app 目录的 `screenshots/` 只保留 app 自有截图；与 `live/` 逐字节重复的副本不入库（`apps/web-v7/screenshots/` 已随 legacy 冻结移除；`apps/android/screenshots/` 的 14 张重复副本已于 2026-12-27 删除，仅存无副本的 `13-host-frame-multiframe.png`）；截图引用一律写 `docs/design/live/` 的真实文件名，别写会在精简后失效的缩写/区间。
 5. 架构分层、目录、命名、新代码放置以 [架构总览与目录规范.md](架构总览与目录规范.md) + [ADR-0005](adr/0005-工作区目录与命名规范.md) 为准；提交前跑 `./scripts/check-conventions.sh`（只读；`--strict` 将 WARN 视为失败，清理后接入 CI）。
 6. 旧端口/旧服务端文档（`端口映射清单`、`部署-nginx-中继配置`、`自建服务器部署`、`远程与信令配置`、`端口规划-v6`）仅作历史参考，**当前一律以《连接与端口方案 v7》为准**；归档动作见清理清单 P1/P2。

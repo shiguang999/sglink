@@ -120,9 +120,8 @@ cp "$CARGO_TARGET_DIR/x86_64-linux-android/release/libsglink_android.so" \
 - **断开/取消**：取消连接、对端断开 → 回到连接页并可重新连接；清理会话/输入通道。
 - 依赖：`sglink-flow` / `sglink-stream` / `sglink-media` / `sglink-interconnect`（workspace 路径），
   交叉编译 `x86_64-linux-android` 实测通过（含 webrtc-rs / openh264 / opus 等）。
-- 截图：`apps/android/screenshots/03-connect-page.png`、`04-remote-video.png`、`05-remote-input.png`
-  （另有 `docs/design/live/64–66`；S12 新图 `06-connect-code.png` / `07-remote-video-s12.png` /
-  `08-remote-input-s12.png` 与 `docs/design/live/67–69`）。
+- 截图：`docs/design/live/64-android-rust-connect.png`、`65-android-rust-video.png`、`66-android-rust-input.png`。
+  > 2026-12-27 精简：原 `apps/android/screenshots/` 的 14 张重复副本（与 `docs/design/live/` 逐字节相同）已删，仅存无副本的 `apps/android/screenshots/13-host-frame-multiframe.png`；`live/67–69` 同批按零引用删除。见 [调研-文档精简清单](../../docs/调研-文档精简清单.md) §3.1。
 
 ### S10 验证（2026-12-25 晚，本机）
 
@@ -137,7 +136,7 @@ cp "$CARGO_TARGET_DIR/x86_64-linux-android/release/libsglink_android.so" \
 ### S12 修复（2026-12-26）
 
 - **首帧占位文案**：`has-frame` 首次变 true 时把状态详情从「正在等待远程画面…」改成
-  `远程画面 · 640×360 · 触摸操作`（`src/lib.rs`）；截图 `07-remote-video-s12.png` 验证。
+  `远程画面 · 640×360 · 触摸操作`（`src/lib.rs`）；截图（原 `07-remote-video-s12.png`）已于 2026-12-27 随重复副本精简（见 [调研-文档精简清单](../../docs/调研-文档精简清单.md) §3.2）。
 - **连接码字段**：连接页加「连接码（可选，6 位 [A-Z0-9]）」输入（`code-input` property）；非空 →
   `FlowConfig::with_connection_code(code)`（`sglink-flow` D09=B challenge-response）；格式不对直接提示「连接码格式不对」；
   留空 → 不做连接码认证（兼容旧对端 / demo host）。
@@ -209,7 +208,7 @@ LicenseRef-Slint-Software-3.0` 三选一许可，与桌面 `sglink-ui` 同一条
 - logcat（tag `SgLinkHostProbe` / `SgLinkHostAgent`，pid 9432）：`startActivity(AgentActivity) dispatched` → `onCreate: AgentActivity (transparent)` → `startActivityForResult(createScreenCaptureIntent, req=20808)` → `onActivityResult: resultCode=-1 data=true` → `CaptureService started in foreground (mediaProjection)` → **`MediaProjection token acquired (getMediaProjection ok)`** → `VirtualDisplay created: 1080x2220 dpi=440` → `frame captured: 1080x2220 png_bytes=272030 rowStride=4320 pixelStride=4 non_black=2264007 avg_rgb=39.1` → `finished: status=ok` → `MediaProjection.Callback.onStop`。
 - `files/host_capture.json`：`{"status":"ok","width":1080,"height":2220,"png_bytes":272030,"non_black":2264007,"row_stride":4320,"pixel_stride":4,"avg_rgb":39.1,…}`；`files/host_frame.png` 拉出 1080×2220 RGBA PNG，`read_image` 目视为真实 SgLink 界面（非黑）；PIL 抽样非黑 94.43%、平均 RGB 41.4。
 - 同会话另两次成功（277684 / 273077 字节，非黑 94.4%）说明可重复；取消路径：`resultCode=0 data=false` → `status=failed：用户取消授权 (RESULT_CANCELED)`，进程存活；`read_host_capture` 在 UI 显示「抓帧成功：1080×2220 · PNG 272030 字节 · 非黑像素 2264007（94.4%） · host_frame.png 已落盘」/「HostAgent 状态=failed：用户取消授权 (RESULT_CANCELED)」。
-- 截图：`apps/android/screenshots/09-host-frame.png`（抓到的帧）、`10-host-result-ui.png`（结果 UI）；`docs/design/live/76-android-host-consent-s14.png`、`77-android-host-frame.png`、`78-android-host-result-ui.png`、`79-android-host-agent-card.png`。
+- 截图：`docs/design/live/76-android-host-consent-s14.png`、`77-android-host-frame.png`（抓到的帧）、`78-android-host-result-ui.png`（结果 UI）、`79-android-host-agent-card.png`。
 - `cargo test -p sglink-android` → **9 passed**；`cargo fmt -p sglink-android -- --check` 通过；`cargo clippy -p sglink-android --all-targets` 仅既有 1 处 `redundant_locals` 警告。
 - **未做/未验证**：仅抓一帧（无连续流、无 MediaCodec H.264、无网络推流、无 AccessibilityService 注入）；`CaptureService` 只在抓帧期间存活；`POST_NOTIFICATIONS` 未运行时请求；仅 x86_64 模拟器 API 34，arm64 真机/厂商 ROM 未测；控制端 L3 e2e 本次未复跑。
 
@@ -220,7 +219,7 @@ LicenseRef-Slint-Software-3.0` 三选一许可，与桌面 `sglink-ui` 同一条
 
 - **AgentActivity**：Intent extras `frames`(1..120, 默认 1)/`interval_ms`(0..5000, 默认 80)/`save_all`(1=全部存 `files/host_frames/frame_XX.png`)/`encoder=avc`(MediaCodec 探针)/`bitrate`/`fps`/`duration_ms`/`width`/`height`。`host_capture.json` 新增 `mode`/`frames`/`requested_frames`/`fps`/`fps_moving`/`moving_frames`/`span_ms`/`frame_times_ms`/`frame_arrival_ms`/`inter_arrival_ms`/`pixels_ms`/`compress_ms`/`write_ms`/`completed_ms`/`png_bytes_per_frame`/`checksums`/`duplicate_frames`/`burst_frames`/`completion`/`async`；MediaCodec 模式写 `codec`/`encoded_frames`/`key_frames`/`config_packets`/`total_bytes`/`kbps`/`frames_per_sec`。
 - **Rust**：`android_host.rs` 拆为纯函数 + `jni` 子模块（`android_host_jni.rs`，`include!`）；新增 `start_host_sequence(app, frames, interval_ms, save_all)` / `start_host_encoder_probe(app, duration_ms)`；`summarize_capture_state` 支持多帧（「多帧抓取成功：… 4/10 帧（未收齐） · 9.87 fps …」）与 `mode=avc`（「MediaCodec H.264 探针：11 帧 · 3.66 fps · 321 kbps …」）。单测 11 个（+`host_capture_multi_frame_and_codec_summaries_are_readable`）。
-- **UI**：HostAgent 卡三按钮「抓一帧 / 抓 10 帧 / H.264 探针」+「读取抓帧结果」。截图：`apps/android/screenshots/11-host-multiframe-result.png`、`12-host-codec-result.png`、`13-host-frame-multiframe.png`；`docs/design/live/84-android-host-agent-card-s15.png`、`85-android-host-consent-s15.png`、`86-android-host-multiframe-result.png`、`87-android-host-codec-result.png`。
+- **UI**：HostAgent 卡三按钮「抓一帧 / 抓 10 帧 / H.264 探针」+「读取抓帧结果」。截图：`docs/design/live/84-android-host-agent-card-s15.png`、`85-android-host-consent-s15.png`、`86-android-host-multiframe-result.png`、`87-android-host-codec-result.png`；`apps/android/screenshots/13-host-frame-multiframe.png`。
 - **回归**：`cargo test -p sglink-android` 11 passed；`./scripts/android-host-probe.sh` 0 错；`./scripts/build-android-rust.sh` BUILD SUCCESSFUL；`adb install -r` 成功；模拟器点击流程实测（授权框 `Start now` ≈ (843,1434)；卡按钮坐标 (285,1998)/(540,1998)/(882,1998)；读取结果 (540,2052)）。
 - **未做/未验证**：编码输出→Rust→`sglink-stream` 网络发送；真机硬编（`hw=true`）与 arm64；静态页面补齐 30fps；10/10 帧完整收齐；控制端 L3 e2e 未复跑。
 
@@ -230,7 +229,7 @@ LicenseRef-Slint-Software-3.0` 三选一许可，与桌面 `sglink-ui` 同一条
 
 - **AgentActivity**：新 Intent extra `save_stream`（1=落盘；默认 0 只统计）。`codec.start()` 前创建/截断 `filesDir/host_encoded.h264`；`INFO_OUTPUT_FORMAT_CHANGED` 先写 `csd-0`/`csd-1`（保证参数集在码流开头），drain 每个输出缓冲经 `toAnnexB()`（起始码原样 / AVCC 4 字节长度前缀 → `00 00 00 01`）追加写入；扫描起始码统计 `nal_count`、SPS(7)/PPS(8) → `has_sps_pps`。`host_capture.json` 增 `encoded_path`/`encoded_bytes`/`nal_count`/`has_sps_pps`（`encoded_frames` WP10g 已有）。未开保存时 path 为空、字节/NAL 为 0。
 - **Rust**：`start_host_encoder_probe(app, duration_ms, save_stream: bool)`（JNI 多带 `putExtra("save_stream",0/1)`）；`summarize_capture_state` 的 `mode=avc` 追加「码流 118.7 KB / 15 NAL / 11 帧 / SPS+PPS」（`encoded_bytes=0` 不追加）；`lib.rs` 的「H.264 探针」按钮固定 `save_stream=true`；单测保持 11 个（码流断言已加）。
-- **UI**：HostAgent 卡标题 →「被控端 HostAgent · 抓 1 / 10 帧 · H.264 探针（存码流）」；「读取抓帧结果」显示上例码流摘要。截图：`apps/android/screenshots/14-host-encoded-result.png`、`15-host-encoded-first-frame.png`；`docs/design/live/88-android-host-encoded-result.png`、`89-android-host-encoded-first-frame.png`（解出的首帧 Y 平面灰度图，可见连接页）。
+- **UI**：HostAgent 卡标题 →「被控端 HostAgent · 抓 1 / 10 帧 · H.264 探针（存码流）」；「读取抓帧结果」显示上例码流摘要。截图：`docs/design/live/88-android-host-encoded-result.png`、`89-android-host-encoded-first-frame.png`（解出的首帧 Y 平面灰度图，可见连接页）。
 - **宿主验证 example**：`packages/core/sglink-media/examples/decode_h264_file.rs` —— 按 `00 00 01` 切 NAL、统计类型，参数集先喂 `VideoDecoder` 再逐 VCL NAL 解码，打印字节数/NAL 数/帧数/尺寸/首帧非黑比例/平均 Y/checksum；`--dump-pgm` 可导出首帧灰度。实测输出：「NAL 数: 15（SPS 2 / PPS 2 / IDR 1 / 非IDR切片 10）」「解码帧数: 11」「622×1280 · 首帧非黑 751727 px（94.42%，Y>24）· 平均 Y=47.1 · Y checksum=-7022883455520802585」，OpenH264 0 报错。
 - **复现**：`./scripts/android-host-probe.sh` → `./scripts/build-android-rust.sh` → `adb install -r` → 点「H.264 探针」（1080×2220 上约 (841,1981)）→ 授权框 `Start now` 约 (825,1386) → 等 ~9s →「读取抓帧结果」(540,2065) → `adb exec-out run-as com.sglink.android cat files/host_encoded.h264 > /tmp/android-host-encoded.h264` → `cargo run -p sglink-media --example decode_h264_file -- --file /tmp/android-host-encoded.h264`。
 - **回归**：`cargo test -p sglink-android` **11 passed**；`cargo test -p sglink-media` 全绿；`./scripts/android-host-probe.sh` javac 0 错；`./scripts/build-android-rust.sh` BUILD SUCCESSFUL；`cargo fmt --check`（android/media）通过；`cargo clippy`（android/media）无新增告警。

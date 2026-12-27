@@ -178,7 +178,7 @@ adb -s emulator-5554 logcat -d -s SgLinkHostProbe
 - UI「读取抓帧结果」成功路径（pid 9432，13:08）：logcat `read_host_capture: 抓帧成功：1080×2220 · PNG 272030 字节 · 非黑像素 2264007（94.4%） · host_frame.png 已落盘`；截图 `78-android-host-result-ui.png` 可见同文案。
 - 构建：APK `apps/android/gradle/build/outputs/apk/debug/sglink-android-debug.apk`（`BUILD SUCCESSFUL`，`classes.dex` + `classes2/3/4.dex`，`lib/x86_64/libsglink_android.so` + `libc++_shared.so`）；`adb install -r` Success。`aapt2 dump xmltree`：`hasCode=true`、`AgentActivity` exported=false、`CaptureService` 存在。
 - 宿主：`cargo test -p sglink-android` → **9 passed**（新增 `host_capture_state_summary_is_readable`）；`cargo fmt -p sglink-android -- --check` 通过；`cargo clippy -p sglink-android --all-targets` 仅既有 1 处 `redundant_locals`（`lib.rs` 既有的 `dimensions`，非本次代码）。
-- 截图：`docs/design/live/76-android-host-consent-s14.png`（AgentActivity 拉起后的系统授权框「Start recording or casting with SgLink?」）、`77-android-host-frame.png`（抓到的帧）、`78-android-host-result-ui.png`（UI 显示成功摘要）、`79-android-host-agent-card.png`（新卡初始态）；`apps/android/screenshots/09-host-frame.png`、`10-host-result-ui.png`。
+- 截图：`docs/design/live/76-android-host-consent-s14.png`（AgentActivity 拉起后的系统授权框「Start recording or casting with SgLink?」）、`77-android-host-frame.png`（抓到的帧）、`78-android-host-result-ui.png`（UI 显示成功摘要）、`79-android-host-agent-card.png`（新卡初始态）。
 
 ### 8.4 明确未做 / 限制（WP10e 范围内）
 
@@ -266,7 +266,7 @@ SgLinkHostAgent: {"status":"ok","mode":"avc","encoder":"video/avc","codec":"c2.a
 - 同一探针连跑 2 次均成功输出（另一轮见 logcat 16:19:43 附近），未做 720p/1080p 或真机硬编（`hw=true`）验证；`duration_ms` 3000 内 `encoded_frames` 随页面变化 9–11，稳定性待真机复测。
 
 **D. 回归**：`cargo test -p sglink-android` → **11 passed**（新增多帧/MediaCodec 摘要测试）；`cargo fmt -p sglink-android -- --check` 通过；`./scripts/android-host-probe.sh` javac 0 错误；`./scripts/build-android-rust.sh` → BUILD SUCCESSFUL；`adb install -r` Success；旧「抓一帧」路径仍可（另：应用冷启动后连接页可用；本轮未重跑控制端 L3 e2e）。
-- 截图：`apps/android/screenshots/11-host-multiframe-result.png`（多帧结果 UI「4/10 帧（未收齐）· 9.87 fps」）、`12-host-codec-result.png`（MediaCodec 探针结果 UI）、`13-host-frame-multiframe.png`（该轮 `files/host_frame.png`，1080×2220 真实连接页）；`docs/design/live/84-android-host-agent-card-s15.png`（新卡初始态，3 按钮 + 读取结果）、`85-android-host-consent-s15.png`（10 帧流程系统授权框）、`86-android-host-multiframe-result.png`、`87-android-host-codec-result.png`。
+- 截图：`docs/design/live/84-android-host-agent-card-s15.png`（新卡初始态，3 按钮 + 读取结果）、`85-android-host-consent-s15.png`（10 帧流程系统授权框）、`86-android-host-multiframe-result.png`（多帧结果 UI「4/10 帧（未收齐）· 9.87 fps」）、`87-android-host-codec-result.png`（MediaCodec 探针结果 UI）；`apps/android/screenshots/13-host-frame-multiframe.png`（该轮 `files/host_frame.png`，1080×2220 真实连接页）。
 - 注：`docs/design/live/84–87`（Android 被控 S15）；`80–83` 为 UI 屏幕墙截图。
 
 ### 9.3 调试踩坑（供后续复用）
@@ -338,7 +338,7 @@ NAL 数: 15（SPS 2 / PPS 2 / IDR 1 / 非IDR切片 10 / SEI 0 / AUD 0）
 MediaCodec H.264 探针：11 帧 · 3.66 fps · 323 kbps · 121546 字节 · 关键帧 1 · 622×1280 @ 4000000 bps · c2.android.avc.encoder · 码流 118.7 KB / 15 NAL / 11 帧 / SPS+PPS
 ```
 
-**D. 截图**：`docs/design/live/88-android-host-encoded-result.png`（结果 UI 含码流摘要）、`89-android-host-encoded-first-frame.png`（解出的首帧 Y 平面灰度图，622×1280，可见 SgLink 连接页）；`apps/android/screenshots/14-host-encoded-result.png`、`15-host-encoded-first-frame.png`。
+**D. 截图**：`docs/design/live/88-android-host-encoded-result.png`（结果 UI 含码流摘要）、`89-android-host-encoded-first-frame.png`（解出的首帧 Y 平面灰度图，622×1280，可见 SgLink 连接页）。
 
 ### 10.3 复现命令
 ```bash

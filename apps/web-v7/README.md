@@ -33,7 +33,7 @@
 | [`styles.css`](styles.css) | 全部样式（SgLink v4 的浅色卡片 + 深海军蓝侧栏 + 蓝色强调）；由服务端以 `/app.css`（别名 `/styles.css`）提供 |
 | [`app.js`](app.js) | 全部逻辑（原生 JS，无依赖、无打包）：WS 信令、WebRTC、DataChannel、**L3 `/relay` WebSocket 传输**、账号/设备 API、DOM 渲染 |
 | [`favicon.svg`](favicon.svg) | 小图标（蓝色 `sg`） |
-| 截图归档 | **统一在 [`docs/design/live/`](../../docs/design/live/)（50–54、61–63）**；`apps/web-v7/screenshots/` 仅为 CDP 测试脚本的临时输出，**不入库**（见 `.gitignore`）。说明：`50-…-account-devices`（登录+设备列表）、`51-…-interop-connected`（WP9a 与 Rust `web_peer` 互通）、`52/53/54`（WebCodecs 解码/输入/整页）、`61/62/63`（L3 `/relay` WebSocket + WebCodecs 解码/输入/整页）nput.png` / `video-fullpage.png`（WP9b WebCodecs 画面 + 输入）、**`video-l3-relay.png` / `video-l3-input.png` / `video-l3-fullpage.png`（WP9c 强制走 L3 `/relay` 的画面 + 输入）** |
+| 截图归档 | **统一在 [`docs/design/live/`](../../docs/design/live/)（现存 `50–52`、`61`）**；`apps/web-v7/screenshots/` 仅为 CDP 测试脚本的临时输出，**不入库**（见 `.gitignore`）。说明：`50-…-account-devices`（登录+设备列表）、`51-…-interop-connected`（WP9a 与 Rust `web_peer` 互通）、`52-…-video-host-stream`（WebCodecs 解码）、`61-…-l3-relay`（L3 `/relay` 解码）。**2026-12-27 精简**：原 `53/54`（WebCodecs 输入/整页）与 `62/63`（L3 输入/整页）已按 [调研-文档精简清单](../../docs/调研-文档精简清单.md) §3.1 删除（零引用历史截图）；截图引用请写真实文件名 |
 | [`tests/video-input-cdp.mjs`](tests/video-input-cdp.mjs) | WP9b 端到端脚本（Node 24 + 原生 CDP/WebSocket，无第三方依赖）：起 headless Chrome + `web_host_stream`，验证 canvas 像素、Tap/Swipe/Key/Text、`INPUT`/`SUMMARY` 与截图 |
 | [`tests/l3-relay-cdp.mjs`](tests/l3-relay-cdp.mjs) | WP9c 端到端脚本：必要时自起 `sglink-server`，headless Chrome 打开 `/app?server=…&l3=1`（跳过 L2）+ `web_host_stream --l3-only`；断言 `level=TcpRelay`、WebCodecs 画面、`0x02` 前缀输入到达、`SUMMARY` 与截图 |
 | [`../../packages/domain/sglink-server/src/pages.rs`](../../packages/domain/sglink-server/src/pages.rs) | 9589 静态托管：`include_str!` 内嵌上述文件（**运行时不需要 `apps/web-v7/` 存在**） |
@@ -343,7 +343,7 @@ DataChannel 每条**二进制**消息 = `uleb128(len) || CBOR(LinkMessage)`；L3
 > 用局域网 IP 的明文 `http://192.168.x.x:9589` 打开时 `VideoDecoder` 未定义 → 页面走降级路径并提示。
 > 本机验证使用 `http://127.0.0.1:19589/app`（`isSecureContext === true`）。
 
-截图（统一归档）：`docs/design/live/52-web-v7-video-host-stream.png`（解码中）、`53-…-video-input`（最终帧 + 输入日志）、`54-…-video-fullpage`（整页）。
+截图（统一归档）：`docs/design/live/52-web-v7-video-host-stream.png`（解码中）；原 `53-…-video-input`（最终帧 + 输入日志）、`54-…-video-fullpage`（整页）已于 2026-12-27 精简（见 [调研-文档精简清单](../../docs/调研-文档精简清单.md) §3.1）。
 
 ### 6.3 输入：canvas 鼠标 / 键盘 → `InputEvent`
 
@@ -592,8 +592,7 @@ Chrome：`/Applications/Google Chrome.app/Contents/MacOS/Google Chrome` **150.0.
     `L3 TCP 中继（WebSocket）未连通（L3 /relay 服务端错误（relay_pair_timeout: no second client connected with this token before the pairing timeout））；L4 TURN 不可用（服务端未启用 TURN（需要 SGLINK_TURN_SECRET））`
     → `conn-panel[data-state=error]`、`连接` 重新可用、`/ws` 仍在线。这是**预期的 1 条 503 网络日志**
     （`POST /api/turn-credentials`）；其余全流程 **0 未捕获异常 / 0 console.error / 0 意外 Log error / 0 loadingFailed**。
-  - 截图：`../../docs/design/live/61-web-v7-l3-relay.png`（解码中 13 帧 + L3 日志）、`video-l3-input.png`（30 帧 + 6 条输入）、
-    `video-l3-fullpage.png`（整页）。
+  - 截图：`../../docs/design/live/61-web-v7-l3-relay.png`（解码中 13 帧 + L3 日志）；原 `video-l3-input.png`（30 帧 + 6 条输入，`62`）、`video-l3-fullpage.png`（整页，`63`）已于 2026-12-27 精简。
 - 回归（旧 L2 路径，同一新版页面/新版 server）：
   - `apps/web-v7/tests/video-input-cdp.mjs`（复制到 `/tmp` 并把 `SHOT_DIR` 改到 `/tmp`，避免覆盖已入库截图）→
     **30/30**，exit 0；Rust `ACCEPTED … level=P2p`，`input_events=6 desktop_events=18`。
@@ -656,7 +655,6 @@ Chrome：`/Applications/Google Chrome.app/Contents/MacOS/Google Chrome` **150.0.
   `renderConn` / `updateComposer` / `sendInputEvent` / `sendText` / `sendBinarySample` 按 transport 分流。
 - `apps/web-v7/index.html`：`#force-l3` 复选框与文案（保留既有 SPDX 头）；`apps/web-v7/styles.css`：`.l3-toggle`；
   `apps/web-v7/tests/l3-relay-cdp.mjs`：新增 WP9c 端到端（含失败链）；
-  `apps/web-v7/../../docs/design/live/61-web-v7-l3-relay.png`、`video-l3-input.png`、`video-l3-fullpage.png`（新图，未复制到
-  `docs/design/live/`，由 lead 按编号统一入库）。
+  `apps/web-v7/../../docs/design/live/61-web-v7-l3-relay.png`（同批 `62`、`63` 已于 2026-12-27 精简，见 [调研-文档精简清单](../../docs/调研-文档精简清单.md) §3.1）。
 - `packages/core/sglink-flow/examples/web_host_stream.rs`：`--l3` / `--l3-only`（默认仍 L2-only）、`l3_enabled` /
   `l2_enabled`、`ACCEPTED` 已含 `level=TcpRelay`、单测 7/7；L4 仍禁用。

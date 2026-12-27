@@ -4,7 +4,7 @@
 
 **跨平台设备互联 + 远程控制**（Rust 为主）。
 
-> **当前阶段（2026-12-26）**：**只做远程控制**（Windows / macOS / Linux / Android + Web 客户端），**互联下一期**。**S0–S18 已完成**（[验收报告](docs/计划-v8-验收报告.md)）：**732 tests**、macOS/Linux/Windows 三平台 CI 全绿、截图 05–89；S18 增加 **macOS/Windows 安装包 + 客户端文件日志（安装目录 `logs/`）+ Docker 一键部署 v8 服务端/Web**（[安装包文档](docs/计划-v8-安装包.md)、[部署文档](deploy/README.md)）。
+> **当前阶段（2026-12-26）**：**只做远程控制**（Windows / macOS / Linux / Android + Web 客户端），**互联下一期**。**S0–S18 已完成**（[验收报告](docs/计划-v8-验收报告.md)）：**732 tests**、macOS/Linux/Windows 三平台 CI 全绿、截图 `docs/design/live/`（编号 05–90，已登记缺号 33 个，见 [docs/README.md](docs/README.md)）；S18 增加 **macOS/Windows 安装包 + 客户端文件日志（安装目录 `logs/`）+ Docker 一键部署 v8 服务端/Web**（[安装包文档](docs/计划-v8-安装包.md)、[部署文档](deploy/README.md)）。
 > **2026-12-27（WP19h）**：已删除 legacy CrossDesk C++/旧 Web/旧 Android 壳目录（`client/`、`services/`、`bindings/`、`docker/`、`apps/web/`、`apps/android-shell/`）及旧构建脚本、旧 workflow；仓库只保留当前 Rust 技术栈（GitHub 语言统计不再计入 C++）。
 > **2026-12-27（WP19j）**：Rust 工作区目录 `crates` 已改名 `packages/`（包名、分组不变）；顶层目录作用与状态见下方「目录」，24 个包见 [packages/README.md](packages/README.md)。
 > 权威设计：[连接与端口方案 v7](docs/连接与端口方案-v7-四级回落.md) · [技术框架选型 v5](docs/技术框架选型-v5-全平台与音视频.md) · [开发计划 v8](docs/计划-v8-实施计划.md) · [远程页 v4 原型](docs/design/proto/remote-v4.html) · [文档索引](docs/README.md)
@@ -78,7 +78,7 @@
 | `sglink-link` 中继客户端 + 信令客户端（register/lookup/signal/pair） | ✅ 28+ tests |
 | `sglink-media` 码率表 / QoS / OpenH264 | ✅ 45 tests |
 | `sglink-server` v2：SQLite 账号/设备/管理台/TURN 凭据 + 信令/中继 | ✅ 32 tests |
-| `sglink-ui` 远程页 4 Tab（Slint，v4 原型落地） | ✅ 截图 `docs/design/live/46–49` |
+| `sglink-ui` 远程页 4 Tab（Slint，v4 原型落地） | ✅ 截图 `docs/design/live/46-slint-remote-v4-id.png`（47–49 已于 2026-12-27 精简） |
 | `sglink-flow` 连接编排（signal + webrtc L2/L4 + relay L3） | ✅ 38 tests（含 mock TURN、L2/L3 e2e） |
 | 媒体↔RTC 联动（VideoEncoder→H264→Rtp→Decoder） | ✅ 8 帧回环 |
 | coturn `multiplex-peer` 同号 9586 | ✅ 补丁 + 实测（Linux 容器：v4+v6 同 19586，TURN 中转 5/5） |
@@ -92,31 +92,31 @@
 | **stream 会话**（`HostSession` / `ControllerSession`，帧+输入注入） | ✅ 35 tests（8 帧 + 18 DesktopInput） |
 | **真实 STUN/TURN 联调**（coturn 4.19.2 + 补丁 + webrtc-rs） | ✅ L2 STUN / L4 TURN 成功；F1 TURN URL→9585 已修；F2 → **标准 TURN 端口池**（推荐，已实测）；`relay-threads=2` 仅概率性 |
 | **UI 远程控制接线**（控制端收帧→镜像窗口→输入；被控端 accept→采集→编码→注入） | ✅ 26 unit + 7 integration；L3 冒烟 3 帧 1280×720 + Tap/Key |
-| **Web 客户端视频/输入**（WebCodecs H.264 + canvas + 输入） | ✅ Chrome↔Rust HostSession 30/30（30 帧 / 6 输入→18 DesktopInput）；截图 `design/live/52–54` |
+| **Web 客户端视频/输入**（WebCodecs H.264 + canvas + 输入） | ✅ Chrome↔Rust HostSession 30/30（30 帧 / 6 输入→18 DesktopInput）；截图 `design/live/52` |
 | **TLS/HTTPS**（`wss://`/`https://`，rustls + `SGLINK_TLS_EXTRA_CA`） | ✅ wss signal/relay + https token/turn creds 测试（rcgen 自签 CA + TLS 代理） |
 | **音频 I/O**（cpal 0.18 采集/播放 + Opus 音频帧） | ✅ 4 输入/5 输出枚举；真实采集 300ms 14 帧；stream Opus 13 帧 corr 0.998 |
-| **我的设备真实档案**（`sglink-devices` → UI 列表/筛选/搜索/连接/最近连接） | ✅ 36 unit + 7 integration；截图 `design/live/55–58` |
+| **我的设备真实档案**（`sglink-devices` → UI 列表/筛选/搜索/连接/最近连接） | ✅ 36 unit + 7 integration（截图 55–58 已于 2026-12-27 精简） |
 | **L1 局域网直连 9587**（`sglink-flow::lan`：连接码握手 + `LanListener`/`lan_connect` + L1 probe） | ✅ flow 61 tests（4 个 lan e2e） |
 | **音频会话**（HostSession/ControllerSession + Opus 音频帧） | ✅ stream 53 tests；stereo 20 帧 corr 0.9998 |
 | **采集性能**（`to_yuv420` 快路径 + Q8 定点 resize + bench） | ✅ 2560×1440 **12.8ms**（release）；xcap 73.7ms 成瓶颈；1280×720 target 10.3fps |
-| **Android Rust 化**（Slint + android-activity；APK + 模拟器截图） | ✅ APK 17.1MB；`apps/android/screenshots/01-home.png`；ADR-0004 |
+| **Android Rust 化**（Slint + android-activity；APK + 模拟器截图） | ✅ APK 17.1MB；`docs/design/live/59-android-rust-home.png`；ADR-0004 |
 | **架构与目录规范**（分层/命名/决策树 + 清理清单 + 检查脚本） | ✅ `docs/架构总览与目录规范.md`、ADR-0005、`scripts/check-conventions.sh` |
 | **Android 接 flow/stream**（连接页 + H.264 画面 + 触摸输入；L3 e2e） | ✅ APK + 模拟器：`TCP 中继` 8.6fps·640×360；点画面 → host `input_events=1 desktop_events=3`；截图 64–66；**NDK r30 必需** |
 | **UI IP 模式接 L1 LAN**（9587 + 连接码握手；被控端 LanListener） | ✅ 40 unit + 7 integration |
-| **Web L3（WebSocket `/relay` + WebCodecs）** | ✅ Chrome↔Rust 44/44（30 帧 decoded + 6 输入→18 DesktopInput）；截图 61–63 |
+| **Web L3（WebSocket `/relay` + WebCodecs）** | ✅ Chrome↔Rust 44/44（30 帧 decoded + 6 输入→18 DesktopInput）；截图 61 |
 | **规范 P1 清理** | ✅ WARN 46→6；`verify-all.sh` 门禁更新；截图去重；13 crate README |
 | **连接码握手接入 flow（D09=B）** | ✅ L2/L3/L4 建连后 challenge-response；`FlowConfig::with_connection_code`；6 个 code-auth e2e；UI ID/被控端已传码 |
 | **AEC/NS/AGC**（`webrtc-audio-processing` 2.1，可选 feature `aec`） | ✅ `--features aec`：43 unit + 8 codec + … 全绿（需 meson+ninja；默认不编） |
 | **采集吞吐**（后台连续抓帧 + 只留最新帧；HostSession 非阻塞） | ✅ 1280×720 7→11 fps、540p 8→13、360p 9→14；会话每秒服务音频/输入 374–433 次 |
 | **规范 WARN→0** | ✅ `check-conventions --strict` ERROR 0 / WARN 0；调研重命名；tests/common |
-| **Android S12**：连接码字段 + 首帧状态文案 + 重编截图 67–69 | ✅ L3 e2e 复跑 800 帧 8.7fps；Ndk r30 |
+| **Android S12**：连接码字段 + 首帧状态文案（截图 67–69 已于 2026-12-27 精简） | ✅ L3 e2e 复跑 800 帧 8.7fps；Ndk r30 |
 | **真实 nginx TLS 反代**（Docker nginx:alpine + 自签 CA） | ✅ wss 信令 + wss `/relay` L3 + https API；Chrome 经 nginx L3 + WebCodecs 6 帧（15/15）；截图 70 |
 | **Android 被控端可行性 + 探针**（JNI MediaProjection） | ✅ 授权 Intent + 系统授权框实测；⛔ `android-activity` 0.6 无 `onActivityResult` → 令牌/采集未做；截图 71–75 |
 | **H.264 编码性能**（OpenH264 基准 + 参数穷举） | ✅ 720p 8.8ms/114fps（低熵）、噪声 48.8ms；瓶颈采集；硬编选型未接 |
 | **Android 被控端抓一帧**（HostAgent 透明 Activity → MediaProjection → VirtualDisplay → ImageReader → PNG） | ✅ 实测 1080×2220 PNG 272030 字节 / 非黑 94.4%；取消路径 OK；截图 76–79 |
 | **VideoToolbox 硬编探测** | ✅ 本机 HW 编码器可用（noise 8.4ms vs 软编 48.4ms）；crate 需 Swift 5.9 被阻 → 未接入；`vt-probe` feature |
 | **Android 音频调研 + IME 竞态修复** | ✅ cpal AAudio 后端 `cargo check --target android` 通过（未进 APK）；IME 加 live 镜像（未复测） |
-| **屏幕墙接真实档案**（档案→tiles；空态；tile-open→连接；device-more→toggle trusted） | ✅ 45 unit + 7 integration；截图 80–83 |
+| **屏幕墙接真实档案**（档案→tiles；空态；tile-open→连接；device-more→toggle trusted） | ✅ 45 unit + 7 integration（截图 80–83 已于 2026-12-27 精简） |
 | **CI 门禁更新**（workspace-ci.yml + 旧 workflow 停用 + apt 依赖） | ✅ YAML 校验通过（未在 Actions 实跑）；调研-CI门禁现状 |
 | **Android 被控端多帧 + MediaCodec 探针** | ✅ 多帧 4/10 帧 9.87fps；**MediaCodec H.264 11 帧 / 321 kbps / 3.66 fps**（hw=false）；截图 84–87 |
 | **Android 编码码流→宿主解码闭环** | ✅ `host_encoded.h264`（11 帧/121579B/15 NAL/SPS+PPS/622×1280）→ `decode_h264_file` → **11 帧全解出、首帧非黑 94.4%**；截图 88–89 |
@@ -158,7 +158,7 @@ cargo run -p sglink-ui                       # 桌面 UI（Slint，需要图形�
 | `docs/` | 设计 / 计划 / 调研 / ADR / 协议 / 截图；索引见 [docs/README.md](docs/README.md) | 活跃；`archive/`、`upstream/` 为只读历史 |
 | `scripts/` | 构建、打包、联调与门禁脚本（`verify-all.sh`、`check-conventions.sh`、`check-doc-links.py` 等） | 活跃 |
 | `assets/` | 品牌图标与托盘资源（`assets/brand/`，安装包与 Android 图标源） | 活跃 |
-| `third_party/` | 上游参考工程（只读，不编译进产物）；许可登记见 [ATTRIBUTION](third_party/ATTRIBUTION.md) | 只读参考，不新增 |
+| `third_party/` | 只保留许可登记 [ATTRIBUTION.md](third_party/ATTRIBUTION.md)；上游参考源码已于 2026-12-27 删除（参考代码见本地 `desk-gitea-demo/`，不入库） | 仅许可文件 |
 | `.github/` | GitHub Actions：`workspace-ci.yml`（门禁）、`release.yml`（安装包发布） | 活跃 |
 | `.workflow/` | Gitee Go 的 Rust CI 配置 | 活跃（Gitee 镜像用） |
 | `dist/`、`target/` | 本机构建产物与 Cargo 缓存（`.gitignore`） | 生成物，不入库 |

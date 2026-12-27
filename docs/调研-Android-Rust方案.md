@@ -69,8 +69,8 @@ export PATH="$HOME/.cargo/bin:$PATH" CARGO_HOME=/tmp/cargo-home
 - `./gradlew assembleDebug` → **APK 17,100,992 字节**，路径
   `apps/android/gradle/build/outputs/apk/debug/sglink-android-debug.apk`（构建产物不入库）
 - `adb install` + `am start` → Pixel_3a_API_34 模拟器启动成功：
-  - `apps/android/screenshots/01-home.png`（1080×2220）：SgLink 品牌 +「远程连接」首页 + 状态「未连接」+ 4 能力卡
-  - `apps/android/screenshots/02-connect-placeholder.png`：「开始连接」点击后 → Rust 侧更新 `connected`/状态文案
+  - `docs/design/live/59-android-rust-home.png`（1080×2220）：SgLink 品牌 +「远程连接」首页 + 状态「未连接」+ 4 能力卡
+  - `docs/design/live/60-android-rust-connect.png`：「开始连接」点击后 → Rust 侧更新 `connected`/状态文案
     （证明 Slint callback ↔ Rust 双向接线可用；**并未发起真实网络连接**）
 - 首页底部「本机 ID 待接入 sglink-flow」「Android 骨架已可启动；远程连接流程将在下一阶段接入 sglink-flow」。
 
@@ -122,7 +122,7 @@ export PATH="$HOME/.cargo/bin:$PATH" CARGO_HOME=/tmp/cargo-home
   - host：`ACCEPTED peer_id=ANDROID01 level=TcpRelay transport=TCP 中继`、`frames_sent=1000`；
   - App：`已连接：TCP 中继`、`8.6 fps · 640×360`、远程画面可见；
   - 点画面中心：`input_events=1 desktop_events=3`（`mouse_move 320,170` + left down/up）。
-- 截图：`apps/android/screenshots/03-connect-page.png`（连接页）、`04-remote-video.png`（远程画面）、
-  `05-remote-input.png`；`docs/design/live/64–66`。
+- 截图：`docs/design/live/64-android-rust-connect.png`（连接页）、`65-android-rust-video.png`（远程画面）、
+  `66-android-rust-input.png`。
 - 未做：Android 被控端、L2 真 STUN / L4 TURN、音频、arm64 真机、公网。
 - 已知小问题：远程画面到达后底部占位文案「正在等待远程画面…」仍未隐藏；IME 编辑后字段校验偶发读到空值。

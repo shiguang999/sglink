@@ -168,9 +168,9 @@ section "2. 分层与依赖方向"
 layer_of() {
   case "$1" in
     sglink-identity|sglink-proto|sglink-authz|sglink-session|sglink-interconnect|sglink-devices) printf '0\n' ;;
-    sglink-connect|sglink-transport|sglink-p2p|sglink-rtc|sglink-ble|sglink-link|sglink-flow) printf '1\n' ;;
+    sglink-connect|sglink-transport|sglink-p2p|sglink-rtc|sglink-ble|sglink-link|sglink-flow|sglink-relay) printf '1\n' ;;
     sglink-media|sglink-audio|sglink-input|sglink-stream) printf '2\n' ;;
-    sglink-ui|sglink-server|sglink-ffi|sglink-napi|sglink-cli|sglink-control|sglink-relay) printf '3\n' ;;
+    sglink-ui|sglink-server|sglink-ffi|sglink-napi|sglink-cli|sglink-control) printf '3\n' ;;
     sglink-android) printf '4\n' ;;
     *) printf '%s\n' '-1' ;;
   esac
@@ -429,15 +429,20 @@ if [ -n "$dup_shots" ]; then
 fi
 if [ -s "$TMP/shot_nums" ]; then
   sort -n "$TMP/shot_nums" > "$TMP/shot_sorted"
-  # 40 是已登记的历史缺口（v3 时代缺号，见 docs/README.md「运行截图」），
-  # 不再提示——编号只增不改，缺号不回头补。
-  gaps="$(awk '
+  # 已登记历史缺号：编号只增不改、缺号不回头补。列表的唯一来源是 docs/README.md
+  # 的 `<!-- shot-gaps: NN NN … -->` 标记（删/增截图后改那一行即可，本脚本自动读取，
+  # 无需再改脚本；原先是写死的「仅 40」，2026-12-27 WP19c 精简后改为可维护列表）。
+  # 找不到标记时退回「仅 40」（旧行为兜底）。
+  shot_gaps="$(grep -oE '<!-- shot-gaps:[0-9 ]+-->' docs/README.md 2>/dev/null | grep -oE '[0-9]{2}' | tr '\n' ' ')"
+  [ -n "$shot_gaps" ] || shot_gaps="40"
+  gaps="$(awk -v reg="$shot_gaps" '
+    BEGIN { n = split(reg, a, " "); for (k = 1; k <= n; k++) if (a[k] != "") registered[a[k] + 0] = 1 }
     NR == 1 { prev = $1 - 1 }
-    { for (i = prev + 1; i < $1; i++) if (i != 40) printf "%02d ", i; prev = $1 }
+    { for (i = prev + 1; i < $1; i++) if (!(i in registered)) printf "%02d ", i; prev = $1 }
     END { print "" }
   ' "$TMP/shot_sorted")"
   if [ -n "${gaps// /}" ]; then
-    warn "docs/design/live 截图编号不连续（历史缺口，不回头补）: $gaps"
+    warn "docs/design/live 截图编号不连续（未登记缺号；补图或到 docs/README.md 的 shot-gaps 登记）: $gaps"
   fi
   max_shot="$(tail -1 "$TMP/shot_sorted")"
   info "截图最大编号 ${max_shot}；下一张用 $(printf '%02d' $((10#$max_shot + 1)))"
