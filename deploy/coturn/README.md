@@ -110,6 +110,16 @@ docker exec sglink-coturn turnutils_stunclient -p 9585 127.0.0.1         # exit 
    print(len(s.recvfrom(512)[0]))
    PY
    ```
+   TURN 分配实测（2026-12-27，远端 192.168.1.100，从局域网另一台机器）：
+   ```bash
+   SGLINK_HOST=192.168.1.100 SGLINK_PORT=9585 python3 scripts/check-turn-alloc.py
+   # [0] credentials from /api/turn-credentials: user=1798378188:sglink-… ttl=600
+   # [1] first response type=0x0113 err=401 realm='sglink' nonce_len=24
+   # [2] Allocate OK type=0x0103 relayed=192.168.1.100:9586 lifetime=600s   # exit 0
+   ```
+   中继地址通告为 **9586/UDP**（multiplex 的 relay 端口），与 `SGLINK_TURN_URLS=turn:<host>:9585` 一致；
+   STUN Binding（9585/UDP）同时返回 40 字节。说明 9585/UDP 控制 + 9586/UDP 中继从局域网可用。
+   脚本见 [`scripts/check-turn-alloc.py`](../../scripts/check-turn-alloc.py)（TURN Allocate + HMAC-SHA1，无第三方依赖）。
    TURN 实测：用 `POST https://<host>:9585/api/turn-credentials` 取凭据 → 浏览器/webrtc-rs 以 `iceTransportPolicy=relay` 连接 → 看 `tcpdump -ni any udp port 9586`。
    > ⚠️ **TURN 客户端 URL 必须写控制端口 9585**（`turn:<host>:9585?transport=udp`）；9586 只是 coturn 在 `XOR-RELAYED-ADDRESS` 里通告的中继地址，**不能**当 TURN URL（实测指 9586 时拿不到任何 relay 候选）。见下「真实 WebRTC 联调」。
 6. **4.19.2 配置选项注意**（实测发现，示例配置已修正）：

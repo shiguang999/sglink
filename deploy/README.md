@@ -37,6 +37,8 @@
 - **SQLite 持久化**（`users`/`sessions`/`devices`）；在线设备表、relay token、TURN 限速计数在内存，重启即清。
 - **不含 STUN/TURN**：9585/UDP（STUN + TURN 控制）、9586/UDP（TURN 中继）是 **coturn** 的端口（见 [`coturn/README.md`](coturn/README.md)），本进程只**签发** TURN 临时凭据。
 - **9586/TCP 不用开**：服务端不在 9586 上监听（mxpyrd 已并入 9585/TCP）。
+- **STUN/TURN 自检**：`SGLINK_HOST=<host> SGLINK_PORT=9585 python3 scripts/check-turn-alloc.py`——做一次 TURN Allocate，
+  成功会打印 `relayed=<host>:9586`（2026-12-27 在远端 192.168.1.100 从局域网实测通过，可见 9585/UDP + 9586/UDP 可用）。
 
 ### 1.2 构建
 
