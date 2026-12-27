@@ -358,7 +358,30 @@ async fn configured_ports_are_honoured() {
     config.bind_admin = format!("127.0.0.1:{admin_port}").parse().unwrap();
     config.bind_web = format!("127.0.0.1:{web_port}").parse().unwrap();
 
-    let server = RunningServer::start(config).await.expect("start server");
+    // `free_ports` 只是「选完就释放」，同进程内并行运行的其它测试可能在释放与绑定
+    // 之间抢到同一端口（CI 上出现过 admin AddrInUse）。这里用「拿新端口重试」兜住。
+    let mut attempt = 0;
+    let server = loop {
+        attempt += 1;
+        match RunningServer::start(config.clone()).await {
+            Ok(server) => break server,
+            Err(error) if attempt < 5 => {
+                eprintln!(
+                    "start server attempt {attempt} failed ({error}); retrying with new ports"
+                );
+                let ports = free_ports(3).await;
+                config.bind_signal = format!("127.0.0.1:{}", ports[0]).parse().unwrap();
+                config.bind_admin = format!("127.0.0.1:{}", ports[1]).parse().unwrap();
+                config.bind_web = format!("127.0.0.1:{}", ports[2]).parse().unwrap();
+            }
+            Err(error) => panic!("start server after {attempt} attempts: {error}"),
+        }
+    };
+    let (signal_port, admin_port, web_port) = (
+        server.signal_addr().unwrap().port(),
+        server.admin_addr().unwrap().port(),
+        server.web_addr().unwrap().port(),
+    );
     assert_eq!(server.signal_addr().unwrap().port(), signal_port);
     assert_eq!(server.admin_addr().unwrap().port(), admin_port);
     assert_eq!(server.web_addr().unwrap().port(), web_port);
