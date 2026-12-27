@@ -462,20 +462,28 @@ mod tests {
 
     #[test]
     fn candidates_put_the_env_override_first_and_the_exe_logs_dir_next() {
+        // 用**平台正确的绝对路径**：Windows 上 `/tmp`、`/opt` 只是 rooted path，
+        // `is_absolute()` 为 false（CI windows-latest 因此失败过），必须用 `C:\...`。
+        #[cfg(windows)]
+        let (env_log_dir, exe, exe_logs) = (
+            PathBuf::from(r"C:\sglink-override-logs"),
+            PathBuf::from(r"C:\opt\SgLink\sglink-ui"),
+            PathBuf::from(r"C:\opt\SgLink\logs"),
+        );
+        #[cfg(not(windows))]
+        let (env_log_dir, exe, exe_logs) = (
+            PathBuf::from("/tmp/sglink-override-logs"),
+            PathBuf::from("/opt/SgLink/sglink-ui"),
+            PathBuf::from("/opt/SgLink/logs"),
+        );
         let env = EnvPaths {
-            log_dir: Some(PathBuf::from("/tmp/sglink-override-logs")),
-            exe: Some(PathBuf::from("/opt/SgLink/sglink-ui")),
+            log_dir: Some(env_log_dir.clone()),
+            exe: Some(exe),
             ..EnvPaths::default()
         };
         let dirs = candidate_dirs(&env);
         // 没有 HOME / LOCALAPPDATA / 临时目录时，候选就是「env → exe 同级 logs」。
-        assert_eq!(
-            dirs,
-            vec![
-                PathBuf::from("/tmp/sglink-override-logs"),
-                PathBuf::from("/opt/SgLink/logs"),
-            ]
-        );
+        assert_eq!(dirs, vec![env_log_dir, exe_logs]);
         assert!(dirs.iter().all(|dir| dir.is_absolute()));
     }
 
