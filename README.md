@@ -152,7 +152,7 @@ cargo run -p sglink-ui                       # 桌面 UI（Slint，需要图形�
 
 | 目录 | 做什么 | 状态 |
 |---|---|---|
-| `packages/` | Rust workspace：24 个共享包，分 `core`（14）/ `platform`（3）/ `domain`（3）/ `ui`（1）/ `tools`（1）/ `frozen`（2）六组 | 活跃（`frozen/sglink-p2p` 冻结；旧契约包只修不扩） |
+| `packages/` | Rust workspace：24 个共享包，分 `core`（15）/ `platform`（3）/ `domain`（3）/ `ui`（1）/ `tools`（1）/ `frozen`（1）六组 | 活跃（`frozen/sglink-p2p` 冻结；旧契约包只修不扩） |
 | `apps/` | 平台客户端：`android/`（Rust + Slint）、`web-v7/`（9589 Web 客户端）、`desktop/`（桌面安装包资源） | 活跃 |
 | `deploy/` | 服务端容器镜像、compose、coturn、nginx/TLS 配置与部署说明 | 活跃（部署用） |
 | `docs/` | 设计 / 计划 / 调研 / ADR / 协议 / 截图；索引见 [docs/README.md](docs/README.md) | 活跃；`archive/`、`upstream/` 为只读历史 |

@@ -16,7 +16,7 @@ path = "src/main.rs"
 
 [dependencies]
 sglink-ble = { path = "../../platform/sglink-ble" }
-sglink-relay = { path = "../../frozen/sglink-relay" }
+sglink-relay = { path = "../../core/sglink-relay" }
 sglink-p2p = { path = "../../frozen/sglink-p2p" }
 sglink-flow = { path = "../../core/sglink-flow" }
 # WP19g：设置 → 网络 的「连接方式 → ConnectConfig」映射 + 纯函数单测

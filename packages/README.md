@@ -13,12 +13,12 @@
 
 | 组目录 | 数量 | 定位 |
 |---|---|---|
-| `packages/core/` | 14 | 平台无关的协议、身份、连接、媒体、输入、会话实现 |
+| `packages/core/` | 15 | 平台无关的协议、身份、连接、媒体、输入、会话实现 |
 | `packages/platform/` | 3 | 绑定与平台专用 API（FFI / NAPI / BLE） |
 | `packages/domain/` | 3 | 设备档案、控制面、服务端 |
 | `packages/ui/` | 1 | Slint 桌面客户端 |
 | `packages/tools/` | 1 | 命令行工具 |
-| `packages/frozen/` | 2 | M1 遗留；`sglink-relay` 的 mxpyrd 中继已回流主链路，见下 |
+| `packages/frozen/` | 1 | M1 遗留冻结包（`sglink-p2p`），只减不增 |
 
 ## 包总表（24）
 
@@ -26,7 +26,7 @@
 **旧契约** = M1 旧链路仍在被引用、只修不扩；**冻结** = 不再新增引用，待退役。
 括号内只列 `sglink-*` 包之间的 `[dependencies]` 引用（不含 dev / 示例）。
 
-### core（14）
+### core（15）
 
 | 包 | 做什么 | 状态 |
 |---|---|---|
@@ -44,6 +44,7 @@
 | `sglink-audio` | Opus 编解码、cpal 采集 / 播放、重采样 / 队列 / AEC | 活跃（stream 引用） |
 | `sglink-input` | 桌面输入模型、enigo 注入、`InputEvent` 映射 | 活跃（stream / ui 引用） |
 | `sglink-stream` | 视频 / 音频 / 输入帧经 flow `Connection` 传输；`HostSession` / `ControllerSession` | 活跃（ui / Android 引用） |
+| `sglink-relay` | mxpyrd 原生 TCP 中继协议（9585/TCP 同端口复用）+ 旧 M1 独立中继 / 目录 | 活跃（`sglink-server` 用 mxpyrd 中继；旧 M1 部分冻结）。目录仍在 `frozen/`，是历史分组名 |
 
 ### platform（3）
 
@@ -73,12 +74,11 @@
 |---|---|---|
 | `sglink-cli` | 命令行：身份、邀请票据、控制面 API | 辅助 CLI（非主链路） |
 
-### frozen（2）
+### frozen（1）
 
 | 包 | 做什么 | 状态 |
 |---|---|---|
 | `sglink-p2p` | M1 旧 QUIC + ICE 打洞 | 冻结（ui 旧 `link_service` 与 ffi 仍引用；L2 已改 `sglink-rtc`） |
-| `sglink-relay` | mxpyrd 原生 TCP 中继协议（9585/TCP 同端口复用）+ 旧 M1 独立中继 / 目录 | 活跃（`sglink-server` 用 mxpyrd 中继；旧 M1 部分冻结）。目录仍在 `frozen/`，是历史分组名 |
 
 ## L4 · 平台应用（`apps/`，不在 `packages/`）
 

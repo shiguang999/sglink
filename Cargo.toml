@@ -16,6 +16,7 @@ members = [
     "packages/core/sglink-audio",
     "packages/core/sglink-input",
     "packages/core/sglink-stream",
+    "packages/core/sglink-relay",
     # platform · 绑定与平台专用（3）
     "packages/platform/sglink-ffi",
     "packages/platform/sglink-napi",
@@ -27,9 +28,8 @@ members = [
     # ui / tools · 壳与工具（2）
     "packages/ui/sglink-ui",
     "packages/tools/sglink-cli",
-    # frozen · M1 遗留，只减不增（2）
+    # frozen · M1 遗留，只减不增（1）
     "packages/frozen/sglink-p2p",
-    "packages/frozen/sglink-relay",
     # L4 平台 app 入口
     "apps/android/rust",
 ]
