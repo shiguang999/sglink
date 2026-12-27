@@ -7,8 +7,9 @@
 #   - workflow_dispatch（手填版本号；可选是否创建 Release）
 #
 # 结构：
-#   resolve-version → macos（macos-15-intel）/ windows（windows-latest）→ release
+#   resolve-version → macos（macos-15-intel）/ macos-arm（macos-15, arm64）/ windows（windows-latest）→ release
 #     macos   : bash scripts/package-macos.sh  → SgLink-<ver>-macos-x86_64.{dmg,zip}
+#     macos-arm: 同上（Apple Silicon 构建）    → SgLink-<ver>-macos-arm64.{dmg,zip}
 #     windows : pwsh scripts/package-windows.ps1 → SgLink-Setup-<ver>-windows-x64.exe (+ portable zip)
 #     release : softprops/action-gh-release@v2（tag v<ver>，draft: false）
 #
@@ -130,6 +131,54 @@ jobs:
           if-no-files-found: error
           retention-days: 30
 
+  macos-arm:
+    name: macos package (arm64)
+    needs: resolve-version
+    # arm64（Apple Silicon）托管 runner：macos-15 / macos-latest 都是 arm64。
+    runs-on: macos-15
+    timeout-minutes: 90
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Rust toolchain (rust-toolchain.toml)
+        run: |
+          rustup show
+          rustc --version
+          cargo --version
+
+      - name: Cache cargo
+        uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: ". -> target"
+          cache-on-failure: false
+
+      - name: Ensure scripts are executable
+        run: chmod +x scripts/package-macos.sh && bash -n scripts/package-macos.sh
+
+      - name: Build & package (.app + dmg + zip)
+        run: bash scripts/package-macos.sh --version "${{ needs.resolve-version.outputs.version }}"
+
+      - name: Verify bundle
+        run: |
+          set -euo pipefail
+          APP=dist/macos/SgLink.app
+          test -x "${APP}/Contents/MacOS/sglink-ui"
+          test -d "${APP}/Contents/MacOS/logs"
+          plutil -lint "${APP}/Contents/Info.plist"
+          file "${APP}/Contents/MacOS/sglink-ui"
+          ls -lh dist/macos/
+
+      - name: Upload macOS arm64 artifacts
+        uses: actions/upload-artifact@v4
+        with:
+          name: sglink-macos-arm64
+          path: |
+            dist/macos/*.dmg
+            dist/macos/*.zip
+            dist/macos/SHA256SUMS.txt
+          if-no-files-found: error
+          retention-days: 30
+
   windows:
     name: windows package (x64)
     needs: resolve-version
@@ -186,7 +235,7 @@ jobs:
 
   release:
     name: github release
-    needs: [resolve-version, macos, windows]
+    needs: [resolve-version, macos, macos-arm, windows]
     # tag push 一定发版；手动触发时看 publish 输入。
     if: >-
       github.event_name == 'push' ||
@@ -217,6 +266,7 @@ jobs:
 
             | 平台 | 文件 | 说明 |
             |---|---|---|
+            | macOS arm64 | `SgLink-<ver>-macos-arm64.dmg` / `.zip` | Apple Silicon；未公证，首次右键「打开」 |
             | Windows x64 | `SgLink-Setup-<ver>-windows-x64.exe` | 双击安装（per-user，无需管理员），日志 `%LOCALAPPDATA%\SgLink\logs` |
             | Windows x64 | `SgLink-<ver>-windows-x64-portable.zip` | 便携版，解压即用 |
             | macOS x86_64 | `SgLink-<ver>-macos-x86_64.dmg` | 打开 dmg → 拖入 Applications；日志见 app 内 `Contents/MacOS/logs` |

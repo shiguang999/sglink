@@ -68,6 +68,20 @@ docker run -d --name mxpyrd-server --restart unless-stopped \
   `-v $PWD/my.conf:/etc/mxpyrd/mxpyrd-server.conf:ro`。
 - 9528/UDP 一起发布，STUN 才能用；只发 TCP 不影响 ID/信令/中转。
 
+### 当前部署（2026-12-27）
+
+| 项 | 值 |
+| --- | --- |
+| 镜像 | `dockerpush.jdouzi.net/sglink/mxpyrd-server:v1.4.0` |
+| digest | `sha256:607b377fb5f7e9ff7aca6e6b58bfb43f75ad51726f0630289919380e65fdb929`（linux/amd64，22.7 MB） |
+| 容器 | `mxpyrd-server`，`Up (healthy)`，`0.0.0.0:9528-9529->9528-9529/tcp`、`0.0.0.0:9528->9528/udp` |
+| 卷 | `mxpyrd-data:/data`（`mxpyrd-ids.json` + 自签证书） |
+| 版本 | `mxpyrd-server 1.4.0 role=all` |
+
+> 首次构建踩到的坑：`COPY` 会保留构建上下文里的文件权限，本地文件是 `0600`
+> 时镜像里非 root 用户读不到配置（日志报 `配置错误： ... permission denied`）。
+> Dockerfile 里已用 `COPY --chmod=0644` 固定，不要再删掉。
+
 ## 验证
 
 ```bash
@@ -85,8 +99,14 @@ docker exec mxpyrd-server curl -kfsS -o /dev/null -w '%{http_code}\n' https://12
 # 4) 9528 帧协议：期望 {"max":0,"n":0,"t":"status","ver":2}
 python3 deploy/mxpyrd/probe-status.py 192.168.1.100:9528
 docker exec mxpyrd-server /bin/sh -c \
-  "printf '\\x00\\x00\\x00\\x10{\"t\":\"status\"}' | nc 127.0.0.1 9528 | xxd | head"
+  "printf '\\x00\\x00\\x00\\x0e{\"t\":\"status\"}' | nc -w 3 127.0.0.1 9528 | od -c | head -3"
 ```
+
+说明：`{"t":"status"}` 是 14 字节，所以长度前缀是 `00 00 00 0e`；服务器回
+`{"t":"status","ver":2}`（负载为 0 时 `n`/`max` 被 omitempty 省略）。
+容器里没有 python，所以容器内用 busybox `nc` + `od`；`probe-status.py` 是给
+能直连 9528 的机器用的。`curl http://host:9528/` 一定失败（不是 HTTP 协议），
+别拿它当健康检查。
 
 容器自带 `HEALTHCHECK`（`curl -kf https://127.0.0.1:9529/`），`docker ps` 会显示
 `(healthy)`。
@@ -115,9 +135,17 @@ docker volume rm mxpyrd-data
 
 ## 注意与已知限制
 
-- **端口放通**：远端是 Docker Desktop，宿主防火墙可能只放通了部分端口。若局域网
-  访问 `9528/9529` 不通、但容器内 `https://127.0.0.1:9529/` 正常，需要在远端
-  Docker Desktop / 防火墙放行 9528、9529（9728/UDP 同 `9528/udp`）。
+- **端口放通（实测未通，需要用户放行）**：远端是 Docker Desktop，宿主侧只放通了
+  少数端口。2026-12-27 部署后实测：
+  - 容器内 `https://127.0.0.1:9529/` → `200`；容器内 `status` 帧 → `{"t":"status","ver":2}`；
+  - 从**容器**访问宿主 LAN IP（`https://192.168.1.100:9529/`）→ `200`，
+    `192.168.1.100:9528` 的 `status` 帧也正常，说明端口发布链路本身是通的；
+  - 从**另一台局域网机器**访问 `192.168.1.100:9528/9529` → 连接被拒；
+    同一时刻 `9585/9589/18807` 可连，而随便新起的 `9599/9531/9586/9587/9590/9728`
+    全部不通 → **宿主侧按端口白名单放行**，不是容器或应用的问题。
+
+  因此需要在远端 Docker Desktop / 防火墙放行 **9528/TCP、9528/UDP、9529/TCP**。
+  放行前，浏览器打不开 `https://192.168.1.100:9529`；放行后无需重启容器。
 - **`[web] p2p = false`**：网关跑在容器里（Docker NAT 之后），UDP 打洞基本不通，
   与其等 6 秒超时不如直接走中转。同理 `[web] stun = off` 省掉启动时的公网探测。
   要试 P2P 就把这两项改回 `true` / 留空，并且宿主要能收到 UDP 回包。
