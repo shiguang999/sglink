@@ -1368,6 +1368,42 @@ impl Pipe {
     }
 }
 
+impl Pipe {
+    /// 取一个只用于写的句柄：与读半共享同一 socket（写操作仍与帧写共用一把锁）。
+    ///
+    /// 中继切管道后可把读、写拆到两个线程：读线程阻塞读，写线程阻塞等指令，
+    /// 不再依赖「短读超时轮询」。
+    pub fn writer(&self) -> PipeWriter {
+        PipeWriter {
+            signal: Arc::clone(&self.signal),
+        }
+    }
+}
+
+/// [`Pipe`] 的写半：可以跨线程持有。
+#[derive(Debug, Clone)]
+pub struct PipeWriter {
+    signal: Arc<Signal>,
+}
+
+impl PipeWriter {
+    /// 关掉整条连接（两个方向），把阻塞在读/写里的线程放出来。
+    pub fn shutdown(&self) {
+        self.signal.shutdown();
+    }
+}
+
+impl Write for PipeWriter {
+    fn write(&mut self, bytes: &[u8]) -> io::Result<usize> {
+        self.signal.write_raw(bytes)?;
+        Ok(bytes.len())
+    }
+
+    fn flush(&mut self) -> io::Result<()> {
+        Ok(())
+    }
+}
+
 impl Read for Pipe {
     fn read(&mut self, bytes: &mut [u8]) -> io::Result<usize> {
         self.reader.read(bytes)

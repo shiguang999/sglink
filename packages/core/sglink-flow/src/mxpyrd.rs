@@ -16,8 +16,8 @@
 //! `tag(1) || length(u32 BE) || payload`（[`MXPYRD_TEXT_TAG`] / [`MXPYRD_BYTES_TAG`]），
 //! 让统一句柄的 [`Message::Text`] / [`Message::Bytes`] 语义与 RTC / 旧中继一致。
 //!
-//! 阻塞 `Pipe` 被一个专属线程持有：读按 `PIPE_READ_POLL_INTERVAL`（5ms）的短超时轮询，
-//! 每轮先处理写请求（`mpsc`），写失败/对端关闭会通过事件通道交给异步侧；`recv` 走
+//! 阻塞 `Pipe` 拆成两个专属线程：读线程阻塞读（`Pipe`），写线程阻塞等 `mpsc` 写指令
+//! （`Pipe::writer()`）；写失败/对端关闭会通过事件通道交给异步侧。`recv` 走
 //! `tokio::sync::mpsc` + 持久缓冲，所以 [`Connection::recv_timeout`] 的取消不会丢消息。
 //!
 //! [`Connection::recv_timeout`]: crate::Connection::recv_timeout
@@ -48,9 +48,7 @@ pub const MXPYRD_TEXT_TAG: u8 = 0x01;
 pub const MXPYRD_BYTES_TAG: u8 = 0x02;
 /// 单条管道消息的最大负载（16 MiB，与 `LAN_MAX_FRAME` 一致）。
 pub const MXPYRD_MAX_MESSAGE: usize = 16 * 1024 * 1024;
-/// 阻塞 `Pipe` 的读轮询间隔：写请求最多延迟这么久被管道线程处理。
-const PIPE_READ_POLL_INTERVAL: Duration = Duration::from_millis(5);
-/// 管道线程单次读取的上限。
+/// 读线程单次读取的上限。
 const PIPE_READ_CHUNK: usize = 32 * 1024;
 /// 管道事件通道容量（块数，约 2 MiB 背压）。
 const PIPE_EVENT_CAPACITY: usize = 64;
@@ -294,10 +292,7 @@ impl MxpyrdConnection {
         let (commands, command_rx) = mpsc::unbounded_channel();
         let (event_tx, events) = mpsc::channel(PIPE_EVENT_CAPACITY);
         let closed = Arc::new(AtomicBool::new(false));
-        let thread_closed = Arc::clone(&closed);
-        std::thread::Builder::new()
-            .name("sglink-mxpyrd-pipe".to_string())
-            .spawn(move || pipe_thread(pipe, command_rx, event_tx, thread_closed))?;
+        spawn_pipe_threads(pipe, command_rx, event_tx, Arc::clone(&closed))?;
         Ok(Self {
             commands,
             events,
@@ -337,85 +332,88 @@ enum PipeEvent {
     Failed(String),
 }
 
-/// 专属阻塞线程：持有 `Pipe`，在“处理写请求”与“短超时读”之间轮询。
-fn pipe_thread(
-    mut pipe: Pipe,
+/// 专属阻塞线程：读线程阻塞读、写线程阻塞等指令；失败/关闭时 `shutdown` 把对端线程放出来。
+fn spawn_pipe_threads(
+    pipe: Pipe,
     mut commands: mpsc::UnboundedReceiver<PipeCommand>,
     events: mpsc::Sender<PipeEvent>,
     closed: Arc<AtomicBool>,
-) {
-    let mut buffer = vec![0u8; PIPE_READ_CHUNK];
-    loop {
-        // 先处理所有待写指令（发送方按 ack 串行等待，所以通常最多一条）。
-        loop {
-            match commands.try_recv() {
-                Ok(PipeCommand::Write { bytes, ack }) => {
-                    let result = pipe.write_all(&bytes).and_then(|()| pipe.flush());
-                    match result {
-                        Ok(()) => {
-                            let _ = ack.send(Ok(()));
+) -> std::io::Result<()> {
+    let mut writer = pipe.writer();
+    let writer_closed = Arc::clone(&closed);
+    let writer_events = events.clone();
+    std::thread::Builder::new()
+        .name("sglink-mxpyrd-write".to_string())
+        .spawn(move || {
+            while let Some(command) = commands.blocking_recv() {
+                match command {
+                    PipeCommand::Write { bytes, ack } => {
+                        let result = writer.write_all(&bytes).and_then(|()| writer.flush());
+                        match result {
+                            Ok(()) => {
+                                let _ = ack.send(Ok(()));
+                            }
+                            Err(error) => {
+                                writer_closed.store(true, Ordering::SeqCst);
+                                let description = format!("write failed: {error}");
+                                let _ = writer_events
+                                    .blocking_send(PipeEvent::Failed(description.clone()));
+                                let _ = ack.send(Err(description));
+                                writer.shutdown();
+                                return;
+                            }
                         }
-                        Err(error) => {
+                    }
+                    PipeCommand::Close { ack } => {
+                        writer_closed.store(true, Ordering::SeqCst);
+                        writer.shutdown();
+                        if let Some(ack) = ack {
+                            let _ = ack.send(());
+                        }
+                        return;
+                    }
+                }
+            }
+            // 连接对象已被 drop：关掉 socket。
+            writer_closed.store(true, Ordering::SeqCst);
+            writer.shutdown();
+        })?;
+
+    std::thread::Builder::new()
+        .name("sglink-mxpyrd-read".to_string())
+        .spawn(move || {
+            let mut pipe = pipe;
+            let mut buffer = vec![0u8; PIPE_READ_CHUNK];
+            loop {
+                match pipe.read(&mut buffer) {
+                    Ok(0) => {
+                        closed.store(true, Ordering::SeqCst);
+                        let _ = events.blocking_send(PipeEvent::Closed);
+                        pipe.shutdown();
+                        return;
+                    }
+                    Ok(read) => {
+                        if events
+                            .blocking_send(PipeEvent::Data(buffer[..read].to_vec()))
+                            .is_err()
+                        {
                             closed.store(true, Ordering::SeqCst);
-                            let description = format!("write failed: {error}");
-                            let _ = events.blocking_send(PipeEvent::Failed(description.clone()));
-                            let _ = ack.send(Err(description));
                             pipe.shutdown();
                             return;
                         }
                     }
-                }
-                Ok(PipeCommand::Close { ack }) => {
-                    closed.store(true, Ordering::SeqCst);
-                    pipe.shutdown();
-                    if let Some(ack) = ack {
-                        let _ = ack.send(());
+                    Err(error) if error.kind() == io::ErrorKind::Interrupted => {}
+                    Err(error) => {
+                        closed.store(true, Ordering::SeqCst);
+                        let _ = events
+                            .blocking_send(PipeEvent::Failed(format!("read failed: {error}")));
+                        pipe.shutdown();
+                        return;
                     }
-                    return;
-                }
-                Err(mpsc::error::TryRecvError::Empty) => break,
-                Err(mpsc::error::TryRecvError::Disconnected) => {
-                    // 连接对象已被 drop：关掉 socket。
-                    closed.store(true, Ordering::SeqCst);
-                    pipe.shutdown();
-                    return;
                 }
             }
-        }
-
-        match pipe.read(&mut buffer) {
-            Ok(0) => {
-                closed.store(true, Ordering::SeqCst);
-                let _ = events.blocking_send(PipeEvent::Closed);
-                return;
-            }
-            Ok(read) => {
-                if events
-                    .blocking_send(PipeEvent::Data(buffer[..read].to_vec()))
-                    .is_err()
-                {
-                    closed.store(true, Ordering::SeqCst);
-                    pipe.shutdown();
-                    return;
-                }
-            }
-            Err(error)
-                if matches!(
-                    error.kind(),
-                    io::ErrorKind::WouldBlock
-                        | io::ErrorKind::TimedOut
-                        | io::ErrorKind::Interrupted
-                ) =>
-            {
-                // 读超时只是给写请求一个处理机会，继续下一轮。
-            }
-            Err(error) => {
-                closed.store(true, Ordering::SeqCst);
-                let _ = events.blocking_send(PipeEvent::Failed(format!("read failed: {error}")));
-                return;
-            }
-        }
-    }
+        })?;
+    Ok(())
 }
 
 /// viewer（offerer）握手：`connect_viewer` → `paired` → `RELAY` → 等 `RELAY_ACK`。
@@ -424,8 +422,8 @@ fn viewer_handshake(addr: &str, key: &str) -> Result<Pipe, MxpyrdError> {
     io.send(&Frame::new(frame_type::RELAY))?;
     match io.recv()? {
         frame if frame.t == frame_type::RELAY_ACK => {
-            // 切管道后读按短超时轮询（`Signal::set_read_timeout` 作用于同一 socket，读半共享）。
-            io.set_read_timeout(Some(PIPE_READ_POLL_INTERVAL));
+            // 切管道后读改为阻塞（写由独立线程负责，不再轮询）。
+            io.set_read_timeout(None);
             Ok(io.into_pipe())
         }
         frame if frame.t == frame_type::ERROR => Err(MxpyrdError::Server(frame.msg().to_string())),
@@ -491,7 +489,7 @@ fn host_handshake(
     match session.recv() {
         Ok(frame) if frame.t == frame_type::RELAY => {
             session.send(&Frame::new(frame_type::RELAY_ACK))?;
-            session.set_read_timeout(Some(PIPE_READ_POLL_INTERVAL));
+            session.set_read_timeout(None);
             Ok(session.into_pipe())
         }
         Ok(frame) if frame.t == frame_type::ERROR => {
