@@ -7,10 +7,7 @@
 | 组件 | 版本（2026-12 基线） |
 |---|---|
 | Rust | 1.100.1+（`rust-toolchain.toml` 固定） |
-| Flutter | 3.50.2+（不要用 3.50.0） |
-| React/Node | React 19.3.x / Node LTS + pnpm |
-| Android | SDK 36 / NDK r28+ |
-| HarmonyOS | DevEco Studio 26.0.1 + SDK API 26.0.0 |
+| Android | SDK 36 / NDK r30（`scripts/build-android-rust.sh`） |
 | 其他 | Xcode（macOS 构建）、MSVC（Windows 构建）、Docker（服务端） |
 
 依赖版本以《开源组件清单》为准，不允许"本地装了个旧版也能跑"。
@@ -18,22 +15,22 @@
 ## 2. 构建与测试
 
 ```bash
-# Rust 核心
+# Rust workspace（24 个共享 crate + apps/android/rust）
 cargo build --workspace --locked
 cargo test --workspace --locked
-cargo fmt --check
+cargo fmt --all -- --check
 cargo clippy --workspace --all-targets -- -D warnings
-cargo deny check
-cargo audit
 
-# Flutter（桌面/Android）
-cd apps/desktop && flutter pub get && flutter analyze && flutter test
+# 规范 + 文档链接自检
+./scripts/check-conventions.sh --strict
+python3 scripts/check-doc-links.py
 
-# Web / 管理台
-cd apps/web && pnpm install --frozen-lockfile && pnpm lint && pnpm test
+# 一键门禁（等价于以上）
+./scripts/verify-all.sh --strict
 ```
 
 跨平台编译与协议 golden vector 测试由 CI 负责；本地至少保证自己改动的目标平台能编过。
+Android APK 构建见 `./scripts/build-android-rust.sh`；桌面安装包见 `scripts/package-macos.sh` / `scripts/package-windows.ps1`。
 
 ## 3. 提交规范（Conventional Commits）
 

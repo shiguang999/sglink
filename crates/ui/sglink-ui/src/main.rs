@@ -744,7 +744,7 @@ fn main() -> Result<(), slint::PlatformError> {
         let remote_state = remote_state.clone();
         window.on_allow_firewall(move || {
             service.log(
-                "防火墙：请以管理员执行 enable-firewall.ps1（TCP 19222 / UDP 1716 / UDP 19223）",
+                "防火墙：客户端出站 TCP 9585（信令+中继）、UDP 9585/9586（STUN/TURN）；被控端入站 TCP+UDP 9587（局域网直连）",
             );
             if let Some(ui) = window_weak.upgrade() {
                 refresh(&ui, &service, &remote_state);

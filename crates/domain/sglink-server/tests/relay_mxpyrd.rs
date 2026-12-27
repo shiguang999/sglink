@@ -363,3 +363,51 @@ async fn mxpyrd_and_http_share_the_signal_port() {
 
     server.shutdown().await;
 }
+
+/// `--legacy-relay off`（`ServerOptions.legacy_relay = false`）：旧 WS `/relay` 与
+/// `/api/relay-token` 返回 410，但 9585 上的信令 `/ws` 与原生 mxpyrd 帧照常工作。
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn legacy_relay_switch_disables_only_the_old_ws_relay() {
+    let server = RunningServer::start_with_relay_tcp_mode(
+        base_config(Role::All),
+        ServerOptions {
+            legacy_relay: false,
+            ..memory_options()
+        },
+        RelayTcp::SamePort,
+    )
+    .await
+    .expect("start server with legacy relay disabled");
+    let signal = server.signal_addr().expect("signal listener");
+
+    // 旧 token 端点 → 410 Gone。
+    {
+        let mut stream = TcpStream::connect(signal).await.expect("connect signal");
+        let body = "{}";
+        let request = format!(
+            "POST /api/relay-token HTTP/1.1\r\nHost: {signal}\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}",
+            body.len()
+        );
+        stream.write_all(request.as_bytes()).await.expect("write");
+        let mut response = String::new();
+        stream.read_to_string(&mut response).await.expect("read");
+        assert!(
+            response.starts_with("HTTP/1.1 410"),
+            "legacy /api/relay-token should be Gone: {response:.120}"
+        );
+        assert!(
+            response.contains("legacy_relay_disabled"),
+            "{response:.300}"
+        );
+    }
+
+    // /ws 信令不受影响。
+    let ack = ws_register_ack(signal, "LEGACYOFF1").await;
+    assert_eq!(ack["type"], "ack", "{ack}");
+
+    // 原生 mxpyrd 不受影响。
+    let received = mxpyrd_roundtrip(signal).await;
+    assert_eq!(received, b"hello-mxpyrd");
+
+    server.shutdown().await;
+}

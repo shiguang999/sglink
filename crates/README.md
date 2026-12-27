@@ -59,7 +59,7 @@
 |---|---|
 | `sglink-server` | Rust 服务端：9585 信令 WS + `/relay` + 账号/SQLite/设备 + 9588 管理台 + 9589 Web 客户端 + TURN 凭据 |
 | `sglink-ui` | Slint 桌面客户端（4 Tab 远程页 / 镜像窗口 / 我的设备档案 / 远程控制接线） |
-| `sglink-ffi` | C ABI（旧 M1：身份/版本/会话），Android 旧 shell 用；新 Android 直接 Rust 不依赖它 |
+| `sglink-ffi` | C ABI（身份/版本/会话）；旧 Android shell 已删除（WP19h），新 Android 直接 Rust 不依赖它 |
 | `sglink-napi` | Node/NAPI 绑定（旧 M1） |
 | `sglink-cli` | 命令行：身份、邀请票据、控制面 |
 | `sglink-control` | 控制面 HTTP/JSON（M1 旧） |
@@ -68,7 +68,7 @@
 
 - `apps/android/rust` — `sglink-android`：**Rust + Slint** Android 客户端（android-activity NativeActivity；Gradle 只打包）。见 [apps/android/README.md](../apps/android/README.md)、[ADR-0004](../docs/adr/0004-Android-Rust路线.md)。
 - `apps/web-v7/` — 9589 Web 客户端（原生 JS + WebCodecs）。
-- legacy：`apps/android-shell/`（Java 旧壳）、`apps/web/`（旧 CrossDesk Web）— 冻结，见 [目录清理清单](../docs/调研-目录清理清单.md)。
+- 已删除（2026-12-27，WP19h）：`apps/android-shell/`（Java 旧壳）、`apps/web/`（旧 CrossDesk Web）— 见 [目录清理清单](../docs/调研-目录清理清单.md) §0.2。
 
 ## 构建 / 测试
 

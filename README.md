@@ -5,6 +5,7 @@
 **跨平台设备互联 + 远程控制**（Rust 为主）。
 
 > **当前阶段（2026-12-26）**：**只做远程控制**（Windows / macOS / Linux / Android + Web 客户端），**互联下一期**。**S0–S18 已完成**（[验收报告](docs/计划-v8-验收报告.md)）：**732 tests**、macOS/Linux/Windows 三平台 CI 全绿、截图 05–89；S18 增加 **macOS/Windows 安装包 + 客户端文件日志（安装目录 `logs/`）+ Docker 一键部署 v8 服务端/Web**（[安装包文档](docs/计划-v8-安装包.md)、[部署文档](deploy/README.md)）。
+> **2026-12-27（WP19h）**：已删除 legacy CrossDesk C++/旧 Web/旧 Android 壳目录（`client/`、`services/`、`bindings/`、`docker/`、`apps/web/`、`apps/android-shell/`）及旧构建脚本、旧 workflow；仓库只保留当前 Rust 技术栈（GitHub 语言统计不再计入 C++）。
 > 权威设计：[连接与端口方案 v7](docs/连接与端口方案-v7-四级回落.md) · [技术框架选型 v5](docs/技术框架选型-v5-全平台与音视频.md) · [开发计划 v8](docs/计划-v8-实施计划.md) · [远程页 v4 原型](docs/design/proto/remote-v4.html) · [文档索引](docs/README.md)
 
 许可证：**AGPL-3.0-or-later**（见 [LICENSE](LICENSE)）。第三方许可见 [ATTRIBUTION](third_party/ATTRIBUTION.md)；参考项目许可审计见 [参考-许可审计](docs/参考-许可审计-desk-gitea-demo.md)。
@@ -33,7 +34,7 @@
 |---|---|
 | 核心 | **Rust** workspace（24 个共享 crate + `apps/android/rust`，edition 2024；见 [crates/README.md](crates/README.md)） |
 | 桌面 UI | **Slint**（`crates/ui/sglink-ui`，远程页 4 Tab：ID 连接 / IP 连接 / 屏幕墙 / 我的设备） |
-| Android | **Rust + Slint**（`apps/android/`，android-activity NativeActivity + Skia；Gradle 只打包；旧 Java shell 冻结 legacy）；ADR-0004 |
+| Android | **Rust + Slint**（`apps/android/`，android-activity NativeActivity + Skia；Gradle 只打包；旧 Java shell 已于 2026-12-27 WP19h 删除）；ADR-0004 |
 | Web | 浏览器原生 WebRTC + DataChannel（规划） |
 | WebRTC | **webrtc 0.21.5（webrtc-rs）**：DataChannel、H.264/Opus track、STUN/TURN（`crates/core/sglink-rtc`） |
 | 媒体质量 | `crates/core/sglink-media`：码率表（对齐 CrossDesk）、质量偏好、QoS 自适应、OpenH264 封装 |
@@ -159,8 +160,8 @@ crates/
   sglink-ui           Slint 桌面 UI（远程页 4 Tab）
 deploy/               部署（coturn v7 模板、旧部署）
 docs/                 设计/计划/调研/原型（docs/README.md 为索引；archive/ 为归档）
-apps/                 旧 Android shell / 旧 Web（legacy，未接入 v7）
-client/  third_party/ 参考/遗留工程（许可审计见 docs）
+apps/                 平台客户端：android/（Rust+Slint）、desktop/（安装包）、web-v7/（Web 客户端）
+third_party/          第三方参考工程（只读；许可审计见 docs）
 ```
 
 ---

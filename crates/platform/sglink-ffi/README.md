@@ -26,8 +26,8 @@ cargo build -p sglink-ffi
 ```
 
 单测在 `src/lib.rs`（13 个，ABI 级）；`cargo build` 产出动态/静态库。
-旧 Android shell（`apps/android-shell/`）与 `bindings/` 仍可能链接它；新 Android 走
-`apps/android/rust`，不再经此 crate。
+旧 Android shell（`apps/android-shell/`）与 `bindings/` 已于 2026-12-27（WP19h）删除；
+新 Android 走 `apps/android/rust`，不再经此 crate。
 
 ## 规范与相关文档
 

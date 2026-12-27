@@ -273,6 +273,7 @@ docker compose -f deploy/compose.server.yaml start sglink-v8-server
 ## 6. 历史：旧版 443/9090/19090（勿用）
 
 > ⚠️ 以下为 **v1 时代**部署（CrossDesk 血统 `services/server` + 独立 `sglink_relay`），已被 v8 取代。
+> `services/server` 与旧脚本已于 2026-12-27（WP19h）删除，以下命令仅历史记录、**不可直接执行**。
 > 宿主机上这些容器**仍在运行**（`sglink-server` 9090、`sglink_relay` 19090、`sglink-web` 8080），本文档的操作**不要**作用到它们。
 
 旧版端口规划：
@@ -284,7 +285,7 @@ docker compose -f deploy/compose.server.yaml start sglink-v8-server
 | 19090 | `sglink_relay`（跨网中继，裸 TCP） | ❌ 仅 127.0.0.1（nginx stream 分流） |
 | 8080 | `sglink-web` | ❌ 仅本机 |
 
-旧版启停与验证（仅备查）：
+旧版启停与验证（仅备查；`services/server` 已删除，命令不可执行）：
 
 ```bash
 cd services/server && docker compose up -d --build
@@ -487,4 +488,3 @@ CapInh/CapPrm/CapEff: 0000000000000000        ← 无任何 capability
 - **nginx 443 未在本 compose 上实测**（模板与实测见 `docs/调研-nginx-TLS-反代实测.md`，那是 high-port 映射的等价拓扑）。
 - 未测长时间运行、并发压力、SIGINT 优雅退出的实际耗时（只确认 `stop_signal: SIGINT` 已配置）。
 - 构建缓存 9 GB（`docker builder prune` 可回收）。
-

@@ -7,7 +7,7 @@
 #   1. workspace 成员 ↔ 目录一致（crates/[<group>/]sglink-<domain> 或 apps/<platform>/rust）、包名、[lints] workspace
 #   2. 分层依赖方向（L0→L3）、运行时环、dev-dependency 回边注释
 #   3. SPDX 头（crates/**.rs、apps/web-v7 前端、apps/android 代码、scripts 脚本）
-#   4. crate README、tests/support 偏差、legacy 目录提示
+#   4. crate README、tests/support 偏差
 #   5. docs 命名 / 索引覆盖 / README 链接 / ADR 编号 / 截图编号
 #
 # 兼容性：macOS 自带 bash 3.2 会把非 ASCII 字节当作变量名的一部分（`$var（` 变成
@@ -21,7 +21,7 @@
 #
 # 退出码：0 通过；1 有 ERROR（或 --strict 下有 WARN）；2 用法错误。
 # 本脚本只读：不修改、不移动、不删除任何仓库文件；临时文件在 mktemp 目录，退出即清理。
-# 不检查 legacy 目录（client/ services/ bindings/ docker/ apps/web/ apps/android-shell/ third_party/）。
+# 不检查 third_party/（只读参考）。legacy CrossDesk 目录已于 2026-12-27（WP19h）删除。
 set -u
 
 ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
@@ -290,9 +290,9 @@ done < "$TMP/spdx_files"
 info "SPDX 检查 $spdx_total 个源文件；缺失 $(wc -l < "$TMP/spdx_missing" | tr -d ' ') 个"
 
 # ---------------------------------------------------------------------------
-# 4. crate README / 测试夹具 / legacy 提示
+# 4. crate README / 测试夹具
 # ---------------------------------------------------------------------------
-section "4. crate README、测试夹具、legacy"
+section "4. crate README、测试夹具"
 
 missing_readme=0
 while IFS= read -r m; do
@@ -315,14 +315,6 @@ while IFS= read -r d; do
   [ -n "$d" ] || continue
   warn "tests 夹具目录应为 tests/common（现为 support）: $d"
 done < <(find crates -type d -name support -path '*/tests/*' 2>/dev/null | sort)
-
-legacy_present=""
-for d in client services bindings docker apps/web apps/android-shell; do
-  [ -d "$d" ] && legacy_present="$legacy_present $d/"
-done
-if [ -n "$legacy_present" ]; then
-  info "legacy 目录仍存在:${legacy_present}（只读冻结；清理见 docs/调研-目录清理清单.md）"
-fi
 
 # ---------------------------------------------------------------------------
 # 5. docs 命名 / 索引 / 链接 / ADR / 截图

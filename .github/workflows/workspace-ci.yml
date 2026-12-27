@@ -2,7 +2,7 @@
 #
 # SgLink 当前 workspace 门禁（与 scripts/verify-all.sh --strict 等价）。
 # 旧 M1/CrossDesk workflow（linux-ci / android-apk / macos-app / macos-ios / windows-build）
-# 已用 job 级 `if: false` 停用并保留历史；说明见 docs/调研-CI门禁现状.md。
+# 已于 2026-12-27（WP19h）随 legacy 目录/脚本删除；说明见 docs/调研-CI门禁现状.md。
 #
 # 触发：push（dsh-1.0 / main）、pull_request（任意分支）、workflow_dispatch。
 # 注意：主仓库在 Gitee；本文件只在 GitHub 镜像仓库 / 启用 GitHub Actions 时运行。

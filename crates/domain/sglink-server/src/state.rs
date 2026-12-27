@@ -38,6 +38,8 @@ pub(crate) struct AppState {
     pub(crate) turn: Arc<TurnRuntime>,
     /// Login session lifetime.
     pub(crate) session_ttl: Duration,
+    /// 旧 WS `/relay` + `/api/relay-token` 是否启用（`--legacy-relay off` 关闭后 410）。
+    pub(crate) legacy_relay: bool,
 }
 
 impl AppState {
@@ -64,6 +66,7 @@ impl AppState {
                 .filter(|token| !token.is_empty()),
             turn: Arc::new(TurnRuntime::from_options(options)),
             session_ttl: options.session_ttl,
+            legacy_relay: options.legacy_relay,
         })
     }
     /// 挂上原生 mxpyrd 中继（9586/TCP）。必须在把 state 克隆进各个 router 之前调用。

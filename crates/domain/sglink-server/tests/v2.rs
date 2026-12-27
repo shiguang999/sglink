@@ -71,6 +71,7 @@ fn test_options() -> ServerOptions {
         ],
         turn_ttl: Duration::from_secs(300),
         session_ttl: Duration::from_secs(3600),
+        legacy_relay: true,
     }
 }
 

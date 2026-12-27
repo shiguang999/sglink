@@ -30,6 +30,11 @@ pub(crate) fn bad_request(code: &str, message: impl Into<String>) -> Response {
     error_response(StatusCode::BAD_REQUEST, code, message)
 }
 
+/// `410 Gone`：端点已停用（如 `--legacy-relay off` 后的旧 `/relay`）。
+pub(crate) fn gone(code: &str, message: impl Into<String>) -> Response {
+    error_response(StatusCode::GONE, code, message)
+}
+
 /// `401 Unauthorized` response for a missing/invalid/expired user session.
 pub(crate) fn unauthorized(message: impl Into<String>) -> Response {
     let mut response = error_response(StatusCode::UNAUTHORIZED, "unauthorized", message);

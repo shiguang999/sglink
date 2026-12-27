@@ -25,6 +25,7 @@ OPTIONS:
                                          9585/TCP (default; mxpyrd frames by first byte 0x00),
                                          `IP:PORT` = separate bare-TCP listener, `off` = disabled
     --db <PATH>                          SQLite database file (default: sglink.db; `:memory:` supported)
+    --legacy-relay <on|off>              Old WebSocket /relay + /api/relay-token (default: on; off => 410 Gone)
     --turn-urls <CSV>                    Comma-separated TURN URLs (default: turn:9585?transport=udp)
     --turn-ttl-secs <SECS>               Default TURN credential TTL, 1-3600 (default: 600)
     --session-ttl-secs <SECS>            Login session lifetime (default: 2592000 = 30 days)
@@ -40,7 +41,8 @@ ENVIRONMENT (CLI flags take precedence over these; defaults apply when neither i
     SGLINK_RELAY_PAIR_TIMEOUT_SECS       default 15
     SGLINK_BIND_RELAY_TCP                default `same` (multiplex on 9585/TCP); `off` disables; or IP:PORT
     SGLINK_DB_PATH                       default sglink.db (parent directories are created)
-    SGLINK_TURN_URLS                     comma-separated turn:/turns: URLs, default turn:9585?transport=udp
+    SGLINK_LEGACY_RELAY                  on | off (default on; off disables the old WS /relay path)
+    SGLINK_TURN_URLS                     comma-separated stun:/turn:/turns: URLs, default turn:9585?transport=udp
     SGLINK_TURN_TTL_SECS                 default 600 (1-3600)
     SGLINK_SESSION_TTL_SECS              default 2592000 (30 days)
     SGLINK_ADMIN_TOKEN                   bearer token for /api/admin/* on 9588; unset => 503 admin_disabled

@@ -456,6 +456,12 @@ struct RelayTokenRequest {
 }
 
 async fn issue_relay_token(State(state): State<AppState>, body: Bytes) -> Response {
+    if !state.legacy_relay {
+        return api::gone(
+            "legacy_relay_disabled",
+            "the legacy WebSocket relay is disabled (--legacy-relay off); use the native mxpyrd relay on this same port",
+        );
+    }
     let device_id = if body.is_empty() {
         None
     } else {
@@ -500,6 +506,12 @@ async fn relay_ws(
     Query(query): Query<RelayQuery>,
     State(state): State<AppState>,
 ) -> Response {
+    if !state.legacy_relay {
+        return api::gone(
+            "legacy_relay_disabled",
+            "the WebSocket /relay path is disabled (--legacy-relay off); use the native mxpyrd relay on this same port",
+        );
+    }
     let Some(token) = query.token.filter(|token| !token.is_empty()) else {
         return api::bad_request("missing_token", "query parameter `token` is required");
     };

@@ -25,10 +25,10 @@ SgLink 控制面（**L3**，M1 遗留/待定）：设备登记、宿端签名票
 
 ```bash
 cargo test -p sglink-control
-./scripts/verify-all.sh --with-legacy-smoke   # 含旧 control 冒烟（/health + /v1/audit）
 ```
 
 `tests/http.rs`（3 个）：健康检查 + 设备登记、审计往返、未知票据 404；`src/lib.rs` 另有 6 个单测。
+旧 M1 的 control HTTP 冒烟（`verify-all.sh --with-legacy-smoke`）已于 2026-12-27（WP19h）随 legacy 清理删除。
 
 ## 规范与相关文档
 

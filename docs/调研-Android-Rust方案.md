@@ -11,7 +11,7 @@
 v5 的 D08=B 计划（Kotlin + Compose）也一直没开工。
 **现在按你的要求改成 Rust 开发**：新 `apps/android/` 的 **UI 与逻辑全部是 Rust（Slint 1.19.1）**，
 Gradle 只负责把 Rust cdylib 打成 APK（不写 Java/Kotlin 业务代码）。
-旧 `apps/android-shell/` 冻结为 legacy（不删，见 [目录清理清单](调研-目录清理清单.md)）。
+旧 `apps/android-shell/` 已于 2026-12-27（WP19h）删除（见 [目录清理清单](调研-目录清理清单.md) §0.2）。
 
 ## 1. 候选对比
 

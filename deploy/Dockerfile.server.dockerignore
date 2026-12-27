@@ -16,10 +16,6 @@ apps/web-v7/screenshots/
 docs/
 desk-gitea-demo/
 gitdemo/
-bindings/
-client/
-services/
-docker/
 assets/
 third_party/
 *.md

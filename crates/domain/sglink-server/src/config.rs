@@ -158,6 +158,10 @@ pub struct ServerOptions {
     pub turn_ttl: Duration,
     /// Login session lifetime (default 30 days).
     pub session_ttl: Duration,
+    /// 兼容：旧 SDK 的 WS `/relay`（`?token=`）与 `POST /api/relay-token` 是否启用。
+    /// 默认 `true`；客户端都迁到 mxpyrd 原生帧后可用 `--legacy-relay off` 关闭
+    /// （届时 `/relay`、`/api/relay-token` 返回 410）。
+    pub legacy_relay: bool,
 }
 
 impl Default for ServerOptions {
@@ -169,6 +173,7 @@ impl Default for ServerOptions {
             turn_urls: vec![DEFAULT_TURN_URL.to_string()],
             turn_ttl: Duration::from_secs(DEFAULT_TURN_TTL_SECS),
             session_ttl: Duration::from_secs(DEFAULT_SESSION_TTL_SECS),
+            legacy_relay: true,
         }
     }
 }
@@ -313,6 +318,10 @@ where
                 let value = flag_value(&flag, inline, &args, &mut index)?;
                 options.session_ttl = parse_secs(&flag, &value)?;
             }
+            "--legacy-relay" => {
+                let value = flag_value(&flag, inline, &args, &mut index)?;
+                options.legacy_relay = parse_on_off(&flag, &value)?;
+            }
             // WP19a：原生 mxpyrd 中继（裸 TCP）。值由 binary 自己解析（`off` 也合法，
             // 而 `SocketAddr` 解析不接受 `off`），这里只消费参数值、避免报未知参数。
             "--bind-relay-tcp" => {
@@ -360,6 +369,9 @@ where
     if let Some(value) = env_value("SGLINK_SESSION_TTL_SECS") {
         options.session_ttl = parse_secs("SGLINK_SESSION_TTL_SECS", &value)?;
     }
+    if let Some(value) = env_value("SGLINK_LEGACY_RELAY") {
+        options.legacy_relay = parse_on_off("SGLINK_LEGACY_RELAY", &value)?;
+    }
     Ok(db_configured)
 }
 
@@ -406,6 +418,16 @@ fn parse_secs(key: &str, value: &str) -> Result<Duration, ConfigError> {
         )));
     }
     Ok(Duration::from_secs(seconds))
+}
+
+fn parse_on_off(key: &str, value: &str) -> Result<bool, ConfigError> {
+    match value.trim().to_ascii_lowercase().as_str() {
+        "on" | "true" | "1" | "yes" => Ok(true),
+        "off" | "false" | "0" | "no" => Ok(false),
+        other => Err(ConfigError(format!(
+            "invalid {key} value {other:?}: expected on or off"
+        ))),
+    }
 }
 
 fn parse_db_path(key: &str, value: &str) -> Result<PathBuf, ConfigError> {

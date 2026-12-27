@@ -88,37 +88,14 @@ temp/
 /desk-gitea-demo-license-audit.md
 
 # ---------------------------------------------------------------------------
-# 复制自上游的工程构建产物（client = CrossDesk 客户端工程）
+# 第三方参考工程的构建产物（client/services/bindings/docker/apps/web 等 legacy
+# CrossDesk 目录已于 2026-12-27（WP19h）删除，相关忽略规则一并移除）
 # ---------------------------------------------------------------------------
-client/.xmake/
-client/.xmake-toolchain-cache/
-client/build/
-client/apps/ios/Vendor/
-client/apps/ios/DerivedData*/
-client/apps/ios/.xmake/
-client/**/xcuserdata/
-client/**/*.xcuserstate
-client/.vscode/
-client/node_modules/
-client/deps/submodules/minirtc/.xmake/
-client/deps/submodules/minirtc/build/
-services/server/.xmake/
-services/server/build/
-apps/web/node_modules/
-apps/web/.cache/
 third_party/nectarlink/core/target/
 third_party/nectarlink/android/.gradle/
 third_party/nectarlink/android/build/
 third_party/nectarlink/android/app/build/
 third_party/rustdesk/**/target/
-
-# iOS build artifacts
-bindings/ios/SgLinkCore.xcframework/
-
-# HarmonyOS build artifacts
-bindings/harmony/app/**/build/
-bindings/harmony/app/**/.cxx/
-bindings/harmony/app/**/oh_modules/
 
 # 本地安装包产物（不入库）
 dist/

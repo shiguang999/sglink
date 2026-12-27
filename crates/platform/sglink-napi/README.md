@@ -16,16 +16,15 @@ SgLink NAPI 模块（**L3** / 辅助边界）：为 HarmonyOS ArkTS 与 Node.js 
 依赖 `napi-build`（`build.rs` 的 `napi_build::setup()`），crate-type 为 `cdylib`
 （桌面产出 `libsglink_napi.dylib` / `.so`，装成 `.node`）。
 
-## 构建 / 冒烟
+## 构建
 
 ```bash
 cargo build -p sglink-napi
-# 冒烟（旧 M1，脚本仍在 bindings/harmony/）：
-./scripts/verify-all.sh --with-legacy-smoke
 ```
 
-没有 Rust 单测（`#[napi]` 接口由 Node 冒烟脚本验证）。旧 M1 冒烟依赖
-`bindings/harmony/test-napi.js`；`verify-all.sh` 默认不再跑它。
+没有 Rust 单测（`#[napi]` 接口由 Node 冒烟脚本验证）。旧 M1 的 Node 冒烟脚本
+`bindings/harmony/test-napi.js` 与 `verify-all.sh --with-legacy-smoke` 已于
+2026-12-27（WP19h）随 `bindings/` 一起删除。
 
 ## 规范与相关文档
 

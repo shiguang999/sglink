@@ -2,7 +2,7 @@
 
 Android 客户端的新实现：**界面与逻辑全部用 Rust**（Slint 1.19 + `backend-android-activity-06`），
 Android 侧只保留一个 `android.app.NativeActivity` 入口和 Gradle 打包工程。
-旧 `apps/android-shell/`（Java 壳 + `sglink-ffi` JNI）冻结为 legacy，不再演进。
+旧 `apps/android-shell/`（Java 壳 + `sglink-ffi` JNI）已于 2026-12-27（WP19h）删除。
 
 > 决策与选型依据见 [ADR 0004](../../docs/adr/0004-Android-Rust路线.md) 与
 > [调研-Android-Rust方案](../../docs/调研-Android-Rust方案.md)。
