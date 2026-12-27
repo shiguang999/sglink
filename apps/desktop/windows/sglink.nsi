@@ -149,6 +149,7 @@ Function un.onInit
   MessageBox MB_YESNO|MB_ICONQUESTION \
     "卸载将删除 ${PRODUCT_NAME} 安装目录（$INSTDIR），包括其中的 logs 日志目录。$\r$\n$\r$\n如需反馈问题，请先把 logs 目录复制到别处。$\r$\n$\r$\n继续卸载？" \
     IDYES un_go IDNO un_abort
+  un_abort:
   Abort
   un_go:
 FunctionEnd
