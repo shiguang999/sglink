@@ -21,11 +21,11 @@
 |---|---|---|---|
 | **L1** | 局域网直连（mDNS / 手工 IP） | ❌ | 被控端 **9587 TCP+UDP**（本机放行） |
 | **L2** | P2P 直连（WebRTC ICE + STUN） | ❌ | STUN **9585/UDP**；客户端临时 UDP |
-| **L3** | 自研 TCP 中继（mxpyrd 式） | ✅ | **9585/TCP**（与信令同端口，`/relay`） |
+| **L3** | 自研 TCP 中继（mxpyrd 原生帧；浏览器经 `/mxpyrd` WS 载具） | ✅ | **9585/TCP**（与信令同端口，首字节 `0x00` 分流） |
 | **L4** | TURN 中继（webrtc-rs；coturn multiplex-peer） | ✅ | **9586/UDP**；按需 50000–60000 |
 
-**服务端端口**：`9585 TCP+UDP`（信令 WSS + 自研 TCP 中继 + STUN/TURN 控制）· `9586/UDP`（TURN 中继，IPv4+IPv6 同号）· `9588/TCP`（管理台）· `9589/TCP`（Web 客户端）。
-**Web 客户端**没有 L3（浏览器不会说自研协议）：L1/L2 → L4。详见 [连接与端口方案 v7](docs/连接与端口方案-v7-四级回落.md)。
+**服务端端口**：`9585 TCP`（信令 WS `/ws` + mxpyrd 原生帧 + `/mxpyrd` WS 载具 + 旧 `/relay` legacy）· `9585/UDP`（coturn STUN + TURN 控制）· `9586/UDP`（coturn TURN 中继，multiplex-peer）· `9588/TCP`（管理台，仅本机）· `9589/TCP`（Web 客户端）。默认接口域名 **`api.sglink.jdouzi.net:9585`**；`sglink.jdouzi.net` = Web 页面（HTTPS 反代 9589）。
+**Web 客户端** L3 = `/mxpyrd`（WS 承载 mxpyrd 字节流）；失败回退旧 `/relay`。L1/L2 → L4 照旧。详见 [调研-P2P直连与端口对照](docs/调研-P2P直连与端口对照.md) / [调研-Web端L3迁移mxpyrd](docs/调研-Web端L3迁移mxpyrd.md)。
 
 ---
 
