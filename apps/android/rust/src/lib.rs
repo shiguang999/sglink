@@ -22,7 +22,7 @@
 //!
 //! WP10d：被控端（Host）目前只有 `android_host` 模块里的 JNI 可行性探针（类加载 /
 //! MediaProjection 授权 Intent / 无障碍只读查询），UI 上是连接页的「被控端探针」卡；
-//! 不含采集管线与输入注入实现（见 docs/调研-Android被控端.md）。
+//! 不含采集管线与输入注入实现（见 docs/ai/调研-Android被控端.md）。
 
 #![cfg_attr(not(target_os = "android"), allow(dead_code))]
 #![deny(unsafe_code)]

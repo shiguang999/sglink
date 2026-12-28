@@ -15,7 +15,7 @@
 #   SgLink-<version>-macos-<arch>.zip
 #   *.sha256
 #
-# 布局（程序按「exe 同级 logs/」写日志，见 docs/计划-v8-安装包.md）：
+# 布局（程序按「exe 同级 logs/」写日志，见 docs/ai/计划-v8-安装包.md）：
 #   SgLink.app/Contents/MacOS/sglink-ui        可执行文件
 #   SgLink.app/Contents/MacOS/logs/            日志目录（0755；app 放在 /Applications 无写权限时
 #                                              程序回退 ~/Library/Logs/SgLink）

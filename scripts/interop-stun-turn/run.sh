@@ -19,7 +19,7 @@
 # allocation", 400). The two-instance run gives A and B distinct relay
 # candidates and proves the webrtc-rs TURN client path end to end. The
 # single-instance run is kept as an expected-failure control (see
-# docs/调研-真实STUN-TURN-联调.md).
+# docs/ai/调研-真实STUN-TURN-联调.md).
 #
 # Requirements: Docker, cargo (Rust), openssl, lsof, an existing patched build
 # at $SGLINK_COTURN_BIN (default /tmp/coturn-src/build-linux/bin), and network
@@ -354,7 +354,7 @@ scenario_turn() {
   stop_capture turn-single
   summarize_pcap turn-single
   if [ "$rc" = "0" ]; then
-    echo "WARNING: single-instance relay-only unexpectedly succeeded; update the findings in docs/调研-真实STUN-TURN-联调.md" >&2
+    echo "WARNING: single-instance relay-only unexpectedly succeeded; update the findings in docs/ai/调研-真实STUN-TURN-联调.md" >&2
   fi
 
   # Success path: A -> instance A (19585/19586), B -> instance B (19595/19596).

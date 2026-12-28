@@ -61,7 +61,7 @@ if [ "$STRICT" = 1 ]; then
 else
   echo ">> [4/4] ./scripts/check-conventions.sh（非 strict：WARN 只提示，不阻断）"
   ./scripts/check-conventions.sh
-  echo "   （规范 WARN 清零后可改用 --strict 并接入 CI；债务见 docs/调研-目录清理清单.md）"
+  echo "   （规范 WARN 清零后可改用 --strict 并接入 CI；债务见 docs/ai/调研-目录清理清单.md）"
 fi
 
 echo "ALL CHECKS PASSED"

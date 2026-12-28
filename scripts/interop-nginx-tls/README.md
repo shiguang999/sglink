@@ -10,7 +10,7 @@
   → `wss //ws` 注册 → `https /api/relay-token` → `wss /relay` 配对 → WebCodecs 解码
   320×240 H.264 测试图；CDP 15 项断言全 PASS；截图到 `docs/design/live/70-nginx-tls-web.png`。
 
-完整报告：[`docs/调研-nginx-TLS-反代实测.md`](../../docs/调研-nginx-TLS-反代实测.md)。
+完整报告：[`docs/ai/调研-nginx-TLS-反代实测.md`](../../docs/ai/调研-nginx-TLS-反代实测.md)。
 生产模板：[`deploy/nginx-sglink-tls.conf`](../../deploy/nginx-sglink-tls.conf)。
 
 ## 拓扑

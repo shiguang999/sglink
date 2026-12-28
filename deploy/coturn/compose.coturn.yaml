@@ -2,7 +2,7 @@
 #
 # 基准：desk-gitea-demo/crossdesk 的做法 —— **服务端只签发短期 TURN 凭据
 # （HMAC-SHA1，coturn `use-auth-secret`），STUN/TURN 由 coturn 提供**。
-# 对齐审计与实测见 docs/调研-coturn-crossdesk对齐.md。
+# 对齐审计与实测见 docs/ai/调研-coturn-crossdesk对齐.md。
 #
 # 三种端口方案（**必须显式选一个 profile**，三者不能同时起，会抢 9585/3478）：
 #
@@ -94,7 +94,7 @@ services:
   # ---------------------------------------------------------------------------
   # 方案 B：multiplex-peer 省端口 —— 9585/UDP 控制 + 9586/UDP 中继
   # ---------------------------------------------------------------------------
-  # ⚠️ 已知限制（实测，见 docs/调研-真实STUN-TURN-联调.md）：
+  # ⚠️ 已知限制（实测，见 docs/ai/调研-真实STUN-TURN-联调.md）：
   #    `relay-threads=1` 时同一实例上两个 relay-only peer 的 relay 候选相同，
   #    coturn 会 400 "Peer address already used by another multiplex-peer allocation"。
   #    → 仅适合「单边 TURN」或端口段无法放开的场景；双端 relay-only 请用方案 A。

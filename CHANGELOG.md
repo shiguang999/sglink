@@ -1,3 +1,16 @@
+## [Unreleased] — 2026-12-28：服务端 v0.6.0 单容器 / 安装包 v0.1.2 / docs 四类重组
+
+### Changed / Added
+- 服务端镜像 **v0.6.0**：coturn 4.19.2 并入 `sglink-server` 单容器（一个镜像、一个 compose service）；compose 发布 `9585/tcp` + `9585/udp` + `9586/udp`；旧独立 `sglink-coturn-multiplex` 已停并删除；详见 `deploy/README.md` §1.10。
+- 默认服务器 **`api.sglink.jdouzi.net:9585`**；`sglink.jdouzi.net` = Web 页面（HTTPS 反代 9589）；TURN 凭据 URL 同用 api 域名。
+- 9585/TCP 新增 `GET /mxpyrd` WS 载具；Web 端 L3 默认 `/mxpyrd`，失败回退旧 `/relay`；`?l3proto=mxpyrd|legacy` 可指定。
+- 桌面安装包 **v0.1.2**：macOS x86_64 + arm64、Windows x64（Setup exe / portable zip）+ SHA256SUMS。
+- 文档：`docs/` 重组为 `dev/`（开发）、`deploy/`（部署）、`usage/`（使用）、`ai/`（AI 开发，含计划/调研/参考/归档）；新增 `docs/usage/使用指南.md`、`docs/dev/近期变更.md`；`client/` 的 ignored 残留已删除。详见 `docs/dev/近期变更.md`。
+
+### Fixed
+- `sglink-flow`：`accept_incoming` 改为并发尝试（`JoinSet`，先成功者胜；有尝试在途时继续收后续候选）→ 慢 L2 不再堵住随后的 `relay_token`；新增 2 个回归测试（commit `4522968`）。
+- `sglink-flow`：TURN URL 选择只认 `turn:` / `turns:`（`stun:` 不再被当成 TURN URL）→ 修 L4 `Relay-only ICE ... no TURN servers`。
+
 ## [Unreleased] — v8 远程控制主线 S0–S15（2026-12-25/26）
 
 > 本阶段把「远程控制」从文档/原型推进到**可运行、可验证的全栈实现**：Rust 服务端（信令 + 自研 TCP 中继 + 管理台 + Web）、
@@ -44,9 +57,9 @@
 - 端到端：L1 LAN（9587 码握手）、L2 P2P（loopback/真实 STUN）、L3 TCP 中继（Rust↔Rust、Chrome↔Rust、Android↔Rust）、L4 TURN（coturn mock/实机）
 - 截图：`docs/design/live/05–87`（桌面 Slint、Web L2/L3、Android 控制端/被控端、nginx TLS、屏幕墙）
 
-### Known gaps（未完成，见 `docs/计划-v8-实施计划.md` §35）
+### Known gaps（未完成，见 `docs/ai/计划-v8-实施计划.md` §35）
 - Android 被控端**编码帧→Rust→网络推流**未接（当前 PNG 帧/MediaCodec 探针/码流文件）；无障碍注入未做
-- 硬编（VideoToolbox）未接入（工具链 Swift 5.9 门禁）；Windows 全量未验证（纯 Rust crate check 见 `docs/调研-跨平台验证.md`）
+- 硬编（VideoToolbox）未接入（工具链 Swift 5.9 门禁）；Windows 全量未验证（纯 Rust crate check 见 `docs/ai/调研-跨平台验证.md`）
 - 公网真实 CA、arm64 真机、鸿蒙未验证
 
 ## [Unreleased] — Android P2P 失败自动回落中继（2026-12-10）
@@ -398,7 +411,7 @@
 ### Changed
 - 桌面端（Windows/Linux/macOS）默认信令：`api.crossdesk.cn` → **`sglink.jdouzi.net`**（端口仍 9099）
 - Web 客户端 `config.local.js`：`SGLINK_SIGNALING_URL` → `wss://sglink.jdouzi.net:9099`
-- 文档 `docs/远程与信令配置.md` 重写：明确服务端为 `services/server`（9099，WSS）、TLS 证书要求、配置文件位置、验证命令
+- 文档 `docs/deploy/远程与信令配置.md` 重写：明确服务端为 `services/server`（9099，WSS）、TLS 证书要求、配置文件位置、验证命令
 
 ## [Unreleased] — macOS 本地构建（方案 A）进展（2026-12-09）
 
@@ -447,7 +460,7 @@
 - PC：启动时自动尝试放行 Windows 防火墙 TCP 19222（失败则写入日志提示）；默认监听 19222
 - PC：新增 `InterconnectStatus` / `GetInterconnectLog()` / `EnsureFirewallAllowed()` 供 UI 使用
 - Android：顶部「互联 | 远程」双 Tab（互联可用；远程页说明完整客户端需求与端口）
-- Windows CI 打包内附 `scripts/windows/enable-firewall.ps1`、`docs/互联快速上手.md`、`使用说明.txt`
+- Windows CI 打包内附 `scripts/windows/enable-firewall.ps1`、`docs/ai/archive/互联快速上手.md`、`使用说明.txt`
 
 ### Fixed
 - Windows workflow PowerShell 这里字符串破坏 YAML（改用数组写文件）
@@ -459,12 +472,12 @@
 - `.github/workflows/linux-ci.yml`：fmt/clippy/测试 + NAPI 冒烟（+手动 Linux Docker 构建）
 - `.github/workflows/android-apk.yml`：ubuntu + Android SDK/NDK + Rust 双目标 → APK artifact
 - `.github/workflows/macos-ios.yml`：macos-14 + iOS 静态库 → xcframework + Swift 编译
-- `docs/GitHub-Actions指南.md`：免费额度、Gitee→GitHub 镜像步骤、触发与下载、注意点
+- `docs/ai/archive/GitHub-Actions指南.md`：免费额度、Gitee→GitHub 镜像步骤、触发与下载、注意点
 
 ## [Unreleased] — Windows 全平台构建指南 + PowerShell 版 Android 构建（2026-12-08）
 
 ### Added
-- `docs/Windows全平台构建指南.md`：Windows 机器从零构建 exe/DLL/APK/（可选）HAP 的完整步骤
+- `docs/ai/archive/Windows全平台构建指南.md`：Windows 机器从零构建 exe/DLL/APK/（可选）HAP 的完整步骤
 - `scripts/build-android-apk.ps1`：Windows PowerShell 版 Android 双 ABI APK 构建
 
 ## [Unreleased] — Windows CI 工作流 + 参考 RustDesk 结论（2026-12-08）
@@ -477,8 +490,8 @@
 
 ### Added
 - `scripts/sign-harmony-hap.sh`：免华为账号的 HAP 自签（generate-keypair → CSR → app cert → profile → sign-app → verify）
-- `docs/鸿蒙签名步骤.md`：命令行自签 + DevEco 自动签名两条路径、UDID 获取、常见问题
-- `scripts/build-windows.ps1` + `docs/Windows构建指南.md`：Windows 客户端/Rust DLL/NSIS 打包一条命令
+- `docs/ai/archive/鸿蒙签名步骤.md`：命令行自签 + DevEco 自动签名两条路径、UDID 获取、常见问题
+- `scripts/build-windows.ps1` + `docs/ai/archive/Windows构建指南.md`：Windows 客户端/Rust DLL/NSIS 打包一条命令
 - `dist/mobile` 新增签名 HAP（`sglink-harmony-signed.hap`，verify-app success）
 
 ### Notes
@@ -538,12 +551,12 @@
 ## [Unreleased] — 互联能力总览（2026-12-07 收尾）
 
 ### Docs
-- `docs/互联能力总览.md`：能力矩阵、架构、实测证据、复现命令、未完成项与文档索引
+- `docs/ai/archive/互联能力总览.md`：能力矩阵、架构、实测证据、复现命令、未完成项与文档索引
 
 ## [Unreleased] — iOS 绑定方案 + NAPI 平台探测（2026-12-07）
 
 ### Added
-- `docs/iOS-绑定方案.md`：FFI 静态库/xcframework 构建步骤、Swift 接口草案、iOS 通道能力边界（通知镜像受限）、里程碑与当前阻塞（无 Xcode）
+- `docs/ai/archive/iOS-绑定方案.md`：FFI 静态库/xcframework 构建步骤、Swift 接口草案、iOS 通道能力边界（通知镜像受限）、里程碑与当前阻塞（无 Xcode）
 - `sglink-napi`：`showPlatform()`（ohos/android/ios/desktop）
 
 ## [Unreleased] — PC 监听模式（手机主动连入）（2026-12-07）
@@ -688,7 +701,7 @@
 ### Added
 - `sglink-interconnect`：`InterconnectHello`（role/device_id/name/settings/phone，version=1）与 `CapabilityUpdate`
 - 参考项目克隆至 demo/（kdeconnect-kde/android/ios、localsend，不入库）
-- `docs/互联能力方案.md`：参考架构分析、SgLink 方案、能力矩阵、代码落点与里程碑
+- `docs/ai/archive/互联能力方案.md`：参考架构分析、SgLink 方案、能力矩阵、代码落点与里程碑
 
 ## [Unreleased] — 鸿蒙 OHOS 交叉编译验证（2026-12-07）
 
@@ -705,7 +718,7 @@
 ## [Unreleased] — Golden 协议向量（2026-12-07）
 
 ### Added
-- `docs/protocol/golden/v0.json`：分帧/envelope/视频包头跨实现测试向量
+- `docs/dev/protocol/golden/v0.json`：分帧/envelope/视频包头跨实现测试向量
 - `packages/core/sglink-proto/examples/golden.rs` 生成器 + `tests/golden.rs` 逐字节校验
 - verify-all 全绿
 
@@ -726,13 +739,13 @@
 
 ### Released
 - Gitee Release `v0.1.0-m1`：Linux x86_64 包 + sha256 已上传
-- README 增加下载入口；发布记录写入 docs/发布流程.md
+- README 增加下载入口；发布记录写入 docs/ai/archive/发布流程.md
 
 ## [Unreleased] — M1 预览发行包（2026-12-07）
 
 ### Added
 - `scripts/package-release.sh`：Linux 发行包（客户端/CLI/服务端/控制面/票据工具/FFI 库/文档）
-- `docs/发布流程.md`：构建→打包→打标签→Gitee Releases 流程
+- `docs/ai/archive/发布流程.md`：构建→打包→打标签→Gitee Releases 流程
 - 产物 `dist/sglink-v0.1.0-m1-linux-x86_64.tar.gz`（51 MB，含 sha256）
 
 ## [Unreleased] — 控制面内置管理台（2026-12-07）
@@ -926,7 +939,7 @@
 
 ### Added
 - 根 `Cargo.toml` workspace + 6 个 crate：`sglink-proto`（复制 NectarLink protocol/MPL-2.0，ALPN/URI 改为 sglink）、`sglink-identity`、`sglink-authz`、`sglink-session`、`sglink-interconnect`、`sglink-ffi`
-- `docs/M1-Rust核心.md`：crate 分工、接线计划、构建方式
+- `docs/ai/archive/M1-Rust核心.md`：crate 分工、接线计划、构建方式
 - `cargo build/test --workspace` 通过（12 个测试套件，全部 ok）
 
 ### Fixed
@@ -952,7 +965,7 @@
 - `assets/brand/`：sg 品牌图标母版（SVG、16–1024 PNG、ICO、ICNS、自适应图标前景、托盘单色图标）
 - `scripts/gen-icons.py`：图标生成器（可重复生成各尺寸/格式）
 - `scripts/apply-branding.py`：图标套用 + 各端用户可见文案替换
-- `docs/品牌与图标.md`：品牌规范与各端落点
+- `docs/ai/archive/品牌与图标.md`：品牌规范与各端落点
 
 ### Changed
 - 各端应用图标替换为 sg 图标：macOS icns、Windows ico、Linux png、Android 自适应图标、iOS AppIcon、鸿蒙 app_icon/mobile_brand、Web favicon/manifest 全套

@@ -15,6 +15,6 @@
 - `scripts/package-windows.ps1` — 组装 stage → 调 `makensis` 出 `SgLink-Setup-<ver>-windows-x64.exe` + 便携 zip
 
 不要直接双击编译 `sglink.nsi`：它依赖打包脚本传入的 `/DVERSION /DVI_VERSION /DSTAGE /DOUTFILE
-[/DICON]` 宏。安装布局、日志位置、未验证项见 [`docs/计划-v8-安装包.md`](../../docs/计划-v8-安装包.md)。
+[/DICON]` 宏。安装布局、日志位置、未验证项见 [`docs/ai/计划-v8-安装包.md`](../../docs/ai/计划-v8-安装包.md)。
 
 CI：`.github/workflows/release.yml`（tag `v*` 或手动触发）。

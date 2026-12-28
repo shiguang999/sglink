@@ -1,14 +1,14 @@
 #!/usr/bin/env bash
 # SPDX-License-Identifier: AGPL-3.0-or-later
 #
-# SgLink 规范只读检查（2026-12-25，对应 docs/架构总览与目录规范.md + ADR-0005）。
+# SgLink 规范只读检查（2026-12-25，对应 docs/dev/架构总览与目录规范.md + ADR-0005）。
 #
 # 检查项：
 #   1. workspace 成员 ↔ 目录一致（packages/[<group>/]sglink-<domain> 或 apps/<platform>/rust）、包名、[lints] workspace
 #   2. 分层依赖方向（L0→L3）、运行时环、dev-dependency 回边注释
 #   3. SPDX 头（packages/**.rs、apps/web-v7 前端、apps/android 代码、scripts 脚本）
 #   4. crate README、tests/support 偏差
-#   5. docs 命名 / 索引覆盖 / README 链接 / ADR 编号 / 截图编号
+#   5. docs 四类目录（dev/deploy/usage/ai）/ 命名 / 索引覆盖 / README 链接 / ADR 编号 / 截图编号
 #
 # 兼容性：macOS 自带 bash 3.2 会把非 ASCII 字节当作变量名的一部分（`$var（` 变成
 # `$var（` 未定义变量，set -u 下直接崩）；因此**变量后紧跟中文/全角字符时必须写成
@@ -66,7 +66,7 @@ section() {
 
 # 枚举 packages/ 下的全部 crate 目录。兼容两种布局：
 #   - 平铺：packages/sglink-<domain>
-#   - 分组：packages/<group>/sglink-<domain>（v8 目录分层，见 docs/计划-v8-目录分层.md）
+#   - 分组：packages/<group>/sglink-<domain>（v8 目录分层，见 docs/ai/计划-v8-目录分层.md）
 # 分组目录本身（packages/core 等）不是 crate，不在枚举结果里。
 _crate_dirs() {
   for d in packages/sglink-*/ packages/*/sglink-*/; do
@@ -317,29 +317,43 @@ while IFS= read -r d; do
 done < <(find packages -type d -name support -path '*/tests/*' 2>/dev/null | sort)
 
 # ---------------------------------------------------------------------------
-# 5. docs 命名 / 索引 / 链接 / ADR / 截图
+# 5. docs 分类 / 命名 / 索引 / 链接 / ADR / 截图
 # ---------------------------------------------------------------------------
 section "5. docs 命名、索引与截图"
 
-# 5.1 顶层文档分类前缀
+# 5.1 分类目录与命名（2026-12-28 重组：docs/{dev,deploy,usage,ai}/ + 资源 design/images/upstream）
+#   - docs/ 顶层只允许 README.md；其他 md 必须归入四类目录
+#   - 文件名不得含空格；AI 开发文档按类别前缀命名
 for f in docs/*.md; do
   [ -f "$f" ] || continue
   base="$(basename "$f")"
   [ "$base" = "README.md" ] && continue
+  warn "docs 顶层只允许 README.md（请归入 dev/deploy/usage/ai）: ${base}"
+done
+
+while IFS= read -r f; do
+  [ -n "$f" ] || continue
+  base="$(basename "$f")"
   case "$base" in
-    *' '*) warn "docs 文件名含空格: $base" ;;
+    *' '*) warn "docs 文件名含空格: ${f#docs/}" ;;
   esac
+done < <(find docs -type f -name '*.md' -not -path 'docs/upstream/*' | sort)
+
+# AI 开发文档的类别前缀（计划/调研/参考/技术方案/技术框架选型/技术选型确认/产品设计 + 参考项目）
+for f in docs/ai/*.md; do
+  [ -f "$f" ] || continue
+  base="$(basename "$f")"
   case "$base" in
-    README.md|开发规范.md|架构总览与目录规范.md|端口映射清单.md|自建服务器部署.md|远程与信令配置.md|参考项目.md) ;;
-    调研-*|参考-*|计划-*|技术方案-*|技术框架选型-*|技术选型确认-*|产品设计-*|端口规划-*|连接与端口方案-*|部署-*) ;;
-    *) warn "docs 顶层文件名未归入类别前缀: ${base}（见规范 §4.5）" ;;
+    README.md|参考项目.md) ;;
+    计划-*|调研-*|参考-*|技术方案-*|技术框架选型-*|技术选型确认-*|产品设计-*) ;;
+    *) warn "docs/ai 文件名未归入 AI 文档类别前缀: ${base}（见规范 §4.5）" ;;
   esac
 done
 
 # 5.2 调研-* 命名一致性（历史文件只警告，不强制改）
 #     - 不以任务编号（T05/T06）开头
 #     - 主题须含中文（允许 Android/coturn 等专名开头，如 调研-Android-Rust方案.md）
-for f in docs/调研-*.md; do
+for f in docs/ai/调研-*.md; do
   [ -f "$f" ] || continue
   base="$(basename "$f")"
   case "$base" in
@@ -351,15 +365,34 @@ for f in docs/调研-*.md; do
   fi
 done
 
-# 5.3 每个顶层文档必须在 docs/README.md 索引中
-for f in docs/*.md; do
-  [ -f "$f" ] || continue
-  base="$(basename "$f")"
-  [ "$base" = "README.md" ] && continue
-  if ! grep -qF "$base" docs/README.md; then
-    warn "docs/README.md 未索引: $base"
+# 5.3 索引覆盖（2026-12-28 起按目录分层）：
+#   - docs/README.md 索引 dev/deploy/usage/ai 下全部 md（按相对 docs/ 的路径，含 dev/adr、dev/protocol）
+#   - docs/ai/archive/*.md 由 docs/ai/archive/README.md 索引（按文件名）
+#   - docs/upstream/ 是上游只读资源，不要求索引
+while IFS= read -r f; do
+  [ -n "$f" ] || continue
+  rel="${f#docs/}"
+  [ "$rel" = "README.md" ] && continue
+  if ! grep -qF "$rel" docs/README.md; then
+    warn "docs/README.md 未索引: ${rel}"
   fi
-done
+done < <(find docs/dev docs/deploy docs/usage docs/ai -type f -name '*.md' -not -path 'docs/ai/archive/*' | sort)
+
+if [ -f docs/ai/archive/README.md ]; then
+  if ! grep -qF 'ai/archive/README.md' docs/README.md; then
+    warn "docs/README.md 未索引: ai/archive/README.md"
+  fi
+  while IFS= read -r f; do
+    [ -n "$f" ] || continue
+    base="$(basename "$f")"
+    [ "$base" = "README.md" ] && continue
+    if ! grep -qF "$base" docs/ai/archive/README.md; then
+      warn "docs/ai/archive/README.md 未索引: ${base}"
+    fi
+  done < <(find docs/ai/archive -type f -name '*.md' | sort)
+else
+  err "缺少 docs/ai/archive/README.md（归档索引）"
+fi
 
 # 5.4 docs/README.md 相对链接可达
 if [ -f docs/README.md ]; then
@@ -390,7 +423,7 @@ info "docs/design/live 截图 $live_count 张"
 
 # 5.6 ADR 编号
 : > "$TMP/adr_nums"
-for f in docs/adr/*.md; do
+for f in docs/dev/adr/*.md; do
   [ -f "$f" ] || continue
   base="$(basename "$f")"
   case "$base" in
@@ -458,7 +491,7 @@ if [ "$ERRORS" -gt 0 ]; then
   exit 1
 fi
 if [ "$STRICT" = 1 ] && [ "$WARNINGS" -gt 0 ]; then
-  printf '结果：失败（--strict 下有 WARN；先清 P1/P2 债务，见 docs/调研-目录清理清单.md）\n'
+  printf '结果：失败（--strict 下有 WARN；先清 P1/P2 债务，见 docs/ai/调研-目录清理清单.md）\n'
   exit 1
 fi
 if [ "$WARNINGS" -gt 0 ]; then

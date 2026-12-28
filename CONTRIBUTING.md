@@ -1,6 +1,6 @@
 # 贡献指南（Contributing to SgLink）
 
-感谢参与 SgLink。本项目遵循《开发规范》（[docs/开发规范.md](docs/开发规范.md)），提交前请先通读。
+感谢参与 SgLink。本项目遵循《开发规范》（[docs/dev/开发规范.md](docs/dev/开发规范.md)），提交前请先通读。
 
 ## 1. 开发环境
 

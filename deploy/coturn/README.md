@@ -9,17 +9,17 @@
 > （需要标准 TURN 端口池 v7、crossdesk 3478 或双 relay-only peer 时可用），请勿与内置 coturn 同时起
 > （会抢 9585/9586 UDP）。
 >
-> 依据：`docs/连接与端口方案-v7-四级回落.md`、`docs/端口规划-v6-9585-简化方案.md` §9–§11。
+> 依据：`docs/deploy/连接与端口方案-v7-四级回落.md`、`docs/deploy/端口规划-v6-9585-简化方案.md` §9–§11。
 > 本目录给 **v7** 的 coturn 模板：**9585/UDP = STUN + TURN 控制**，**9586/UDP（+9587） = TURN 中继**（multiplex-peer）。
-> ⚠️ 2026-12-25 真实联调修订（见 [调研-真实STUN-TURN-联调.md](../../docs/调研-真实STUN-TURN-联调.md)）：
+> ⚠️ 2026-12-25 真实联调修订（见 [调研-真实STUN-TURN-联调.md](../../docs/ai/调研-真实STUN-TURN-联调.md)）：
 > ① TURN 客户端 URL 要写 **9585**（控制端口），不是 9586；
 > ② **multiplex-peer 单端口下两端 relay-only 会冲突**（relay 候选相同 → coturn 400）；`relay-threads=2` 只是概率性（线程按 hash 分配，非轮询）。
 > → **模板默认改为标准 TURN 端口池（`min-port=50000 max-port=60000`，不开 multiplex-peer）**，已实测两 relay-only 通过；multiplex-peer 仅作节省端口的备选（见 docs §10）。
 > 同号补丁：[`coturn-multiplex-peer-same-port.patch`](coturn-multiplex-peer-same-port.patch)（**已实测**，见下「实测（2026-12-25）」）；
-> 完整过程/证据：[`docs/调研-coturn-multiplex-peer-实测.md`](../../docs/调研-coturn-multiplex-peer-实测.md)。
+> 完整过程/证据：[`docs/ai/调研-coturn-multiplex-peer-实测.md`](../../docs/ai/调研-coturn-multiplex-peer-实测.md)。
 >
 > 🆕 2026-12-27：**Docker 化 + 与 crossdesk 对齐**（[`compose.coturn.yaml`](compose.coturn.yaml)，三套端口方案；审计/实测见
-> [调研-coturn-crossdesk对齐.md](../../docs/调研-coturn-crossdesk对齐.md)）。要点：服务端只签发短期 HMAC-SHA1 凭据
+> [调研-coturn-crossdesk对齐.md](../../docs/ai/调研-coturn-crossdesk对齐.md)）。要点：服务端只签发短期 HMAC-SHA1 凭据
 > （`use-auth-secret` = `static-auth-secret` 语义），STUN/TURN 全由 coturn 提供，和 crossdesk 一致。
 
 ## Docker 化（`compose.coturn.yaml`，2026-12-27 实测）
@@ -138,7 +138,7 @@ docker exec sglink-coturn turnutils_stunclient -p 9585 127.0.0.1         # exit 
 ## 实测（2026-12-25）：multiplex-peer IPv4+IPv6 同号 9586/UDP（C 方案）
 
 > 结论：**Linux 上通过**（本机回环、临时端口 19585/19586）。补丁可对 coturn **4.19.2**（commit `32d62f3`）干净 apply。
-> 原始日志/完整命令见 [`docs/调研-coturn-multiplex-peer-实测.md`](../../docs/调研-coturn-multiplex-peer-实测.md)。
+> 原始日志/完整命令见 [`docs/ai/调研-coturn-multiplex-peer-实测.md`](../../docs/ai/调研-coturn-multiplex-peer-实测.md)。
 > 未在生产公网服务器/浏览器 WebRTC 上验证（见「限制」）。
 
 ### 环境与前提
@@ -276,11 +276,11 @@ turnutils_uclient -x -u testuser -w testpass -p 19585 -n 5 -m 1 -c --no-even-por
 - ✅ **L4 真 TURN（两端 relay-only，各连一台 coturn）**：A=19585/19586、B=19595/19596 → SDP 只有 `typ relay`（19586/19596），`ALLOCATE`/`CREATE_PERMISSION`/`CHANNEL_BIND` success，DataChannel 双向 OK；pcap 显示 19586 ↔ 19596 各 36 包。
 - ✅ **FlowClient 端到端**：in-process `RunningServer` + `/api/turn-credentials`（`username=<expires>:alice/bob`）→ `Level::Turn` / `"TURN 中继"`，收发 OK。
 - ❌ **同一台 multiplex-peer（`relay-threads=1`）上两个 relay-only peer 建连失败**：双方 relay 候选都是同一个 `127.0.0.1:19586`（生产即同一 `<公网IP>:9586`），coturn 第二个 allocation 注册同 peer 被拒 `400 Peer address already used by another multiplex-peer allocation`。**v7 默认「单实例单端口 multiplex-peer」与 L4「两端都走 TURN」存在结构性冲突**（需改用标准 TURN 端口池/多线程/多实例等，待 lead 决策；本轮未改部署默认值）。
-- **F2 后续实验（task-24）**：同一实例 `relay-threads=2`（19586/19587，每端口 v4+v6 同号）下两个 relay-only peer **可建连**（relay 候选 19586/19587 不同；pcap 19586=36、19587=36），但只在两端恰好落到不同 relay 线程时成立（容量≈线程数，需放行端口段，非通用解）；`relay-threads=1` + **仅 offerer 有 TURN 凭据**（answerer host+srflx）也**可建连**（pcap 19586=114）。详见 `docs/调研-真实STUN-TURN-联调.md` §9 与 `scripts/interop-stun-turn/run.sh rt2|onesided`。
+- **F2 后续实验（task-24）**：同一实例 `relay-threads=2`（19586/19587，每端口 v4+v6 同号）下两个 relay-only peer **可建连**（relay 候选 19586/19587 不同；pcap 19586=36、19587=36），但只在两端恰好落到不同 relay 线程时成立（容量≈线程数，需放行端口段，非通用解）；`relay-threads=1` + **仅 offerer 有 TURN 凭据**（answerer host+srflx）也**可建连**（pcap 19586=114）。详见 `docs/ai/调研-真实STUN-TURN-联调.md` §9 与 `scripts/interop-stun-turn/run.sh rt2|onesided`。
 - ❌ **TURN URL 指 9586（中继端口）→ 0 relay 候选、无 ALLOCATE**；必须指 9585 控制端口（见上「关键点」5 的 ⚠️）。当前 `RtcConfig::l4` / `FlowConfig` 默认 / `SGLINK_TURN_URLS` 默认仍写 9586，需按实测修正（未在本次写范围）。
 - ⚠️ Docker 测试环境用 `external-ip=127.0.0.1/<容器IP>` public/private 形式（单 IP 形式会 `403 Forbidden IP`）；STUN `srflx` 是 Docker 网关地址（NAT 改写源端口），ICE 实际用 host 候选。
 
-复现：`scripts/interop-stun-turn/run.sh all`（起容器 → 生成凭据 → 跑 STUN/单实例对照/双实例 TURN/Flow L2+L4 → 抓包 → 清理）。完整环境/配置/日志/SDP/结论/未决见 [`docs/调研-真实STUN-TURN-联调.md`](../../docs/调研-真实STUN-TURN-联调.md)。
+复现：`scripts/interop-stun-turn/run.sh all`（起容器 → 生成凭据 → 跑 STUN/单实例对照/双实例 TURN/Flow L2+L4 → 抓包 → 清理）。完整环境/配置/日志/SDP/结论/未决见 [`docs/ai/调研-真实STUN-TURN-联调.md`](../../docs/ai/调研-真实STUN-TURN-联调.md)。
 
 ## 现状
 

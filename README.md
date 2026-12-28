@@ -4,12 +4,13 @@
 
 **跨平台设备互联 + 远程控制**（Rust 为主）。
 
-> **当前阶段（2026-12-26）**：**只做远程控制**（Windows / macOS / Linux / Android + Web 客户端），**互联下一期**。**S0–S18 已完成**（[验收报告](docs/计划-v8-验收报告.md)）：**732 tests**、macOS/Linux/Windows 三平台 CI 全绿、截图 `docs/design/live/`（编号 05–90，已登记缺号 33 个，见 [docs/README.md](docs/README.md)）；S18 增加 **macOS/Windows 安装包 + 客户端文件日志（安装目录 `logs/`）+ Docker 一键部署 v8 服务端/Web**（[安装包文档](docs/计划-v8-安装包.md)、[部署文档](deploy/README.md)）。
-> **2026-12-27（WP19h）**：已删除 legacy CrossDesk C++/旧 Web/旧 Android 壳目录（`client/`、`services/`、`bindings/`、`docker/`、`apps/web/`、`apps/android-shell/`）及旧构建脚本、旧 workflow；仓库只保留当前 Rust 技术栈（GitHub 语言统计不再计入 C++）。
+> **当前阶段（2026-12-28）**：**只做远程控制**（Windows / macOS / Linux / Android + Web 客户端），**互联下一期**。**S0–S24 进展见 [计划-v8-实施计划](docs/ai/计划-v8-实施计划.md)**；证据口径见 [验收报告](docs/ai/计划-v8-验收报告.md) / [跨平台验证](docs/ai/调研-跨平台验证.md)。服务端镜像 **v0.6.0**（coturn 并入 `sglink-server` 单容器）已部署；桌面安装包 **v0.1.2**（macOS x86_64/arm64、Windows x64）已发布；默认服务器 **`api.sglink.jdouzi.net:9585`**；Web L3 默认 `/mxpyrd` WS 载具（失败回退 `/relay`）。
+> **2026-12-27（WP19h）**：legacy CrossDesk C++/旧 Web/旧 Android 壳目录（`client/`、`services/`、`bindings/`、`docker/`、`apps/web/`、`apps/android-shell/`）及旧构建脚本、旧 workflow 已删除；`client/` 最后的 ignored 残留（`client/apps/harmony/.idea/workspace.xml`）也已于 2026-12-28 删除；仓库只保留当前 Rust 技术栈。
 > **2026-12-27（WP19j）**：Rust 工作区目录 `crates` 已改名 `packages/`（包名、分组不变）；顶层目录作用与状态见下方「目录」，24 个包见 [packages/README.md](packages/README.md)。
-> 权威设计：[连接与端口方案 v7](docs/连接与端口方案-v7-四级回落.md) · [技术框架选型 v5](docs/技术框架选型-v5-全平台与音视频.md) · [开发计划 v8](docs/计划-v8-实施计划.md) · [远程页 v4 原型](docs/design/proto/remote-v4.html) · [文档索引](docs/README.md)
+> **文档（2026-12-28 重组）**：[docs/README.md](docs/README.md) 按 **开发 dev / 部署 deploy / 使用 usage / AI 开发 ai** 四类导航；上手看 [使用指南](docs/usage/使用指南.md)，变更见 [近期变更](docs/dev/近期变更.md)。
+> 权威设计：[连接与端口方案 v7](docs/deploy/连接与端口方案-v7-四级回落.md) · [技术框架选型 v5](docs/ai/技术框架选型-v5-全平台与音视频.md) · [开发计划 v8](docs/ai/计划-v8-实施计划.md) · [远程页 v4 原型](docs/design/proto/remote-v4.html) · [文档索引](docs/README.md)
 
-许可证：**AGPL-3.0-or-later**（见 [LICENSE](LICENSE)）。第三方许可审计见 [参考-许可审计](docs/参考-许可审计-desk-gitea-demo.md)。
+许可证：**AGPL-3.0-or-later**（见 [LICENSE](LICENSE)）。第三方许可审计见 [参考-许可审计](docs/ai/参考-许可审计-desk-gitea-demo.md)。
 
 ---
 
@@ -25,7 +26,7 @@
 | **L4** | TURN 中继（webrtc-rs；coturn multiplex-peer） | ✅ | **9586/UDP**；按需 50000–60000 |
 
 **服务端端口**：`9585 TCP`（信令 WS `/ws` + mxpyrd 原生帧 + `/mxpyrd` WS 载具 + 旧 `/relay` legacy）· `9585/UDP`（coturn STUN + TURN 控制）· `9586/UDP`（coturn TURN 中继，multiplex-peer）· `9588/TCP`（管理台，仅本机）· `9589/TCP`（Web 客户端）。默认接口域名 **`api.sglink.jdouzi.net:9585`**；`sglink.jdouzi.net` = Web 页面（HTTPS 反代 9589）。
-**Web 客户端** L3 = `/mxpyrd`（WS 承载 mxpyrd 字节流）；失败回退旧 `/relay`。L1/L2 → L4 照旧。详见 [调研-P2P直连与端口对照](docs/调研-P2P直连与端口对照.md) / [调研-Web端L3迁移mxpyrd](docs/调研-Web端L3迁移mxpyrd.md)。
+**Web 客户端** L3 = `/mxpyrd`（WS 承载 mxpyrd 字节流）；失败回退旧 `/relay`。L1/L2 → L4 照旧。详见 [调研-P2P直连与端口对照](docs/ai/调研-P2P直连与端口对照.md) / [调研-Web端L3迁移mxpyrd](docs/ai/调研-Web端L3迁移mxpyrd.md)。
 
 ---
 
@@ -52,13 +53,13 @@
 ## 平台与验证（2026-12-26）
 
 > 口径：**A = 全量测试在本平台真实跑过并通过** · **B = 只验证了某个维度（交叉编译/模拟器/单浏览器）** · **C = 未验证**。
-> 证据、命令与未验证清单见 **[跨平台验证结论](docs/调研-跨平台验证.md)**。
+> 证据、命令与未验证清单见 **[跨平台验证结论](docs/ai/调研-跨平台验证.md)**。
 
 | 平台 | 结论 | 证据（可复核） |
 |---|---|---|
 | **macOS** 12.6.9 x86_64 + `macos-latest` CI | **A · 已验证（本机 + CI）** | 本机 `cargo test --workspace` 全绿（722 tests）、clippy/fmt 干净；Slint femtovg 真窗口多轮截图；xcap 真实抓帧 2560×1440；CI run **51955535866**（macos-latest，11m52s）全绿 |
 | **Linux**（GitHub Actions `ubuntu-latest`） | **A · 已验证（CI）** | `workspace-ci` run **51955535866**（commit `7ff900c`，3m55s）：fmt / clippy / test / `check-conventions --strict` 全部 success（前次 51925849365 亦全绿）ss |
-| **Windows**（GitHub Actions `windows-latest`） | **A · 已验证（CI）** | `workspace-ci` run **51955535866**（windows-latest，10m28s，13 步全绿）：fmt / `clippy --workspace --all-targets -D warnings` / `cargo test --workspace` / `check-conventions --strict`；**窗口/采集/注入未在 Windows 实机跑**（仅构建+单测）；**GUI/采集/输入注入未在 Windows 实机验证**。历史交叉编译结论见 [跨平台验证](docs/调研-跨平台验证.md) §1 |
+| **Windows**（GitHub Actions `windows-latest`） | **A · 已验证（CI）** | `workspace-ci` run **51955535866**（windows-latest，10m28s，13 步全绿）：fmt / `clippy --workspace --all-targets -D warnings` / `cargo test --workspace` / `check-conventions --strict`；**窗口/采集/注入未在 Windows 实机跑**（仅构建+单测）；**GUI/采集/输入注入未在 Windows 实机验证**。历史交叉编译结论见 [跨平台验证](docs/ai/调研-跨平台验证.md) §1 |
 | **Android**（x86_64 模拟器 API 34） | **B · 部分验证** | 控制端 L3 e2e 8.6fps·640×360 + 触摸输入；被控端 MediaProjection 抓帧 1080×2220 + MediaCodec H.264 探针；**arm64 真机未测** |
 | **Web**（Chrome） | **B · 部分验证** | Chrome↔Rust：L2 19/19、WebCodecs 30/30、L3 44/44、经 nginx TLS 15/15；**Safari / Firefox / Edge 未测** |
 | **鸿蒙** HarmonyOS | **C · 未验证（仅构建）** | OpenHarmony SDK 7.0(API 26) 交叉编译 + Node E2E + 未签名 HAP；**无远控功能、未装机、无真机** |
@@ -67,7 +68,7 @@
 
 ---
 
-## 进度（S0–S2 已完成 · S3 进行中）
+## 进度（历史汇总；最新 S19–S24 见 [计划-v8-实施计划](docs/ai/计划-v8-实施计划.md)）
 
 | 模块 | 状态 |
 |---|---|
@@ -100,7 +101,7 @@
 | **音频会话**（HostSession/ControllerSession + Opus 音频帧） | ✅ stream 53 tests；stereo 20 帧 corr 0.9998 |
 | **采集性能**（`to_yuv420` 快路径 + Q8 定点 resize + bench） | ✅ 2560×1440 **12.8ms**（release）；xcap 73.7ms 成瓶颈；1280×720 target 10.3fps |
 | **Android Rust 化**（Slint + android-activity；APK + 模拟器截图） | ✅ APK 17.1MB；`docs/design/live/59-android-rust-home.png`；ADR-0004 |
-| **架构与目录规范**（分层/命名/决策树 + 清理清单 + 检查脚本） | ✅ `docs/架构总览与目录规范.md`、ADR-0005、`scripts/check-conventions.sh` |
+| **架构与目录规范**（分层/命名/决策树 + 清理清单 + 检查脚本） | ✅ `docs/dev/架构总览与目录规范.md`、ADR-0005、`scripts/check-conventions.sh` |
 | **Android 接 flow/stream**（连接页 + H.264 画面 + 触摸输入；L3 e2e） | ✅ APK + 模拟器：`TCP 中继` 8.6fps·640×360；点画面 → host `input_events=1 desktop_events=3`；截图 64–66；**NDK r30 必需** |
 | **UI IP 模式接 L1 LAN**（9587 + 连接码握手；被控端 LanListener） | ✅ 40 unit + 7 integration |
 | **Web L3（WebSocket `/relay` + WebCodecs）** | ✅ Chrome↔Rust 44/44（30 帧 decoded + 6 输入→18 DesktopInput）；截图 61 |
@@ -141,7 +142,7 @@ cargo run -p sglink-server -- --help         # 角色/端口/DB/TURN 配置
 cargo run -p sglink-ui                       # 桌面 UI（Slint，需要图形环境）
 ```
 
-部署：`deploy/coturn/`（v7 coturn 模板）；旧部署文档已过期（`deploy/README.md` 有标注）。
+部署：`deploy/README.md`（v0.6.0 单容器：`sglink-server` 内置 coturn 4.19.2；compose、nginx/TLS、排错）；用户安装/连接见 [使用指南](docs/usage/使用指南.md)；旧端口文档已过期（`deploy/README.md` 有标注）。
 
 ---
 
@@ -155,7 +156,7 @@ cargo run -p sglink-ui                       # 桌面 UI（Slint，需要图形�
 | `packages/` | Rust workspace：24 个共享包，分 `core`（15）/ `platform`（3）/ `domain`（3）/ `ui`（1）/ `tools`（1）/ `frozen`（1）六组 | 活跃（`frozen/sglink-p2p` 冻结；旧契约包只修不扩） |
 | `apps/` | 平台客户端：`android/`（Rust + Slint）、`web-v7/`（9589 Web 客户端）、`desktop/`（桌面安装包资源） | 活跃 |
 | `deploy/` | 服务端容器镜像、compose、coturn、nginx/TLS 配置与部署说明 | 活跃（部署用） |
-| `docs/` | 设计 / 计划 / 调研 / ADR / 协议 / 截图；索引见 [docs/README.md](docs/README.md) | 活跃；`archive/`、`upstream/` 为只读历史 |
+| `docs/` | 四类文档：`dev/`（开发规范/架构/ADR/协议）、`deploy/`（部署/端口/TLS/TURN）、`usage/`（使用指南）、`ai/`（计划/调研/参考/技术方案/选型/产品设计/归档）；资源 `design/`、`images/`、`upstream/`；索引见 [docs/README.md](docs/README.md) | 活跃；`ai/archive/`、`upstream/` 为只读历史 |
 | `scripts/` | 构建、打包、联调与门禁脚本（`verify-all.sh`、`check-conventions.sh`、`check-doc-links.py` 等） | 活跃 |
 | `assets/` | 品牌图标与托盘资源（`assets/brand/`，安装包与 Android 图标源） | 活跃 |
 | `.github/` | GitHub Actions：`workspace-ci.yml`（门禁）、`release.yml`（安装包发布） | 活跃 |
@@ -167,9 +168,11 @@ cargo run -p sglink-ui                       # 桌面 UI（Slint，需要图形�
 
 ## 文档入口
 
-- [连接与端口方案 v7](docs/连接与端口方案-v7-四级回落.md) — 四级回落 + 端口定稿
-- [技术框架选型 v5](docs/技术框架选型-v5-全平台与音视频.md) — 服务端/Web/四端/音视频/画质
-- [开发计划 v8](docs/计划-v8-实施计划.md) — 工作流 WP1–WP10 + S0–S2 进展 + S3 计划
-- [调研-WebRTC选型与实施](docs/调研-WebRTC选型与实施.md) — 选库与 S2 实施
-- [技术方案 v4](docs/技术方案-v4-远程控制.md) / [产品设计 v3](docs/产品设计-v3.md) — 需求与决策记录
-- [文档索引](docs/README.md)（完整列表）
+完整导航见 [docs/README.md](docs/README.md)（开发 / 部署 / 使用 / AI 开发四类）：
+
+- [使用指南](docs/usage/使用指南.md) — 安装、ID/IP 连接、Web 端、设置 → 网络、端口、FAQ
+- [开发规范](docs/dev/开发规范.md) / [架构总览与目录规范](docs/dev/架构总览与目录规范.md) / [近期变更](docs/dev/近期变更.md)
+- [连接与端口方案 v7](docs/deploy/连接与端口方案-v7-四级回落.md) — 四级回落 + 端口定稿；[部署文档](deploy/README.md) — v0.6.0 单容器部署
+- [开发计划 v8](docs/ai/计划-v8-实施计划.md) — 工作流 WP1–WP10 + S0–S24 进展
+- [技术框架选型 v5](docs/ai/技术框架选型-v5-全平台与音视频.md) · [技术方案 v4](docs/ai/技术方案-v4-远程控制.md) · [产品设计 v3](docs/ai/产品设计-v3.md)
+- [AI 开发文档](docs/README.md#ai-开发文档ai) — 计划 / 调研 / 参考 / 技术方案 / 归档

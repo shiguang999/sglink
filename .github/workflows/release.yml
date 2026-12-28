@@ -13,7 +13,7 @@
 #     windows : pwsh scripts/package-windows.ps1 → SgLink-Setup-<ver>-windows-x64.exe (+ portable zip)
 #     release : softprops/action-gh-release@v2（tag v<ver>，draft: false）
 #
-# 说明：安装包未做 Apple 公证 / Windows Authenticode，见 docs/计划-v8-安装包.md「未验证项」。
+# 说明：安装包未做 Apple 公证 / Windows Authenticode，见 docs/ai/计划-v8-安装包.md「未验证项」。
 # 与 workspace-ci.yml 无关（后者只管 fmt/clippy/test/规范门禁）。
 name: release
 
@@ -281,7 +281,7 @@ jobs:
             | macOS x86_64 | `SgLink-<ver>-macos-x86_64.zip` | 解压得到 `SgLink.app` |
 
             **未签名/未公证**：macOS 首次打开需右键「打开」；Windows SmartScreen 需「更多信息 → 仍要运行」。
-            安装与日志位置详见仓库 `docs/计划-v8-安装包.md`。
+            安装与日志位置详见仓库 `docs/ai/计划-v8-安装包.md`。
           files: |
             dist/*.dmg
             dist/*-macos-*.zip

@@ -4,7 +4,7 @@
 
 SgLink 线协议 v0（**L0**）：设备 ID、消息表、CBOR 信封、长度前缀分帧、配对原语与视频包。
 
-> **许可：MPL-2.0**（派生自 NectarLink protocol，文件级；登记见 [`third_party/ATTRIBUTION.md`](../../../third_party/ATTRIBUTION.md)）。
+> **许可：MPL-2.0**（派生自 NectarLink protocol，文件级；许可登记见 [`LICENSE-files-inventory.md`](../../../LICENSE-files-inventory.md)）。
 > 规格：[docs/protocol/v0.md](../../../docs/protocol/v0.md) · golden 向量：[docs/protocol/golden/](../../../docs/protocol/golden/)。
 
 ## 模块

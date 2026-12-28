@@ -5,7 +5,7 @@
 （relay-only）**，并验证 `FlowClient` + `RunningServer` 的 `/api/turn-credentials` 全链路。
 
 > 实测过程、日志片段、SDP 候选、结论与未决见
-> [`docs/调研-真实STUN-TURN-联调.md`](../../docs/调研-真实STUN-TURN-联调.md)。
+> [`docs/ai/调研-真实STUN-TURN-联调.md`](../../docs/ai/调研-真实STUN-TURN-联调.md)。
 
 ## 端口（临时高位端口，不碰 3480 / 9585 / 9586）
 
@@ -66,7 +66,7 @@ coturn 的共享中继 socket 在容器内 `172.17.0.8:19586 ↔ 172.17.0.8:1959
 - 已构建好的补丁版 coturn Linux 二进制，默认在
   `/tmp/coturn-src/build-linux/bin/`（`turnserver`、`turnutils_uclient`、…）。
   构建方式见 [`deploy/coturn/README.md`](../../deploy/coturn/README.md) 与
-  [`docs/调研-coturn-multiplex-peer-实测.md`](../../docs/调研-coturn-multiplex-peer-实测.md)。
+  [`docs/ai/调研-coturn-multiplex-peer-实测.md`](../../docs/ai/调研-coturn-multiplex-peer-实测.md)。
   可用 `SGLINK_COTURN_BIN=<dir>` 覆盖。
 - 首次运行需要网络：脚本用 `debian:bookworm-slim` 安装 coturn 运行时依赖
   （`libssl3`、`libmicrohttpd12`、`libevent-*-2.1-7`、`libsqlite3-0`、`iproute2`、`tcpdump`），

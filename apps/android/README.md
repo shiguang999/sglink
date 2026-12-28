@@ -4,8 +4,8 @@ Android 客户端的新实现：**界面与逻辑全部用 Rust**（Slint 1.19 +
 Android 侧只保留一个 `android.app.NativeActivity` 入口和 Gradle 打包工程。
 旧 `apps/android-shell/`（Java 壳 + `sglink-ffi` JNI）已于 2026-12-27（WP19h）删除。
 
-> 决策与选型依据见 [ADR 0004](../../docs/adr/0004-Android-Rust路线.md) 与
-> [调研-Android-Rust方案](../../docs/调研-Android-Rust方案.md)。
+> 决策与选型依据见 [ADR 0004](../../docs/dev/adr/0004-Android-Rust路线.md) 与
+> [调研-Android-Rust方案](../../docs/ai/调研-Android-Rust方案.md)。
 
 ## 目录
 
@@ -61,7 +61,7 @@ android.app.NativeActivity
 - **NDK：r30（`30.0.16248370`）** ← **必须**：Skia 预编译库（skia-bindings 0.157.0）需要 NDK r30 的 libc++；
   用 NDK r28 构建会**启动崩溃**（`dlopen failed: cannot locate symbol "__hash_memory"`）。
   安装：`sdkmanager "ndk;30.0.16248370"`。`scripts/build-android-rust.sh` 取 `$ANDROID_NDK_HOME` 或 SDK 里最新 NDK。
-  详见 [docs/调研-Android-Rust方案.md](../../docs/调研-Android-Rust方案.md) §6（2026-12-25 晚实测修订）。
+  详见 [docs/ai/调研-Android-Rust方案.md](../../docs/ai/调研-Android-Rust方案.md) §6（2026-12-25 晚实测修订）。
 - JDK：Android Studio 自带 JBR（本机 25.0.4.1）；`JAVA_HOME` 可覆盖
 - Rust：stable 1.100.1 + `rustup target add x86_64-linux-android aarch64-linux-android`
 - Gradle 9.9.0（wrapper 已带；本机在 `~/.gradle/wrapper/dists` 已有缓存）
@@ -121,7 +121,7 @@ cp "$CARGO_TARGET_DIR/x86_64-linux-android/release/libsglink_android.so" \
 - 依赖：`sglink-flow` / `sglink-stream` / `sglink-media` / `sglink-interconnect`（workspace 路径），
   交叉编译 `x86_64-linux-android` 实测通过（含 webrtc-rs / openh264 / opus 等）。
 - 截图：`docs/design/live/64-android-rust-connect.png`、`65-android-rust-video.png`、`66-android-rust-input.png`。
-  > 2026-12-27 精简：原 `apps/android/screenshots/` 的 14 张重复副本（与 `docs/design/live/` 逐字节相同）已删，仅存无副本的 `apps/android/screenshots/13-host-frame-multiframe.png`；`live/67–69` 同批按零引用删除。见 [调研-文档精简清单](../../docs/调研-文档精简清单.md) §3.1。
+  > 2026-12-27 精简：原 `apps/android/screenshots/` 的 14 张重复副本（与 `docs/design/live/` 逐字节相同）已删，仅存无副本的 `apps/android/screenshots/13-host-frame-multiframe.png`；`live/67–69` 同批按零引用删除。见 [调研-文档精简清单](../../docs/ai/调研-文档精简清单.md) §3.1。
 
 ### S10 验证（2026-12-25 晚，本机）
 
@@ -136,7 +136,7 @@ cp "$CARGO_TARGET_DIR/x86_64-linux-android/release/libsglink_android.so" \
 ### S12 修复（2026-12-26）
 
 - **首帧占位文案**：`has-frame` 首次变 true 时把状态详情从「正在等待远程画面…」改成
-  `远程画面 · 640×360 · 触摸操作`（`src/lib.rs`）；截图（原 `07-remote-video-s12.png`）已于 2026-12-27 随重复副本精简（见 [调研-文档精简清单](../../docs/调研-文档精简清单.md) §3.2）。
+  `远程画面 · 640×360 · 触摸操作`（`src/lib.rs`）；截图（原 `07-remote-video-s12.png`）已于 2026-12-27 随重复副本精简（见 [调研-文档精简清单](../../docs/ai/调研-文档精简清单.md) §3.2）。
 - **连接码字段**：连接页加「连接码（可选，6 位 [A-Z0-9]）」输入（`code-input` property）；非空 →
   `FlowConfig::with_connection_code(code)`（`sglink-flow` D09=B challenge-response）；格式不对直接提示「连接码格式不对」；
   留空 → 不做连接码认证（兼容旧对端 / demo host）。
@@ -159,7 +159,7 @@ LicenseRef-Slint-Software-3.0` 三选一许可，与桌面 `sglink-ui` 同一条
 
 ## WP10d：被控端（Host）可行性骨架（2026-12-26）
 
-> 详细调研：[docs/调研-Android被控端.md](../../docs/调研-Android被控端.md)。结论先行：**授权前的 JNI 路径已实测打通
+> 详细调研：[docs/ai/调研-Android被控端.md](../../docs/ai/调研-Android被控端.md)。结论先行：**授权前的 JNI 路径已实测打通
 > （类加载 + 弹出系统录屏授权框）；授权结果回调（`onActivityResult`）在 `android-activity` 0.6 缺失，
 > 因此还拿不到 `MediaProjection` 令牌，VirtualDisplay / ImageReader / MediaCodec 采集与 Accessibility 注入均未实现。**
 
@@ -194,7 +194,7 @@ LicenseRef-Slint-Software-3.0` 三选一许可，与桌面 `sglink-ui` 同一条
 
 ## WP10e（task-53）：被控端 HostAgent —— 授权 → 令牌 → 抓一帧（2026-12-26 实测通过）
 
-> 详细调研与踩坑：[docs/调研-Android被控端.md](../../docs/调研-Android被控端.md) §8。结论先行：**点击「抓一帧（被控）」→ 系统授权框「Start now」→ `onActivityResult` 拿到 `MediaProjection` 令牌 → `VirtualDisplay`+`ImageReader` 抓到真实屏幕帧 → 存 `files/host_frame.png`（1080×2220、272030 字节、非黑 94.4%）**，已实测；取消路径、读取结果 UI 也都实测。
+> 详细调研与踩坑：[docs/ai/调研-Android被控端.md](../../docs/ai/调研-Android被控端.md) §8。结论先行：**点击「抓一帧（被控）」→ 系统授权框「Start now」→ `onActivityResult` 拿到 `MediaProjection` 令牌 → `VirtualDisplay`+`ImageReader` 抓到真实屏幕帧 → 存 `files/host_frame.png`（1080×2220、272030 字节、非黑 94.4%）**，已实测；取消路径、读取结果 UI 也都实测。
 
 - **架构**：不改 vendor / 不打补丁 `android-activity`。新增透明 `AgentActivity`（`Theme.Translucent.NoTitleBar`、`exported=false`）自己 `startActivityForResult(createScreenCaptureIntent())`，在**它自己的** `onActivityResult` 里 `getMediaProjection(resultCode, data)` → `registerCallback` → `createVirtualDisplay(..., ImageReader.getSurface())` → 轮询 `acquireLatestImage` → 按 `rowStride` 拷行 → PNG。Rust 只 `startActivity(Intent.makeMainActivity(ComponentName(getPackageName(), "com.sglink.hostprobe.AgentActivity")))`，并通过 `files/host_capture.json` + `files/host_frame.png` 读结果（不跨 ClassLoader 传系统对象）。
 - **Android 14 前台服务要求**：`getMediaProjection` 需要进程里有 `foregroundServiceType="mediaProjection"` 的 FGS → 新增 `CaptureService`（抓完即停，`START_NOT_STICKY`）；Manifest 加 `FOREGROUND_SERVICE` / `FOREGROUND_SERVICE_MEDIA_PROJECTION` / `POST_NOTIFICATIONS`。不能在主线程阻塞等 FGS 就绪（会 `ForegroundServiceDidNotStartInTimeException`）→ `startForegroundService` 后 `postDelayed(250ms)` 再调 `getMediaProjection`。
@@ -215,7 +215,7 @@ LicenseRef-Slint-Software-3.0` 三选一许可，与桌面 `sglink-ui` 同一条
 
 ## WP10g（task-58）：多帧探针 + MediaCodec H.264 探针（2026-12-26 实测）
 
-> 详细数据与踩坑：[docs/调研-Android被控端.md](../../docs/调研-Android被控端.md) §9。结论先行：**MediaCodec 探针跑通**（`VirtualDisplay` → `MediaCodec.createInputSurface()`（`video/avc`, `COLOR_FormatSurface`）→ drain：3s 11 帧 / 120746 B / 321 kbps，1 关键帧 50KB，`c2.android.avc.encoder hw=false`）；**多帧探针**能连续取帧 + 统计 fps/耗时，但模拟器静态页面 `VirtualDisplay` 产帧很慢，10 帧只收到 4 帧（尽快/异步模式，9.87 fps，304ms 内 4 张同画面突发帧）+ 限速 80ms 模式 2–3 帧（1.24–3.89 fps）——均 `completion: partial`，未达 10/10。
+> 详细数据与踩坑：[docs/ai/调研-Android被控端.md](../../docs/ai/调研-Android被控端.md) §9。结论先行：**MediaCodec 探针跑通**（`VirtualDisplay` → `MediaCodec.createInputSurface()`（`video/avc`, `COLOR_FormatSurface`）→ drain：3s 11 帧 / 120746 B / 321 kbps，1 关键帧 50KB，`c2.android.avc.encoder hw=false`）；**多帧探针**能连续取帧 + 统计 fps/耗时，但模拟器静态页面 `VirtualDisplay` 产帧很慢，10 帧只收到 4 帧（尽快/异步模式，9.87 fps，304ms 内 4 张同画面突发帧）+ 限速 80ms 模式 2–3 帧（1.24–3.89 fps）——均 `completion: partial`，未达 10/10。
 
 - **AgentActivity**：Intent extras `frames`(1..120, 默认 1)/`interval_ms`(0..5000, 默认 80)/`save_all`(1=全部存 `files/host_frames/frame_XX.png`)/`encoder=avc`(MediaCodec 探针)/`bitrate`/`fps`/`duration_ms`/`width`/`height`。`host_capture.json` 新增 `mode`/`frames`/`requested_frames`/`fps`/`fps_moving`/`moving_frames`/`span_ms`/`frame_times_ms`/`frame_arrival_ms`/`inter_arrival_ms`/`pixels_ms`/`compress_ms`/`write_ms`/`completed_ms`/`png_bytes_per_frame`/`checksums`/`duplicate_frames`/`burst_frames`/`completion`/`async`；MediaCodec 模式写 `codec`/`encoded_frames`/`key_frames`/`config_packets`/`total_bytes`/`kbps`/`frames_per_sec`。
 - **Rust**：`android_host.rs` 拆为纯函数 + `jni` 子模块（`android_host_jni.rs`，`include!`）；新增 `start_host_sequence(app, frames, interval_ms, save_all)` / `start_host_encoder_probe(app, duration_ms)`；`summarize_capture_state` 支持多帧（「多帧抓取成功：… 4/10 帧（未收齐） · 9.87 fps …」）与 `mode=avc`（「MediaCodec H.264 探针：11 帧 · 3.66 fps · 321 kbps …」）。单测 11 个（+`host_capture_multi_frame_and_codec_summaries_are_readable`）。
@@ -225,7 +225,7 @@ LicenseRef-Slint-Software-3.0` 三选一许可，与桌面 `sglink-ui` 同一条
 
 ## WP10h（task-59）：编码码流落盘 + 宿主 OpenH264 解码验证（2026-12-26 实测）
 
-> 详细数据与踩坑：[docs/调研-Android被控端.md](../../docs/调研-Android被控端.md) §10。结论先行：**「采集 → 编码 → 可解码」闭环打通**。MediaCodec 探针加 `save_stream=1` 后把每包编码输出（Annex-B；AVCC 长度前缀会转起始码）落成 `files/host_encoded.h264`，SPS/PPS 先于 IDR；3s 一轮 **121579 B / 15 NAL / 11 帧**（`622×1280`，`c2.android.avc.encoder hw=false`，Constrained Baseline + Level 4.0）。`adb exec-out run-as … cat` 取回宿主，用新 example `decode_h264_file` + `sglink-media::VideoDecoder`（OpenH264）**解出 11 帧、622×1280、首帧非黑 94.42%、0 报错**。
+> 详细数据与踩坑：[docs/ai/调研-Android被控端.md](../../docs/ai/调研-Android被控端.md) §10。结论先行：**「采集 → 编码 → 可解码」闭环打通**。MediaCodec 探针加 `save_stream=1` 后把每包编码输出（Annex-B；AVCC 长度前缀会转起始码）落成 `files/host_encoded.h264`，SPS/PPS 先于 IDR；3s 一轮 **121579 B / 15 NAL / 11 帧**（`622×1280`，`c2.android.avc.encoder hw=false`，Constrained Baseline + Level 4.0）。`adb exec-out run-as … cat` 取回宿主，用新 example `decode_h264_file` + `sglink-media::VideoDecoder`（OpenH264）**解出 11 帧、622×1280、首帧非黑 94.42%、0 报错**。
 
 - **AgentActivity**：新 Intent extra `save_stream`（1=落盘；默认 0 只统计）。`codec.start()` 前创建/截断 `filesDir/host_encoded.h264`；`INFO_OUTPUT_FORMAT_CHANGED` 先写 `csd-0`/`csd-1`（保证参数集在码流开头），drain 每个输出缓冲经 `toAnnexB()`（起始码原样 / AVCC 4 字节长度前缀 → `00 00 00 01`）追加写入；扫描起始码统计 `nal_count`、SPS(7)/PPS(8) → `has_sps_pps`。`host_capture.json` 增 `encoded_path`/`encoded_bytes`/`nal_count`/`has_sps_pps`（`encoded_frames` WP10g 已有）。未开保存时 path 为空、字节/NAL 为 0。
 - **Rust**：`start_host_encoder_probe(app, duration_ms, save_stream: bool)`（JNI 多带 `putExtra("save_stream",0/1)`）；`summarize_capture_state` 的 `mode=avc` 追加「码流 118.7 KB / 15 NAL / 11 帧 / SPS+PPS」（`encoded_bytes=0` 不追加）；`lib.rs` 的「H.264 探针」按钮固定 `save_stream=true`；单测保持 11 个（码流断言已加）。

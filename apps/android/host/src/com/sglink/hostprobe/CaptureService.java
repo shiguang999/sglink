@@ -7,7 +7,7 @@
  * 正有一个 `foregroundServiceType="mediaProjection"` 的前台服务在运行，否则抛
  *   java.lang.SecurityException: Media projections require a foreground service of type
  *   ServiceInfo.FOREGROUND_SERVICE_TYPE_MEDIA_PROJECTION
- * （实测见 docs/调研-Android被控端.md §8）。
+ * （实测见 docs/ai/调研-Android被控端.md §8）。
  *
  * 本服务只存活于一次抓取期间（WP10g 起：Intent extra `frames=N`，默认 1）：`AgentActivity.onActivityResult(RESULT_OK)`
  * 里 `startForegroundService`，拿到令牌/抓完/失败/超时后 `stopSelf()`。`startForeground` 必须在 5 秒内被调用 ——

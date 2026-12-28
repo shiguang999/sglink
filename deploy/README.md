@@ -2,7 +2,7 @@
 
 > 本文以 **v8 服务端（`packages/domain/sglink-server`，端口 9585/9588/9589）** 为主。
 > 旧版 443/9090/19090 relay 方案保留在 [§6 历史](#6-历史旧版-443909019090-勿用)（容器 `sglink_relay` 仍在跑，本文不动它）。
-> 端口总表：[docs/端口映射清单.md](../docs/端口映射清单.md) · 端口方案：[docs/连接与端口方案-v7-四级回落.md](../docs/连接与端口方案-v7-四级回落.md) · 服务端细节：[packages/domain/sglink-server/README.md](../packages/domain/sglink-server/README.md)
+> 端口总表：[docs/deploy/端口映射清单.md](../docs/deploy/端口映射清单.md) · 端口方案：[docs/deploy/连接与端口方案-v7-四级回落.md](../docs/deploy/连接与端口方案-v7-四级回落.md) · 服务端细节：[packages/domain/sglink-server/README.md](../packages/domain/sglink-server/README.md)
 
 ## 0. 这个目录里有什么
 
@@ -14,7 +14,7 @@
 | `compose.remote.yaml` / `.env.remote` | 远端 192.168.1.100 部署（`sglink-server` 含内置 coturn + `sglink-web`）；`.env.remote` 是本地文件（不入库） | ✅ 当前 |
 | **`.env.server.example`** | compose 环境变量示例（复制成 `deploy/.env`） | ✅ 当前 |
 | **`smoke-signaling.mjs`** | 冒烟：`/health` + `/ws` 注册/查找/转发 + `/relay` 配对 + 9588 health（Node ≥22） | ✅ 当前 |
-| `nginx-sglink-tls.conf` | nginx TLS 终结反代（443 → 9585，8443 → 9589） | ✅ 当前（v7 实测见 [调研-nginx-TLS-反代实测.md](../docs/调研-nginx-TLS-反代实测.md)） |
+| `nginx-sglink-tls.conf` | nginx TLS 终结反代（443 → 9585，8443 → 9589） | ✅ 当前（v7 实测见 [调研-nginx-TLS-反代实测.md](../docs/ai/调研-nginx-TLS-反代实测.md)） |
 | `coturn/` | coturn 模板（**独立部署/参考**；v0.6.0 起 coturn 已并入 `sglink-server` 容器，通常不再单独起） | ✅ 当前（仅参考） |
 | `Dockerfile.server.dockerignore` | BuildKit 的 Dockerfile 专属 ignore（排除 target/、.git/、docs/ 等） | ✅ 当前 |
 | `Dockerfile.relay` / `compose.relay.yaml` | **旧版** relay 中继（19090/TCP，容器 `sglink_relay`） | 🕘 历史，勿动 |
@@ -272,7 +272,7 @@ relay-only peer 的 relay 候选相同（都是 `<external-ip>:9586`），coturn
 `Peer address already used by another multiplex-peer allocation` → **只适合单边 TURN**；双端都给
 TURN 凭据时需改用标准端口池（例如单独部署 `deploy/coturn/compose.coturn.yaml --profile v7`）或
 `relay-threads>1`（概率性，需多发布端口）。详见 [`coturn/README.md`](coturn/README.md) 与
-[`docs/调研-真实STUN-TURN-联调.md`](../docs/调研-真实STUN-TURN-联调.md)。
+[`docs/ai/调研-真实STUN-TURN-联调.md`](../docs/ai/调研-真实STUN-TURN-联调.md)。
 
 #### 远端部署（`compose.remote.yaml`，2026-12-28 实测）
 
@@ -311,7 +311,7 @@ docker compose -f deploy/compose.remote.yaml --env-file deploy/.env.remote up -d
 ## 2. 端口清单（必须放开哪些）
 
 > 「必须」= 不放开，客户端就连不上；「建议」= 想让浏览器直连才需要；「仅内网」= 不要暴露。
-> 详细矩阵见 [docs/端口映射清单.md](../docs/端口映射清单.md)。
+> 详细矩阵见 [docs/deploy/端口映射清单.md](../docs/deploy/端口映射清单.md)。
 
 | 端口 | 协议 | 谁在监听 | 暴露 | 说明 |
 |---|---|---|---|---|
@@ -625,8 +625,8 @@ CapInh/CapPrm/CapEff: 0000000000000000        ← 无任何 capability
 
 ### 7.9 遗留 / 未验证
 
-- **未跑浏览器**：9589 页面只验证了 HTML/资源/安全头与 Rust 客户端互通；Chrome + DataChannel 的完整链路见 `docs/调研-nginx-TLS-反代实测.md`（那是 nginx 拓扑，不是本 compose）。
+- **未跑浏览器**：9589 页面只验证了 HTML/资源/安全头与 Rust 客户端互通；Chrome + DataChannel 的完整链路见 `docs/ai/调研-nginx-TLS-反代实测.md`（那是 nginx 拓扑，不是本 compose）。
 - **未配 coturn**（2026-12-27 当时的本机 compose 实测）：`9585/UDP`、`9586/UDP` 未在本机实测（本机已有旧 `turnserver 3480`，为不动既有服务未启动 coturn）。TURN 凭据端点只验证了「未配 secret → 503」。**2026-12-28 更新**：v0.6.0 已内置 coturn，本机（镜像 `v0.6.0-test` 映射 19585/19586）与远端 192.168.1.100 实测 STUN Binding + TURN Allocate 均通过，见 §1.10。
-- **nginx 443 未在本 compose 上实测**（模板与实测见 `docs/调研-nginx-TLS-反代实测.md`，那是 high-port 映射的等价拓扑）。
+- **nginx 443 未在本 compose 上实测**（模板与实测见 `docs/ai/调研-nginx-TLS-反代实测.md`，那是 high-port 映射的等价拓扑）。
 - 未测长时间运行、并发压力、SIGINT 优雅退出的实际耗时（只确认 `stop_signal: SIGINT` 已配置）。
 - 构建缓存 9 GB（`docker builder prune` 可回收）。
