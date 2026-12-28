@@ -305,10 +305,17 @@ pub struct IncomingConnection {
 - 只接受 `FlowConfig::connect.plan()` 内的层级；普通聊天、`rtc_answer`、未知 `level`、
   缺字符串 `sdp` 的 offer、以及被禁用层级的请求都被忽略并按到达顺序缓存（之后
   `recv_signal()` 可取回），不会误接。
+- 应答当前候选的同时**继续接收后续入站请求**：backlog 里已有的候选与随后到达的候选
+  各自起并发尝试，**先成功者胜**、其余取消。因此发起方 L2 超时后发来的 `relay_token`
+  不会被仍在进行的慢 L2 应答堵住（不会等 `timeout_for(P2p)` 才处理 L3）；有尝试在途
+  期间继续监听，即使调用方传的 `timeout` 只是轮询间隔（如桌面被控端 500ms）。
 - 单次应答用 `ConnectConfig::timeout_for(level)` 超时；失败后在剩余 `timeout` 内继续
   等待下一个入站请求（承接发起方 L2→L3→L4 回落）。超时前收到过请求但都失败 →
-  `Err(最后一次失败原因)`；等待期间信令连接关闭 → `FlowError::Link(SignalClosed)`。
-- `timeout` 只限定「等待入站请求」；拿到请求后的建连最长 `timeout_for(level)`。
+  `Err(最后一次到达的候选的失败原因)`；等待期间信令连接关闭 →
+  `FlowError::Link(SignalClosed)`。截止后仍在途的尝试会等其结束（成功仍返回
+  `Ok(Some(..))`）。
+- `timeout` 只限定**空闲时**「等待入站请求」（有尝试在途时继续接收后续候选，不受该
+  截止时间限制）；拿到请求后的建连最长 `timeout_for(level)`。
 - `last_report()` 被刷新为 `None`（被动接收不走四级回落引擎）；层级看
   `incoming.connection.level()`。
 - 同一个 `FlowClient` 可以**顺序** `accept_incoming` 多次（每次返回的连接独立）；
@@ -509,10 +516,16 @@ answerer（等 `rtc_offer` → `accept_offer` → 发 `rtc_answer`）。两端�
   `ConnectConfig::plan()` 内。其它信令（聊天 / `rtc_answer` / 未知 level / 缺 `sdp` /
   被禁用层级）进 flow backlog（按到达顺序），不丢也不误接。
 - **backlog 复用**：`accept_incoming` 开始时会先按到达顺序取出 backlog 中已有的入站候选
-  （例如上一次 `connect_peer` 等待期间收到的其它 peer offer / `relay_token`）。
-- **失败继续等**：每次应答以 `timeout_for(level)` 为上限；失败后继续等待下一个入站请求
-  直到 `timeout` 到期（发起方 L2 失败后回落 L3/L4 时，接收方能承接）。若超时前收到过
-  请求但都失败，返回最后一次错误；一个请求都没收到才返回 `Ok(None)`。
+  （例如上一次 `connect_peer` 等待期间收到的其它 peer offer / `relay_token`），并立刻
+  为它们各起一个并发尝试。
+- **并发尝试、先成功者胜**：应答当前候选的同时继续接收后续入站请求（读信令按 20ms
+  时间片释放 `Shared::signal` 锁，在途 RTC 尝试仍能回发 `rtc_answer`）；每个候选以
+  `timeout_for(level)` 为上限，先成功的连接胜出，其余尝试取消。慢的 L2 应答不会堵住
+  随后到达的 `relay_token`（反之亦然）。
+- **失败继续等**：空闲时继续接收/等待新候选直到 `timeout` 到期（发起方 L2 失败后回落
+  L3/L4 时，接收方能承接）；有尝试在途时继续监听，**不受** `timeout` 截止限制。若超时
+  前收到过请求但都失败，返回最后一次**到达**的候选的错误；一个请求都没收到才返回
+  `Ok(None)`。
 - **L4 answerer 也取凭据**：与 `connect_peer` 相同，进入 L4 就
   `POST /api/turn-credentials`（`last_turn_credentials()` 可观测；测试断言 username 以
   `:bob` 结尾）。
@@ -860,10 +873,16 @@ packages/core/sglink-flow/
     单次应答失败（如 accept 侧 L2 超时）后依赖发起方回落并继续等下一个入站请求；若发起
     方只尝试单级（`force_level`）且失败，`accept_incoming` 会在 `timeout` 后返回最后一次
     错误。`last_report()` 为 `None`（无报告）。
-15. **`accept_incoming` 的 `timeout` 语义**：只限定等待入站请求的时间；收到请求后的
-    应答最长 `ConnectConfig::timeout_for(level)`（L2 默认 5s / L3 5s / L4 8s）。若
-    `timeout` 小于该级超时，单次调用可能超过 `timeout` 才返回。多个候选按到达顺序
-    依次尝试，直到成功或 `timeout` 到期。
+15. **`accept_incoming` 的 `timeout` 语义**：只限定**空闲时**等待入站请求的时间；
+    收到请求后的应答最长 `ConnectConfig::timeout_for(level)`（L2 默认 5s / L3 5s /
+    L4 8s）。若 `timeout` 小于该级超时，单次调用可能超过 `timeout` 才返回。多个候选
+    （含 backlog 里预存的）**并发**尝试、先成功者胜，直到成功或所有尝试失败且
+    `timeout` 到期。**有尝试在途时继续监听后续候选（可超过 `timeout`）**，否则桌面
+    被控端 500ms 轮询下，发起方 ~10s 后才发的 `relay_token` 仍会被慢 L2 尝试堵住。
+    读信令按 20ms 时间片释放 `Shared::signal` 锁，在途 RTC 尝试仍能回发 `rtc_answer`。
+    回归用例：`tests/relay_mxpyrd_e2e.rs` 的
+    `accept_incoming_does_not_block_relay_token_behind_slow_l2_answer` 与
+    `accept_incoming_races_buffered_l2_offer_and_relay_token`（均按 500ms 轮询调用）。
 16. **`accept_incoming` 与 stale offer**：同第 4 条的「无 session id」限制——上一次
     失败尝试残留的 `rtc_offer` 仍在 backlog / 信令队列里时，`accept_incoming` 会把它
     当作入站请求（无法区分新旧）。需要严格隔离时新建 `FlowClient`。

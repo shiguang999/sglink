@@ -1,5 +1,14 @@
 # coturn 部署（SgLink v7 9585/9586）
 
+> 🆕 **v0.6.0 起 coturn 已并入 `sglink-server` 容器（同一个镜像、同一个 compose service）**：
+> 运行时基底 `coturn/coturn:4.19.2`，由 `deploy/docker-entrypoint.server.sh` 按
+> `SGLINK_TURN_SECRET` + `SGLINK_TURN_EXTERNAL_IP` 在容器内后台启动（参数 = 下表的 `multiplex` profile），
+> `9585/UDP` + `9586/UDP` 直接在 `sglink-server` 上发布，**不再需要单独起 coturn 容器**。
+> 启停/验证/已知限制见 [`deploy/README.md`](../README.md) §1.10。
+> **本目录只保留独立部署/参考**：三 profile 模板 [`compose.coturn.yaml`](compose.coturn.yaml) 未删
+> （需要标准 TURN 端口池 v7、crossdesk 3478 或双 relay-only peer 时可用），请勿与内置 coturn 同时起
+> （会抢 9585/9586 UDP）。
+>
 > 依据：`docs/连接与端口方案-v7-四级回落.md`、`docs/端口规划-v6-9585-简化方案.md` §9–§11。
 > 本目录给 **v7** 的 coturn 模板：**9585/UDP = STUN + TURN 控制**，**9586/UDP（+9587） = TURN 中继**（multiplex-peer）。
 > ⚠️ 2026-12-25 真实联调修订（见 [调研-真实STUN-TURN-联调.md](../../docs/调研-真实STUN-TURN-联调.md)）：

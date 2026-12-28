@@ -439,11 +439,18 @@ pub(crate) fn host_from_authority(authority: &str) -> &str {
 }
 
 /// TURN URL 是否自带主机（而不是 `turn:9585?transport=udp` 这种仅端口的形式）。
+///
+/// 只认 `turn:` / `turns:`：服务端 `/api/turn-credentials` 的 `urls` 可能同时含
+/// `stun:` 与 `turn:`（`SGLINK_TURN_URLS=stun:…,turn:…`），L4 强制 `Relay` 策略必须
+/// 用 TURN URL；把 `stun:` 当成 TURN 会让 `RtcPeer::new` 报
+/// 「Relay-only ICE transport policy configured, but no TURN/TURNS servers are available」。
 pub(crate) fn turn_url_has_host(url: &str) -> bool {
-    let rest = url
+    let Some(rest) = url
         .strip_prefix("turn:")
         .or_else(|| url.strip_prefix("turns:"))
-        .unwrap_or(url);
+    else {
+        return false;
+    };
     let authority = rest.split('?').next().unwrap_or(rest);
     if authority.starts_with('[') {
         return authority.contains("]:");
@@ -600,6 +607,9 @@ mod tests {
     fn turn_url_host_detection() {
         assert!(!turn_url_has_host("turn:9585?transport=udp"));
         assert!(!turn_url_has_host("turns:9585"));
+        // stun: 不是 TURN URL（服务端 urls 里可能 stun 在前）。
+        assert!(!turn_url_has_host("stun:relay.example.com:9585"));
+        assert!(!turn_url_has_host("stun:9585"));
         assert!(turn_url_has_host(
             "turn:relay.example.com:9585?transport=udp"
         ));
@@ -683,6 +693,23 @@ mod tests {
         // Host-less server URL falls back to turn_host:9585.
         assert_eq!(
             resolved.turn_url(&credentials(&["turn:9585?transport=udp"])),
+            "turn:127.0.0.1:9585?transport=udp"
+        );
+        // 服务端 `urls` 同时下发 stun（且排在前面）时，必须跳过 STUN 选 TURN；
+        // 否则 L4 的 Relay-only RtcConfig 会因没有 TURN 服务器而直接失败。
+        assert_eq!(
+            resolved.turn_url(&credentials(&[
+                "stun:api.example.com:9585",
+                "turn:relay.example.com:9585?transport=udp"
+            ])),
+            "turn:relay.example.com:9585?transport=udp"
+        );
+        // 只有 STUN + 无主机的 turn 简写 → 用 turn_host:9585 兜底（不能返回 stun）。
+        assert_eq!(
+            resolved.turn_url(&credentials(&[
+                "stun:api.example.com:9585",
+                "turn:9585?transport=udp"
+            ])),
             "turn:127.0.0.1:9585?transport=udp"
         );
     }

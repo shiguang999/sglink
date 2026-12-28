@@ -8,6 +8,11 @@
 #   9588/TCP  管理台 / 与 /api/admin/*
 #   9589/TCP  Web 客户端（apps/web-v7/ 由 include_str! 编进二进制）
 #
+# v0.6.0 起镜像里同时带 coturn（STUN/TURN），由 entrypoint 在同一个容器内后台启动：
+#   9585/UDP  STUN + TURN 控制（coturn，--no-tcp；与 9585/TCP 同号不冲突）
+#   9586/UDP  TURN 中继（coturn --multiplex-peer，每 relay 线程 1 端口）
+# 是否启动由 SGLINK_TURN_SECRET + SGLINK_TURN_EXTERNAL_IP 决定（见 docker-entrypoint.server.sh）。
+#
 # 构建（在仓库根目录；构建上下文必须是仓库根，Dockerfile 在 deploy/ 下）：
 #   docker build -f deploy/Dockerfile.server -t sglink/server:v8 .
 #   # 或直接用 compose（推荐）：deploy/compose.server.yaml
@@ -57,10 +62,19 @@ RUN --mount=type=cache,target=/usr/local/cargo/registry,sharing=locked \
 # ---------------------------------------------------------------------------
 # 运行阶段
 # ---------------------------------------------------------------------------
-FROM debian:bookworm-slim AS runtime
+# ⚠️ 运行时基底用官方 coturn/coturn:4.19.2（Debian 13 trixie），不是 debian:bookworm-slim：
+#   * Debian bookworm 仓库的 coturn 是 4.6.1，**没有 --multiplex-peer**（4.19 才有）→ 不能 apt-get install coturn；
+#   * 直接用官方镜像里的 /usr/bin/turnserver（4.19.2）及其运行库 = 与 v0.5.0 时代单独跑的
+#     sglink-coturn-multiplex（coturn/coturn:4.19.2）完全同一个二进制（已实测 healthy、TURN 分配 OK）；
+#   * sglink-server 在 bookworm（glibc 2.36）编译，跑在 trixie（glibc 2.41）上向后兼容；
+#   * 官方镜像默认 USER nobody / ENTRYPOINT docker-entrypoint.sh / CMD --external-ip=...；
+#     下面显式 USER root、覆盖 ENTRYPOINT/CMD，不沿用它的 entrypoint（参数由我们的入口脚本给出）。
+FROM coturn/coturn:4.19.2 AS runtime
+USER root
 
 # ca-certificates：出站 HTTPS（如需）；curl：HEALTHCHECK；
 # tini：PID 1 收信号/收僵尸；passwd/util-linux：useradd + setpriv（降权）。
+# turnserver / turnutils_stunclient 已由基底镜像提供（Debian 包 libevent/openssl3/... 一并带齐）。
 RUN apt-get update \
  && apt-get install -y --no-install-recommends \
       ca-certificates curl tini passwd util-linux \
@@ -83,11 +97,15 @@ WORKDIR /data
 VOLUME ["/data"]
 
 # 9585 信令+中继+API（必须对外）/ 9588 管理台（仅内网）/ 9589 Web 客户端（可选对外）
-EXPOSE 9585 9588 9589
+# 9585/UDP STUN+TURN 控制 / 9586/UDP TURN 中继（coturn，同容器）
+EXPOSE 9585 9588 9589 9585/udp 9586/udp
 
-# 三个 listener 都有 GET /health（JSON）。用 9585（主 listener）。
+# 9585/TCP 的 GET /health（JSON）；若 entrypoint 启动了 coturn（标记文件存在），
+# 再对 9585/UDP 做一次 STUN Binding（turnutils_stunclient，镜像自带）→ 两进程都活着才算 healthy。
 HEALTHCHECK --interval=30s --timeout=5s --start-period=15s --retries=3 \
-    CMD curl -fsS http://127.0.0.1:9585/health >/dev/null || exit 1
+    CMD curl -fsS http://127.0.0.1:9585/health >/dev/null \
+        && { [ ! -f /tmp/sglink-coturn.started ] || turnutils_stunclient -p 9585 127.0.0.1 >/dev/null 2>&1; } \
+        || exit 1
 
 ENTRYPOINT ["/usr/bin/tini", "--", "/usr/local/bin/docker-entrypoint.sh"]
 # 参数会透传给 sglink-server（如 --role all / --bind-admin 127.0.0.1:9588）。

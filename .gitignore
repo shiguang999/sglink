@@ -102,3 +102,5 @@ dist/
 
 # apps/web-v7 的 CDP 测试临时截图（不入库；统一归档在 docs/design/live/）
 /apps/web-v7/screenshots/
+# 本地查看 crossdesk Web 客户端副本（8080 静态服务用，不入库）
+apps/web/

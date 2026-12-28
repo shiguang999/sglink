@@ -41,11 +41,14 @@
 //!   `connect_peer` 的 SDP 交换与 DataChannel 等待逻辑；L4 answerer 同样先
 //!   `POST /api/turn-credentials` 取 TURN 凭据。L3 用 `relay_token` 作为 mxpyrd host
 //!   （或 auto 回退旧 `/relay`）。
-//! - 单次应答失败（例如 L2 超时）时，`accept_incoming` 会在剩余 `timeout` 内继续等待
-//!   下一个入站请求，以承接发起方的 L2→L3→L4 回落；直到成功、超时（返回最后一次
-//!   失败原因）或信令连接关闭（返回 [`LinkError::SignalClosed`]）。
+//! - 应答当前候选的同时**继续接收后续入站请求**，并发的尝试「先成功者胜」，其余取消：
+//!   发起方 L2 超时后发来的 `relay_token` 不会被仍在进行的慢 L2 应答堵住（反之亦然）。
+//!   单次应答失败（例如 L2 超时）后 `accept_incoming` 会在剩余 `timeout` 内继续等待，
+//!   以承接发起方的 L2→L3→L4 回落；直到成功、超时（返回最后一次失败原因）或信令
+//!   连接关闭（返回 [`LinkError::SignalClosed`]）。
 //! - 入站请求的应答超时使用 `ConnectConfig::timeout_for(level)`（与 `connect_peer`
-//!   的每级超时一致）；`timeout` 参数只限定「等待入站请求」的时间。
+//!   的每级超时一致）；`timeout` 参数只限定**空闲时**「等待入站请求」的时间
+//!   （有尝试在途时继续接收后续候选，不受该截止时间限制）。
 //! - **角色**：`connect_peer` 按 `device_id` 字典序选举 offerer（较小者），用于对等
 //!   双端并发；控制端主动连被控端（被控端 `accept_incoming`）时，控制端改用
 //!   [`FlowClient::connect_peer_as_offerer`] 强制作为 offerer（L2/L3/L4 都支持），
@@ -60,6 +63,7 @@ use sglink_connect::{ConnectReport, Level, ProbeError, connect_with};
 use sglink_link::{LinkError, RelayClient, RelayTokenOffer, Signal, SignalAck, SignalClient};
 use sglink_rtc::{PeerEvent, RtcPeer};
 use tokio::sync::Mutex;
+use tokio::task::JoinSet;
 use tokio::time::Instant;
 
 use crate::auth::{AuthRole, authenticate_connection};
@@ -75,6 +79,23 @@ pub const RTC_OFFER_TYPE: &str = "rtc_offer";
 pub const RTC_ANSWER_TYPE: &str = "rtc_answer";
 /// L4（TURN）SDP 信令的 `signal.data.level` 取值；L2 不带 `level` 字段。
 pub const RTC_TURN_LEVEL: &str = "turn";
+
+/// `accept_incoming` 每轮读取信令时持锁等待的上限。
+///
+/// 为了在「尝试当前候选」的同时继续接收下一条候选，读信令不能长期占住
+/// `Shared::signal` 的互斥锁：在途的 RTC 尝试还要拿这把锁回发 `rtc_answer`。
+/// 按这个时间片释放锁重试；信令读取是取消安全的（mpsc 接收不会丢消息）。
+const SIGNAL_READ_SLICE: Duration = Duration::from_millis(20);
+
+/// 一次带时间上限的信令读取结果（尚未按入站候选过滤）。
+enum SignalPoll {
+    /// 收到一条信令（任意类型，由调用方分类 / 缓存）。
+    Signal(Signal),
+    /// 时间片内没有信令（连接未关闭）。
+    Idle,
+    /// 信令连接已关闭。
+    Closed,
+}
 
 /// `connect_peer` 期间共享给回落探针的状态。
 #[derive(Debug)]
@@ -170,30 +191,70 @@ impl Shared {
         found
     }
 
+    /// 在 `wait` 时间内尝试读一条信令（不分类）；超时 → `Idle`，连接关闭 → `Closed`。
+    ///
+    /// 只在读的这 `wait` 时间内持有 `Shared::signal` 锁。调用方可以按短时间片反复调用，
+    /// 让在途的连接尝试仍有机会拿到锁回发 `rtc_answer` 等信令。
+    async fn recv_signal_slice(&self, wait: Duration) -> Result<SignalPoll, LinkError> {
+        let received =
+            tokio::time::timeout(wait, async { self.signal.lock().await.recv_signal().await })
+                .await;
+        match received {
+            Err(_) => Ok(SignalPoll::Idle),
+            Ok(Ok(Some(signal))) => Ok(SignalPoll::Signal(signal)),
+            Ok(Ok(None)) => Ok(SignalPoll::Closed),
+            Ok(Err(error)) => Err(error),
+        }
+    }
+
     /// 等待下一条层级在 `plan` 内的入站连接请求；无关信令按到达顺序缓存到 backlog。
     ///
-    /// `deadline` 到期 → `Ok(None)`（即使已过期也会先轮询一次，取出已经排队的信令）；
-    /// 信令连接关闭 → `Err(LinkError::SignalClosed)`。
+    /// 每次只持锁 [`SIGNAL_READ_SLICE`]，所以即使本方法与在途的连接尝试一起被
+    /// `tokio::select!` 等待，尝试里发 `rtc_answer` 也不会被堵住。`deadline` 到期 →
+    /// `Ok(None)`（到期时仍会先轮询一次已排队的信令）；信令连接关闭 →
+    /// `Err(LinkError::SignalClosed)`。
     async fn wait_incoming_signal(
         &self,
         deadline: Instant,
         plan: &[Level],
     ) -> Result<Option<Signal>, LinkError> {
         loop {
-            let received = tokio::time::timeout_at(deadline, async {
-                self.signal.lock().await.recv_signal().await
-            })
-            .await;
-            match received {
-                Err(_) => return Ok(None),
-                Ok(Ok(Some(signal))) => {
+            let remaining = deadline.saturating_duration_since(Instant::now());
+            let wait = remaining.min(SIGNAL_READ_SLICE);
+            match self.recv_signal_slice(wait).await? {
+                SignalPoll::Signal(signal) => {
                     if is_incoming_candidate(&signal, plan) {
                         return Ok(Some(signal));
                     }
                     self.backlog.lock().await.push_back(signal);
                 }
-                Ok(Ok(None)) => return Err(LinkError::SignalClosed),
-                Ok(Err(error)) => return Err(error),
+                SignalPoll::Idle => {
+                    if Instant::now() >= deadline {
+                        return Ok(None);
+                    }
+                }
+                SignalPoll::Closed => return Err(LinkError::SignalClosed),
+            }
+        }
+    }
+
+    /// 无限期等待下一条层级在 `plan` 内的入站连接请求（无关信令缓存到 backlog）。
+    ///
+    /// 只在**有并发尝试在途**时使用：调用方整体时长已由各尝试的 per-level 超时界定，
+    /// 此时继续接收后续候选（例如发起方 L2 超时后发来的 L3 `relay_token`）不应再受
+    /// `accept_incoming(timeout)` 截止时间限制——否则 `timeout` 只是轮询间隔时（桌面
+    /// 被控端用 500ms），10s 后才到达的 `relay_token` 仍会被慢的 L2 尝试堵住。
+    async fn next_incoming_signal(&self, plan: &[Level]) -> Result<Signal, LinkError> {
+        loop {
+            match self.recv_signal_slice(SIGNAL_READ_SLICE).await? {
+                SignalPoll::Signal(signal) => {
+                    if is_incoming_candidate(&signal, plan) {
+                        return Ok(signal);
+                    }
+                    self.backlog.lock().await.push_back(signal);
+                }
+                SignalPoll::Idle => {}
+                SignalPoll::Closed => return Err(LinkError::SignalClosed),
             }
         }
     }
@@ -218,6 +279,17 @@ enum IncomingKind {
     Rtc(Level),
     /// L3：对端发来的 `relay_token`（[`RelayTokenOffer`]）。
     Relay(String),
+}
+
+/// `accept_incoming` 里单个候选的并发尝试结果。
+struct IncomingAttemptOutcome {
+    /// 候选到达序号（越大越晚）；全部失败时用它决定「最后一次失败原因」。
+    index: u64,
+    /// 发起该候选的远端 `device_id`。
+    peer_id: String,
+    result: Result<Connection, FlowError>,
+    /// 该次尝试里 L3 是否发生 mxpyrd → legacy 回退（成功时写入 `last_relay_fallback`）。
+    relay_fallback: Option<String>,
 }
 
 /// `connect_peer*` 的 offerer / answerer 角色选择方式。
@@ -476,10 +548,16 @@ impl FlowClient {
     ///   `POST /api/turn-credentials` 取凭据。L3 用 `relay_token` 作为 mxpyrd **host**
     ///   （`register_host` → `incoming` → `accept_session` → `RELAY`/`RELAY_ACK`；auto
     ///   失败回退旧 `/relay`）。
+    /// - 收到第一条候选后**不会阻塞在它上面**：应答当前候选（以及 backlog 里已有的
+    ///   全部候选）的同时继续接收后续入站请求；每个候选按到达顺序各起一个并发尝试，
+    ///   **先成功者胜**，其余取消。因此发起方 L2 超时后发来的 `relay_token` 不会被
+    ///   慢的 L2 应答堵住；`timeout` 只是轮询间隔（如桌面被控端 500ms）时也一样——
+    ///   有尝试在途期间继续监听后续候选，不受 `timeout` 截止时间限制（已被取消）。
     /// - 单次应答使用 `ConnectConfig::timeout_for(level)` 作为超时；失败后若 `timeout`
     ///   内还有新的入站请求（发起方 L2→L3→L4 回落），会继续尝试。超时前收到过请求但
-    ///   都失败 → `Err(最后一次失败原因)`；等待期间信令连接关闭 →
-    ///   `Err(FlowError::Link(LinkError::SignalClosed))`。
+    ///   都失败 → `Err(最后一次到达的候选的失败原因)`；等待期间信令连接关闭 →
+    ///   `Err(FlowError::Link(LinkError::SignalClosed))`。截止后仍在途的尝试会等其
+    ///   结束（成功仍返回 `Ok(Some(..))`）；期间到达的后续候选同样会被尝试。
     /// - 每次调用会刷新 `last_report()` 为 `None`（被动接收入站不走四级回落引擎）；
     ///   连接层级见 `IncomingConnection::connection.level()`。
     ///
@@ -505,112 +583,126 @@ impl FlowClient {
         let plan = self.config.flow.connect.plan();
         let deadline = Instant::now() + timeout;
         // 先看之前缓存的入站请求（例如上一次 connect_peer 等待期间收到的其它 peer 的
-        // offer / relay_token），按到达顺序尝试；无关信令继续留在 backlog。
-        let mut pending = self.shared.take_incoming_candidates(&plan).await;
-        let mut last_error: Option<FlowError> = None;
+        // offer / relay_token）全部作为候选起并发尝试；无关信令继续留在 backlog。
+        let pending = self.shared.take_incoming_candidates(&plan).await;
+        let mut attempts: JoinSet<IncomingAttemptOutcome> = JoinSet::new();
+        let mut next_index: u64 = 0;
+        // 「最后一次失败原因」按候选到达顺序取（与串行时最后尝试的候选一致），
+        // 不受到达先后与完成先后不一致的影响。
+        let mut last_error: Option<(u64, FlowError)> = None;
+        // 空闲时到截止时间就不再等新候选；有尝试在途时继续监听（见 next_incoming_signal）。
+        let mut listening = true;
+
+        for signal in pending {
+            let index = next_index;
+            next_index += 1;
+            spawn_incoming_attempt(
+                &mut attempts,
+                &self.shared,
+                &self.relay,
+                &self.config,
+                &connection_code,
+                index,
+                signal,
+            );
+        }
 
         loop {
-            let signal = match pending.pop_front() {
-                Some(signal) => signal,
-                None => match self.shared.wait_incoming_signal(deadline, &plan).await? {
-                    Some(signal) => signal,
-                    None => {
-                        return match last_error {
-                            Some(error) => Err(error),
-                            None => Ok(None),
-                        };
-                    }
-                },
-            };
-            let Some(kind) = classify_incoming(&signal) else {
-                // `wait_incoming_signal` / `take_incoming_candidates` 只返回候选。
-                continue;
-            };
-            let peer_id = signal.from.clone();
-            let auth_timeout = self.config.flow.auth_timeout;
-            *self.shared.relay_fallback.lock().await = None;
-            let attempt = match kind {
-                IncomingKind::Rtc(level) => {
-                    let attempt_timeout = self.config.flow.connect.timeout_for(level);
-                    match tokio::time::timeout(attempt_timeout, async {
-                        let mut connection = establish_rtc(
-                            &self.shared,
-                            &self.config,
-                            &peer_id,
-                            level,
-                            RoleMode::Auto,
-                            Some(&signal),
-                        )
-                        .await?;
-                        if let Some(code) = connection_code.as_deref() {
-                            authenticate_connection(
-                                &mut connection,
-                                AuthRole::Responder,
-                                code,
-                                &self.shared.device_id,
-                                &peer_id,
-                                auth_timeout,
-                            )
-                            .await?;
-                        }
-                        Ok::<Connection, FlowError>(connection)
-                    })
-                    .await
-                    {
-                        Ok(result) => result,
-                        Err(_) => Err(FlowError::Timeout {
-                            operation: "incoming RTC answer",
-                            elapsed: attempt_timeout,
-                        }),
-                    }
+            if attempts.is_empty() {
+                if !listening {
+                    return match last_error {
+                        Some((_, error)) => Err(error),
+                        None => Ok(None),
+                    };
                 }
-                IncomingKind::Relay(token) => {
-                    let attempt_timeout = self.config.flow.connect.timeout_for(Level::TcpRelay);
-                    match tokio::time::timeout(attempt_timeout, async {
-                        let (deadline, mxpyrd_deadline) =
-                            relay_deadlines(self.config.relay_proto, attempt_timeout);
-                        let mut connection = open_relay_with_token(
+                // 没有在途尝试：等待下一条候选或截止时间。
+                match self.shared.wait_incoming_signal(deadline, &plan).await? {
+                    Some(signal) => {
+                        let index = next_index;
+                        next_index += 1;
+                        spawn_incoming_attempt(
+                            &mut attempts,
                             &self.shared,
                             &self.relay,
                             &self.config,
-                            &token,
-                            false,
-                            deadline,
-                            mxpyrd_deadline,
-                        )
-                        .await?;
-                        if let Some(code) = connection_code.as_deref() {
-                            authenticate_connection(
-                                &mut connection,
-                                AuthRole::Responder,
-                                code,
-                                &self.shared.device_id,
-                                &peer_id,
-                                auth_timeout,
-                            )
-                            .await?;
-                        }
-                        Ok::<Connection, FlowError>(connection)
-                    })
-                    .await
-                    {
-                        Ok(result) => result,
-                        Err(_) => Err(FlowError::Timeout {
-                            operation: "incoming relay accept",
-                            elapsed: attempt_timeout,
-                        }),
+                            &connection_code,
+                            index,
+                            signal,
+                        );
                     }
+                    None => listening = false,
+                }
+                continue;
+            }
+
+            // 有在途尝试：一边等它结束，一边继续接收后续候选（L2→L3 回落不会被慢的 L2
+            // 应答堵住）。新候选另起一个尝试；先成功者胜，其余取消。
+            let mut incoming_wake: Option<Result<Signal, LinkError>> = None;
+            let joined = tokio::select! {
+                joined = attempts.join_next() => joined,
+                incoming = self.shared.next_incoming_signal(&plan) => {
+                    incoming_wake = Some(incoming);
+                    None
                 }
             };
-            match attempt {
-                Ok(connection) => {
-                    self.last_relay_fallback = self.shared.relay_fallback.lock().await.clone();
-                    return Ok(Some(IncomingConnection {
-                        peer_id,
-                        connection,
-                    }));
+
+            if let Some(incoming) = incoming_wake {
+                match incoming {
+                    Ok(signal) => {
+                        let index = next_index;
+                        next_index += 1;
+                        spawn_incoming_attempt(
+                            &mut attempts,
+                            &self.shared,
+                            &self.relay,
+                            &self.config,
+                            &connection_code,
+                            index,
+                            signal,
+                        );
+                    }
+                    Err(error) => {
+                        attempts.abort_all();
+                        while attempts.join_next().await.is_some() {}
+                        return Err(error.into());
+                    }
                 }
-                Err(error) => last_error = Some(error),
+                continue;
+            }
+
+            match joined {
+                Some(Ok(outcome)) => match outcome.result {
+                    Ok(connection) => {
+                        attempts.abort_all();
+                        while attempts.join_next().await.is_some() {}
+                        self.last_relay_fallback = outcome.relay_fallback;
+                        return Ok(Some(IncomingConnection {
+                            peer_id: outcome.peer_id,
+                            connection,
+                        }));
+                    }
+                    Err(error) => {
+                        if last_error
+                            .as_ref()
+                            .is_none_or(|(index, _)| outcome.index >= *index)
+                        {
+                            last_error = Some((outcome.index, error));
+                        }
+                    }
+                },
+                Some(Err(join_error)) => {
+                    // 任务只在成功返回后被 abort；这里只是防御性兜底（例如 panic）。
+                    let error = FlowError::ConnectionFailed(format!(
+                        "incoming attempt failed: {join_error}"
+                    ));
+                    if last_error
+                        .as_ref()
+                        .is_none_or(|(index, _)| next_index >= *index)
+                    {
+                        last_error = Some((next_index, error));
+                    }
+                }
+                None => {}
             }
         }
     }
@@ -625,6 +717,124 @@ impl FlowClient {
         }
         self.shared.signal.lock().await.close().await?;
         Ok(())
+    }
+}
+
+/// 为一个入站候选起一个并发尝试任务（`accept_incoming` 的「先成功者胜」）。
+fn spawn_incoming_attempt(
+    attempts: &mut JoinSet<IncomingAttemptOutcome>,
+    shared: &Arc<Shared>,
+    relay: &RelayClient,
+    config: &ResolvedFlowConfig,
+    connection_code: &Option<String>,
+    index: u64,
+    signal: Signal,
+) {
+    let shared = Arc::clone(shared);
+    let relay = relay.clone();
+    let config = config.clone();
+    let connection_code = connection_code.clone();
+    attempts.spawn(async move {
+        run_incoming_attempt(shared, relay, config, connection_code, signal, index).await
+    });
+}
+
+/// 应答一条入站候选（RTC answerer 或 L3 relay host），并按该层级的
+/// `ConnectConfig::timeout_for(level)` 限时。
+async fn run_incoming_attempt(
+    shared: Arc<Shared>,
+    relay: RelayClient,
+    config: ResolvedFlowConfig,
+    connection_code: Option<String>,
+    signal: Signal,
+    index: u64,
+) -> IncomingAttemptOutcome {
+    let peer_id = signal.from.clone();
+    let auth_timeout = config.flow.auth_timeout;
+    let mut relay_fallback = None;
+    let result = match classify_incoming(&signal) {
+        Some(IncomingKind::Rtc(level)) => {
+            let attempt_timeout = config.flow.connect.timeout_for(level);
+            match tokio::time::timeout(attempt_timeout, async {
+                let mut connection = establish_rtc(
+                    &shared,
+                    &config,
+                    &peer_id,
+                    level,
+                    RoleMode::Auto,
+                    Some(&signal),
+                )
+                .await?;
+                if let Some(code) = connection_code.as_deref() {
+                    authenticate_connection(
+                        &mut connection,
+                        AuthRole::Responder,
+                        code,
+                        &shared.device_id,
+                        &peer_id,
+                        auth_timeout,
+                    )
+                    .await?;
+                }
+                Ok::<Connection, FlowError>(connection)
+            })
+            .await
+            {
+                Ok(result) => result,
+                Err(_) => Err(FlowError::Timeout {
+                    operation: "incoming RTC answer",
+                    elapsed: attempt_timeout,
+                }),
+            }
+        }
+        Some(IncomingKind::Relay(token)) => {
+            let attempt_timeout = config.flow.connect.timeout_for(Level::TcpRelay);
+            match tokio::time::timeout(attempt_timeout, async {
+                let (deadline, mxpyrd_deadline) =
+                    relay_deadlines(config.relay_proto, attempt_timeout);
+                let (opened, fallback) = open_relay_with_token(
+                    &shared,
+                    &relay,
+                    &config,
+                    &token,
+                    false,
+                    deadline,
+                    mxpyrd_deadline,
+                )
+                .await;
+                relay_fallback = fallback;
+                let mut connection = opened?;
+                if let Some(code) = connection_code.as_deref() {
+                    authenticate_connection(
+                        &mut connection,
+                        AuthRole::Responder,
+                        code,
+                        &shared.device_id,
+                        &peer_id,
+                        auth_timeout,
+                    )
+                    .await?;
+                }
+                Ok::<Connection, FlowError>(connection)
+            })
+            .await
+            {
+                Ok(result) => result,
+                Err(_) => Err(FlowError::Timeout {
+                    operation: "incoming relay accept",
+                    elapsed: attempt_timeout,
+                }),
+            }
+        }
+        None => Err(FlowError::Protocol(format!(
+            "signal from `{peer_id}` is not an incoming connection candidate"
+        ))),
+    };
+    IncomingAttemptOutcome {
+        index,
+        peer_id,
+        result,
+        relay_fallback,
     }
 }
 
@@ -926,6 +1136,10 @@ async fn connect_legacy_relay(
 ///
 /// 协议选择：`Legacy` 直接旧 WS；`Mxpyrd` 强制原生帧（失败不回退）；`Auto` 先 mxpyrd，
 /// 失败时把原因记录到 `shared.relay_fallback` 再回退旧 WS `/relay`（同一个 token）。
+///
+/// 返回值第二项是该次调用里 `auto` 回退旧 WS 的原因（`None` = 没有回退），供并发尝试
+/// 各自记录自己的 `last_relay_fallback`；`shared.relay_fallback` 仍按原时机写入
+/// （`connect_peer` 继续从它读取）。
 async fn open_relay_with_token(
     shared: &Shared,
     relay: &RelayClient,
@@ -934,10 +1148,10 @@ async fn open_relay_with_token(
     viewer: bool,
     deadline: Instant,
     mxpyrd_deadline: Instant,
-) -> Result<Connection, FlowError> {
+) -> (Result<Connection, FlowError>, Option<String>) {
     let proto = config.relay_proto;
     if proto == RelayProto::Legacy {
-        return connect_legacy_relay(relay, token, deadline).await;
+        return (connect_legacy_relay(relay, token, deadline).await, None);
     }
     let addr = config.mxpyrd_addr();
     let mxpyrd_result = if viewer {
@@ -946,20 +1160,21 @@ async fn open_relay_with_token(
         mx::accept_host(addr, token, &shared.device_id, mxpyrd_deadline).await
     };
     match mxpyrd_result {
-        Ok(connection) => Ok(Connection::Mxpyrd(connection)),
+        Ok(connection) => (Ok(Connection::Mxpyrd(connection)), None),
         Err(error) => {
             let note = format!("mxpyrd failed: {error}");
             if proto == RelayProto::Mxpyrd {
-                return Err(FlowError::ConnectionFailed(note));
+                return (Err(FlowError::ConnectionFailed(note)), None);
             }
             // auto：记录 mxpyrd 失败原因后回退旧 WS /relay；同一个 token 仍归 legacy 可用。
             *shared.relay_fallback.lock().await = Some(note.clone());
-            match connect_legacy_relay(relay, token, deadline).await {
+            let result = match connect_legacy_relay(relay, token, deadline).await {
                 Ok(connection) => Ok(connection),
                 Err(legacy_error) => Err(FlowError::ConnectionFailed(format!(
                     "{note}; legacy /relay fallback failed: {legacy_error}"
                 ))),
-            }
+            };
+            (result, Some(note))
         }
     }
 }
@@ -1073,7 +1288,8 @@ async fn establish_relay(
             deadline,
             mxpyrd_deadline,
         )
-        .await;
+        .await
+        .0;
     }
     let is_offerer = match role {
         RoleMode::Offerer => true,
@@ -1090,7 +1306,8 @@ async fn establish_relay(
             deadline,
             mxpyrd_deadline,
         )
-        .await;
+        .await
+        .0;
     }
     let token = wait_relay_token(shared, peer_id, deadline).await?;
     open_relay_with_token(
@@ -1103,6 +1320,7 @@ async fn establish_relay(
         mxpyrd_deadline,
     )
     .await
+    .0
 }
 
 /// 构造 `rtc_offer` / `rtc_answer` 的 `signal.data`。

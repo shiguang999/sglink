@@ -14,6 +14,8 @@
 //! | `mxpyrd_forced_fails_when_server_has_no_mxpyrd` | 强制 mxpyrd + 旧 server：该级失败且不回退（报告 detail 含 mxpyrd） |
 //! | `mxpyrd_forced_times_out_when_host_never_accepts` | 对端在线但从不接单：viewer 重试到 L3 预算后失败（不是立刻失败、也没等满整级超时） |
 //! | `mxpyrd_wrong_room_key_cannot_pair` | 两端 token/房间键不同 → viewer 得到 `offline`，host 等不到 `incoming` |
+//! | `accept_incoming_does_not_block_relay_token_behind_slow_l2_answer` | 回归：host 的 L2 answer 卡在不可达 STUN（8s），viewer 500ms 后回落 L3 发 `relay_token` → host 并发尝试、L3 先成功（不等 L2 超时） |
+//! | `accept_incoming_races_buffered_l2_offer_and_relay_token` | 回归：`rtc_offer` 与随后的 `relay_token` 都已排队，host 才开始 accept → 两个候选一起尝试，L3 先成功 |
 
 use std::net::SocketAddr;
 use std::path::PathBuf;
@@ -21,8 +23,10 @@ use std::time::{Duration, Instant};
 
 use sglink_connect::{AttemptOutcome, ConnectConfig, Level};
 use sglink_flow::{
-    Connection, Endpoint, FlowClient, FlowConfig, FlowError, Message, RelayProto, mxpyrd_room_key,
+    Connection, Endpoint, FlowClient, FlowConfig, FlowError, IncomingConnection, Message,
+    RelayProto, mxpyrd_room_key,
 };
+use sglink_rtc::RtcConfig;
 use sglink_server::{RelayTcp, Role, RunningServer, ServerConfig, ServerOptions};
 
 fn server_config() -> ServerConfig {
@@ -527,4 +531,136 @@ async fn mxpyrd_wrong_room_key_cannot_pair() {
     );
     host.await.expect("host task joins");
     server.shutdown().await;
+}
+
+/// 回归（2026-12-28 现场）：被控端收到 L2 `rtc_offer` 后卡在慢的 answer（不可达 STUN →
+/// 8s gathering 超时），控制端 500ms 就放弃 L2 并回落 L3 发 `relay_token`。
+/// `accept_incoming` 必须一边尝试 L2、一边继续接收 `relay_token`：L3 先成功即返回，
+/// 而不是等 L2 超时（8s）才处理下一条候选——那时控制端的 L3 窗口（4s）早已结束。
+/// 被控端用与桌面 `spawn_presence` 相同的 500ms 轮询调用 `accept_incoming`。
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn accept_incoming_does_not_block_relay_token_behind_slow_l2_answer() {
+    let (server, addr) = start_mxpyrd_server(true).await;
+    // 控制端（viewer）：loopback L2 立即发出 rtc_offer，500ms 等不到 answer → 回落 L3。
+    let viewer_config = slow_l2_viewer_config();
+    // 被控端（host）：L2 指向不可达 STUN（TEST-NET 192.0.2.1）；8s 的 gathering 超时
+    // 远长于控制端的 L3 窗口（4s）。
+    let host_config = slow_l2_host_config();
+
+    let mut zoe = register(addr, "zoe", viewer_config).await;
+    let mut alex = register(addr, "alex", host_config).await;
+
+    let started = Instant::now();
+    let (outgoing, incoming) = tokio::join!(
+        zoe.connect_peer_as_offerer("alex"),
+        accept_with_presence_polling(&mut alex),
+    );
+    let elapsed = started.elapsed();
+
+    let mut a = outgoing.expect("zoe connect_peer_as_offerer (L3 after early L2 give-up)");
+    let incoming = incoming.expect("alex accept_incoming");
+    assert_eq!(incoming.peer_id, "zoe");
+    assert_eq!(
+        incoming.connection.level(),
+        Level::TcpRelay,
+        "host must accept the L3 fallback while its L2 answer is still pending"
+    );
+    assert!(a.is_mxpyrd(), "viewer should have paired via mxpyrd: {a:?}");
+    assert!(
+        elapsed < Duration::from_secs(3),
+        "L3 must win in its mxpyrd phase, not wait for the slow 8s L2 answer: {elapsed:?}"
+    );
+
+    let mut b = incoming.connection;
+    assert_bidirectional_messages(&mut a, &mut b).await;
+    a.close().await.expect("close zoe connection");
+    b.close().await.expect("close alex connection");
+    zoe.close().await.expect("close zoe signal");
+    alex.close().await.expect("close alex signal");
+    server.shutdown().await;
+}
+
+/// 回归：两条候选（先 `rtc_offer`、随后 `relay_token`）都已在信令队列里，host 才进入
+/// `accept_incoming`。两条候选应同时开始尝试，L3 先成功（不等 L2 的 8s gathering）。
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn accept_incoming_races_buffered_l2_offer_and_relay_token() {
+    let (server, addr) = start_mxpyrd_server(true).await;
+    let viewer_config = slow_l2_viewer_config();
+    let host_config = slow_l2_host_config();
+
+    let mut zoe = register(addr, "zoe", viewer_config).await;
+    let mut alex = register(addr, "alex", host_config).await;
+
+    let started = Instant::now();
+    let delayed_accept = async {
+        // 等 viewer 的 rtc_offer 与（L2 超时后的）relay_token 都发到 alex 的信令队列。
+        tokio::time::sleep(Duration::from_millis(700)).await;
+        accept_with_presence_polling(&mut alex).await
+    };
+    let (outgoing, incoming) = tokio::join!(zoe.connect_peer_as_offerer("alex"), delayed_accept);
+    let elapsed = started.elapsed();
+
+    let mut a = outgoing.expect("zoe connect_peer_as_offerer (L3 after early L2 give-up)");
+    let incoming = incoming.expect("alex accept_incoming");
+    assert_eq!(incoming.peer_id, "zoe");
+    assert_eq!(
+        incoming.connection.level(),
+        Level::TcpRelay,
+        "buffered candidates must race; the relay token should win over a slow L2 offer"
+    );
+    assert!(a.is_mxpyrd(), "viewer should have paired via mxpyrd: {a:?}");
+    assert!(
+        elapsed < Duration::from_secs(3),
+        "accept must not serialize behind the slow 8s L2 answer: {elapsed:?}"
+    );
+
+    let mut b = incoming.connection;
+    assert_bidirectional_messages(&mut a, &mut b).await;
+    a.close().await.expect("close zoe connection");
+    b.close().await.expect("close alex connection");
+    zoe.close().await.expect("close zoe signal");
+    alex.close().await.expect("close alex signal");
+    server.shutdown().await;
+}
+
+/// 回归用例的控制端配置：loopback L2（立即发出 offer）+ 短 L2 预算（500ms 后回落 L3）。
+fn slow_l2_viewer_config() -> FlowConfig {
+    FlowConfig::default()
+        .with_relay_proto(RelayProto::Auto)
+        .with_l2_rtc(RtcConfig::loopback())
+        .with_connect_config(
+            ConnectConfig::new()
+                .with_timeout(Level::P2p, Duration::from_millis(500))
+                .with_timeout(Level::TcpRelay, Duration::from_secs(4)),
+        )
+}
+
+/// 回归用例的被控端配置：L2 answer 会卡在不可达 STUN（8s），L3 预算 5s。
+fn slow_l2_host_config() -> FlowConfig {
+    FlowConfig::default()
+        .with_relay_proto(RelayProto::Auto)
+        .with_l2_rtc(RtcConfig::l2("192.0.2.1").with_gather_timeout(Duration::from_secs(8)))
+        .with_connect_config(
+            ConnectConfig::new()
+                .with_timeout(Level::P2p, Duration::from_secs(12))
+                .with_timeout(Level::TcpRelay, Duration::from_secs(5)),
+        )
+}
+
+/// 模拟桌面被控端 `spawn_presence` 的调用方式：500ms 的 `accept_incoming`，空闲
+/// （`Ok(None)`）后立即继续；失败则结束本轮（生产环境会记日志 + 500ms 后继续）。
+async fn accept_with_presence_polling(
+    client: &mut FlowClient,
+) -> Result<IncomingConnection, FlowError> {
+    for _ in 0..30 {
+        match client.accept_incoming(Duration::from_millis(500)).await {
+            Ok(Some(incoming)) => return Ok(incoming),
+            Ok(None) => continue,
+            Err(error) => return Err(error),
+        }
+    }
+    Err(FlowError::Timeout {
+        operation: "presence accept polling",
+        elapsed: Duration::from_secs(15),
+    })
 }

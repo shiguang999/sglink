@@ -8,13 +8,14 @@
 
 | 文件 | 用途 | 状态 |
 |---|---|---|
-| **`Dockerfile.server`** | v8 服务端镜像（multi-stage：rust:1-bookworm 构建 → debian:bookworm-slim 运行） | ✅ 当前 |
+| **`Dockerfile.server`** | v8 服务端镜像（multi-stage：rust:1-bookworm 构建 → **coturn/coturn:4.19.2（Debian 13 trixie）运行基底**；v0.6.0 起镜像内置 coturn 4.19.2） | ✅ 当前 |
 | **`compose.server.yaml`** | v8 服务端 compose（容器名 `sglink-v8-server`） | ✅ 当前 |
-| **`docker-entrypoint.server.sh`** | 入口脚本：`/data` 属主、admin token 生成/持久化、降权到 uid 10001 | ✅ 当前 |
+| **`docker-entrypoint.server.sh`** | 入口脚本：`/data` 属主、admin token 生成/持久化、**内置 coturn 启停/信号转发**、降权到 uid 10001 | ✅ 当前 |
+| `compose.remote.yaml` / `.env.remote` | 远端 192.168.1.100 部署（`sglink-server` 含内置 coturn + `sglink-web`）；`.env.remote` 是本地文件（不入库） | ✅ 当前 |
 | **`.env.server.example`** | compose 环境变量示例（复制成 `deploy/.env`） | ✅ 当前 |
 | **`smoke-signaling.mjs`** | 冒烟：`/health` + `/ws` 注册/查找/转发 + `/relay` 配对 + 9588 health（Node ≥22） | ✅ 当前 |
 | `nginx-sglink-tls.conf` | nginx TLS 终结反代（443 → 9585，8443 → 9589） | ✅ 当前（v7 实测见 [调研-nginx-TLS-反代实测.md](../docs/调研-nginx-TLS-反代实测.md)） |
-| `coturn/` | coturn 模板（9585/UDP STUN+TURN 控制、9586/UDP 或 50000–60000/UDP 中继） | ✅ 当前（L2/L4 需要，独立部署） |
+| `coturn/` | coturn 模板（**独立部署/参考**；v0.6.0 起 coturn 已并入 `sglink-server` 容器，通常不再单独起） | ✅ 当前（仅参考） |
 | `Dockerfile.server.dockerignore` | BuildKit 的 Dockerfile 专属 ignore（排除 target/、.git/、docs/ 等） | ✅ 当前 |
 | `Dockerfile.relay` / `compose.relay.yaml` | **旧版** relay 中继（19090/TCP，容器 `sglink_relay`） | 🕘 历史，勿动 |
 | `nginx-sglink.conf` / `nginx-sglink-http.conf` / `sglink-relay.service` / `端口说明.md` | 旧版 443/9090/19090 部署 | 🕘 历史，勿动 |
@@ -35,7 +36,12 @@
 
 - **明文 HTTP/WS**，TLS 由 nginx 终止（[`nginx-sglink-tls.conf`](nginx-sglink-tls.conf)）。
 - **SQLite 持久化**（`users`/`sessions`/`devices`）；在线设备表、relay token、TURN 限速计数在内存，重启即清。
-- **不含 STUN/TURN**：9585/UDP（STUN + TURN 控制）、9586/UDP（TURN 中继）是 **coturn** 的端口（见 [`coturn/README.md`](coturn/README.md)），本进程只**签发** TURN 临时凭据。
+- **v0.6.0 起内置 STUN/TURN（coturn 4.19.2）**：同一个容器、同一个镜像里，entrypoint 在
+  `SGLINK_TURN_SECRET` 与 `SGLINK_TURN_EXTERNAL_IP` **都非空**时后台拉起 coturn
+  （`9585/UDP` STUN+TURN 控制、`9586/UDP` TURN 中继，`--multiplex-peer`），
+  `sglink-server` 进程只**签发** TURN 临时凭据（`/api/turn-credentials`）。两个 env 任一为空 →
+  不启动 coturn（行为同 v0.5.0）。详见 [§1.10](#110-内置-coturnstunturnv060-起)。
+  不再需要单独起 `sglink-coturn-multiplex` 容器；旧模板 [`coturn/README.md`](coturn/README.md) 仅保留独立部署/参考。
 - **9586/TCP 不用开**：服务端不在 9586 上监听（mxpyrd 已并入 9585/TCP）。
 - **STUN/TURN 自检**：`SGLINK_HOST=<host> SGLINK_PORT=9585 python3 scripts/check-turn-alloc.py`——做一次 TURN Allocate，
   成功会打印 `relayed=<host>:9586`（2026-12-27 在远端 192.168.1.100 从局域网实测通过，可见 9585/UDP + 9586/UDP 可用）。
@@ -61,6 +67,10 @@ docker build -f deploy/Dockerfile.server -t sglink/server:v8 .
 - 依赖下载与编译都用 BuildKit cache mount：**第二次构建**基本只重编 `sglink-server` 自己。首次端到端 **8–20 分钟**（本机实测 8 分钟：拉基础镜像 ~3 分钟 + 依赖/编译 5m49s），之后改一行 `pages.rs` 重新构建约 1 分钟。
 - ⚠️ 改动 `packages/**` 任意文件都会让 `COPY packages` 层失效 → 触发重新编译（工作区在改代码时不要在高峰期重建）。
 - 升级 Rust/依赖后如出现「cache 里是旧依赖」，`docker builder prune` 或 `docker compose build --no-cache`。
+- **运行时基底**（v0.6.0 起）：`coturn/coturn:4.19.2`（Debian 13 trixie）+ `apt-get install curl tini passwd util-linux ca-certificates`。
+  不用 `apt-get install coturn` 是因为 **Debian bookworm 仓库的 coturn 是 4.6.1，没有 `--multiplex-peer`**（4.19 才有）；
+  直接复用官方镜像的 `/usr/bin/turnserver`（与 v0.5.0 时代单独容器同一二进制）。`sglink-server` 仍是 bookworm 编译（glibc 向后兼容）。
+  镜像从 102 MB 涨到 **142 MB**（2026-12-28 实测）。
 
 ### 1.3 启动
 
@@ -72,6 +82,9 @@ docker compose -f deploy/compose.server.yaml ps
 ```
 
 - 容器名固定 **`sglink-v8-server`**（compose project `sglink-v8`），**不会**和宿主机上已有的旧容器 `sglink-server`（9090）、`sglink_relay`（19090）、`sglink-web`（8080）、`turnserver` 冲突。
+- v0.6.0 起**内置 coturn**：compose 已发布 `9585/UDP` + `9586/UDP`；`.env` 里同时填
+  `SGLINK_TURN_SECRET` + `SGLINK_TURN_EXTERNAL_IP` 才会启动（见 [§1.10](#110-内置-coturnstunturnv060-起)）。
+  不要同时再起独立的 coturn 容器（会抢 9585/9586 UDP）。
 - 端口占用时用环境变量换**宿主机**端口（容器内不变）：
 
 ```bash
@@ -82,6 +95,7 @@ SGLINK_SIGNAL_PORT=19585 SGLINK_WEB_PORT=19589 SGLINK_ADMIN_PORT=19588 \
 
 - 用 `docker compose -f … down` 停止；**`down -v` 不要加**（虽然数据在 bind mount 里，但 `-v` 会删匿名卷）。
 - `stop_signal: SIGINT`：程序只处理 Ctrl+C 做优雅退出，SIGTERM 会直接杀；compose 已改成发 SIGINT + 15s 宽限。
+  entrypoint 在前台当 supervisor，把停止信号同时转给内置 coturn 与 sglink-server（见 §1.10）。
 
 ### 1.4 验证（宿主机执行）
 
@@ -144,8 +158,15 @@ docker compose -f deploy/compose.server.yaml logs -f --tail=200 sglink-v8-server
 #   [sglink-server] signal + relay listening on 0.0.0.0:9585 (…)
 #   [sglink-server] admin console + API listening on 0.0.0.0:9588 (…)
 #   [sglink-server] web client listening on 0.0.0.0:9589 (…)
+# v0.6.0+ 启用内置 coturn 时还会多出（同一路 docker logs）：
+#   [sglink-entrypoint] 启动 coturn：9585/UDP 控制 + 9586/UDP 中继（multiplex-peer），external-ip=… realm=sglink relay-threads=1
+#   INFO Coturn Version Coturn-4.19.2 'Gorst'
+#   INFO multiplex-peer: thread 0 IPv4 socket bound to …:9586
+#   [sglink-entrypoint] coturn 已启动（pid …），日志与 sglink-server 一起输出到 docker logs
 ```
 
+- 只看 coturn：`docker logs sglink-server 2>&1 | grep -i coturn`；`Cannot find config file: turnserver.conf`、
+  `Certificate file not found` 是 `--no-tls` + 无配置文件的预期 WARNING，无害。
 - json-file driver，`max-size=20m` / `max-file=3`（最多 60 MB）。
 - **当前版本没有 tracing 订阅者**，只有启动行 + stderr 错误；`RUST_LOG` **不生效**（为将来接入保留）。没有请求日志，也没有访问日志 —— 要审计请在 nginx 层开 `access_log`（注意 `/relay?token=…` 的 query 会进日志）。
 
@@ -185,8 +206,105 @@ docker compose -f deploy/compose.server.yaml start sglink-v8-server
 
 ### 1.9 资源
 
-- 镜像 **102 MB**（实测：`debian:bookworm-slim` 74.9 MB + apt 15.2 MB + 二进制 5.8 MB + 入口脚本），空载内存约 10–20 MB，单进程。
+- 镜像 **142 MB**（v0.6.0 实测：`coturn/coturn:4.19.2` 基底 120 MB + apt(含 curl/tini) + 二进制 5.8 MB + 入口脚本；
+  v0.5.0 是 102 MB）。空载内存约 10–20 MB（sglink-server；v0.6.0 未重测），启用内置 coturn 时多一个 `turnserver` 进程。
 - 编译阶段吃满 CPU（cargo 并行），**首次构建不要在业务高峰做**。
+
+---
+
+### 1.10 内置 coturn（STUN/TURN，v0.6.0 起）
+
+v0.6.0 起**不再单独起 `sglink-coturn-multiplex`**：`Dockerfile.server` 的运行层直接基于
+`coturn/coturn:4.19.2`（Debian 13 trixie），镜像里带 `/usr/bin/turnserver` + `turnutils_stunclient`；
+`docker-entrypoint.server.sh` 在同一个容器里后台拉起 coturn，和 `sglink-server` 一起由 tini 管。
+
+**为什么不用 `apt-get install coturn`**：Debian 12 bookworm 仓库的 coturn 是 **4.6.1**，没有
+`--multiplex-peer`（4.19 才有）。所以运行时基底换成官方 `coturn/coturn:4.19.2` 镜像（与 v0.5.0 时代
+单独容器用的同一个镜像/二进制）；`sglink-server` 仍是 bookworm 编译，跑在 trixie 上兼容。
+代价：镜像从 102 MB 涨到 **142 MB**。
+
+#### 启停条件与环境变量
+
+| 变量 | 默认 | 作用 |
+|---|---|---|
+| `SGLINK_TURN_SECRET` | 空 | 为空 → **不启动 coturn**，`/api/turn-credentials` 仍 503；非空 → `--use-auth-secret --static-auth-secret=…` |
+| `SGLINK_TURN_EXTERNAL_IP` | 空 | `--external-ip`；**与 SECRET 都非空才启动 coturn**；只设 SECRET 会 WARN 并跳过。远端是 `192.168.1.100`；公网需换成公网 IP 或 `<public>/<local>` 两段式 |
+| `SGLINK_TURN_URLS` | 代码默认 | 下发给客户端的 ICE URLs（`stun:…:9585,turn:…:9585?transport=udp`），只被 sglink-server 用 |
+| `SGLINK_TURN_REALM` | `sglink` | coturn `--realm` |
+| `SGLINK_TURN_RELAY_THREADS` | `1` | coturn `--relay-threads`；>1 会多占 9587+，需自行多发布 UDP 端口 |
+
+启动命令（与旧 `deploy/coturn/compose.coturn.yaml` 的 `multiplex` profile 逐项一致）：
+
+```text
+turnserver --log-file=stdout --cli=no --no-multicast-peers --fingerprint \
+  --no-tls --no-tcp --use-auth-secret --static-auth-secret=$SGLINK_TURN_SECRET \
+  --realm=sglink --external-ip=$SGLINK_TURN_EXTERNAL_IP \
+  --listening-port=9585 --multiplex-peer --multiplex-peer-port=9586 \
+  --relay-threads=1 --pidfile=/tmp/turnserver.pid
+```
+
+- coturn 以 uid 10001（`sglink`）运行；`--log-file=stdout` → 日志和 sglink-server 一起进 `docker logs`。
+- `--no-tcp`：9585/UDP 与 sglink-server 的 9585/TCP 同号不冲突。
+- 不加 `--no-dtls`：4.19.2 没有这个选项（`Bad configuration format`），DTLS 默认就是关的。
+
+**端口**：`9585/UDP` STUN+TURN 控制、`9586/UDP` TURN 中继。`compose.server.yaml` 与
+`compose.remote.yaml` 都已发布这两个 UDP 端口。stock 4.19.2 的 multiplex-peer 在 IPv4+IPv6
+双栈下会用 9586(v4)+9587(v6)；本部署只发布到 9586 → **IPv4 relay 正常，IPv6 relay 不可达**
+（与 v0.5.0 时单独容器时一致）。要 v4/v6 同号 9586 需用
+[`coturn/coturn-multiplex-peer-same-port.patch`](coturn/coturn-multiplex-peer-same-port.patch) 自行构建
+（本轮镜像用官方 stock 二进制，未打补丁）。
+
+**日志 / 健康检查 / 信号**：
+
+- 启动日志（都在 `docker logs sglink-server`）：`[sglink-entrypoint] 启动 coturn：9585/UDP 控制 + 9586/UDP 中继（multiplex-peer）…`、
+  `INFO Coturn Version Coturn-4.19.2 'Gorst'`、`multiplex-peer: thread 0 IPv4 socket bound to …:9586`。
+- 健康检查：`/health`（9585/TCP）通过 + entrypoint 写出的 `/tmp/sglink-coturn.started` 存在时，
+  再执行 `turnutils_stunclient -p 9585 127.0.0.1`；任一失败 → unhealthy。
+- **信号/退出**：entrypoint 不 `exec`，而是留在前台当 supervisor（tini 是 PID 1）；compose 的
+  `stop_signal: SIGINT` → trap → 同时 `kill -TERM` coturn、`kill -INT` sglink-server。
+  **任一子进程意外退出** → 停掉另一个并以非 0 退出，`restart: unless-stopped` 重启整个容器。
+  实测：`docker stop` 1–5 s 内两者都停、退出码 0；`kill -9` 掉 coturn → 容器退出码 1（sglink-server 也停）。
+- 启动失败（缺 `/usr/bin/turnserver`、参数错、端口被占、1 秒内退出）→ 打 `ERROR: coturn 启动失败…` 并
+  **exit 1**（不静默降级），由 restart 策略重试。
+
+**已知限制（沿旧 multiplex profile）**：`--relay-threads=1` + `--multiplex-peer` 下，同一实例两个
+relay-only peer 的 relay 候选相同（都是 `<external-ip>:9586`），coturn 会 400
+`Peer address already used by another multiplex-peer allocation` → **只适合单边 TURN**；双端都给
+TURN 凭据时需改用标准端口池（例如单独部署 `deploy/coturn/compose.coturn.yaml --profile v7`）或
+`relay-threads>1`（概率性，需多发布端口）。详见 [`coturn/README.md`](coturn/README.md) 与
+[`docs/调研-真实STUN-TURN-联调.md`](../docs/调研-真实STUN-TURN-联调.md)。
+
+#### 远端部署（`compose.remote.yaml`，2026-12-28 实测）
+
+```bash
+export DOCKER_HOST=tcp://192.168.1.100:2375
+# 旧单独 coturn 容器先释放 9585/9586 UDP（只需一次；之后不再单独起 coturn）
+docker stop sglink-coturn-multiplex && docker rm sglink-coturn-multiplex
+docker compose -f deploy/compose.remote.yaml --env-file deploy/.env.remote up -d
+# 预期：只有 sglink-server（9585/TCP + 9585-9586/UDP + 127.0.0.1:9588/TCP）与 sglink-web（9589/TCP）等
+```
+
+`.env.remote`（gitignored）需要：`SGLINK_IMAGE=dockerpush.jdouzi.net/sglink/server:v0.6.0`、
+`SGLINK_ADMIN_TOKEN`、`SGLINK_TURN_SECRET`、`SGLINK_TURN_URLS`、`SGLINK_TURN_EXTERNAL_IP`。
+
+实测（2026-12-28，从局域网 macOS 发到 192.168.1.100）：
+
+- `docker ps`：`sglink-server healthy`（`9585/tcp`、`9585-9586/udp`、`127.0.0.1:9588/tcp`）、`sglink-web healthy`（`9589/tcp`）；
+  `sglink-coturn-multiplex` 已停并删除（`docker ps -a | grep -i coturn` 无）。
+- `docker logs sglink-server | grep -i coturn`：`启动 coturn…` + `Coturn-4.19.2 'Gorst'` + `IPv4 socket bound to 172.23.0.3:9586`。
+- `docker exec sglink-server`：`tini`(pid 1, root) / `docker-entrypoint`(sh, root) / `turnserver`(uid 10001) / `sglink-server`(uid 10001)。
+- `curl http://api.sglink.jdouzi.net:9585/health`、`curl http://192.168.1.100:9585/health` → `{"ok":true,…}`。
+- STUN Binding（node UDP 到 192.168.1.100:9585）→ `type=0x0101 len=40`。
+- `SGLINK_HOST=192.168.1.100 SGLINK_PORT=9585 python3 scripts/check-turn-alloc.py`
+  → `[0] credentials …` / `[1] err=401 realm='sglink'` / `[2] Allocate OK type=0x0103 relayed=192.168.1.100:9586 lifetime=600s`。
+- 镜像：`dockerpush.jdouzi.net/sglink/server:v0.6.0`，digest
+  `sha256:aeedb186a3609952aac0909b11dfe5495fcce39ac6073233e994f272bb2bb2a4`（142 MB，linux/amd64）。
+
+**本地 `compose.server.yaml`**：v0.6.0 镜像同样内置 coturn，并已发布 9585/9586 UDP、透传
+`SGLINK_TURN_EXTERNAL_IP` / `SGLINK_TURN_SECRET`；要启用就在 `.env` 里同时填
+`SGLINK_TURN_SECRET` 与 `SGLINK_TURN_EXTERNAL_IP`。两者不都填 → 行为同旧版（只跑 sglink-server，不监听 UDP）。
+独立 coturn 模板 [`coturn/compose.coturn.yaml`](coturn/compose.coturn.yaml)（v7 / multiplex / crossdesk
+三 profile）**保留作独立部署/参考**，不要与内置 coturn 同时起（会抢 9585/9586 UDP）。
 
 ---
 
@@ -200,9 +318,9 @@ docker compose -f deploy/compose.server.yaml start sglink-v8-server
 | **9585** | **TCP** | `sglink-v8-server` | ✅ **必须对外** | 信令 `/ws` + 自研 TCP 中继 `/relay`（L3）+ `/api/*`。**只开这一个 TCP 端口就能跑完整 App 连接链（L3 及以下）** |
 | **9589** | TCP | `sglink-v8-server` | 🟡 建议对外 | Web 客户端静态页；不想多开端口就只走 nginx 443/8443 反代 |
 | **9588** | TCP | `sglink-v8-server` | ❌ **仅本机** | 管理台 + 管理 API；compose 已绑 `127.0.0.1`。远程用 SSH 隧道或 nginx + TLS + IP 白名单 |
-| 9585 | **UDP** | **coturn**（可选） | ⏳ 需要 L2/STUN 才开 | STUN 与 TURN 控制；**v8 服务端自己不监听 UDP**，没有 coturn 就没有 STUN/TURN |
-| 9586 | **UDP** | **coturn**（可选） | ⏳ 需要 L4/TURN 才开 | TURN 中继（multiplex-peer 补丁版，IPv4+IPv6 同号）；免补丁则用 50000–60000/UDP 端口池（二选一） |
-| 50000–60000 | UDP | coturn（可选） | ⏳ 按需 | 标准 TURN 端口池；与 9586 单端口模式互斥 |
+| 9585 | **UDP** | **`sglink-server` 容器内 coturn**（v0.6.0+，可选） | ⏳ 需要 L2/STUN 才开 | STUN 与 TURN 控制（`--no-tcp`，与 9585/TCP 同号不冲突）；**由 `SGLINK_TURN_SECRET`+`SGLINK_TURN_EXTERNAL_IP` 启用** |
+| 9586 | **UDP** | **`sglink-server` 容器内 coturn**（v0.6.0+，可选） | ⏳ 需要 L4/TURN 才开 | TURN 中继（`--multiplex-peer`，`relay-threads=1`）；stock 4.19.2 的 IPv6 relay 还会占 9587（本部署未发布）；要端口池用独立 coturn 模板（互斥） |
+| 50000–60000 | UDP | coturn（**独立部署/参考**） | ⏳ 按需 | 标准 TURN 端口池；与内置 9586 单端口模式二选一 |
 | 443 | TCP | nginx | ✅ TLS 方案 | 对外唯一入口：`/ws`、`/relay`、`/api/*` 全在这里，9585 只监听内网 |
 | 8443 | TCP | nginx | 🟡 可选 | Web 客户端页面（9589）的 TLS 入口；也可与 443 同域按路径分流 |
 | 9587 | TCP+UDP | **客户端**（被控端） | — | L1 局域网直连，**不是服务器端口**；用直连才在本机防火墙放行 |
@@ -211,13 +329,14 @@ docker compose -f deploy/compose.server.yaml start sglink-v8-server
 
 - **最小可用（App 端，L1/L2/L3）**：放开 **9585/TCP**（+ 防火墙/安全组）。TURN 不做也能连（L3 兜底）。
 - **加 Web 浏览器**：再放开 **9589/TCP**（或只开 443 走 nginx）。
-- **要 WebRTC P2P + TURN 兜底**：额外 **9585/UDP**（STUN/TURN 控制）+ **9586/UDP**（中继）或 **50000–60000/UDP**（端口池）—— 这些是 coturn 的，**不放开就只剩 L3 TCP 中继**。
+- **要 WebRTC P2P + TURN 兜底**：额外 **9585/UDP**（STUN/TURN 控制）+ **9586/UDP**（中继）—— v0.6.0 起这两个 UDP 端口也由 **`sglink-server` 容器内的 coturn** 监听（同一个 compose service / 同一个镜像），**不放开就只剩 L3 TCP 中继**。
 - **管理台永远不要对公网开 9588**。
 
 > **代码事实（别被文档带偏）**：
 > * 数据库环境变量名是 **`SGLINK_DB_PATH`**（`packages/domain/sglink-server/src/config.rs`），**不是** `SGLINK_DB`。写成 `SGLINK_DB` 会被忽略并静默落回容器工作目录的 `sglink.db`（`/data` 卷里看不到数据 → 看起来像「重启丢库」）。
 > * TURN 默认 URL 在代码里是 `turn:9585?transport=udp`（`config.rs` 的 `DEFAULT_TURN_URL`），`packages/domain/sglink-server/README.md` §2.1 表格里写的是 9586 —— 以代码为准；**但生产必须显式设 `SGLINK_TURN_URLS=turn:<你的域名>:9585?transport=udp`**，默认值没有主机名，客户端用不了。
-> * v8 服务端**只签发 TURN 凭据**（HMAC-SHA1，coturn REST 约定），**不发 STUN 响应、不转发 TURN 数据**。
+> * v8 服务端**进程**只签发 TURN 凭据（HMAC-SHA1，coturn REST 约定），**不发 STUN 响应、不转发 TURN 数据**；
+>   STUN/TURN 由**同容器内的 coturn 4.19.2** 提供（v0.6.0 起内置，见 §1.10）。
 
 ---
 
@@ -277,6 +396,10 @@ docker compose -f deploy/compose.server.yaml start sglink-v8-server
 | `failed to open the SQLite database at /data/sglink.db` | `deploy/data` 属主不对（bind mount 由 Docker 以 root 建）→ `sudo chown -R 10001:10001 deploy/data`；或卷只读 |
 | 管理台能开但 `/api/admin/*` 全 503 `admin_disabled` | 没配 `SGLINK_ADMIN_TOKEN` 且入口脚本没生成成功（`/data` 不可写）→ 看日志有没有 `SGLINK_ADMIN_TOKEN=` |
 | `/api/turn-credentials` 503 `turn_disabled` | 没配 `SGLINK_TURN_SECRET`（**这是预期行为**，不是故障）。要 L4 才需要配，且必须与 coturn 的 `static-auth-secret` 一致 |
+| `docker logs sglink-server` 里看不到 coturn / `9585/UDP` STUN 超时 | ① 先看有没有 `[sglink-entrypoint] 启动 coturn：…` 这一行：没有 → `SGLINK_TURN_SECRET` 或 `SGLINK_TURN_EXTERNAL_IP` 为空（compose.remote 必须带 `--env-file deploy/.env.remote`，且 `.env.remote` 里两个变量都非空）；只设 SECRET 会打 `WARN: … SGLINK_TURN_EXTERNAL_IP 为空 → 不启动 coturn`。② 有该行但仍不通：容器内 `turnutils_stunclient -p 9585 127.0.0.1` 验证本机 STUN 是否返回；再查宿主防火墙/UDP 端口映射 |
+| `[sglink-entrypoint] ERROR: coturn 启动失败…`，容器 Restarting | 看上方 turnserver 日志：多为 9585/9586 UDP 被占（宿主机还留着旧的 `sglink-coturn-multiplex` → `docker stop … && docker rm …`）或参数/环境变量写错 |
+| 容器 `unhealthy` 但 `curl /health` 正常 | v0.6.0 的 healthcheck 在 coturn 已启动时还会做 `turnutils_stunclient -p 9585 127.0.0.1`（9585/UDP）。容器内手动跑该命令看能否返回 `UDP reflexive addr`；不通就查 coturn 日志 / UDP 占用。未启用 coturn（无 `/tmp/sglink-coturn.started`）时只检查 TCP `/health` |
+| 日志里 `Cannot find config file: turnserver.conf` / `Certificate file not found: /data/turn_server_cert.pem` | 预期：coturn 只用命令行参数、`--no-tls` 不加载证书；无害 WARNING |
 | `/relay` 返回 400 | 正常：没带 `?token=`。带 token 但过期/已用 → WS 101 后收到 `relay_token_expired`/`relay_token_invalid` 文本帧。裸 `curl /relay`（无 Upgrade 头）拿到的 body 是 `Connection header did not include 'upgrade'` —— 这是 axum 提取器先拒，**状态码仍是 400**，不是故障 |
 | 数据「重启就丢」 | 90% 是环境变量拼成 `SGLINK_DB`（应为 `SGLINK_DB_PATH`）→ DB 落到容器工作目录，`/data` 里没有 |
 | 浏览器打不开 9589 或页面连不上 API | 9589 页面本身 200 但 API 走 9585：确认页面用 `?server=http://<host>:9585`（https 页面用 `?server=https://…`）；跨源 CORS 已开（`/api/*` 返回 `ACAO: *`） |
@@ -503,7 +626,7 @@ CapInh/CapPrm/CapEff: 0000000000000000        ← 无任何 capability
 ### 7.9 遗留 / 未验证
 
 - **未跑浏览器**：9589 页面只验证了 HTML/资源/安全头与 Rust 客户端互通；Chrome + DataChannel 的完整链路见 `docs/调研-nginx-TLS-反代实测.md`（那是 nginx 拓扑，不是本 compose）。
-- **未配 coturn**：`9585/UDP`、`9586/UDP` 未在本机实测（本机已有旧 `turnserver 3480`，为不动既有服务未启动 coturn）。TURN 凭据端点只验证了「未配 secret → 503」。
+- **未配 coturn**（2026-12-27 当时的本机 compose 实测）：`9585/UDP`、`9586/UDP` 未在本机实测（本机已有旧 `turnserver 3480`，为不动既有服务未启动 coturn）。TURN 凭据端点只验证了「未配 secret → 503」。**2026-12-28 更新**：v0.6.0 已内置 coturn，本机（镜像 `v0.6.0-test` 映射 19585/19586）与远端 192.168.1.100 实测 STUN Binding + TURN Allocate 均通过，见 §1.10。
 - **nginx 443 未在本 compose 上实测**（模板与实测见 `docs/调研-nginx-TLS-反代实测.md`，那是 high-port 映射的等价拓扑）。
 - 未测长时间运行、并发压力、SIGINT 优雅退出的实际耗时（只确认 `stop_signal: SIGINT` 已配置）。
 - 构建缓存 9 GB（`docker builder prune` 可回收）。

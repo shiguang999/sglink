@@ -34,7 +34,8 @@
 //!   peer 发来的 L2/L4 `rtc_offer` 或 L3 `relay_token`，自动以 **answerer** 角色建连，
 //!   返回 [`IncomingConnection`]（`peer_id` + [`Connection`]）；`timeout` 内没有合适
 //!   请求 → `Ok(None)`。无关信令（聊天 / `rtc_answer` / 未知 level / 被禁用层级）被
-//!   忽略并缓存，不误接。
+//!   忽略并缓存，不误接。应答当前候选的同时继续接收后续候选（含 backlog 里已排队的），
+//!   多个候选并发尝试、先成功者胜——慢的 L2 应答不会堵住随后的 L3 `relay_token`。
 //! - [`FlowClient::connect_peer_as_offerer`]：`connect_peer` 的强制 offerer 版本
 //!   （不按 `device_id` 字典序选举）。控制端主动连被控端时用
 //!   `connect_peer_as_offerer` + 对方 `accept_incoming`，与被控端 `device_id` 大小

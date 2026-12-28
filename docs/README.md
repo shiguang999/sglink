@@ -27,6 +27,7 @@
 
 | 文档 | 内容 |
 |---|---|
+| [调研-管理台与Web改版.md](调研-管理台与Web改版.md) | **管理台与 Web 客户端对标 crossdesk（2026-12-28，design-research；只读调研 + 改版设计 v1）**：技术栈 = 纯静态原生 HTML/CSS/JS 无构建（管理台 1 个 JS + 源码 2 CSS（线上仅 1）+ 内联 SVG；Web 端 7,074 行原生 JS + vendored webrtc-adapter 9.0.1；无 React/Vue/图表库/图标字体，管理台 `innerHTML` 0 次，无折线/柱状图仅 CSS meter/比例条）；crossdesk 管理台 7 页（overview/resources/data/risk/announcements/settings/about）逐页清单 + 登录（`ADMIN_USERNAME/PASSWORD`、HttpOnly Cookie 会话、`X-CrossDesk-CSRF`、登录限速）；Web 连接流程（WSS login/join_transmission、浏览器 answerer、host offer、DataChannel、host 侧 TURN）；我方 pages.rs/admin.rs 与 apps/web-v7 现状差距；**7 页 IA + 新增 API/表 + 登录方案 + Web 重排 P0/P1/P2 + 技术选型建议（继续无构建原生 JS）**；截图 91–98；待用户确认 9 项 |
 | [调研-P2P直连与端口对照.md](调研-P2P直连与端口对照.md) | **P2P 直连与端口对照（2026-12-28）**：crossdesk = libnice ICE + coturn 3478 TCP/UDP + 50000–60000/UDP + IP 直连 52888；mxpyrd = pion/ice + KCP，STUN 与 listen 同号 UDP（默认 9528/UDP）+ Web 网关 9529 的 `/ws`（浏览器↔网关 WS，无 TURN）；我们 = webrtc-rs ICE + coturn 9585/UDP 控制 + 9586/UDP relay + 9585/TCP mxpyrd；域名分工 / ws-wss 判定 / 实测记录 |
 | [调研-Web端L3迁移mxpyrd.md](调研-Web端L3迁移mxpyrd.md) | **Web 端 L3 迁移 mxpyrd（2026-12-28，WP20b）**：CrossDesk Web 客户端（WebRTC + WSS，无 L3 TCP 中继）与 mxpyrd Web 网关（`[web] enable`、`:9529` HTTPS、网关原样转发）调研 → 浏览器只能 WS/WebRTC 承载 → 用 `GET /mxpyrd` WS 载具承载 mxpyrd 原生字节流；帧序（`connect`/`paired`/`relay`/`relay-ack`）、房间键 `sha256("mxpyrd-room-v1\0sglink\0"+token)`、本地 token 回退（410/404/405）、`?l3=mxpyrd|legacy` 开关、旧 `/relay` 何时可删 |
 | [调研-真实STUN-TURN-联调.md](调研-真实STUN-TURN-联调.md) | **真实 coturn ↔ webrtc-rs 联调**：L2 STUN / L4 TURN 成功；F1 TURN URL 9585；F2 multiplex-peer 双 relay 冲突 → relay-threads=2 / 单边 TURN；v7.1 修订 |
@@ -91,7 +92,7 @@
 |---|---|
 | `design/proto/` | **v4 原型**（`remote-v4.html`） |
 | `design/mockups/` | v1/v2 UI 设计稿（9 张 SVG + 8 个 HTML 预览，历史）；**PNG 渲染副本已于 2026-12-27 清理**（见 [调研-文档精简清单](调研-文档精简清单.md) §2，可由 SVG 重建） |
-| `design/live/` | **运行截图唯一入库归档**，运行截图 53 张（编号 05、12、14–26、28–29、31–33、35–39、41、46、50–52、59–61、64–66、70–79、84–90；**已登记缺号 33 个**（编号只增不改、缺号不回头补）：06–11、13、27、30、34、40、42–45、47–49、53–58、62–63、67–69、80–83 —— 见下方「截图缺号登记」；01–04 在 `mockups/`；`41` 为 v3 远程页；`46` 为 Slint 远程页（`47–49` 已精简）；`50–52` 为 Web 客户端；`59–60`、`64–66` 为 Android Rust；`61` 为 Web L3（WebSocket + WebCodecs）；`70` 为 nginx TLS 反代、`71–75` 为 Android 被控端探针、`76–79` 为 S14 被控端抓帧、`84–87` 为 Android 被控多帧/MediaCodec 探针、`88–89` 为 Android 编码码流/首帧、`90` 为 UI 设置-网络页；**下一张 91**） |
+| `design/live/` | **运行截图唯一入库归档**，运行截图 61 张（编号 05、12、14–26、28–29、31–33、35–39、41、46、50–52、59–61、64–66、70–79、84–90、91–98；**已登记缺号 33 个**（编号只增不改、缺号不回头补）：06–11、13、27、30、34、40、42–45、47–49、53–58、62–63、67–69、80–83 —— 见下方「截图缺号登记」；01–04 在 `mockups/`；`41` 为 v3 远程页；`46` 为 Slint 远程页（`47–49` 已精简）；`50–52` 为 Web 客户端；`59–60`、`64–66` 为 Android Rust；`61` 为 Web L3（WebSocket + WebCodecs）；`70` 为 nginx TLS 反代、`71–75` 为 Android 被控端探针、`76–79` 为 S14 被控端抓帧、`84–87` 为 Android 被控多帧/MediaCodec 探针、`88–89` 为 Android 编码码流/首帧、`90` 为 UI 设置-网络页；`91–97` 为 crossdesk 管理台 7 页（线上 9090）、`98` 为 crossdesk Web 客户端连接页（线上 8080）；**下一张 99**） |
 | `archive/` | 归档文档 |
 | `adr/` | 架构决策（0000 模板；0001–0005，含 0004 Android Rust 路线） |
 | `protocol/`、`upstream/` | 线协议 + golden 向量 / 上游 README、LICENSE 参考 |
@@ -106,6 +107,6 @@
 1. **连接/端口以《连接与端口方案-v7》为准**；技术方案/计划以 v4 为底、v5 为全景选型；需求变动先改权威文档。
 2. 旧文档一旦被取代 → 移入 `docs/archive/` 并在 `archive/README.md` 登记。
 3. 不要新增「第 N 版方案」——直接改权威文档（历史交给 git）。
-4. 运行截图统一归档 `docs/design/live/`（`NN-描述.png`；**唯一入库归档、编号只增不改，下一张 91**；已登记缺号见上方「截图缺号登记」，删图后必须同步该登记）；原型放 `docs/design/proto/`；设计稿放 `docs/design/mockups/`。app 目录的 `screenshots/` 只保留 app 自有截图；与 `live/` 逐字节重复的副本不入库（`apps/web-v7/screenshots/` 已随 legacy 冻结移除；`apps/android/screenshots/` 的 14 张重复副本已于 2026-12-27 删除，仅存无副本的 `13-host-frame-multiframe.png`）；截图引用一律写 `docs/design/live/` 的真实文件名，别写会在精简后失效的缩写/区间。
+4. 运行截图统一归档 `docs/design/live/`（`NN-描述.png`；**唯一入库归档、编号只增不改，下一张 99**；已登记缺号见上方「截图缺号登记」，删图后必须同步该登记）；原型放 `docs/design/proto/`；设计稿放 `docs/design/mockups/`。app 目录的 `screenshots/` 只保留 app 自有截图；与 `live/` 逐字节重复的副本不入库（`apps/web-v7/screenshots/` 已随 legacy 冻结移除；`apps/android/screenshots/` 的 14 张重复副本已于 2026-12-27 删除，仅存无副本的 `13-host-frame-multiframe.png`）；截图引用一律写 `docs/design/live/` 的真实文件名，别写会在精简后失效的缩写/区间。
 5. 架构分层、目录、命名、新代码放置以 [架构总览与目录规范.md](架构总览与目录规范.md) + [ADR-0005](adr/0005-工作区目录与命名规范.md) 为准；提交前跑 `./scripts/check-conventions.sh`（只读；`--strict` 将 WARN 视为失败，清理后接入 CI）。
 6. 旧端口/旧服务端文档（`端口映射清单`、`部署-nginx-中继配置`、`自建服务器部署`、`远程与信令配置`、`端口规划-v6`）仅作历史参考，**当前一律以《连接与端口方案 v7》为准**；归档动作见清理清单 P1/P2。

@@ -3,8 +3,14 @@
 # SgLink v8 服务端（packages/domain/sglink-server）—— Docker Compose
 #
 #   9585/TCP  信令 /ws + 自研 TCP 中继 /relay + /api/*   ← 必须对外
+#   9585/UDP  内置 coturn STUN + TURN 控制（v0.6.0+）    ← 需要 L2/L4 才开（--no-tcp，与 9585/TCP 同号不冲突）
+#   9586/UDP  内置 coturn TURN 中继（multiplex-peer）    ← 需要 L4 TURN 才开
 #   9589/TCP  Web 客户端（apps/web-v7）                  ← 建议对外（或交给 nginx/443）
 #   9588/TCP  管理台 + /api/admin/*                      ← 只绑 127.0.0.1（仅本机/内网）
+#
+# v0.6.0 起 STUN/TURN 已并入 sglink-server 镜像/容器，不再需要单独起 coturn 容器；
+# 只要同时设置 SGLINK_TURN_SECRET + SGLINK_TURN_EXTERNAL_IP，entrypoint 就会在容器内
+# 后台拉起 coturn（见 deploy/README.md §1.10）。
 #
 # 用法（在仓库根目录执行；compose 文件自己会去 deploy/ 下找 .env、data/、certs/）：
 #   cp deploy/.env.server.example deploy/.env      # 可选：自定义 token / TURN / 端口
@@ -43,6 +49,10 @@ services:
       - "${SGLINK_WEB_PORT:-9589}:9589"
       # 管理台：只绑宿主机回环，公网看不到（要远程管理请走 SSH 隧道 / nginx + TLS）
       - "127.0.0.1:${SGLINK_ADMIN_PORT:-9588}:9588"
+      # 内置 coturn（v0.6.0+）：STUN + TURN 控制（UDP；--no-tcp，与 9585/TCP 同号不冲突）
+      - "9585:9585/udp"
+      # 内置 coturn：TURN 中继（--multiplex-peer，relay-threads=1 时只占 9586/UDP）
+      - "9586:9586/udp"
 
     environment:
       # ⚠️ 代码里的真实变量名是 SGLINK_DB_PATH（src/config.rs），不是 SGLINK_DB。
@@ -54,6 +64,11 @@ services:
       # 可选：对外通告的 TURN URL（逗号分隔）。留空 → 代码默认值。
       SGLINK_TURN_URLS: "${SGLINK_TURN_URLS:-}"
       SGLINK_TURN_TTL_SECS: "${SGLINK_TURN_TTL_SECS:-}"
+      # 内置 coturn（v0.6.0+）：SGLINK_TURN_SECRET 与 SGLINK_TURN_EXTERNAL_IP 都非空才启动；
+      # 否则只有 sglink-server（不监听 UDP，/api/turn-credentials 503）。
+      SGLINK_TURN_EXTERNAL_IP: "${SGLINK_TURN_EXTERNAL_IP:-}"
+      SGLINK_TURN_REALM: "${SGLINK_TURN_REALM:-}"
+      SGLINK_TURN_RELAY_THREADS: "${SGLINK_TURN_RELAY_THREADS:-}"
       # 说明：sglink-server 目前用 println!/eprintln!，没有 tracing 订阅者 → RUST_LOG 目前不生效，
       # 保留是为了将来接入 tracing 时不用改 compose。
       RUST_LOG: "${RUST_LOG:-info}"
@@ -67,7 +82,8 @@ services:
 
     healthcheck:
       # 三个 listener 都有 GET /health；用 9585（主 listener / 在线设备数来源）。
-      test: ["CMD-SHELL", "curl -fsS http://127.0.0.1:9585/health >/dev/null || exit 1"]
+      # entrypoint 标记了内置 coturn 已启动时，再对 9585/UDP 做一次 STUN Binding。
+      test: ["CMD-SHELL", "curl -fsS http://127.0.0.1:9585/health >/dev/null && { [ ! -f /tmp/sglink-coturn.started ] || turnutils_stunclient -p 9585 127.0.0.1 >/dev/null 2>&1; } || exit 1"]
       interval: 30s
       timeout: 5s
       start_period: 15s

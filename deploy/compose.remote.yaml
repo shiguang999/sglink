@@ -1,8 +1,18 @@
 # SPDX-License-Identifier: AGPL-3.0-or-later
 #
 # SgLink v8 远端部署（192.168.1.100）——容器名与参考站点对齐：
-#   sglink-server : 信令 + 自研 TCP 中继（9585）+ 管理台（9588，仅回环）
+#   sglink-server : 信令 + 自研 TCP 中继（9585/TCP）+ 管理台（9588，仅回环）
+#                   + **内置 coturn（9585/UDP STUN/TURN 控制、9586/UDP TURN 中继）**
 #   sglink-web    : Web 客户端（9589）
+#
+# v0.6.0 起 STUN/TURN 已并入 sglink-server 镜像与容器（同一个 service、同一个镜像）：
+#   - 不再需要单独的 sglink-coturn-multiplex / deploy/coturn/compose.coturn.yaml；
+#     本文件没有、也不应再有第二个 coturn service。旧容器要先停掉删掉释放 UDP 端口：
+#       docker stop sglink-coturn-multiplex && docker rm sglink-coturn-multiplex
+#   - 容器内是否启动 coturn 由 SGLINK_TURN_SECRET + SGLINK_TURN_EXTERNAL_IP 决定：
+#       两个都非空 → 启动；SGLINK_TURN_SECRET 为空 → 不启动（只有 L3，/api/turn-credentials 503）。
+#   - 9585/TCP（sglink-server）与 9585/UDP（coturn --no-tcp）同号不冲突，必须都发布；
+#     9586/UDP 是 multiplex-peer 的中继端口（relay-threads=1 时只占这一个）。
 #
 # 用法（在本机，通过远端 docker daemon）：
 #   export DOCKER_HOST=tcp://192.168.1.100:2375
@@ -11,13 +21,14 @@
 # 说明：
 #   - 两个容器用同一个镜像的**不同 role**：server=all（内部 web 监听不发布），web=web。
 #   - 管理台 9588 只绑 127.0.0.1（远端本机可访问；要对外开放请自行加防火墙/反代）。
-#   - TURN 未在此 compose 中启用：需要先部署 coturn（见 deploy/coturn/），再设置
-#     SGLINK_TURN_SECRET / SGLINK_TURN_URLS 后重启 sglink-server。
+#   - 要 TURN 必配（deploy/.env.remote）：SGLINK_TURN_SECRET、SGLINK_TURN_EXTERNAL_IP、
+#     SGLINK_TURN_URLS（如 stun:api.sglink.jdouzi.net:9585,turn:api.sglink.jdouzi.net:9585?transport=udp）。
+#     需要额外参数时还可设 SGLINK_TURN_REALM（默认 sglink）/ SGLINK_TURN_RELAY_THREADS（默认 1）。
 name: sglink
 
 services:
   sglink-server:
-    image: ${SGLINK_IMAGE:-dockerpush.jdouzi.net/sglink/server:v0.5.0}
+    image: ${SGLINK_IMAGE:-dockerpush.jdouzi.net/sglink/server:v0.6.0}
     container_name: sglink-server
     restart: unless-stopped
     command: ["--role", "all", "--db", "/data/sglink.db"]
@@ -25,24 +36,33 @@ services:
       SGLINK_ADMIN_TOKEN: ${SGLINK_ADMIN_TOKEN:?需要 SGLINK_ADMIN_TOKEN（管理台/管理 API 令牌）}
       SGLINK_TURN_SECRET: ${SGLINK_TURN_SECRET:-}
       SGLINK_TURN_URLS: ${SGLINK_TURN_URLS:-}
+      # coturn --external-ip：客户端可达的宿主 IP（NAT 后写公网/宿主 IP，或 <public>/<local> 两段式）
+      SGLINK_TURN_EXTERNAL_IP: ${SGLINK_TURN_EXTERNAL_IP:-}
+      # 可选：coturn --realm（默认 sglink）/ --relay-threads（默认 1；>1 时还要发布 9587+）
+      SGLINK_TURN_REALM: ${SGLINK_TURN_REALM:-}
+      SGLINK_TURN_RELAY_THREADS: ${SGLINK_TURN_RELAY_THREADS:-}
     ports:
-      - "9585:9585"            # 信令 /ws + WS /relay + /api/* + 原生 mxpyrd 中继（同端口首字节 0x00 分流）
+      - "9585:9585"            # TCP: 信令 /ws + WS /relay + /api/* + 原生 mxpyrd 中继（同端口首字节 0x00 分流）
+      - "9585:9585/udp"        # UDP: 内置 coturn STUN + TURN 控制（--no-tcp，与上面 TCP 同号不冲突）
+      - "9586:9586/udp"        # UDP: 内置 coturn TURN 中继（--multiplex-peer，relay-threads=1）
       - "127.0.0.1:9588:9588"  # 管理台（仅宿主机本机）
     volumes:
       - sglink-data:/data
     stop_signal: SIGINT
+    stop_grace_period: 15s
     healthcheck:
-      test: ["CMD", "curl", "-fsS", "http://127.0.0.1:9585/health"]
+      # 9585/TCP /health；entrypoint 标记了 coturn 已启动时，再对 9585/UDP 做一次 STUN Binding。
+      test: ["CMD-SHELL", "curl -fsS http://127.0.0.1:9585/health >/dev/null && { [ ! -f /tmp/sglink-coturn.started ] || turnutils_stunclient -p 9585 127.0.0.1 >/dev/null 2>&1; } || exit 1"]
       interval: 30s
       timeout: 5s
       retries: 3
-      start_period: 10s
+      start_period: 15s
     logging:
       driver: json-file
       options: { max-size: "20m", max-file: "3" }
 
   sglink-web:
-    image: ${SGLINK_IMAGE:-dockerpush.jdouzi.net/sglink/server:v0.5.0}
+    image: ${SGLINK_IMAGE:-dockerpush.jdouzi.net/sglink/server:v0.6.0}
     container_name: sglink-web
     restart: unless-stopped
     command: ["--role", "web", "--bind-web", "0.0.0.0:9589", "--db", "/tmp/sglink-web.db"]
