@@ -237,9 +237,17 @@ jobs:
     name: github release
     needs: [resolve-version, macos, macos-arm, windows]
     # tag push 一定发版；手动触发时看 publish 输入。
+    # macos-arm（GitHub 的 Apple Silicon runner）经常因容量不足拿不到机器被取消——
+    # 那不该挡发版：只要 x86_64 的 mac 与 windows 成功就出 Release（arm64 有就带、没有就不带）。
     if: >-
-      github.event_name == 'push' ||
-      (github.event_name == 'workflow_dispatch' && github.event.inputs.publish == 'true')
+      always() &&
+      needs.resolve-version.result == 'success' &&
+      needs.macos.result == 'success' &&
+      needs.windows.result == 'success' &&
+      (
+        github.event_name == 'push' ||
+        (github.event_name == 'workflow_dispatch' && github.event.inputs.publish == 'true')
+      )
     runs-on: ubuntu-latest
     timeout-minutes: 15
     steps:
@@ -266,7 +274,7 @@ jobs:
 
             | 平台 | 文件 | 说明 |
             |---|---|---|
-            | macOS arm64 | `SgLink-<ver>-macos-arm64.dmg` / `.zip` | Apple Silicon；未公证，首次右键「打开」 |
+            | macOS arm64 | `SgLink-<ver>-macos-arm64.dmg` / `.zip` | Apple Silicon（GitHub 的 arm64 runner 有容量时才产出）；未公证，首次右键「打开」 |
             | Windows x64 | `SgLink-Setup-<ver>-windows-x64.exe` | 双击安装（per-user，无需管理员），日志 `%LOCALAPPDATA%\SgLink\logs` |
             | Windows x64 | `SgLink-<ver>-windows-x64-portable.zip` | 便携版，解压即用 |
             | macOS x86_64 | `SgLink-<ver>-macos-x86_64.dmg` | 打开 dmg → 拖入 Applications；日志见 app 内 `Contents/MacOS/logs` |
