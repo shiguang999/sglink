@@ -233,6 +233,19 @@ docker compose -f deploy/compose.server.yaml start sglink-v8-server
 - 反代后 **TURN 限速按 nginx 的 IP 计算**（30 次/分钟全站共享）→ 在该层做 `real_ip`/限速，或直接让客户端打 9585 原生端口。
 - 页面用 `?server=https://<host>:443` 指定 API 源（见 `apps/web-v7/app.js` 的 `detectEndpoints()`）。
 
+### 3.1 域名分工（2026-12-28 起）
+
+| 域名 | 端口 | 用途 |
+|---|---|---|
+| `api.sglink.jdouzi.net` | **9585/TCP** ｜ 9585/UDP ｜ 9586/UDP | 接口：信令 `/ws` + 自研中继（mxpyrd 裸 TCP 与 `/mxpyrd` WS 同端口）+ `/api/*`；STUN + TURN 控制（9585/UDP）与 TURN 中继（9586/UDP） |
+| `sglink.jdouzi.net` | 443 → 9589（HTTPS 反代） | **Web 客户端**页面（`https://sglink.jdouzi.net/`） |
+
+- 桌面端「设置 → 网络 → 服务器」默认 `api.sglink.jdouzi.net:9585`；要 TLS 就写 `wss://api.sglink.jdouzi.net:9585`（或 `https://…`）。
+- Web 端（`apps/web-v7/app.js`）在 `*.sglink.jdouzi.net` 页面下默认把接口主机映射成 `api.sglink.jdouzi.net:9585`；`?server=host:port` 可覆盖。
+- **ws / wss 判定**：Rust 端看 endpoint scheme（`wss://`/`https://` ⇒ TLS，裸 `host:port`/`ws://` ⇒ 明文）；Web 端 `secure` = 页面是否 `https:`（或有 `?server=` 的 scheme）。
+  ⚠️ HTTPS 页面（`https://sglink.jdouzi.net`）会被浏览器禁止连明文 `ws://` → 给 Web 用的话，`api.sglink.jdouzi.net:9585` 需要有 TLS 终结（nginx 443 反代到 9585），或让 nginx 把 `/ws`、`/mxpyrd`、`/api/*` 也反代（Web 用 `?server=wss://sglink.jdouzi.net`）。
+
+
 ---
 
 ## 4. 与旧 relay（19090）的区别

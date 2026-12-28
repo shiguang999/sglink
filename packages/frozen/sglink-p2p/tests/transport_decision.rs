@@ -38,7 +38,7 @@ fn srflx_used_when_no_host() {
 #[test]
 fn relay_only_goes_to_relay() {
     let remote = vec![Candidate::new(
-        "sglink.jdouzi.net:443",
+        "api.sglink.jdouzi.net:443",
         CandidateKind::Relay,
     )];
     assert_eq!(decide(&remote), Transport::Relay);
@@ -53,7 +53,7 @@ fn empty_candidates_are_unreachable() {
 fn fallback_uses_relay_after_direct_failure() {
     let remote = vec![
         Candidate::new("192.168.1.10:19222", CandidateKind::Host),
-        Candidate::new("sglink.jdouzi.net:443", CandidateKind::Relay),
+        Candidate::new("api.sglink.jdouzi.net:443", CandidateKind::Relay),
     ];
     // 打洞直连失败后，应回落到中继
     assert_eq!(fallback_after_failure(&remote), Transport::Relay);
@@ -77,7 +77,7 @@ fn signal_messages_roundtrip() {
     let answer = SignalMessage::Answer {
         session: "abc123".into(),
         candidates: vec![Candidate::new(
-            "sglink.jdouzi.net:443",
+            "api.sglink.jdouzi.net:443",
             CandidateKind::Relay,
         )],
     };

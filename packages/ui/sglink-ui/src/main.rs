@@ -32,7 +32,7 @@ use std::time::{Duration, Instant};
 
 /// 生效的信令服务器地址：
 /// - `SGLINK_SERVER_ADDRESS`（调试/测试覆盖，非空时优先）；
-/// - 否则用「设置 → 网络」保存的 `settings.json`（默认 `sglink.jdouzi.net:9585`）。
+/// - 否则用「设置 → 网络」保存的 `settings.json`（默认 `api.sglink.jdouzi.net:9585`）。
 fn effective_server_address(saved: &NetworkSettings) -> String {
     std::env::var("SGLINK_SERVER_ADDRESS")
         .ok()
@@ -386,7 +386,7 @@ fn main() -> Result<(), slint::PlatformError> {
     let code_source: String = id_hex.chars().filter(|c| c.is_ascii_hexdigit()).collect();
     let code_seed = u32::from_str_radix(&code_source[..8.min(code_source.len())], 16).unwrap_or(0);
     window.set_relay_room(format!("{:06}", code_seed % 1_000_000).into());
-    // 信令服务器 = 启动时生效值（SGLINK_SERVER_ADDRESS 或 settings.json；默认 sglink.jdouzi.net:9585）。
+    // 信令服务器 = 启动时生效值（SGLINK_SERVER_ADDRESS 或 settings.json；默认 api.sglink.jdouzi.net:9585）。
     window.set_relay_address(startup_server.as_str().into());
     // 设置 → 网络 表单初值（已保存值 / 当前生效服务器）。
     {
@@ -406,7 +406,7 @@ fn main() -> Result<(), slint::PlatformError> {
     // 蓝牙可用性（仅用于配对/唤醒提示；蓝牙不承载视频流）
     window.set_ble_status(sglink_ble::availability().label().into());
     window.set_account_name(account_name.into());
-    window.set_account_server("已登录 · sglink.jdouzi.net".into());
+    window.set_account_server("已登录 · api.sglink.jdouzi.net".into());
 
     // 远程页：ID/IP 模式切换与连接（P1 先做校验与提示，真实会话在 P2 接远程控制）
     {

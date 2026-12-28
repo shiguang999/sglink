@@ -2,7 +2,7 @@
 //! 设置 → 网络 的本机持久化（`<config_dir>/settings.json`）。
 //!
 //! 与 `ui/main.slint` 设置页「网络」表单一一对应：
-//! - `server_address`：信令服务器地址（默认 `sglink.jdouzi.net:9585`）；
+//! - `server_address`：信令服务器地址（默认 `api.sglink.jdouzi.net:9585`）；
 //! - `connect_mode`：连接方式（`auto` / `lan_only` / `p2p_only` / `relay_only`）；
 //! - `p2p_timeout_secs`：L2 P2P 穿透最多等待秒数（默认 12，范围 `1..=120`）。
 //!
@@ -24,7 +24,7 @@ use std::sync::atomic::{AtomicU64, Ordering};
 use serde::{Deserialize, Serialize};
 
 /// 默认信令服务器（v7 定稿：9585 主入口 = 信令 + 自研 TCP 中继 + STUN/TURN 控制）。
-pub const DEFAULT_SERVER_ADDRESS: &str = "sglink.jdouzi.net:9585";
+pub const DEFAULT_SERVER_ADDRESS: &str = "api.sglink.jdouzi.net:9585";
 /// 默认 L2 P2P 穿透等待秒数（对应 mxpyrd 截图的「P2P 穿透最多等 12 秒」）。
 pub const DEFAULT_P2P_TIMEOUT_SECS: u32 = 12;
 /// P2P 等待秒数下限。
@@ -348,7 +348,7 @@ mod tests {
     #[test]
     fn defaults_match_the_product_defaults() {
         let settings = NetworkSettings::default();
-        assert_eq!(settings.server_address, "sglink.jdouzi.net:9585");
+        assert_eq!(settings.server_address, "api.sglink.jdouzi.net:9585");
         assert_eq!(settings.connect_mode, ConnectMode::Auto);
         assert_eq!(settings.p2p_timeout_secs, 12);
     }
@@ -457,8 +457,8 @@ mod tests {
     #[test]
     fn server_address_reuses_the_link_endpoint_parser_and_normalizes() {
         assert_eq!(
-            validate_server_address("  sglink.jdouzi.net:9585  ").as_deref(),
-            Ok("sglink.jdouzi.net:9585")
+            validate_server_address("  api.sglink.jdouzi.net:9585  ").as_deref(),
+            Ok("api.sglink.jdouzi.net:9585")
         );
         assert_eq!(
             validate_server_address("ws://relay.example.com:9585").as_deref(),

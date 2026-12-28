@@ -470,6 +470,12 @@
       }
     }
 
+    // 正式域名分工：Web 走 https://sglink.jdouzi.net（nginx 反代 9589），
+    // 接口（信令 / 中继 / TURN 凭据）走 api.sglink.jdouzi.net:9585。
+    if (!override && /(^|\.)sglink\.jdouzi\.net$/i.test(host)) {
+      host = 'api.sglink.jdouzi.net';
+    }
+
     const hostPart = hostForUrl(host);
     state.apiHost = hostPart;
     state.apiBase = `${secure ? 'https' : 'http'}://${hostPart}:${port}`;

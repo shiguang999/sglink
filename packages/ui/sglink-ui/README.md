@@ -159,7 +159,7 @@ SgLink 桌面界面（Rust + Slint）：远程 / 互联 / 镜像 / 设置。
 | mxpyrd 截图字段 | 我们 | 说明 |
 | --- | --- | --- |
 | 连接方式（下拉 4 档） | ✅ `net-connect-mode` 0..3 | 自动 / 仅局域网 / 仅 P2P / 仅服务器中转 → `ConnectConfig`（见下） |
-| 服务器（默认 `sglink.jdouzi.net:9585`） | ✅ 可编辑 `net-server-address` | 默认不变；启动时 `SGLINK_SERVER_ADDRESS`（非空）仍可覆盖；保存后新的 ID 连接立即用新地址 |
+| 服务器（默认 `api.sglink.jdouzi.net:9585`） | ✅ 可编辑 `net-server-address` | 默认不变；启动时 `SGLINK_SERVER_ADDRESS`（非空）仍可覆盖；保存后新的 ID 连接立即用新地址 |
 | 本机 ID（9 位数字） | ✅ 只读 `local-id` | 我们由设备密钥派生（9 位字母数字，如 `BD9 360 3B6`），不能手改 |
 | 配对凭据（16 位+） | ✅ 只读 `local-password` | 我们的 6 位连接码（access code）；在「远程」页可重新生成 |
 | 额外 STUN | 灰显「暂未支持」 | STUN 主机由信令服务器主机名推导，无自定义 STUN |
@@ -173,7 +173,7 @@ SgLink 桌面界面（Rust + Slint）：远程 / 互联 / 镜像 / 设置。
 **存储（`src/settings.rs`）**
 
 - `NetworkSettings { server_address: String, connect_mode: Auto|LanOnly|P2pOnly|RelayOnly,
-  p2p_timeout_secs: u32 }`；默认 `sglink.jdouzi.net:9585` / `Auto` / `12`。
+  p2p_timeout_secs: u32 }`；默认 `api.sglink.jdouzi.net:9585` / `Auto` / `12`。
 - `settings_path(config_dir)` → `<config_dir>/settings.json`；`NetworkSettings::load`：
   文件不存在 → 默认值（**不创建**）；读取失败 / JSON 损坏 → 默认值 + `log_warn!`；
   单字段非法（服务器地址无效、连接方式未知、超时越界 / 类型不对）→ **该字段**回退默认值
@@ -338,8 +338,8 @@ SgLink 桌面界面（Rust + Slint）：远程 / 互联 / 镜像 / 设置。
   ```
   2026-12-27 09:31:02.418 INFO  [身份] 已加载设备身份：/Users/me/.config/sglink/identity.key
   2026-12-27 09:31:02.421 INFO  启动 sglink-ui 0.1.0（macos aarch64）；设备 ID：BD93603B6；配置目录：/Users/me/.config/sglink；日志：/Applications/SgLink.app/Contents/MacOS/logs/sglink-ui-20261227.log
-  2026-12-27 09:31:03.007 INFO  [信令] 已注册在线：BD93603B6 @ sglink.jdouzi.net:9585
-  2026-12-27 09:31:20.515 INFO  [远程] 开始 ID 连接：BD93603B6 → 246813579（服务器 sglink.jdouzi.net:9585；回落 L1 局域网 → L2 P2P → L3 TCP 中继 → L4 TURN 中继）
+  2026-12-27 09:31:03.007 INFO  [信令] 已注册在线：BD93603B6 @ api.sglink.jdouzi.net:9585
+  2026-12-27 09:31:20.515 INFO  [远程] 开始 ID 连接：BD93603B6 → 246813579（服务器 api.sglink.jdouzi.net:9585；回落 L1 局域网 → L2 P2P → L3 TCP 中继 → L4 TURN 中继）
   2026-12-27 09:31:23.902 INFO  [远程] 连接成功：目标 246813579，已连接：TCP 中继（尝试 3 级），建连耗时 3387 ms
   2026-12-27 09:34:05.117 INFO  [远程] 连接已断开：对端已关闭连接（对端 246 813 579，会话时长 161.2 秒，收到 4837 帧）
   ```
@@ -404,8 +404,8 @@ WP18a 真机验证（本机 macOS x86_64，`target/debug/sglink-ui`，运行约 
 2026-12-27 10:07:49.788 INFO  启动 sglink-ui 0.1.0（macos x86_64）；设备 ID：7A49D8420；配置目录：/Users/…/.config/sglink；日志：/…/target/debug/logs/sglink-ui-20261227.log
 2026-12-27 10:07:49.788 INFO  [身份] 已加载连接码：/Users/…/.config/sglink/access.code（值不写日志）
 2026-12-27 10:07:50.439 INFO  [LAN] 监听 0.0.0.0:9587 失败：i/o error: Address already in use (os error 48)；5 秒后重试（不影响 ID 信令）
-2026-12-27 10:07:50.695 INFO  [信令] 启动在线保活与入站接入：sglink.jdouzi.net:9585（设备 ID 7A49D8420）
-2026-12-27 10:07:53.723 INFO  [信令] 注册/保持在线失败（sglink.jdouzi.net:9585）：link error: websocket error: WebSocket protocol error: Handshake not finished；5 秒后重试
+2026-12-27 10:07:50.695 INFO  [信令] 启动在线保活与入站接入：api.sglink.jdouzi.net:9585（设备 ID 7A49D8420）
+2026-12-27 10:07:53.723 INFO  [信令] 注册/保持在线失败（api.sglink.jdouzi.net:9585）：link error: websocket error: WebSocket protocol error: Handshake not finished；5 秒后重试
 ```
 
 （该次运行时本机 9587 已被另一个进程占用（`Address already in use`，是错误日志路径的实证，
