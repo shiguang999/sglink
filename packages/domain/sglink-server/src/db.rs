@@ -64,6 +64,39 @@ CREATE TABLE IF NOT EXISTS devices (
     PRIMARY KEY (user_id, device_id)
 );
 CREATE INDEX IF NOT EXISTS devices_last_seen_at ON devices(last_seen_at);
+
+CREATE TABLE IF NOT EXISTS announcements (
+    id           INTEGER PRIMARY KEY AUTOINCREMENT,
+    title        TEXT NOT NULL,
+    body         TEXT NOT NULL,
+    status       TEXT NOT NULL CHECK(status IN ('draft', 'published')),
+    revision     INTEGER NOT NULL DEFAULT 1,
+    created_at   INTEGER NOT NULL,
+    updated_at   INTEGER NOT NULL,
+    published_at INTEGER
+);
+
+CREATE TABLE IF NOT EXISTS risk_rules (
+    id         INTEGER PRIMARY KEY AUTOINCREMENT,
+    scope      TEXT NOT NULL,
+    target     TEXT NOT NULL,
+    reason     TEXT NOT NULL DEFAULT '',
+    expires_at INTEGER,
+    created_by TEXT NOT NULL,
+    created_at INTEGER NOT NULL,
+    UNIQUE (scope, target)
+);
+
+CREATE TABLE IF NOT EXISTS admin_audit (
+    id          INTEGER PRIMARY KEY AUTOINCREMENT,
+    ts          INTEGER NOT NULL,
+    admin       TEXT NOT NULL,
+    action      TEXT NOT NULL,
+    target      TEXT NOT NULL,
+    detail      TEXT NOT NULL DEFAULT '',
+    request_ref TEXT
+);
+CREATE INDEX IF NOT EXISTS admin_audit_ts ON admin_audit(ts);
 ";
 
 /// Persistent account row without credentials (safe to serialize/log).
@@ -193,6 +226,117 @@ pub(crate) struct StoreCounts {
     pub devices: u64,
     /// Sessions whose `expires_at` is still in the future.
     pub active_sessions: u64,
+}
+
+/// Rows created since a given instant (used for "今日新增" on the overview).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) struct StoreNewCounts {
+    /// Accounts created at or after the cutoff.
+    pub users: u64,
+    /// Devices first registered at or after the cutoff.
+    pub devices: u64,
+}
+
+/// Admin console announcement row.
+#[derive(Debug, Clone, Serialize)]
+pub(crate) struct AnnouncementRecord {
+    /// Stable numeric id.
+    pub id: i64,
+    /// Short title (plain text).
+    pub title: String,
+    /// Body (plain text).
+    pub body: String,
+    /// `draft` or `published`.
+    pub status: String,
+    /// Optimistic-lock revision, incremented on every successful write.
+    pub revision: u64,
+    /// Unix seconds when the row was created.
+    pub created_at: u64,
+    /// Unix seconds of the last write.
+    pub updated_at: u64,
+    /// Unix seconds when it was (last) published; `None` while it is a draft.
+    pub published_at: Option<u64>,
+}
+
+/// Why an announcement write was rejected.
+#[derive(Debug)]
+pub(crate) enum AnnouncementWriteError {
+    /// The announcement does not exist (anymore).
+    NotFound,
+    /// Another admin wrote it first; the caller's revision is stale.
+    RevisionConflict {
+        /// The revision currently stored.
+        current_revision: u64,
+    },
+    /// Any other storage failure.
+    Store(StoreError),
+}
+
+impl From<StoreError> for AnnouncementWriteError {
+    fn from(error: StoreError) -> Self {
+        Self::Store(error)
+    }
+}
+
+impl From<rusqlite::Error> for AnnouncementWriteError {
+    fn from(error: rusqlite::Error) -> Self {
+        Self::Store(error.into())
+    }
+}
+
+/// One manual risk rule (currently only the `device` scope is enforced).
+#[derive(Debug, Clone, Serialize)]
+pub(crate) struct RiskRuleRecord {
+    /// Stable numeric id.
+    pub id: i64,
+    /// Rule scope (`device`).
+    pub scope: String,
+    /// Target device id.
+    pub target: String,
+    /// Operator-supplied reason.
+    pub reason: String,
+    /// Unix seconds when the rule stops applying; `None` means no expiry.
+    pub expires_at: Option<u64>,
+    /// Who created the rule (admin username or `bearer`).
+    pub created_by: String,
+    /// Unix seconds when the rule was last written.
+    pub created_at: u64,
+}
+
+/// One admin audit row. Never contains passwords, tokens or request bodies.
+#[derive(Debug, Clone, Serialize)]
+pub(crate) struct AuditRecord {
+    /// Stable numeric id.
+    pub id: i64,
+    /// Unix seconds of the action.
+    pub ts: u64,
+    /// Admin identity (`username` or `bearer`).
+    pub admin: String,
+    /// Action key such as `announcement.create`.
+    pub action: String,
+    /// Affected object (device id, announcement id, ...).
+    pub target: String,
+    /// Free-form details (never secrets).
+    pub detail: String,
+    /// Optional caller-supplied request reference.
+    pub request_ref: Option<String>,
+}
+
+/// Admin view of a login session. The token hash is intentionally not exposed.
+#[derive(Debug, Clone, Serialize)]
+pub(crate) struct AdminSessionRecord {
+    /// Account the session belongs to.
+    pub user_id: i64,
+    /// Owner email.
+    pub email: String,
+    /// Owner username.
+    pub username: String,
+    /// Unix seconds when the session was created.
+    pub created_at: u64,
+    /// Unix seconds when the session expires.
+    pub expires_at: u64,
+    /// Unix seconds of the last use.
+    pub last_used_at: u64,
 }
 
 /// SQLite-backed store shared by the signaling and admin listeners.
@@ -579,6 +723,329 @@ impl Store {
         rows.collect::<Result<Vec<_>, _>>().map_err(Into::into)
     }
 
+    /// Rows created at or after `since` (UTC day cutoff for "今日新增").
+    pub(crate) fn counts_since(&self, since: u64) -> Result<StoreNewCounts, StoreError> {
+        let conn = self.lock();
+        let users = conn.query_row(
+            "SELECT COUNT(*) FROM users WHERE created_at >= ?1",
+            [since as i64],
+            |row| row.get::<_, i64>(0),
+        )?;
+        let devices = conn.query_row(
+            "SELECT COUNT(*) FROM devices WHERE created_at >= ?1",
+            [since as i64],
+            |row| row.get::<_, i64>(0),
+        )?;
+        Ok(StoreNewCounts {
+            users: timestamp(users),
+            devices: timestamp(devices),
+        })
+    }
+
+    /// All login sessions (active and expired), most recently used first. Only
+    /// public account fields and timestamps are returned; the token hash stays
+    /// inside the database.
+    pub(crate) fn admin_list_sessions(&self) -> Result<Vec<AdminSessionRecord>, StoreError> {
+        let conn = self.lock();
+        let mut statement = conn.prepare(
+            "SELECT s.user_id, u.email, u.username, s.created_at, s.expires_at, s.last_used_at
+             FROM sessions s JOIN users u ON u.id = s.user_id
+             ORDER BY s.last_used_at DESC, u.id ASC",
+        )?;
+        let rows = statement.query_map([], |row| {
+            Ok(AdminSessionRecord {
+                user_id: row.get(0)?,
+                email: row.get(1)?,
+                username: row.get(2)?,
+                created_at: timestamp(row.get(3)?),
+                expires_at: timestamp(row.get(4)?),
+                last_used_at: timestamp(row.get(5)?),
+            })
+        })?;
+        rows.collect::<Result<Vec<_>, _>>().map_err(Into::into)
+    }
+
+    /// All announcements, newest first.
+    pub(crate) fn admin_list_announcements(&self) -> Result<Vec<AnnouncementRecord>, StoreError> {
+        let conn = self.lock();
+        let mut statement = conn.prepare(
+            "SELECT id, title, body, status, revision, created_at, updated_at, published_at
+             FROM announcements ORDER BY updated_at DESC, id DESC",
+        )?;
+        let rows = statement.query_map([], announcement_from_row)?;
+        rows.collect::<Result<Vec<_>, _>>().map_err(Into::into)
+    }
+
+    /// One announcement by id.
+    pub(crate) fn admin_get_announcement(
+        &self,
+        id: i64,
+    ) -> Result<Option<AnnouncementRecord>, StoreError> {
+        self.lock()
+            .query_row(
+                "SELECT id, title, body, status, revision, created_at, updated_at, published_at
+                 FROM announcements WHERE id = ?1",
+                [id],
+                announcement_from_row,
+            )
+            .optional()
+            .map_err(Into::into)
+    }
+
+    /// Insert a new announcement (`status` must be `draft` or `published`).
+    pub(crate) fn admin_create_announcement(
+        &self,
+        title: &str,
+        body: &str,
+        status: &str,
+        now: u64,
+    ) -> Result<AnnouncementRecord, StoreError> {
+        let conn = self.lock();
+        let published_at = (status == "published").then_some(now);
+        conn.execute(
+            "INSERT INTO announcements (title, body, status, revision, created_at, updated_at, published_at)
+             VALUES (?1, ?2, ?3, 1, ?4, ?4, ?5)",
+            params![
+                title,
+                body,
+                status,
+                now as i64,
+                published_at.map(|value| value as i64)
+            ],
+        )?;
+        let id = conn.last_insert_rowid();
+        conn.query_row(
+            "SELECT id, title, body, status, revision, created_at, updated_at, published_at
+             FROM announcements WHERE id = ?1",
+            [id],
+            announcement_from_row,
+        )
+        .map_err(Into::into)
+    }
+
+    /// Update an announcement when `expected_revision` still matches. Bumps
+    /// the revision on success; returns [`AnnouncementWriteError`] otherwise.
+    #[allow(clippy::too_many_arguments)]
+    pub(crate) fn admin_update_announcement(
+        &self,
+        id: i64,
+        title: &str,
+        body: &str,
+        status: &str,
+        expected_revision: u64,
+        now: u64,
+    ) -> Result<AnnouncementRecord, AnnouncementWriteError> {
+        let conn = self.lock();
+        let current: Option<u64> = conn
+            .query_row(
+                "SELECT revision FROM announcements WHERE id = ?1",
+                [id],
+                |row| row.get::<_, i64>(0),
+            )
+            .optional()?
+            .map(timestamp);
+        let Some(current_revision) = current else {
+            return Err(AnnouncementWriteError::NotFound);
+        };
+        if current_revision != expected_revision {
+            return Err(AnnouncementWriteError::RevisionConflict { current_revision });
+        }
+        let published_at: Option<i64> = conn.query_row(
+            "SELECT CASE WHEN ?2 = 'published' THEN COALESCE(published_at, ?3) ELSE NULL END
+             FROM announcements WHERE id = ?1",
+            params![id, status, now as i64],
+            |row| row.get(0),
+        )?;
+        let changed = conn.execute(
+            "UPDATE announcements
+             SET title = ?1, body = ?2, status = ?3, revision = revision + 1,
+                 updated_at = ?4, published_at = ?5
+             WHERE id = ?6 AND revision = ?7",
+            params![
+                title,
+                body,
+                status,
+                now as i64,
+                published_at,
+                id,
+                expected_revision as i64
+            ],
+        )?;
+        if changed == 0 {
+            // The lock is held for the whole function, so this is defensive.
+            return Err(AnnouncementWriteError::RevisionConflict { current_revision });
+        }
+        conn.query_row(
+            "SELECT id, title, body, status, revision, created_at, updated_at, published_at
+             FROM announcements WHERE id = ?1",
+            [id],
+            announcement_from_row,
+        )
+        .map_err(Into::into)
+    }
+
+    /// Delete an announcement when `expected_revision` still matches.
+    pub(crate) fn admin_delete_announcement(
+        &self,
+        id: i64,
+        expected_revision: u64,
+    ) -> Result<(), AnnouncementWriteError> {
+        let conn = self.lock();
+        let current: Option<u64> = conn
+            .query_row(
+                "SELECT revision FROM announcements WHERE id = ?1",
+                [id],
+                |row| row.get::<_, i64>(0),
+            )
+            .optional()?
+            .map(timestamp);
+        let Some(current_revision) = current else {
+            return Err(AnnouncementWriteError::NotFound);
+        };
+        if current_revision != expected_revision {
+            return Err(AnnouncementWriteError::RevisionConflict { current_revision });
+        }
+        conn.execute("DELETE FROM announcements WHERE id = ?1", [id])?;
+        Ok(())
+    }
+
+    /// All manual risk rules, newest first.
+    pub(crate) fn admin_list_risk_rules(&self) -> Result<Vec<RiskRuleRecord>, StoreError> {
+        let conn = self.lock();
+        let mut statement = conn.prepare(
+            "SELECT id, scope, target, reason, expires_at, created_by, created_at
+             FROM risk_rules ORDER BY created_at DESC, id DESC",
+        )?;
+        let rows = statement.query_map([], risk_rule_from_row)?;
+        rows.collect::<Result<Vec<_>, _>>().map_err(Into::into)
+    }
+
+    /// Insert or replace the rule for `(scope, target)`.
+    pub(crate) fn admin_upsert_risk_rule(
+        &self,
+        scope: &str,
+        target: &str,
+        reason: &str,
+        expires_at: Option<u64>,
+        created_by: &str,
+        now: u64,
+    ) -> Result<RiskRuleRecord, StoreError> {
+        let conn = self.lock();
+        conn.execute(
+            "INSERT INTO risk_rules (scope, target, reason, expires_at, created_by, created_at)
+             VALUES (?1, ?2, ?3, ?4, ?5, ?6)
+             ON CONFLICT(scope, target) DO UPDATE SET
+                 reason = excluded.reason,
+                 expires_at = excluded.expires_at,
+                 created_by = excluded.created_by,
+                 created_at = excluded.created_at",
+            params![
+                scope,
+                target,
+                reason,
+                expires_at.map(|value| value as i64),
+                created_by,
+                now as i64
+            ],
+        )?;
+        conn.query_row(
+            "SELECT id, scope, target, reason, expires_at, created_by, created_at
+             FROM risk_rules WHERE scope = ?1 AND target = ?2",
+            params![scope, target],
+            risk_rule_from_row,
+        )
+        .map_err(Into::into)
+    }
+
+    /// Remove the rule for `(scope, target)`; returns whether one existed.
+    pub(crate) fn admin_delete_risk_rule(
+        &self,
+        scope: &str,
+        target: &str,
+    ) -> Result<bool, StoreError> {
+        let removed = self.lock().execute(
+            "DELETE FROM risk_rules WHERE scope = ?1 AND target = ?2",
+            params![scope, target],
+        )?;
+        Ok(removed > 0)
+    }
+
+    /// Whether a device rule currently blocks `device_id`.
+    pub(crate) fn device_is_restricted(
+        &self,
+        device_id: &str,
+        now: u64,
+    ) -> Result<bool, StoreError> {
+        Ok(self.lock().query_row(
+            "SELECT EXISTS(
+                 SELECT 1 FROM risk_rules
+                 WHERE scope = 'device' AND target = ?1
+                   AND (expires_at IS NULL OR expires_at > ?2)
+             )",
+            params![device_id, now as i64],
+            |row| row.get::<_, bool>(0),
+        )?)
+    }
+
+    /// Append an audit row. `detail`/`request_ref` must never contain secrets.
+    pub(crate) fn admin_audit(
+        &self,
+        now: u64,
+        admin: &str,
+        action: &str,
+        target: &str,
+        detail: &str,
+        request_ref: Option<&str>,
+    ) -> Result<(), StoreError> {
+        self.lock().execute(
+            "INSERT INTO admin_audit (ts, admin, action, target, detail, request_ref)
+             VALUES (?1, ?2, ?3, ?4, ?5, ?6)",
+            params![
+                now as i64,
+                admin,
+                action,
+                target,
+                detail,
+                request_ref.filter(|value| !value.is_empty())
+            ],
+        )?;
+        Ok(())
+    }
+
+    /// Most recent audit rows, newest first.
+    pub(crate) fn admin_list_audit(&self, limit: usize) -> Result<Vec<AuditRecord>, StoreError> {
+        let conn = self.lock();
+        let mut statement = conn.prepare(
+            "SELECT id, ts, admin, action, target, detail, request_ref
+             FROM admin_audit ORDER BY ts DESC, id DESC LIMIT ?1",
+        )?;
+        let rows = statement.query_map([limit as i64], |row| {
+            Ok(AuditRecord {
+                id: row.get(0)?,
+                ts: timestamp(row.get(1)?),
+                admin: row.get(2)?,
+                action: row.get(3)?,
+                target: row.get(4)?,
+                detail: row.get(5)?,
+                request_ref: row.get(6)?,
+            })
+        })?;
+        rows.collect::<Result<Vec<_>, _>>().map_err(Into::into)
+    }
+
+    /// Delete every device registration row whose `device_id` matches, across
+    /// all owners. Used by the device-data cleanup action after the caller has
+    /// checked that the device is offline. Returns the number of rows removed.
+    pub(crate) fn admin_delete_devices_by_device_id(
+        &self,
+        device_id: &str,
+    ) -> Result<u64, StoreError> {
+        let removed = self
+            .lock()
+            .execute("DELETE FROM devices WHERE device_id = ?1", [device_id])?;
+        Ok(timestamp(removed as i64))
+    }
+
     fn lock(&self) -> MutexGuard<'_, Connection> {
         self.conn
             .lock()
@@ -605,6 +1072,31 @@ fn device_from_row(row: &rusqlite::Row<'_>) -> rusqlite::Result<DeviceRecord> {
         created_at: timestamp(row.get(5)?),
         updated_at: timestamp(row.get(6)?),
         last_seen_at: timestamp(row.get(7)?),
+    })
+}
+
+fn announcement_from_row(row: &rusqlite::Row<'_>) -> rusqlite::Result<AnnouncementRecord> {
+    Ok(AnnouncementRecord {
+        id: row.get(0)?,
+        title: row.get(1)?,
+        body: row.get(2)?,
+        status: row.get(3)?,
+        revision: timestamp(row.get(4)?),
+        created_at: timestamp(row.get(5)?),
+        updated_at: timestamp(row.get(6)?),
+        published_at: row.get::<_, Option<i64>>(7)?.map(timestamp),
+    })
+}
+
+fn risk_rule_from_row(row: &rusqlite::Row<'_>) -> rusqlite::Result<RiskRuleRecord> {
+    Ok(RiskRuleRecord {
+        id: row.get(0)?,
+        scope: row.get(1)?,
+        target: row.get(2)?,
+        reason: row.get(3)?,
+        expires_at: row.get::<_, Option<i64>>(4)?.map(timestamp),
+        created_by: row.get(5)?,
+        created_at: timestamp(row.get(6)?),
     })
 }
 

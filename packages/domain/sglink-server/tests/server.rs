@@ -244,17 +244,26 @@ async fn all_role_serves_health_and_pages() {
             "admin {path} content-type: {:?}",
             reply.header("content-type")
         );
-        // The placeholder was replaced by the real v2 console; the
-        // title and the admin API references must be present.
+        // The placeholder was replaced by the v2 console: an HTML shell whose
+        // same-origin static assets drive the admin API (asset calls are
+        // asserted below and in v2.rs).
         assert!(
             reply.body.contains("SgLink 管理台"),
             "admin console title missing at {path}"
         );
         assert!(
-            reply.body.contains("/api/admin/stats"),
-            "admin console does not reference the admin API at {path}"
+            reply.body.contains(r#"src="/admin/assets/admin.js""#)
+                && reply.body.contains(r#"href="/admin/assets/admin.css""#),
+            "admin console does not reference its static assets at {path}"
         );
     }
+    let admin_js = http_get(admin, "/admin/assets/admin.js").await;
+    assert_eq!(admin_js.status, 200);
+    assert!(
+        admin_js.body.contains("/api/admin/session")
+            && admin_js.body.contains("/api/admin/overview"),
+        "admin console script does not reference the admin API"
+    );
     let health = http_get(admin, "/health").await;
     assert_eq!(health.status, 200);
     let body = health.json();

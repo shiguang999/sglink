@@ -5,9 +5,11 @@
 use std::sync::Arc;
 use std::time::{Duration, Instant};
 
+use crate::admin_auth::AdminAuth;
 use crate::config::{Role, ServerConfig, ServerOptions};
 use crate::db::{Store, StoreError};
 use crate::relay::{MxpyrdRuntime, RelayHub};
+use crate::resources::ResourceSampler;
 use crate::signal::SignalHub;
 use crate::turn::TurnRuntime;
 
@@ -34,6 +36,10 @@ pub(crate) struct AppState {
     pub(crate) role: Role,
     /// Admin API bearer token; `None` disables `/api/admin/*` with 503.
     pub(crate) admin_token: Option<String>,
+    /// 管理台账号密码登录 + Cookie 会话 + 登录失败限速（仅内存）。
+    pub(crate) admin: Arc<AdminAuth>,
+    /// Linux `/proc` 采样器（CPU/内存/网络/fd）；其它平台返回「未采集」。
+    pub(crate) resources: Arc<ResourceSampler>,
     /// TURN credentials runtime (secret, URLs, TTL, rate limiter).
     pub(crate) turn: Arc<TurnRuntime>,
     /// Login session lifetime.
@@ -64,6 +70,8 @@ impl AppState {
                 .admin_token
                 .clone()
                 .filter(|token| !token.is_empty()),
+            admin: Arc::new(AdminAuth::from_options(options)),
+            resources: Arc::new(ResourceSampler::new()),
             turn: Arc::new(TurnRuntime::from_options(options)),
             session_ttl: options.session_ttl,
             legacy_relay: options.legacy_relay,

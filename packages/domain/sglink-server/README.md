@@ -2,8 +2,8 @@
 
 # sglink-server
 
-> SgLink Rust 服务端 **v2（WP4b + WP9a）**：**9585/TCP 信令 + 自研 TCP 中继 + 账号 / 设备 / TURN 凭据 API**，**9588 管理 API + 简易管理台**，**9589 真 Web 客户端（WP9a，纯静态页面 + 9585 API CORS）**，一个二进制按角色启动；账号 / 会话 / 设备持久化到 **SQLite**。
-> 对应 [连接与端口方案 v7](../../../docs/连接与端口方案-v7-四级回落.md)、[开发计划 v8 · WP4/WP4b/WP9a](../../../docs/计划-v8-实施计划.md)、[技术框架选型 v5 §3.5](../../../docs/技术框架选型-v5-全平台与音视频.md)、[Web 客户端 README](../../../apps/web-v7/README.md)。
+> SgLink Rust 服务端 **v2（WP4b + WP9a）**：**9585/TCP 信令 + 自研 TCP 中继 + 账号 / 设备 / TURN 凭据 API**，**9588 管理台（7 页，账号密码 + Cookie 会话 / Bearer token）+ 管理 API**，**9589 真 Web 客户端（WP9a，纯静态页面 + 9585 API CORS）**，一个二进制按角色启动；账号 / 会话 / 设备持久化到 **SQLite**。
+> 对应 [连接与端口方案 v7](../../../docs/deploy/连接与端口方案-v7-四级回落.md)、[开发计划 v8 · WP4/WP4b/WP9a](../../../docs/ai/计划-v8-实施计划.md)、[技术框架选型 v5 §3.5](../../../docs/ai/技术框架选型-v5-全平台与音视频.md)、[Web 客户端 README](../../../apps/web-v7/README.md)。
 > 许可：AGPL-3.0-or-later。
 
 ## 1. 这一版做了什么
@@ -12,7 +12,7 @@
 |---|---|---|---|
 | **9585/TCP** | 信令 + 自研 TCP 中继（v7 L3）+ 账号/设备/TURN API | `--role signal`；`relay` 是它的别名 | `GET /`（路由表）、`GET /health`、`GET /ws`、`GET /relay?token=...`、`POST /api/relay-token`、`POST /api/auth/register`、`POST /api/auth/login`、`GET /api/auth/me`、`POST /api/auth/logout`、`GET/POST /api/devices`、`GET /api/devices/{id}`、`POST /api/turn-credentials` |
 | **9585/TCP（同端口复用）** | **原生 mxpyrd 中继**（WP19a/WP19f，裸 TCP 帧：首字节 `0x00` 分流 → mxpyrd；HTTP/WS 照旧） | 默认 `--bind-relay-tcp same` | 与上一行同一监听；`register/connect/paired/relay/relay-to/join/status` |
-| **9588/TCP** | 管理台 + 管理 API | `--role admin` | `GET /`、`GET /admin`（同一管理台 HTML）、`GET /health`、`GET /api/admin/stats`、`GET /api/admin/users`、`GET /api/admin/devices`（后三者需 admin token） |
+| **9588/TCP** | 管理台（7 页）+ 管理 API | `--role admin` | 页面 `/`、`/admin`、`/admin/{overview,resources,data,risk,announcements,settings,about,login}`（同一份 HTML，公开壳）；资源 `/admin/assets/{admin.css,admin.js,favicon.svg}`；`GET /health`；API `/api/admin/*`（登录/总览/资源/设置/用户/设备/会话/公告/风控/设备数据/审计，需 Cookie 会话或 Bearer token） |
 | **9589/TCP** | Web 客户端（真页面，WP9a） | `--role web` | `GET /`、`GET /app`（Web 客户端 HTML）、`GET /app.js`、`GET /app.css`、`GET /styles.css`（别名）、`GET /favicon.svg`、`GET /health` |
 
 - **TLS 由 nginx 终止**；本进程只监听明文 HTTP/WS（`ws://`），公网对应 `wss://`。
@@ -20,8 +20,8 @@
 - **9585/TCP 同端口复用（WP19f）**：同一监听按**首字节**分流 —— `0x00` 是 mxpyrd 的 4 字节长度前缀（帧 ≤ 64 KiB），其余按 HTTP/WS 交给 axum。于是 **9585/TCP = ID 注册 + 信令 `/ws` + 自研中继（mxpyrd）+ API**，与 mxpyrd/crossdesk 参考的端口模型一致。9585 的 `GET /relay?token=…`（WebSocket 载具）仍保留给未迁移的旧客户端；两者共享 `RelayLoad`：WS 会话在 mxpyrd `status.n` 里计 1 次（一个配对会话计一次）。
 - **9586/UDP = STUN/TURN**（coturn，独立容器，见 `deploy/coturn/`）——9586 不再用于 TCP 中继。
 - `--bind-relay-tcp <same|IP:PORT|off>` / `SGLINK_BIND_RELAY_TCP`（默认 `same` = 复用 9585/TCP；`IP:PORT` = 独立裸 TCP 监听；`off` 关闭）；`SGLINK_RELAY_MAX_SESSIONS` 并发上限（0=不限）；`SGLINK_RELAY_PROTO=mxpyrd|legacy` 仅独立 `sglink-relay` 二进制用。
-- **SQLite 持久化**：`users` / `sessions` / `devices` 三张表；重启后账号、会话、设备仍在。**在线设备表与 relay token 表仍在内存**（重启即丢，见 §7）。
-- 兼容 v1（WP4）：原有 9585 信令 / `/relay` / `/api/relay-token` / 三个 `/health` 行为不变；9588 占位页已换成真实管理台，9589 占位页已换成真实 Web 客户端（`apps/web-v7/`，WP9a）；v1 的测试保留，其中涉及 9588/9589 页面文案的断言随页面替换更新。
+- **SQLite 持久化**：`users` / `sessions` / `devices` + 管理台新增的 `announcements` / `risk_rules` / `admin_audit`；重启后账号、会话、设备、公告、风控规则与审计仍在。**在线设备表、relay token 表、管理台 Cookie 会话与登录失败计数在内存**（重启即丢，见 §7）。
+- 兼容 v1（WP4）：原有 9585 信令 / `/relay` / `/api/relay-token` / 三个 `/health` 行为不变；9588 管理台已改为 7 页壳 + 静态资源（登录 / 总览 / 资源 / 数据 / 风控 / 公告 / 设置 / 关于），9589 占位页已换成真实 Web 客户端（`apps/web-v7/`，WP9a）；v1 的测试保留，其中涉及 9588/9589 页面文案的断言随页面替换更新。
 - v7 里 **9585/UDP 的 STUN/TURN 控制**、**9586/UDP 的 TURN 中继**（coturn multiplex-peer 补丁）不在本 crate；本 crate 只按 coturn REST 约定**签发临时凭据**（§6）。9587/TCP+UDP 是客户端侧（被控端局域网直连），也不在服务端。
 
 ## 2. 构建 / 启动
@@ -78,14 +78,18 @@ cargo run -p sglink-server -- --help
 | 含义 | CLI | 环境变量 | 默认值 |
 |---|---|---|---|
 | SQLite 数据库文件 | `--db <PATH>` | `SGLINK_DB_PATH` | `sglink.db`（相对工作目录；`:memory:` 支持） |
-| 管理 API token | —（仅 env） | `SGLINK_ADMIN_TOKEN` | 未设置 → 管理 API 关闭（`503 admin_disabled`） |
+| 管理 API token（脚本 Bearer） | —（仅 env） | `SGLINK_ADMIN_TOKEN` | 未设置 → 该凭据不可用 |
+| 管理台登录用户名 | —（仅 env） | `SGLINK_ADMIN_USERNAME` | 与密码同时设置才启用账号密码登录 |
+| 管理台登录密码 | —（仅 env） | `SGLINK_ADMIN_PASSWORD` | 不 trim；只保存在内存 |
+| 管理台 Cookie 会话有效期（秒） | —（仅 env） | `SGLINK_ADMIN_SESSION_TTL_SECS` | `28800`（8 小时；允许 1–604800） |
 | TURN REST 共享密钥 | —（仅 env） | `SGLINK_TURN_SECRET` | 未设置 → TURN 凭据关闭（`503 turn_disabled`） |
 | TURN URLs（逗号分隔） | `--turn-urls <CSV>` | `SGLINK_TURN_URLS` | `turn:9586?transport=udp` |
 | TURN 凭据默认 TTL（秒） | `--turn-ttl-secs <N>` | `SGLINK_TURN_TTL_SECS` | `600`（允许 1–3600） |
 | 登录会话有效期（秒） | `--session-ttl-secs <N>` | `SGLINK_SESSION_TTL_SECS` | `2592000`（30 天） |
 
 - CLI 支持 `--flag value` 与 `--flag=value` 两种写法。`--help` / `--version` 由二进制在解析前处理。
-- **密钥只从环境变量读取**（`SGLINK_ADMIN_TOKEN` / `SGLINK_TURN_SECRET`），不接受 CLI 参数，避免出现在进程列表 / shell history 里；推荐 ≥32 字节随机串（例如 `openssl rand -hex 32`）。环境变量值首尾空白会被 trim，空值视为未设置。
+- **密钥只从环境变量读取**（`SGLINK_ADMIN_TOKEN` / `SGLINK_TURN_SECRET` / `SGLINK_ADMIN_PASSWORD`），不接受 CLI 参数，避免出现在进程列表 / shell history 里；推荐 ≥32 字节随机串（例如 `openssl rand -hex 32`）。除密码外，环境变量值首尾空白会被 trim，空值视为未设置；**`SGLINK_ADMIN_PASSWORD` 不 trim**（首尾空格可能是有意的），空字符串视为未设置。
+- **管理台凭据**：`SGLINK_ADMIN_USERNAME` + `SGLINK_ADMIN_PASSWORD` 两个都设才启用浏览器账号密码登录；只设其一不启用（启动时打印提示）；`SGLINK_ADMIN_TOKEN` 与它们互相独立，可同时存在（推荐：浏览器用账号密码，脚本用 Bearer）。三者全未设置 → `/api/admin/*` 返回 `503 admin_disabled`。详见 §10.2。
 - `--role` 只绑定它自己的 listener；其余 bind 配置被忽略（但仍会校验格式）。DB 在所有角色下都会打开（即使 `--role web`）。
 - `--role relay` 等价于 `--role signal`：v7 里中继与信令共用一个 9585/TCP listener，`/ws` 与 `/relay` 始终同时提供。
 - 地址必须是 `IP:PORT` 形式（不支持主机名，如 `localhost:9585`）；测试/本地可用 `127.0.0.1:0` 拿临时端口。
@@ -97,7 +101,7 @@ cargo run -p sglink-server -- --help
 ### 2.2 库 API（给集成测试 / 嵌入方）
 
 - [`ServerConfig`]：v1 的 6 个字段（`role`、三个 bind、`relay_token_ttl`、`relay_pair_timeout`），**字段集未变**，旧的结构体字面量继续可编译。
-- [`ServerOptions`]：v2 的 `db_path` / `admin_token` / `turn_secret` / `turn_urls` / `turn_ttl` / `session_ttl`，实现 `Default`（默认值同 §2.1 的二进制默认）。
+- [`ServerOptions`]：v2 的 `db_path` / `admin_token` / `admin_username` / `admin_password` / `admin_session_ttl` / `turn_secret` / `turn_urls` / `turn_ttl` / `session_ttl` / `legacy_relay`，实现 `Default`（默认值同 §2.1 的二进制默认）；`Debug` 对 `admin_token` / `admin_password` / `turn_secret` 打码。
 - `RunningServer::start_with(config, options)`：显式传入两套设置（二进制与 `tests/v2.rs` 使用）。
 - `RunningServer::start(config)`：v1 兼容入口，从当前进程环境读取 v2 设置；**当 `SGLINK_DB_PATH` 未设置时 DB 默认 `:memory:`**（避免库调用方/测试在工作目录留下 `sglink.db`）。要落盘请设 `SGLINK_DB_PATH` 或改用 `start_with`。二进制走 `ServerOptions::from_sources`，默认是 `sglink.db`。
 - `ServerOptions::from_sources(args, env)` 一次性解析 v1 + v2；`ServerConfig::from_sources(args, env)` 保留旧签名（也接受 v2 参数但丢弃 v2 值）。
@@ -378,49 +382,118 @@ WebSocket，**JSON 文本帧**，每条客户端消息得到一条服务端回�
 
 > 非法 token 仍会完成 WS 升级（HTTP 101），随后收到错误文本帧并被 Close；`?token` 缺失则是握手 HTTP 400。
 
-## 10. 9588 管理 API + 管理台
+## 10. 9588 管理台 + 管理 API
 
-### 10.1 鉴权
+### 10.1 管理台页面（9588）
 
-- `SGLINK_ADMIN_TOKEN` 未设置/为空 → **`/api/admin/*` 全部返回 `503 {"ok":false,"error":"admin_disabled","message":"..."}`**（管理台 HTML 与 `/health` 仍 200；页面本身不含数据）。设置了但请求没带/带错 token → `401 {"ok":false,"error":"admin_unauthorized"}`，带 `WWW-Authenticate: Bearer realm="sglink-admin"`。
-- 接受两种请求头（任一匹配即可）：`Authorization: Bearer <token>` 或 `X-Admin-Token: <token>`。比较用常量时间逐字节比较。token 只在环境变量里（无 CLI 参数、无默认值、不落库、不打印日志）。
-- 简单请求头认证无会话/过期/轮换：token 是共享静态密钥；没有多管理员账号、角色、审计。修改 token 需重启进程。
+- 源文件拆为 `src/admin/web/{index.html,admin.css,admin.js,favicon.svg}`，`pages.rs` 用 `include_str!` 内嵌（无构建、无框架、无外部 CDN/字体/图片）。`/`, `/admin`, `/admin/`, `/admin/{overview,resources,data,risk,announcements,settings,about,login}` 都返回同一份 HTML；JS 按 `location.pathname` 显示对应 section（`/admin` 等价 `/admin/overview`）。未知路径（如 `/admin/nope`、`/does-not-exist`）404。静态资源：`/admin/assets/admin.css`、`/admin/assets/admin.js`、`/admin/assets/favicon.svg`（`Cache-Control: no-cache`）。
+- 视觉：深海军蓝侧栏（分组导航：监控 / 管理 / 系统）+ 浅色内容区 + 白色卡片；窄屏表格横滚；≤900px 侧栏变为顶部横滚导航。图标为内联 SVG，文案中文。
+- 页面壳**公开且不含数据**；登录后 JS 先 `GET /api/admin/session`，未登录显示登录视图（账号密码），成功后停留在原页面加载数据。401 时回到登录视图；503 时显示「管理 API 未启用」提示并禁用登录表单；`login_enabled:false` 时提示配置账号密码（Bearer 仍可供脚本使用）。
+- 安全头：HTML 与资源带 `X-Content-Type-Options: nosniff`、`Referrer-Policy: no-referrer`；HTML 另带 `Cache-Control: no-store` 与收紧后的 CSP：
+  `default-src 'self'; script-src 'self'; style-src 'self'; connect-src 'self'; img-src 'self' data:; font-src 'self'; base-uri 'none'; form-action 'self'; frame-ancestors 'none'`
+  （**无 `'unsafe-inline'`**，无内联脚本/样式）。页面不嵌入 `SGLINK_ADMIN_TOKEN`，JS 不构造 `Authorization` 头、不读取/保存 token；数据全部用 `textContent` / DOM API 渲染，不拼 `innerHTML`。`localStorage` 只保存刷新偏好（`sglink.admin.prefs`）。
+- 7 个页面：
+  - **运行概览** `/admin/overview`：6 张指标卡（在线设备 + 在线连接、中继会话、注册账号、登记设备、账号会话、运行时长 + 版本）；「未采集」区（今日/昨日日活、首次直连率、活动远控会话 = `—` / 未采集）与统计口径；设备在线表（在线/离线/全部分段 + 计数、搜索、平台/版本筛选、排序 last_seen/device_id/online + 升降序、分页 10/50/100/200、展开详情：名称/平台/版本/用户 ID/账号/邮箱/登记与更新时间/最近活跃/连接数）；活动会话说明（P2P/LAN 不可见，中继数来自 RelayLoad）。
+  - **服务器资源** `/admin/resources`：CPU（整机 % + 服务进程 %）、内存（可用/总量 + 进程 RSS，进度条为已用比例）、网络（入/出 bit/s + 网卡）、信令容量（连接数；上限未设 → `—`；fd 打开/软上限）、中继与运行信息、采样时间。非 Linux 平台或无权限读取 → `—` 并显示「未采集」；首次采样无速率（`null`）。
+  - **数据管理** `/admin/data`：4 张汇总（用户/登记设备/在线设备/未过期账号会话）；标签页：用户（搜索、分页）、登记设备（搜索、在线/平台/版本筛选、分页）、账号会话（状态筛选、分页）、设备数据请求（查询 / 导出 JSON / 清理）；下方「最近管理操作」审计（最近 20 条）。
+  - **风控管理** `/admin/risk`：汇总（手动规则、生效中、登录失败数、已锁定 IP）；添加设备限制（设备 ID / 时长 1h–30d / 备注）；规则表（生效中/已过期、到期时间、备注、创建人、解除）；登录失败限速与 TURN 限速说明。
+  - **公告管理** `/admin/announcements`：左列表 + 右编辑器；新建/保存草稿/保存修改/发布/撤回/删除；revision 乐观锁（409 时提示并刷新）；标题 + 纯文本正文；显示状态、修订、时间。
+  - **设置** `/admin/settings`：只读展示接入与会话、管理员安全、ICE/TURN（生效端点、原始 URL、warnings）、中继；**管理偏好（仅本浏览器）**：自动刷新开关 + 间隔 5/10/15/30/60 秒（`localStorage`；默认关闭；页面不可见时暂停；只作用于概览/资源/数据/风控/公告）；「运行时机配置 + 重启生效」说明。
+  - **关于** `/admin/about`：版本、许可证 AGPL-3.0-or-later、源码/文档/Web 客户端说明、运行信息；**无检查更新/安装更新**（无签名校验更新器）。
+- 全局顶栏：当前页标题、刷新状态（最近刷新时间 / 失败原因）、手动刷新按钮、当前管理员 / 「Bearer 认证」标记、退出登录。默认手动刷新。
 
-### 10.2 `GET /api/admin/stats`
+### 10.2 鉴权：账号密码 Cookie 会话 + Bearer token
 
-```json
-{
-  "ok": true,
-  "users": 2,
-  "devices": 3,
-  "online_devices": 1,
-  "active_sessions": 2,
-  "turn_configured": true,
-  "admin_configured": true,
-  "role": "all",
-  "time": 1766574000,
-  "uptime_secs": 42
-}
-```
+| 凭据 | 环境变量 | 说明 |
+|---|---|---|
+| 账号密码登录 | `SGLINK_ADMIN_USERNAME` + `SGLINK_ADMIN_PASSWORD` | 两个都设且非空才启用；缺一个不启用（启动打印提示） |
+| 管理会话有效期 | `SGLINK_ADMIN_SESSION_TTL_SECS` | 默认 28800 秒（8 小时）；允许 1–604800（168 小时）；超界启动报错 |
+| 脚本 Bearer token | `SGLINK_ADMIN_TOKEN` | 接受 `Authorization: Bearer <token>` 或 `X-Admin-Token: <token>`；与账号密码互不依赖 |
 
-- `users`：账号总数；`devices`：全部已注册设备数（所有用户）；`online_devices`：**本进程**信令在线设备数；`active_sessions`：`expires_at > now` 的会话数；`turn_configured` / `admin_configured`：对应密钥是否配置；`time` / `uptime_secs`。
-- **多进程注意**：`online_devices` 来自本进程内存。`--role all` 或单进程同时挂 9585+9588 时准确；`--role signal` 与 `--role admin` 拆进程时，admin 进程看不到 signal 进程的在线表，`online_devices` 恒为 0（后续需共享状态 / 查询 signal）。用户、设备、会话数来自共享 SQLite（分进程时也一致，DB 文件需可并发访问）。
-- **`online_devices` 与设备 `online` 都是未认证的 WS 在线表推断**（见 §5.4 / §8）。
+- **两者都没配** → 所有 `/api/admin/*` 返回 `503 admin_disabled`（页面壳与 `/health` 仍 200）。**只配 Bearer token** → 账号密码登录被禁用：`POST /api/admin/login` 返回 `503 admin_login_disabled`，未登录的 `GET /api/admin/session` 返回 401 且 body 带 `login_enabled:false`；Bearer 照常可用。**只配账号密码** → 浏览器可用；Bearer 请求 401。
+- 密码只从环境变量读取、**不 trim**，只存在内存（`AdminAuth` 存 SHA-256 摘要，仅用于常量时间比较；不是 at-rest KDF）；不写 SQLite、不出现在任何 API 响应、不打印日志。`ServerOptions` 的 `Debug` 已对 `admin_token` / `admin_password` / `turn_secret` 打码。用户名比较也先 SHA-256（不泄漏长度）；用户名/密码比较均常量时间、两个都比较。
 
-### 10.3 `GET /api/admin/users`
+**登录 / 会话 / CSRF**
 
-`{"ok":true,"users":[{"id":1,"email":"alice@example.com","username":"Alice","created_at":1766574000,"device_count":2,"active_sessions":1}]}`（按 `id` 升序；**从不返回密码哈希**；`active_sessions` 只计未过期会话）。
+- `POST /api/admin/login` JSON `{username,password}`（body ≤ 4096 字节）→ `200 {ok:true, username, expires_at, csrf_token}` + `Set-Cookie: sglink_admin_session=<opaque>; HttpOnly; SameSite=Strict; Path=/; Max-Age=<ttl>`。经 HTTPS 反代（请求带 `X-Forwarded-Proto: https`）时追加 `; Secure`；本机明文 HTTP 不加。错误凭据 → `401 invalid_credentials`（不区分用户名/密码哪个错）。
+- 会话保存在进程内存（token → {username, expires_at, csrf}；最多 128 个，满时淘汰最早过期；重启即失效）。`csrf_token` 每个会话独立随机（32 字节 hex），与 cookie 值不同。
+- `GET /api/admin/session`：Cookie → `{ok:true, auth_method:"session", username, expires_at, csrf_token, login_enabled, token_configured, server_version, role}`；Bearer → `auth_method:"bearer"`、`csrf_token:null`、`username:null`；未登录 → `401 admin_unauthorized`（body 带 `login_enabled` / `token_configured` 供登录页提示）。`GET /api/admin/data-session` 返回 `{csrf_token, username, expires_at}`（crossdesk 命名，等价；Bearer 时 csrf 为 null）。
+- `POST /api/admin/logout`：撤销当前 cookie 会话并 `Set-Cookie` `Max-Age=0`；属于 Cookie 写请求，需要 CSRF。
+- **CSRF**：所有 Cookie 认证的写请求（POST）必须带 `Content-Type: application/json` 和 `X-SGLINK-CSRF: <csrf_token>`，否则 `403 invalid_csrf`（content-type 不符 → `415 invalid_content_type`）。Bearer 认证的请求不需要 CSRF。所有写接口都接受 Bearer。
+- **登录限速**：同一 TCP 对端 IP 15 分钟内失败 5 次，或全站 15 分钟内失败 20 次 → 登录返回 `429 too_many_login_attempts` + `Retry-After` + `{retry_after}`（秒）。成功后**不清零**失败计数（滑动窗口自然过期）；来源只认 TCP peer，不看 `X-Forwarded-For`。阈值是 `admin_auth.rs` 的常量（改需改代码）；对「导出/清理的二次密码校验」不共享该限速器（已知限制）。
+- 旧行为保留：缺失/错误凭据 → `401 admin_unauthorized` + `WWW-Authenticate: Bearer realm="sglink-admin"`；两种请求头任一匹配即可；比较常量时间。
 
-### 10.4 `GET /api/admin/devices`
+### 10.3 API 清单
 
-`{"ok":true,"devices":[{ ...device 字段（user_id, device_id, name, platform, app_version, created_at, updated_at, last_seen_at）, "email":"alice@example.com", "username":"alice", "online":true}]}`（按 `last_seen_at DESC, device_id ASC`）。`online` 是实时 WS 在线推断；同样不泄露密码哈希。
+**认证 / 会话**
 
-### 10.5 管理台页面（`GET /`、`GET /admin`，9588）
+| 方法 · 路径 | 用途 |
+|---|---|
+| `POST /api/admin/login` | 账号密码登录（限速）；成功 Set-Cookie |
+| `POST /api/admin/logout` | 退出（Cookie 写，需 CSRF）；清 Cookie |
+| `GET /api/admin/session` | 当前身份 + CSRF + 版本/角色；未登录 401 |
+| `GET /api/admin/data-session` | 当前会话 CSRF（cookie 会话） |
 
-- 单文件内联 HTML/CSS/JS，**无外部 CDN / 字体 / 图片**；响应头带 `Content-Security-Policy`（`default-src 'self'`、内联 script/style、`connect-src 'self'`、`frame-ancestors 'none'`）、`X-Content-Type-Options: nosniff`、`Referrer-Policy: no-referrer`、`Cache-Control: no-store`。
-- 页面：admin token 输入框（`type=password`，**只保存在 JS 变量里，不写 localStorage/sessionStorage、不写 cookie**）+「连接 / 刷新」按钮；用 `Authorization: Bearer` 拉 `/api/admin/stats`、`/api/admin/users`、`/api/admin/devices`；展示 4 张统计卡（用户数 / 设备数 / 在线设备数 / 活跃会话）与用户、设备两张表；401 / 503 / 网络错误显示在状态栏；全部用 `textContent` 渲染（不用 `innerHTML` 插数据，避免 XSS）。
-- 页面公开可访问（不含数据），数据只在 token 校验通过后经管理 API 返回；**生产请让 9588 走 nginx TLS**（否则 token 明文过网）。
-- v1 的“占位”文案已替换为真实管理台（`tests/server.rs` 中对应的 title 断言随之更新为 `SgLink 管理台` + `/api/admin/stats` 引用）。
+**页面数据（GET，Cookie 或 Bearer）**
+
+| 方法 · 路径 | 说明 |
+|---|---|
+| `GET /api/admin/overview` | 指标 + 设备在线分页。query：`device_filter=online\|offline\|all`（默认 online；`--role admin` 时默认 all）、`device_search`（设备 ID/名称/用户名/邮箱）、`device_platform`、`device_version`、`device_sort=last_seen\|device_id\|online`（默认 last_seen）、`device_order=asc\|desc`（默认 desc）、`device_limit`（默认 50，1–200）、`device_offset`。返回：`stats{online_devices, online_connections, signal_available, relay_sessions{current,max}\|null, users, devices, active_account_sessions, uptime_secs, role, server_version, turn{configured,urls,ttl_secs,rate_limit_per_min}, today_new_users, today_new_devices, day_started_at, day_timezone:"UTC", daily_active{available:false,today:null,yesterday:null}, connection_quality{available:false}}`、`device_counts{online,offline,all}`、`devices[]{device_id,online,connections,user_id,owner_username,owner_email,name,platform,app_version,created_at,updated_at,last_seen_at}`、`devices_page{limit,offset,total}`、`device_client_filters{platforms,versions}`（来自 devices 表全部记录，不受筛选影响）、`signal_available`。未登记但在线的 ID 只填 `device_id/online/connections`（其余 null）。非法参数 → `400 invalid_request`。 |
+| `GET /api/admin/resources` | `supported, platform, cpu_percent, process_cpu_percent, memory_available_bytes, memory_total_bytes, process_rss_bytes, network_rx_bps, network_tx_bps`（**bit/s**）`, interface, fd_open, fd_limit, connections, connection_limit`（恒为 null：本版本无信令连接上限）`, relay_sessions, signal_available, role, uptime_secs, sampled_at`。Linux 读 `/proc/stat`（整机 CPU）、`/proc/self/schedstat`（进程 CPU ns，回退 `/proc/self/stat` 假设 USER_HZ=100）、`/proc/meminfo`、`/proc/self/status`、`/proc/net/dev`（取流量最大的非 lo 网卡）、`/proc/self/fd`、`/proc/self/limits`；CPU/网络为两次采样差值，**首次为 null**（不是 0）；非 Linux 平台主机字段为 null 且 `supported:false`。`--role admin` → `signal_available:false`、`connections:null`、`relay_sessions:null`。 |
+| `GET /api/admin/settings` | 只读生效配置：`server{version,role,uptime_secs,legacy_relay,relay_token_ttl_secs,relay_pair_timeout_secs,account_session_ttl_secs}`、`admin{token_configured,password_login_enabled,session_ttl_secs,login_limit_per_ip,login_limit_global,login_window_secs}`、`turn{configured,urls,ttl_secs,rate_limit_per_min,endpoints,warnings}`、`relay{enabled,sessions}`、`sources_note`。**不返回 secret/token 值**；无运行时写入（P2）。 |
+| `GET /api/admin/sessions` | 账号登录会话列表（**不含 token hash**）：`sessions[]{user_id,email,username,created_at,expires_at,last_used_at}, total, limit, offset, now`；query `user_id`、`status=active\|expired`、`limit`(≤200)、`offset`。 |
+| `GET /api/admin/users` | 兼容旧返回 + query `search`（邮箱/用户名/ID）、`sort=id\|created_at\|email\|username\|devices\|sessions`、`order=asc\|desc`（默认 asc）、`limit`(≤200)、`offset`；无 `limit` 时返回全部（旧脚本行为）。响应新增 `total/limit/offset`。 |
+| `GET /api/admin/devices` | 兼容旧字段（device 字段 + `email` + `username` + `online`，新增 `connections`）+ query `search`、`online=true\|false`、`platform`、`version`、`sort=last_seen\|device_id\|online`、`order`、`limit`、`offset`。无参数仍返回全部已登记设备（不含未登记在线 ID）。 |
+| `GET /api/admin/stats` | 旧字段不变，新增 `online_connections`、`relay_sessions`、`server_version`。 |
+| `GET /api/admin/audit?limit=` | 最近审计记录：`audit[]{id,ts,admin,action,target,detail,request_ref}`（默认 50，最多 200）。写入点：公告增删改、设备限制增删、设备数据导出/清理。不保存密码/token/请求体；detail 里只有 scope/status/计数/请求编号。 |
+
+**公告 `GET/POST /api/admin/announcements`**（POST 为 Cookie 写，需 CSRF）
+
+- `GET` → `{ok:true, announcements:[{id,title,body,status,revision,created_at,updated_at,published_at}], total}`（`updated_at DESC, id DESC`）。
+- `POST` JSON `{action, ...}`：
+  - `create {title, body?, status?:"draft"|"published"}`：标题非空 ≤240 字节，正文 ≤8000 字节。
+  - `update {id, revision, title?, body?, status?}`：乐观锁；revision 不匹配 → `409 stale_announcement` + `current_revision`。
+  - `publish {id, revision}` / `unpublish {id, revision}`：均使 revision +1；发布保留原 `published_at`，撤回清空。
+  - `delete {id, revision}` → `{ok:true, deleted:id}`。
+- 错误：`400 invalid_title|invalid_body|invalid_status|invalid_request|invalid_action`，`404 announcement_not_found`，`409 stale_announcement`。
+- **客户端下发尚未实现**：没有 `GET /api/announcements`、没有 WS 推送，桌面/Web 客户端也还没有公告 UI（P2）；当前公告仅管理员可见。
+
+**风控 `GET/POST /api/admin/risk`**（POST 为 Cookie 写，需 CSRF）
+
+- `GET` → `{ok:true, now, rules:[{id,scope,target,reason,expires_at,created_by,created_at}], login_protection{failures_in_window,locked_ips,per_ip_limit,global_limit,window_secs}, turn_rate_limit_per_min, enforced_scope:"device"}`。
+- `POST` `{action:"restrict"|"clear", scope?:"device", target, duration_seconds?(60–2592000，默认 86400), reason?(≤500 字节)}`。`restrict` 是 `(scope,target)` upsert；`clear` 幂等返回 `{removed:bool}`。**目前只强制 `device` 范围**：未过期的 device 规则会让 9585 `/ws` `register` 返回 `{"type":"error","code":"device_restricted","op":"register"}`（`signal.rs` 注册前查库）；其它 scope → `400 unsupported_scope`。管理员登录限速与 TURN 30/min/IP 是进程内自动保护，本页只读展示。
+- `target` 复用 `validate_device_id`（非空 ≤128 字节、无空白/控制字符）。
+
+**设备数据请求 `POST /api/admin/device-data/{query,export,cleanup}`**（Cookie 写，需 CSRF；Bearer 不需）
+
+- 通用 body：`{device_id, request_ref?(≤128 字节), admin_password?, ...}`；`device_id` 同 `/ws` 规则。
+- `query`：只读查询（POST 但只读）→ `{ok:true, request_ref, summary{device_id, queried_at, found, online, connections, registrations[]{user_id,username,email,name,platform,app_version,created_at,updated_at,last_seen_at}, note}}`。服务器只保存登记信息，**没有设备端历史数据**。
+- `export`：需 `human_verified:true`，且启用账号密码登录时必须再次提供正确的 `admin_password`；成功 → `{ok:true, exported_at, exported_by, request_ref, data:summary}`（前端另存为 JSON 文件）并写审计 `device_data.export`。错误：`400 human_verification_required`、`403 reauth_required|invalid_admin_password`。
+- `cleanup`：`scope=history|history_and_identity`、`confirm_device_id` 必须与 `device_id` 完全一致、启用密码登录时需要 `admin_password`；`history` 是**有说明的空操作**（服务器无历史表，`removed_devices:0`）；`history_and_identity` 删除该 `device_id` 在所有账号下的 `devices` 登记行，但设备仍有 `/ws` 连接时返回 `409 device_online`。写审计 `device_data.cleanup`。错误：`400 invalid_scope|confirmation_mismatch`、`409 device_online`。
+- Bearer 调用：不要求 CSRF；未配置账号密码的部署没有可复核的密码，导出/清理直接放行（token 即唯一管理员凭据）。
+
+**兼容性**：`/api/admin/stats|users|devices` 的旧字段与旧认证方式保留；新增字段均为追加。`/api/admin/*` 只在 9588 提供（9585 上 404）。
+
+### 10.4 数据模型（SQLite 新表，`CREATE TABLE IF NOT EXISTS` 兼容旧库）
+
+| 表 | 字段 | 用途 |
+|---|---|---|
+| `announcements` | `id INTEGER PK AUTOINCREMENT, title, body, status CHECK(draft\|published), revision, created_at, updated_at, published_at` | 公告 + 乐观锁 |
+| `risk_rules` | `id, scope, target, reason, expires_at, created_by, created_at, UNIQUE(scope,target)` | 手动设备限制 |
+| `admin_audit` | `id, ts, admin, action, target, detail, request_ref` + `ts` 索引 | 管理操作审计（不存密钥） |
+
+- 旧库启动时自动补建新表（`db.rs::SCHEMA` 在 `Store::open` 执行）；无版本号迁移框架。
+- 内存：`AdminAuth`（Cookie 会话 + 登录失败滑窗）、`ResourceSampler`（上一次 CPU/网络采样）、`SignalHub`、`RelayHub` / `RelayLoad`、admin token。重启清空。
+- **没有** `daily_stats` / `connection_stats` / `server_settings` 表：日活、连接质量、运行时设置写入仍未实现（P2）。
+
+### 10.5 数据口径（不造假）
+
+- 在线设备 = `SignalHub` 中已注册的不同 `device_id`（同 ID 多连接只算 1）；在线连接 = 所有 `/ws` 连接数。
+- 中继会话 = `RelayLoad.current()/max()`（9585 WS `/relay` 与 mxpyrd 共享）；未启用 mxpyrd → `relay_sessions:null`，页面显示 `—`。
+- 账号会话 = `sessions.expires_at > now` 的登录会话数，**不是远控会话**。
+- 今日新增 = `created_at >= UTC 当日 00:00`（服务端没有时区配置，页面写「UTC 日」）。
+- 日活、首次直连率、活动远控会话列表：**未采集**（`daily_active.available=false`），页面显示 `—` 与说明，不估算、不造数。
+- `--role admin` / `web` 没有信令状态：`signal_available:false`、`online_devices / online_connections / relay_sessions` 为 null，页面提示使用 `--role all`（旧 `GET /api/admin/stats` 的 `online_devices` 仍为数字 0 以兼容旧脚本）。
 
 ### 10.6 9589 Web 客户端（WP9a，真页面）
 
@@ -444,7 +517,7 @@ WebSocket，**JSON 文本帧**，每条客户端消息得到一条服务端回�
 |---|---|
 | **9585/TCP 信令 WSS `/ws`** | ✅ 明文 WS `/ws`（TLS 由 nginx 终止），设备注册 / 查找 / 信号转发 / 断开清理 |
 | **9585/TCP 自研 TCP 中继 `/relay`（L3）** | ✅ 同端口 `/relay`，短时一次性 token 配对，双向转发二进制帧 |
-| **9588/TCP 管理台** | ✅ 真实管理台 HTML + 管理 API（`/api/admin/stats|users|devices`，admin token 保护）+ `/health` |
+| **9588/TCP 管理台** | ✅ 7 页管理台（账号密码登录 + Cookie 会话 + CSRF；Bearer 兼容）+ 管理 API（overview/resources/settings/users/devices/sessions/announcements/risk/device-data/audit）+ `/health` |
 | **9589/TCP Web 客户端** | ✅ 真 Web 客户端（登录/设备/WebRTC 会话，`apps/web-v7/`）+ 静态资源 + `/health`；L2 已与 `sglink-flow` 示例互通验证（`tests/web.rs` + headless Chrome） |
 | 账号（邮箱+用户名）/ 会话 / 设备档案 | ✅ SQLite + Argon2id + Bearer 会话 + 设备 upsert/列表/查询 |
 | TURN 临时凭据（REST 风格） | ✅ `POST /api/turn-credentials`（HMAC-SHA1，公开+限速，需 `SGLINK_TURN_SECRET`） |
@@ -487,34 +560,43 @@ cargo clippy -p sglink-server --all-targets -- -D warnings
 cargo fmt -p sglink-server -- --check
 ```
 
-**共 34 个测试**（v1/v2 32 个保留 + WP9a 新增 2 个）：
+**共 55 个测试**（集成 42 + 单元 13）：
 
 - `tests/config.rs`（7 个，纯单测）：v1 默认值/优先级/别名/非法值 6 个 + v2 `ServerOptions`（env/CLI 优先级、token/secret 只来自 env、URL 校验、TTL 范围、默认值）1 个。
 - `tests/server.rs`（9 个，v1 端到端，全部保留）：health / 页面（9588 断言更新为真实管理台标题 + API 引用，9589 断言更新为真实 Web 客户端标题 `SgLink · Web 客户端` + `/app.js`/`/app.css` 引用）、角色 listener、WS 信令全部语义与错误码、relay 配对/转发/TTL/超时/一次性。使用 `RunningServer::start`（默认 `:memory:` DB，不落盘）。
-- `tests/v2.rs`（9 个，新端到端，均用临时/内存库、`127.0.0.1:0`）：
+- `tests/v2.rs`（10 个，新端到端，均用临时/内存库、`127.0.0.1:0`）：
   1. `auth_register_login_me_and_validation`：注册 201/token/用户视图；`/me`；邮箱/用户名大小写不敏感登录；错密码/未知账号 401；重复邮箱/用户名（含大小写）409；非法输入 400；被拒绝的注册不产生账号。
   2. `sessions_expire_and_logout`：logout 只撤销当前会话、重复 logout 401、登出后仍可重新登录。
   3. `sessions_expire_after_the_configured_ttl`：1 秒 TTL 会话先有效后过期（401），账号仍可重新登录。
   4. `devices_are_owned_upserted_and_validated`：注册/更新保留字段、`id` 别名、仅见自己的设备、他人设备 404、跨用户同 `device_id` 隔离、输入校验。
   5. `admin_api_requires_token_and_reports_stats_users_and_devices`：Bearer / `X-Admin-Token` / 缺/错 token；统计；用户/设备列表无密码哈希；WS 在线 → `online_devices` 与设备 `online` 变化，断开归零；admin API 不在 9585。
-  6. `admin_console_is_self_contained_and_admin_api_can_be_disabled`：`/`、`/admin` 页面含 token 输入框与三个 API 调用、无外部 URL、CSP 头；未配置 token 时三个 API 503 `admin_disabled`；`/health`、9589 真 Web 客户端标题、9585 health 不变。
+  6. `admin_console_is_self_contained_and_admin_api_can_be_disabled`：9 个 `/admin*` 页面路径都返回同一管理台壳并引用 `/admin/assets/admin.js`/`admin.css`（无内联脚本/样式、不嵌入 admin token）；`/admin/assets/*` 资源内容与 `text/javascript`/`text/css` 类型；JS 引用 session/login/overview/resources 等 API 且不含 `Authorization`；未配置任何凭据时 11 个 `/api/admin/*` GET + login 均 503 `admin_disabled`；未知 `/admin/nope` 404；`/health`、9589 真 Web 客户端标题、9585 health 不变。
   7. `turn_credentials_match_coturn_rest_hmac_and_ttl`：已知 secret 独立 HMAC 校验、默认/自定义 name、`device_id`、TTL 范围、1 秒凭据过期、非法输入、405；纯函数已知向量与过期边界。
   8. `turn_endpoint_is_disabled_without_secret_and_rate_limited`：未配置 secret 503；30 次后 429 + `Retry-After`，限速先于 body 校验。
   9. `sqlite_state_survives_a_server_restart`：临时文件库（含嵌套目录）重启；旧 token / 密码 / 设备 / 统计 / 唯一约束保留；直接读库确认 Argon2 哈希、token 哈希、无明文。
+- `tests/admin.rs`（8 个，管理台改版新增，内存库 + `127.0.0.1:0`）：
+  1. `admin_password_login_session_overview_and_read_models`：未登录 401；错凭据 401；登录成功 cookie 属性（HttpOnly/SameSite=Strict/Path，明文 HTTP 无 Secure，`X-Forwarded-Proto: https` 才有 Secure）+ CSRF；session/data-session；overview 的在线/离线/全部、搜索/平台/版本筛选、排序、分页、`device_counts`、`daily_active.available=false`、未登记在线设备为 null 字段；resources 字段；settings 只读且不回显 secret；stats/users/devices/sessions 的旧字段兼容与 query 参数；非法参数 400。真实种子：注册账号 + 登记设备 + 一条 WS 在线设备。
+  2. `admin_write_requires_csrf_and_logout_clears_the_session`：Cookie 写缺 CSRF / 错 CSRF → 403 `invalid_csrf`；非 JSON → 415；CSRF 正确可写；Bearer 写不需 CSRF、`X-Admin-Token` 仍可用；logout 需 CSRF、清 cookie、旧 cookie 失效、重新登录可用。
+  3. `admin_bearer_only_deployment_disables_password_login_but_keeps_token`：只配 token → login 503 `admin_login_disabled`、session 401 带 `login_enabled:false`、Bearer 读写照常；只配用户名不配密码 → 仍 `admin_disabled`。
+  4. `admin_login_is_rate_limited_after_five_failures`：5 次失败后第 6 次（即使密码正确）429 + `Retry-After`/`retry_after`；`/api/admin/risk` 报告 `failures_in_window=5`、`locked_ips=1`。
+  5. `admin_announcements_crud_validation_and_optimistic_lock`：标题/正文/状态校验；create/update/publish/unpublish/delete；stale revision → 409 + `current_revision`；发布保留 `published_at`、撤回清空；审计记录。
+  6. `admin_device_risk_rules_block_and_unblock_ws_registration`：scope/target/duration/action 校验；restrict 后 9585 `/ws` register 返回 `device_restricted`；clear 后可注册；clear 幂等；审计。
+  7. `admin_device_data_query_export_cleanup`：query 的 CSRF/参数；summary 真实登记数据；export 需 `human_verified` + 再次输入密码（缺/错密码 403）；cleanup 的确认/范围校验、`history` 空操作说明、在线设备 409、离线后删除登记行；审计记录与不回显密码。
+  8. `admin_env_options_parse_and_debug_redacts_secrets`：`SGLINK_ADMIN_USERNAME/PASSWORD/SESSION_TTL_SECS` 解析、密码不 trim、`Debug` 对 token/password 打码、TTL 上下界。
 - `tests/web.rs`（2 个，WP9a 新增）：
   1. `web_client_serves_real_page_and_embedded_assets`：`/`、`/app` 的 HTML 标题/资源引用/CSP/安全头；`/app.js`（协议、API、WebRTC 关键字，`text/javascript`）；`/app.css` 与 `/styles.css` 别名；`/favicon.svg`；`/health`；`/does-not-exist` 等 404；不再含占位文案。
   2. `api_cors_allows_browser_preflight_and_cross_origin_requests`：`OPTIONS /api/{auth/register,auth/login,devices,turn-credentials}` → 204 + `ACAO: *` + 允许 `Authorization, Content-Type`；跨源 401/201/200 响应带 `ACAO: *`；跨源注册 → 带 Bearer 的 `POST /api/devices` → `GET /api/devices`；`/`、`/health`、未知路径不含 CORS 头。
-- 单元测试（lib 内 7 个）：Argon2 往返/错密码/随机盐；邮箱/用户名/密码校验；token 随机性与哈希；TURN 已知 HMAC-SHA1 向量；TTL/过期边界与饱和；限速器窗口；TURN name 校验。
+- 单元测试（lib 内 13 个）：Argon2 往返/错密码/随机盐；邮箱/用户名/密码校验；token 随机性与哈希；TURN 已知 HMAC-SHA1 向量；TTL/过期边界与饱和；限速器窗口；TURN name 校验等。
 - WS 客户端用 `tokio-tungstenite 0.29`；HTTP 用测试内原始 `TcpStream` 客户端；密码哈希测试在 debug 构建下较慢（Argon2 默认参数），整套测试在本机约十几秒。
-- 依赖：新增 `rusqlite`（bundled，自带 SQLite C 源码）、`argon2 0.6`、`hmac`（workspace）、`sha1`、`sha2`（workspace）、`base64`；dev 新增 `tempfile`。
+- 依赖：`rusqlite`（bundled，自带 SQLite C 源码）、`argon2 0.6`、`hmac`、`sha1`、`sha2`（workspace）、`base64`、`rand`；dev 有 `tempfile`。管理台改版**未新增任何 crate 依赖**（资源采样直接读 `/proc`）。
 
 ## 13. 安全提示 / 已知限制
 
 这是面向自托管的 **v2 服务端**，比 v1 骨架多账号/持久化/管理台，但仍不是开箱即用的公网生产服务：
 
 - **WS 身份未绑定账号**：`/ws` 的 `register` 无 token / 无 Ed25519 challenge-response，任何人可注册任意 `device_id` 收发 `signal`；`online` / `online_devices` 只是未认证在线表。设备 API 的归属校验（Bearer）不覆盖 WS。上线前应把 WS `register` 与 Bearer 会话/设备公钥绑定。
-- **登录/注册无应用层限速**（无验证码、无锁定、无失败次数限制）；建议 nginx `limit_req` / fail2ban。注册返回 `email_taken`/`username_taken` 会暴露账号是否存在（可用统一 4xx 文案缓解）。
-- **admin token 是共享静态密钥**：无管理员账号体系、无审计/操作日志、无 token 轮换/失效列表、无细粒度权限；泄漏即全部管理 API 可用。管理台无外部资源、CSP 限制较严，但页面与服务若走明文 HTTP，token 可被链路窃听 → **必须前置 TLS**。
+- **普通用户登录/注册无应用层限速**（无验证码、无锁定；管理员登录已有 5 次/15 分钟/IP 的限速，见 §10.2）；建议 nginx `limit_req` / fail2ban。注册返回 `email_taken`/`username_taken` 会暴露账号是否存在（可用统一 4xx 文案缓解）。
+- **管理台安全边界**：已支持账号密码登录 + HttpOnly/SameSite=Strict Cookie 会话 + 每会话 CSRF + 登录失败限速；`SGLINK_ADMIN_TOKEN` 仍是共享静态密钥（无轮换/失效列表/细粒度权限，泄漏即全部管理 API 可用），账号密码也没有改密/多管理员/2FA/会话列表/强制下线。Cookie 会话只在内存（重启即全员登出）；`Secure` 只在请求带 `X-Forwarded-Proto: https` 时加——**若反代不传该头，cookie 在链路上是明文**，并且管理台与 API 必须前置 TLS。审计只覆盖公告/风控/设备数据导出清理，不覆盖登录、设置读取等；导出/清理的二次密码校验不参与登录限速（已认证会话可反复试密码）。
 - **TURN 端点公开**：任何能访问 9585 的调用方可按限速（30/min/IP，进程内）领取凭据；凭据在 TTL 内可经 coturn 中继流量，无法按账号追溯/吊销；TTL 上限 3600 秒。请设强随机 `SGLINK_TURN_SECRET`（与 coturn 一致），必要时在 nginx / 防火墙限制来源或加账号绑定；反代后限速会按代理 IP 合并计算。
 - **SQLite**：单连接 + `Mutex`；Argon2 在 async handler 里同步执行（debug 构建尤其慢），高并发注册/登录会占住 tokio worker；生产需考虑 `spawn_blocking` / 信号量 / 连接池。文件未加密；无自动迁移；无备份；WAL 文件需与主库一起保留。
 - **会话 token**：随机 256-bit、只存 SHA-256；但无 refresh/rotation、无“登出全部”、无管理员强制下线；默认 30 天较长，可按部署调短 `--session-ttl-secs`。logout 仅删当前 token 会话。
@@ -522,13 +604,14 @@ cargo fmt -p sglink-server -- --check
 - **设备 API** 无删除/分组/信任标记；`last_seen_at` 仅由 `POST /api/devices` 更新，WS 在线不更新；`online` 可能被任意 WS `register` 伪造。
 - **CORS 已放开（`/api/*` → `Access-Control-Allow-Origin: *`）**：9589 Web 客户端可跨源调用 9585 API。API 不使用 Cookie（Bearer 显式携带），故 `*` 无凭据泄露风险；但任意站点也能调用公开端点（注册/登录/TURN 凭据，仍受限速），生产如需限制来源应在 nginx 层做 Origin 白名单或以后改为回显指定 Origin。
 - **9589 Web 客户端（WP9a）的验证边界**：真实 STUN 9585/UDP 与 coturn 9586/UDP 联调未做；L4 TURN 成功路径未验证（只验证了未配置 TURN 时 503 的报错）；Chrome↔webrtc-rs L2 互通测试用了 `--disable-features=WebRtcHideLocalIpsWithMdns`（默认 mDNS 混淆未验）；浏览器无 L3；仅 Chrome 150 headless；详见 [apps/web-v7/README.md](../../../apps/web-v7/README.md) §7.4。
-- **在线统计跨进程**：拆 `--role signal` / `--role admin` 时 `online_devices` 为 0（仅本进程内存）；DB 可由多进程共享但需注意 SQLite 并发写。
-- **无结构化日志 / 指标 / 审计**：只有启动日志、stderr 错误与 `/health`；无请求日志（不会打印 token/密码）。
+- **在线统计跨进程**：拆 `--role signal` / `--role admin` 时 `online_devices` 为 0（仅本进程内存）；新 `overview`/`resources`/`settings` 会返回 `signal_available:false` 且在线/中继字段为 null，页面提示用 `--role all`。DB 可由多进程共享但需注意 SQLite 并发写。
+- **无结构化日志 / 指标**：只有启动日志、stderr 错误与 `/health`；无请求日志（不会打印 token/密码）。管理台有 `admin_audit` 表记录部分操作（公告/风控/设备数据），没有通用请求审计，也没有日志导出。
 - 无 UDP STUN/TURN（9585/UDP、9586/UDP）、无 coturn 补丁、未在真实 TLS/nginx 下实测；TURN 默认 URL 不含主机名，部署必改。
 - WS 消息上限沿用 axum 默认（单帧 16 MiB / 单消息 64 MiB）；大帧请自行分片。
-- 限速器、在线表、relay token 都在内存；重启清空。过期会话只在 `create_session` 时清理（过期后本来也无效，读取不会返回）；relay 过期 token 在下次 `issue_token` 时顺带清理，无后台清理任务。
+- 限速器、在线表、relay token、**管理台 Cookie 会话与登录失败计数**都在内存；重启清空。过期会话只在 `create_session` 时清理（过期后本来也无效，读取不会返回）；relay 过期 token 在下次 `issue_token` 时顺带清理；管理会话在每次校验时惰性清理，没有后台清理任务。
 - 未知账号登录不执行 dummy Argon2（时间差可被用来区分“账号不存在”与“密码错误”的耗时，虽然响应相同）；若需要强抗枚举可后续补固定耗时校验。
-- **未验证**：真实公网 coturn 联调、nginx TLS/WSS 实测、大并发/长时间运行压测、跨进程 admin 在线统计。
+- **管理台未做的部分**：运行时设置写入（`server_settings` 表 + 热更新）、用户/来源 IP 范围的自动风控限速、公告向客户端下发（无公开接口/WS/客户端 UI）、日活与连接质量采集（`daily_stats`/`connection_stats`）、活动远控会话列表（需客户端 `session_report`）、管理员改密/会话管理、审计分页与检索。资源采样仅 Linux；CPU 为两次采样平均，非 Linux 全为 null。
+- **未验证**：真实公网 coturn 联调、nginx TLS/WSS 与 `X-Forwarded-Proto` 实测、大并发/长时间运行压测、跨进程 admin 在线统计。管理台本轮用 headless Chrome（1440×1000 与 756×413 两种窗口）手工走查过：登录 → 概览（含真实在线设备与统计卡）→ 资源（macOS 显示未采集）→ 数据页三个标签 + 设备查询 → 风控添加限制 → 公告保存草稿 → 设置 / 关于；控制台无脚本错误（仅 Chrome 的密码字段不在 form 内的 verbose 提示）。**未入库**自动化浏览器 E2E，未测 Firefox/Safari、手机触屏与读屏器。
 
 ## 14. 文件结构
 
@@ -541,21 +624,27 @@ packages/domain/sglink-server/
 │   ├── lib.rs       # 导出 ServerConfig / ServerOptions / Role / RunningServer / ServerError / TURN 纯函数
 │   ├── config.rs    # v1 ServerConfig + v2 ServerOptions（env + CLI 解析、默认值、校验）
 │   ├── server.rs    # 打开 DB/共享状态、绑定 listener、角色选择、优雅退出、ServerError
-│   ├── state.rs     # AppState：signal/relay/store/turn/role/started_at/admin_token/session_ttl
+│   ├── state.rs     # AppState：signal/relay/mxpyrd/store/turn/role/started_at/admin_token/admin/resources/session_ttl
 │   ├── api.rs       # JSON 错误/成功响应、Bearer 解析、常量时间比较、device_id 校验、随机 hex
-│   ├── db.rs        # SQLite schema、users/sessions/devices 查询（rusqlite，单连接 + Mutex）
+│   ├── db.rs        # SQLite schema（users/sessions/devices + announcements/risk_rules/admin_audit）与查询（rusqlite，单连接 + Mutex）
+│   ├── admin_auth.rs # 管理台账号密码校验、内存 Cookie 会话 + CSRF、登录失败限速（滑窗）
+│   ├── resources.rs # Linux /proc 资源采样（CPU/内存/网络/fd），其它平台返回「未采集」
 │   ├── auth.rs      # /api/auth/*：Argon2id 哈希、注册/登录/me/logout、require_user
 │   ├── devices.rs   # /api/devices*：upsert/列表/单查 + online 视图
-│   ├── admin.rs     # /api/admin/*：admin token 校验、stats/users/devices
+│   ├── admin.rs     # /api/admin/*：Bearer + Cookie/CSRF 鉴权，登录/总览/资源/设置/用户/设备/会话/公告/风控/设备数据/审计
+│   ├── admin/web/   # 管理台静态资源：index.html / admin.css / admin.js / favicon.svg（include_str! 内嵌，无构建）
 │   ├── turn.rs      # TURN REST 纯函数 + 限速器 + /api/turn-credentials
 │   ├── signal.rs    # /ws 信令、/api/relay-token、/relay WS、/health、/ 路由表；合并 auth/devices/turn 路由 + /api/* CORS 中间件
 │   ├── relay.rs     # relay token 表与配对状态（一次性 token、TTL、pair timeout）
-│   └── pages.rs     # 9588 管理台 HTML + /health + 合并 admin 路由；9589 静态 Web 客户端（include_str! apps/web-v7/*）
+│   └── pages.rs     # 9588 管理台壳/静态资源路由 + 7 页路由 + /health + 合并 admin 路由；9589 静态 Web 客户端（include_str! apps/web-v7/*）
 └── tests/
     ├── config.rs    # v1 + v2 配置纯测试（7）
     ├── server.rs    # v1 端到端（9，保留）
-    ├── v2.rs        # v2 端到端：账号/会话/设备/管理/TURN/持久化（9）
-    └── web.rs       # WP9a：9589 真页面/资源 + 9585 /api CORS（2）
+    ├── v2.rs        # v2 端到端：账号/会话/设备/管理/TURN/持久化（10）
+    ├── admin.rs     # 管理台改版：登录/Cookie/CSRF/overview/resources/settings/公告/风控/设备数据/审计（8）
+    ├── web.rs       # WP9a：9589 真页面/资源 + 9585 /api CORS（2）
+    ├── mxpyrd_ws.rs # mxpyrd /mxpyrd WS 载具（2）
+    └── relay_mxpyrd.rs # 原生 mxpyrd 中继/同端口复用（4）
 
 apps/web-v7/         # 9589 静态 Web 客户端（index.html / styles.css / app.js / favicon.svg / screenshots）
 packages/core/sglink-flow/examples/web_peer.rs  # 可选：L2 互通示例（Rust FlowClient 对端）
@@ -566,7 +655,7 @@ packages/core/sglink-flow/examples/web_peer.rs  # 可选：L2 互通示例（Rus
 1. **WS 与账号/设备绑定**：`register` 接受 Bearer 或设备挑战响应；`last_seen` 在 WS 上线时更新；首次确认/可信设备/连接码 challenge-response（配合 WP2）。
 2. 账号完善：邮箱验证、密码重置/改密、管理员禁用/删除、登录失败限速/锁定、会话列表/强制下线、token 轮换。
 3. SQLite 迁移版本管理、备份/归档、`spawn_blocking` 或连接池；`online_devices` 跨进程共享（例如 admin 向 signal 查询或共享内存/Redis）。
-4. 管理台增强：分页/搜索、审计日志、TURN 使用统计、公告/准入密钥；9588 管理台与 9589 Web 客户端的登录态统一（同源/SSO）。
+4. 管理台增强（v1 已做 7 页壳/登录/总览/资源/数据只读/设置只读/公告 CRUD/设备风控/设备数据/审计）：运行时 `server_settings` 写入与热更新、来源 IP 与用户范围的自动限速/风控、公告向客户端下发（公开 API / WS + 客户端 UI）、`daily_stats`/`connection_stats` 采集与趋势、活动远控会话（客户端 `session_report`）、审计检索/导出、管理员改密/会话管理、TURN 使用统计；9588 管理台与 9589 Web 客户端的登录态统一（同源/SSO）。
 5. TURN 实操：coturn 部署（9585/UDP STUN + 9586/UDP multiplex-peer 补丁）、真实 relay 联调、按账号限额与吊销策略。
 6. Web 客户端后续（WP9a 已落地 9589 真页面 + L2 互通）：真实 STUN 9585/UDP 与 coturn 9586/UDP 联调（验证 L4 TURN 成功路径）、TURN/TCP 或 TURN/TLS 兜底（UDP 全封时）、默认 mDNS 混淆下的 Chrome↔webrtc-rs 互操作、音视频/输入注入、移动端浏览器。
 7. 结构化日志 / 指标 / 请求限流 / 安全头统一中间件；L3 复用 `sglink-interconnect` 的 Media/Input/Chat 帧格式对接（当前转发裸字节，帧语义由客户端约定）。

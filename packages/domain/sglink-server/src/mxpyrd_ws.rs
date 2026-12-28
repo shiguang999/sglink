@@ -9,7 +9,7 @@
 //! 服务端仍是同一个 [`MxpyrdRelay`] 房间表：桌面端走裸 TCP、浏览器走这里，
 //! 两边可以正常配对。会话计入 `RelayLoad`（`status.n`），与裸 TCP/旧 WS 中继共享。
 //!
-//! 协议细节与调研见 `docs/调研-Web端L3迁移mxpyrd.md`。
+//! 协议细节与调研见 `docs/ai/调研-Web端L3迁移mxpyrd.md`。
 
 use std::io::{self, Read, Write};
 use std::sync::Arc;

@@ -27,5 +27,5 @@ cargo clippy -p sglink-identity --all-targets -- -D warnings
 
 ## 规范与相关文档
 
-- [架构总览与目录规范](../../../docs/架构总览与目录规范.md) · [ADR-0005](../../../docs/adr/0005-工作区目录与命名规范.md)
+- [架构总览与目录规范](../../../docs/dev/架构总览与目录规范.md) · [ADR-0005](../../../docs/dev/adr/0005-工作区目录与命名规范.md)
 - 连接码握手在 [`sglink-interconnect`](../sglink-interconnect/README.md) 的 `channel` 中接入。

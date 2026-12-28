@@ -6,7 +6,7 @@
 //!
 //! This crate is pure protocol logic with no networking: device IDs, message
 //! types, the CBOR envelope, length-prefixed framing and the pairing
-//! primitives. It is specified in `docs/protocol/v0.md`.
+//! primitives. It is specified in `docs/dev/protocol/v0.md`.
 
 mod envelope;
 mod error;

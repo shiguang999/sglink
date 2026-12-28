@@ -26,7 +26,7 @@
 //!   拷贝，未提交）编译运行；`videotoolbox 0.23` 本身是纯 C API，不需要 Swift。
 //! - `apple-cf` 的 `IOSurfaceLockGuard` 只暴露裸指针，写入 NV12 需要一小段 `unsafe`；
 //!   本示例文件允许 `unsafe_code`，库代码（`src/**`）仍保持 `deny(unsafe_code)`。
-//! - 实测结论、耗时与限制见 `docs/调研-视频硬编.md`。
+//! - 实测结论、耗时与限制见 `docs/ai/调研-视频硬编.md`。
 
 // 探测示例：`apple-cf` 的 `IOSurfaceLockGuard` 只暴露裸指针（无安全写入 API），
 // 写入 NV12 与调用 VT FFI 需要一小段 unsafe；库代码（src/**）保持 `deny(unsafe_code)`。

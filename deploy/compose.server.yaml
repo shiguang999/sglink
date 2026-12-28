@@ -59,6 +59,9 @@ services:
       SGLINK_DB_PATH: /data/sglink.db
       # 留空 → 入口脚本生成随机 token 并持久化到 /data/admin-token，同时打印在容器日志里。
       SGLINK_ADMIN_TOKEN: "${SGLINK_ADMIN_TOKEN:-}"
+      # 管理台页面登录：SGLINK_ADMIN_USERNAME + SGLINK_ADMIN_PASSWORD（都设才启用；Bearer token 仍可用）
+      SGLINK_ADMIN_USERNAME: "${SGLINK_ADMIN_USERNAME:-}"
+      SGLINK_ADMIN_PASSWORD: "${SGLINK_ADMIN_PASSWORD:-}"
       # 可选：与 coturn 的 static-auth-secret 相同；留空 → /api/turn-credentials 503 turn_disabled。
       SGLINK_TURN_SECRET: "${SGLINK_TURN_SECRET:-}"
       # 可选：对外通告的 TURN URL（逗号分隔）。留空 → 代码默认值。

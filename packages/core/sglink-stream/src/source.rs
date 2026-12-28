@@ -164,7 +164,7 @@ impl FrameSource for TestPatternSource {
 /// # 为什么要有后台线程
 ///
 /// xcap 在 macOS 的 `CGWindowListCreateImage` 单帧约 **73.7 ms**（2560×1440，
-/// 见 `docs/调研-采集性能.md`）；带 `with_target_size(1280, 720)` 的
+/// 见 `docs/ai/调研-采集性能.md`）；带 `with_target_size(1280, 720)` 的
 /// `capture_yuv()` 约 **97 ms**。如果会话循环直接同步调用它，抓帧期间整个 tokio
 /// 任务线程被占用：音频（20 ms 一帧）与输入处理都被拖到 ~10 Hz，实际视频 fps 也
 /// 变成 `1 / (抓帧 + 编码 + 发送)`。

@@ -72,6 +72,7 @@ fn test_options() -> ServerOptions {
         turn_ttl: Duration::from_secs(300),
         session_ttl: Duration::from_secs(3600),
         legacy_relay: true,
+        ..ServerOptions::default()
     }
 }
 
@@ -1067,7 +1068,18 @@ async fn admin_console_is_self_contained_and_admin_api_can_be_disabled() {
     let signal = server.signal_addr().expect("signal listener");
     let web = server.web_addr().expect("web listener");
 
-    for path in ["/", "/admin"] {
+    for path in [
+        "/",
+        "/admin",
+        "/admin/overview",
+        "/admin/resources",
+        "/admin/data",
+        "/admin/risk",
+        "/admin/announcements",
+        "/admin/settings",
+        "/admin/about",
+        "/admin/login",
+    ] {
         let reply = get(admin, path).await;
         assert_eq!(reply.status, 200, "GET admin {path}");
         assert!(
@@ -1089,28 +1101,85 @@ async fn admin_console_is_self_contained_and_admin_api_can_be_disabled() {
             reply.body.contains("SgLink 管理台"),
             "title missing at {path}"
         );
+        // The console shell is split into same-origin static assets, so the
+        // tightened CSP (no 'unsafe-inline') can apply and the page stays
+        // publicly cache-free without embedding any API data or the token.
         assert!(
-            reply.body.contains(r#"id="admin-token""#),
-            "token input missing at {path}"
-        );
-        for needle in ["/api/admin/stats", "/api/admin/users", "/api/admin/devices"] {
-            assert!(reply.body.contains(needle), "{path} does not call {needle}");
-        }
-        assert!(
-            reply.body.contains("Authorization"),
-            "Bearer header missing at {path}"
+            reply.body.contains(r#"src="/admin/assets/admin.js""#),
+            "admin.js script missing at {path}"
         );
         assert!(
-            !reply.body.contains("http://") && !reply.body.contains("https://"),
-            "{path} must not reference external resources"
+            reply.body.contains(r#"href="/admin/assets/admin.css""#),
+            "admin.css link missing at {path}"
         );
         assert!(
-            !reply.body.contains("localStorage") && !reply.body.contains("sessionStorage"),
-            "{path} must not persist the admin token"
+            !reply.body.contains("<script>") && !reply.body.contains("<style>"),
+            "{path} must not contain inline scripts or styles"
+        );
+        assert!(
+            !reply.body.contains("SGLINK_ADMIN_TOKEN")
+                && !reply.body.contains(r#"id="admin-token""#),
+            "{path} must not embed the admin bearer token"
+        );
+        assert!(
+            !reply.body.contains(r#"<script src="http"#)
+                && !reply.body.contains(r#"<link rel="stylesheet" href="http"#),
+            "{path} must not load external resources"
         );
     }
 
-    for path in ["/api/admin/stats", "/api/admin/users", "/api/admin/devices"] {
+    // Static assets are public, same-origin and carry the console logic.
+    let script = get(admin, "/admin/assets/admin.js").await;
+    assert_eq!(script.status, 200);
+    assert!(
+        script
+            .header("content-type")
+            .is_some_and(|value| value.contains("javascript")),
+        "admin.js content-type: {:?}",
+        script.header("content-type")
+    );
+    for needle in [
+        "/api/admin/session",
+        "/api/admin/login",
+        "/api/admin/overview",
+        "/api/admin/resources",
+        "/api/admin/announcements",
+        "/api/admin/risk",
+    ] {
+        assert!(
+            script.body.contains(needle),
+            "admin.js does not call {needle}"
+        );
+    }
+    // The browser bundle never carries the bearer token (nor a token input):
+    // the console signs in with the password cookie and reads its CSRF token
+    // from /api/admin/session. The env var name may appear in a help hint, but
+    // no Authorization header is ever built in the page.
+    assert!(!script.body.contains("Authorization"));
+    assert!(!script.body.contains(r#"id="admin-token""#));
+    assert!(!script.body.contains("http://") && !script.body.contains("https://"));
+    let css = get(admin, "/admin/assets/admin.css").await;
+    assert_eq!(css.status, 200);
+    assert!(
+        css.header("content-type")
+            .is_some_and(|value| value.contains("text/css")),
+        "admin.css content-type: {:?}",
+        css.header("content-type")
+    );
+
+    for path in [
+        "/api/admin/stats",
+        "/api/admin/users",
+        "/api/admin/devices",
+        "/api/admin/overview",
+        "/api/admin/resources",
+        "/api/admin/settings",
+        "/api/admin/announcements",
+        "/api/admin/risk",
+        "/api/admin/sessions",
+        "/api/admin/audit",
+        "/api/admin/session",
+    ] {
         let reply = get(admin, path).await;
         assert_eq!(reply.status, 503, "disabled {path}");
         assert_eq!(reply.json()["error"], json!("admin_disabled"));
@@ -1119,7 +1188,19 @@ async fn admin_console_is_self_contained_and_admin_api_can_be_disabled() {
         let with_token = get_admin(admin, path, ADMIN_TOKEN).await;
         assert_eq!(with_token.status, 503);
     }
+    // Login is disabled too while no credentials at all are configured.
+    let disabled_login = request(
+        admin,
+        "POST",
+        "/api/admin/login",
+        &[("Content-Type", "application/json")],
+        Some(r#"{"username":"admin","password":"x"}"#),
+    )
+    .await;
+    assert_eq!(disabled_login.status, 503);
+    assert_eq!(disabled_login.json()["error"], json!("admin_disabled"));
     assert_eq!(get(admin, "/does-not-exist").await.status, 404);
+    assert_eq!(get(admin, "/admin/nope").await.status, 404);
 
     // /health stays public and keeps its v1 service names; the 9589 web client
     // and the signal listener on 9585 are untouched.

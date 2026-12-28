@@ -64,7 +64,7 @@ pub(crate) fn created_json(payload: Value) -> Response {
     json_response(StatusCode::CREATED, payload)
 }
 
-fn json_response(status: StatusCode, payload: Value) -> Response {
+pub(crate) fn json_response(status: StatusCode, payload: Value) -> Response {
     let mut response = (status, Json(payload)).into_response();
     response
         .headers_mut()

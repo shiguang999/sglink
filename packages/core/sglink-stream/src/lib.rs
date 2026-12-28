@@ -27,8 +27,8 @@
 //!                         send_input → LinkMessage::Input
 //! ```
 //!
-//! 对应 [实施计划 v8 · 屏幕流](../../../docs/计划-v8-实施计划.md) 与
-//! [连接与端口方案 v7 · 四级回落](../../../docs/连接与端口方案-v7-四级回落.md)。
+//! 对应 [实施计划 v8 · 屏幕流](../../../docs/ai/计划-v8-实施计划.md) 与
+//! [连接与端口方案 v7 · 四级回落](../../../docs/deploy/连接与端口方案-v7-四级回落.md)。
 //! 许可：AGPL-3.0-or-later。
 //!
 //! 除 [`XcapFrameSource`] 对 `sglink-media::capture::ScreenCapture` 的薄适配外，

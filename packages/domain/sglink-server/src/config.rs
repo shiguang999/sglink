@@ -13,6 +13,7 @@
 //! [`ServerOptions::from_sources`]; embedders can use
 //! [`RunningServer::start_with`](crate::RunningServer::start_with).
 
+use std::fmt;
 use std::net::SocketAddr;
 use std::path::PathBuf;
 use std::time::Duration;
@@ -38,6 +39,10 @@ pub const DEFAULT_TURN_TTL_SECS: u64 = 600;
 pub const MAX_TURN_TTL_SECS: u64 = 3600;
 /// Default session lifetime: 30 days.
 pub const DEFAULT_SESSION_TTL_SECS: u64 = 30 * 24 * 60 * 60;
+/// Default admin console cookie-session lifetime: 8 hours.
+pub const DEFAULT_ADMIN_SESSION_TTL_SECS: u64 = 8 * 60 * 60;
+/// Longest accepted admin console cookie-session lifetime: 168 hours (7 days).
+pub const MAX_ADMIN_SESSION_TTL_SECS: u64 = 168 * 60 * 60;
 /// Default TURN URL advertised when `SGLINK_TURN_URLS` is not set.
 pub const DEFAULT_TURN_URL: &str = "turn:9585?transport=udp";
 
@@ -139,7 +144,7 @@ impl Default for ServerConfig {
 
 /// Resolved v2 settings, kept separate from [`ServerConfig`] for API
 /// compatibility.
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Clone, PartialEq, Eq)]
 pub struct ServerOptions {
     /// SQLite database file (default `sglink.db`; `:memory:` is accepted for
     /// ephemeral runs and tests). Parent directories are created on startup.
@@ -148,6 +153,18 @@ pub struct ServerOptions {
     /// `/api/admin/*` on the 9588 listener with `503 admin_disabled`; the HTML
     /// console itself stays available because it carries no data.
     pub admin_token: Option<String>,
+    /// Admin console login username from `SGLINK_ADMIN_USERNAME`. Password
+    /// login is enabled only when both this and [`Self::admin_password`] are
+    /// set; the bearer token keeps working independently for scripts.
+    pub admin_username: Option<String>,
+    /// Admin console login password from `SGLINK_ADMIN_PASSWORD`. Kept in
+    /// memory only (never written to SQLite, returned by an API or printed);
+    /// the value is not trimmed because spaces may be significant.
+    pub admin_password: Option<String>,
+    /// Lifetime of an admin console cookie session (default 8 hours; the
+    /// `SGLINK_ADMIN_SESSION_TTL_SECS` environment variable accepts 1 second to
+    /// 168 hours).
+    pub admin_session_ttl: Duration,
     /// Shared coturn REST secret from `SGLINK_TURN_SECRET`. `None` (the
     /// default) makes `POST /api/turn-credentials` answer `503 turn_disabled`.
     pub turn_secret: Option<String>,
@@ -169,12 +186,37 @@ impl Default for ServerOptions {
         Self {
             db_path: PathBuf::from(DEFAULT_DB_PATH),
             admin_token: None,
+            admin_username: None,
+            admin_password: None,
+            admin_session_ttl: Duration::from_secs(DEFAULT_ADMIN_SESSION_TTL_SECS),
             turn_secret: None,
             turn_urls: vec![DEFAULT_TURN_URL.to_string()],
             turn_ttl: Duration::from_secs(DEFAULT_TURN_TTL_SECS),
             session_ttl: Duration::from_secs(DEFAULT_SESSION_TTL_SECS),
             legacy_relay: true,
         }
+    }
+}
+
+/// Redact credentials from `Debug` output: `ServerOptions` is logged in
+/// configuration debugging, and the admin token/password and TURN secret must
+/// never show up there.
+impl fmt::Debug for ServerOptions {
+    fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
+        let redacted = |value: &Option<String>| value.as_ref().map(|_| "<redacted>");
+        formatter
+            .debug_struct("ServerOptions")
+            .field("db_path", &self.db_path)
+            .field("admin_token", &redacted(&self.admin_token))
+            .field("admin_username", &self.admin_username)
+            .field("admin_password", &redacted(&self.admin_password))
+            .field("admin_session_ttl", &self.admin_session_ttl)
+            .field("turn_secret", &redacted(&self.turn_secret))
+            .field("turn_urls", &self.turn_urls)
+            .field("turn_ttl", &self.turn_ttl)
+            .field("session_ttl", &self.session_ttl)
+            .field("legacy_relay", &self.legacy_relay)
+            .finish()
     }
 }
 
@@ -356,6 +398,22 @@ where
     }
     if let Some(value) = env_value("SGLINK_ADMIN_TOKEN") {
         options.admin_token = Some(value);
+    }
+    if let Some(value) = env_value("SGLINK_ADMIN_USERNAME") {
+        options.admin_username = Some(value);
+    }
+    // Passwords are not trimmed: leading/trailing spaces can be intentional.
+    if let Some(value) = env("SGLINK_ADMIN_PASSWORD").filter(|value| !value.is_empty()) {
+        options.admin_password = Some(value);
+    }
+    if let Some(value) = env_value("SGLINK_ADMIN_SESSION_TTL_SECS") {
+        let ttl = parse_secs("SGLINK_ADMIN_SESSION_TTL_SECS", &value)?;
+        if ttl.as_secs() > MAX_ADMIN_SESSION_TTL_SECS {
+            return Err(ConfigError(format!(
+                "invalid SGLINK_ADMIN_SESSION_TTL_SECS value {value:?}: must be at most {MAX_ADMIN_SESSION_TTL_SECS} seconds (168 hours)"
+            )));
+        }
+        options.admin_session_ttl = ttl;
     }
     if let Some(value) = env_value("SGLINK_TURN_SECRET") {
         options.turn_secret = Some(value);

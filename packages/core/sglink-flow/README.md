@@ -13,8 +13,8 @@
 > 同端口的 mxpyrd 原生帧**（`Connection::Mxpyrd`，`sglink-relay` 的 `register_host` /
 > `connect_viewer` / `accept_session` 客户端助手）；旧 WS 保留为 `auto` 的回退与
 > `legacy` 强制路径（`Connection::Relay`）。
-> 对应 [连接与端口方案 v7 · 四级回落](../../../docs/连接与端口方案-v7-四级回落.md)、
-> [实施计划 v8 · §11 WP7f / §17 WP7m](../../../docs/计划-v8-实施计划.md)。许可：AGPL-3.0-or-later。
+> 对应 [连接与端口方案 v7 · 四级回落](../../../docs/deploy/连接与端口方案-v7-四级回落.md)、
+> [实施计划 v8 · §11 WP7f / §17 WP7m](../../../docs/ai/计划-v8-实施计划.md)。许可：AGPL-3.0-or-later。
 
 ## 1. 这一版做了什么
 

@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 //! SgLink 四级回落连接引擎。
 //!
-//! 依据 `docs/连接与端口方案-v7-四级回落.md`：
+//! 依据 `docs/deploy/连接与端口方案-v7-四级回落.md`：
 //! 按 **L1 局域网直连 → L2 P2P 直连 → L3 自研 TCP 中继 → L4 TURN 中继** 的顺序尝试，
 //! **失败才降级**，任一级成功即停止；断开后重新从 L1 开始。
 //!

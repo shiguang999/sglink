@@ -14,7 +14,7 @@
 //!   `typ relay` candidates, then waits for `ChannelOpen` and round-trips text +
 //!   binary. `--turn-b` lets A and B use two TURN servers (needed with
 //!   multiplex-peer when both peers are relay-only on the same host — see
-//!   `docs/调研-真实STUN-TURN-联调.md`).
+//!   `docs/ai/调研-真实STUN-TURN-联调.md`).
 //!
 //! Usage (coturn test ports 19585 control / 19586 relay):
 //!

@@ -219,7 +219,6 @@
     btnSendBinary: $('btn-send-binary'),
     composerHint: $('composer-hint'),
 
-    videoPanel: $('video-panel'),
     videoStage: $('video-stage'),
     videoStats: $('video-stats'),
     videoPlaceholder: $('video-placeholder'),
@@ -229,6 +228,73 @@
     remoteTextInput: $('remote-text-input'),
     btnSendRemoteText: $('btn-send-remote-text'),
     forceL3: $('force-l3'),
+
+    // --- redesign v1: views, overlays and the floating control panel ---
+    connectionView: $('connection-view'),
+    sessionView: $('session'),
+    sessionPeerId: $('session-peer-id'),
+    connectingOverlay: $('connecting-overlay'),
+    connectingTitle: $('connecting-title'),
+    connectingText: $('connecting-text'),
+    viewOnlyBadge: $('view-only-badge'),
+    btnTheme: $('btn-theme'),
+    btnOpenIdentity: $('btn-open-identity'),
+    btnHeroIdentity: $('btn-hero-identity'),
+    btnHeroDevices: $('btn-hero-devices'),
+    btnOpenAccount: $('btn-open-account'),
+    identityPopover: $('identity-popover'),
+    identityClose: $('identity-close'),
+    btnCopyId: $('btn-copy-id'),
+    accountDrawer: $('account-drawer'),
+    accountBackdrop: $('account-drawer-backdrop'),
+    accountClose: $('account-close'),
+    diagnosticsDrawer: $('diagnostics-drawer'),
+    diagnosticsBackdrop: $('diagnostics-backdrop'),
+    diagnosticsClose: $('diagnostics-close'),
+    btnOpenDiagnostics: $('btn-open-diagnostics'),
+    btnFootDiagnostics: $('btn-foot-diagnostics'),
+    connectForm: $('connect-form'),
+    modeAuto: $('mode-auto'),
+    modeL3: $('mode-l3'),
+    connectedPanel: $('connected-panel'),
+    panelCollapsedBar: $('panel-collapsed-bar'),
+    btnSessionPanel: $('btn-session-panel'),
+    sessionMenuClose: $('session-menu-close'),
+    sessionMenuBack: $('session-menu-back'),
+    btnSessionDisconnect: $('btn-session-disconnect'),
+    btnSessionFullscreen: $('btn-session-fullscreen'),
+    sessionViewOnly: $('session-view-only'),
+    sessionKeyboard: $('session-keyboard'),
+    sessionMouse: $('session-mouse'),
+    sessionFullscreen: $('session-fullscreen'),
+    sessionDiagnostics: $('session-diagnostics'),
+    connectionQuality: $('connection-quality'),
+    connectedStatusLed: $('connected-status-led'),
+    virtualKeyboard: $('virtual-keyboard'),
+    keyboardClose: $('keyboard-close'),
+    keyboardShift: $('keyboard-shift'),
+    keyboardShiftRight: $('keyboard-shift-right'),
+    btnOpenVirtualKeyboard: $('btn-open-virtual-keyboard'),
+    virtualMouse: $('virtual-mouse'),
+    virtualMousePad: $('virtual-mouse-pad'),
+    virtualMouseClose: $('virtual-mouse-close'),
+    virtualMouseTap: $('virtual-mouse-tap'),
+    virtualMouseCenter: $('virtual-mouse-center'),
+    virtualCursor: $('virtual-cursor'),
+    toast: $('toast'),
+    netRoute: $('net-route'),
+    netResolution: $('net-resolution'),
+    netFps: $('net-fps'),
+    netBitrate: $('net-bitrate'),
+    netPackets: $('net-packets'),
+    netDropped: $('net-dropped'),
+    netBuffer: $('net-buffer'),
+    netDecode: $('net-decode'),
+    netRtt: $('net-rtt'),
+    videoPageResolution: $('video-page-resolution'),
+    videoPageFps: $('video-page-fps'),
+    videoPageCodec: $('video-page-codec'),
+    displayPageResolution: $('display-page-resolution'),
   };
 
   // -------------------------------------------------------------------------
@@ -275,6 +341,17 @@
       devices: [],
       busy: false,
     },
+
+    // Redesign v1 UI-only state (none of this changes the wire protocol).
+    viewOnly: false,
+    lastViewOnlyNotice: 0,
+    panelPage: 'main',
+    virtualKeyboardOpen: false,
+    virtualMouseOpen: false,
+    virtualCursor: { x: 0.5, y: 0.5 },
+    virtualDrag: null,
+    shift: false,
+    toastTimer: null,
   };
 
   // Offers received while completely idle are held briefly so the user can
@@ -2495,7 +2572,7 @@
         hint.dataset.kind = 'info';
       } else {
         hint.textContent =
-          '填写对方设备 ID 后点击「连接」：本机是发起方，先 L2 P2P（发 rtc_offer），失败后走 L3 中继（relay_token → mxpyrd/WS，回退旧 /relay），再走 L4 TURN。';
+          '填写对方设备 ID 后点击「连接」：本机发起，先 L2 P2P（发 rtc_offer），失败后走 L3 中继（mxpyrd/WS，回退旧 /relay），再走 L4 TURN。';
         hint.dataset.kind = '';
       }
       return;
@@ -2519,8 +2596,337 @@
     }
     hint.textContent = state.forceRelay
       ? `本机发起连接 → 已强制走 ${l3CarrierLabel(state.l3Carrier)}，跳过 L2；L3 不需要 offer/answer（relay_token 经 /ws 发给对端）。`
-      : `本机发起连接 → 本机作为 offerer（发 rtc_offer）；L2 失败后自动尝试 ${l3CarrierLabel(state.l3Carrier)}（?l3=legacy 可强制旧 /relay）；不再按 device_id 字典序决定角色。`;
+      : `本机发起连接 → 本机作为 offerer（发 rtc_offer）；L2 失败后自动尝试 ${l3CarrierLabel(state.l3Carrier)}（?l3=legacy 可强制旧 /relay），再走 L4 TURN。`;
     hint.dataset.kind = 'info';
+  }
+
+  // -------------------------------------------------------------------------
+  // Redesign v1 UI: view switch, overlays, panel, theme, virtual input
+  // -------------------------------------------------------------------------
+
+  const THEME_KEY = 'sglink.web-v7.theme';
+
+  function showToast(text) {
+    if (!els.toast) return;
+    els.toast.textContent = text;
+    els.toast.hidden = false;
+    if (state.toastTimer) clearTimeout(state.toastTimer);
+    state.toastTimer = setTimeout(() => {
+      els.toast.hidden = true;
+      state.toastTimer = null;
+    }, 2200);
+  }
+
+  function applyTheme(theme) {
+    const next = theme === 'dark' ? 'dark' : 'light';
+    document.documentElement.dataset.theme = next;
+    try {
+      window.localStorage.setItem(THEME_KEY, next);
+    } catch (_) {
+      // Private mode / storage disabled: the toggle still works for this page.
+    }
+  }
+
+  function initTheme() {
+    let saved = '';
+    try {
+      saved = window.localStorage.getItem(THEME_KEY) || '';
+    } catch (_) {
+      saved = '';
+    }
+    applyTheme(saved === 'dark' ? 'dark' : 'light');
+  }
+
+  function toggleTheme() {
+    const next = document.documentElement.dataset.theme === 'dark' ? 'light' : 'dark';
+    applyTheme(next);
+    showToast(next === 'dark' ? '已切换到暗色主题' : '已切换到亮色主题');
+  }
+
+  /** Connection page ↔ full-screen session. Purely visual; no protocol effect. */
+  function setView(view) {
+    const session = view === 'session';
+    if (document.body.dataset.view === view) return;
+    document.body.dataset.view = view;
+    if (els.connectionView) els.connectionView.hidden = session;
+    if (els.sessionView) els.sessionView.hidden = !session;
+    if (session) {
+      requestAnimationFrame(() => {
+        fitRemoteCanvas();
+        positionVirtualCursor();
+      });
+    } else {
+      closePanel();
+      setVirtualKeyboard(false);
+      setVirtualMouse(false);
+    }
+  }
+
+  function setPanelPage(page) {
+    state.panelPage = page || 'main';
+    for (const node of document.querySelectorAll('[data-session-page]')) {
+      node.hidden = node.getAttribute('data-session-page') !== state.panelPage;
+    }
+    if (els.sessionMenuBack) els.sessionMenuBack.hidden = state.panelPage === 'main';
+    if (els.connectedPanel) els.connectedPanel.dataset.page = state.panelPage;
+  }
+
+  function openPanel(page) {
+    if (!els.connectedPanel) return;
+    els.connectedPanel.hidden = false;
+    if (els.panelCollapsedBar) els.panelCollapsedBar.hidden = true;
+    if (els.btnSessionPanel) els.btnSessionPanel.setAttribute('aria-expanded', 'true');
+    setPanelPage(page || 'main');
+  }
+
+  function closePanel() {
+    if (!els.connectedPanel) return;
+    els.connectedPanel.hidden = true;
+    if (els.panelCollapsedBar) els.panelCollapsedBar.hidden = false;
+    if (els.btnSessionPanel) els.btnSessionPanel.setAttribute('aria-expanded', 'false');
+    setPanelPage('main');
+  }
+
+  function togglePanel() {
+    if (!els.connectedPanel) return;
+    if (els.connectedPanel.hidden) openPanel('main');
+    else closePanel();
+  }
+
+  function setVirtualKeyboard(open) {
+    const next = Boolean(open);
+    if (next && state.virtualMouseOpen) setVirtualMouse(false);
+    state.virtualKeyboardOpen = next;
+    if (els.virtualKeyboard) els.virtualKeyboard.hidden = !next;
+    if (els.sessionKeyboard) els.sessionKeyboard.setAttribute('aria-pressed', String(next));
+    if (next) {
+      addLog(
+        'system',
+        '已打开虚拟键盘：可打印键发送 InputEvent::Text，特殊键发送 Android keycode 的 InputEvent::Key。',
+      );
+    }
+  }
+
+  function setVirtualMouse(open) {
+    const next = Boolean(open);
+    if (next) {
+      state.virtualKeyboardOpen = false;
+      if (els.virtualKeyboard) els.virtualKeyboard.hidden = true;
+      if (els.sessionKeyboard) els.sessionKeyboard.setAttribute('aria-pressed', 'false');
+    }
+    state.virtualMouseOpen = next;
+    if (els.virtualMouse) els.virtualMouse.hidden = !next;
+    if (els.sessionMouse) els.sessionMouse.setAttribute('aria-pressed', String(next));
+    if (!next) state.virtualDrag = null;
+    positionVirtualCursor();
+  }
+
+  function updateKeyboardShift() {
+    for (const button of [els.keyboardShift, els.keyboardShiftRight]) {
+      if (button) button.setAttribute('aria-pressed', String(state.shift));
+    }
+  }
+
+  /** Scale the 320×240-ish canvas up to the stage while keeping its aspect ratio. */
+  function fitRemoteCanvas() {
+    const canvas = els.remoteVideo;
+    const stage = els.videoStage;
+    if (!canvas || !stage || canvas.hidden) return;
+    const width = canvas.width;
+    const height = canvas.height;
+    const stageWidth = stage.clientWidth;
+    const stageHeight = stage.clientHeight;
+    if (!width || !height || !stageWidth || !stageHeight) return;
+    const scale = Math.min((stageWidth * 0.96) / width, (stageHeight * 0.82) / height);
+    const displayWidth = Math.max(1, Math.round(width * scale));
+    const displayHeight = Math.max(1, Math.round(height * scale));
+    if (canvas.style.width !== `${displayWidth}px`) canvas.style.width = `${displayWidth}px`;
+    if (canvas.style.height !== `${displayHeight}px`) canvas.style.height = `${displayHeight}px`;
+    positionVirtualCursor();
+  }
+
+  function positionVirtualCursor() {
+    const cursor = els.virtualCursor;
+    if (!cursor) return;
+    const canvas = els.remoteVideo;
+    const show = state.virtualMouseOpen && canvas && !canvas.hidden && channelReady();
+    cursor.hidden = !show;
+    if (!show) return;
+    const rect = canvas.getBoundingClientRect();
+    if (!rect.width || !rect.height) {
+      cursor.hidden = true;
+      return;
+    }
+    cursor.style.left = `${Math.round(rect.left + rect.width * state.virtualCursor.x)}px`;
+    cursor.style.top = `${Math.round(rect.top + rect.height * state.virtualCursor.y)}px`;
+  }
+
+  function noticeViewOnly() {
+    const now = Date.now();
+    if (now - state.lastViewOnlyNotice < 2000) return;
+    state.lastViewOnlyNotice = now;
+    addLog('warn', '仅观看模式已开启：输入事件未发送。');
+    showToast('仅观看模式已开启，输入已禁用');
+  }
+
+  function setViewOnly(on) {
+    state.viewOnly = Boolean(on);
+    if (els.sessionViewOnly) els.sessionViewOnly.setAttribute('aria-pressed', String(state.viewOnly));
+    if (els.viewOnlyBadge) els.viewOnlyBadge.hidden = !state.viewOnly;
+    if (els.sessionView) els.sessionView.classList.toggle('is-view-only', state.viewOnly);
+    addLog(
+      'system',
+      state.viewOnly
+        ? '已开启「仅观看」：键鼠输入不会发送到远端（仍可接收画面）。'
+        : '已关闭「仅观看」：恢复键鼠输入。',
+    );
+    showToast(state.viewOnly ? '仅观看模式已开启' : '仅观看模式已关闭');
+  }
+
+  async function toggleFullscreen() {
+    try {
+      if (document.fullscreenElement) {
+        await document.exitFullscreen();
+      } else if (els.sessionView && els.sessionView.requestFullscreen) {
+        await els.sessionView.requestFullscreen();
+      } else {
+        showToast('当前浏览器不支持全屏 API');
+      }
+    } catch (error) {
+      showToast('全屏失败：' + describeError(error));
+    }
+  }
+
+  function updateFullscreenUi() {
+    const on = Boolean(document.fullscreenElement);
+    if (els.sessionFullscreen) els.sessionFullscreen.setAttribute('aria-pressed', String(on));
+    if (els.btnSessionFullscreen) {
+      const label = on ? '退出全屏' : '进入全屏';
+      els.btnSessionFullscreen.setAttribute('aria-label', label);
+      els.btnSessionFullscreen.title = label;
+    }
+  }
+
+  function openIdentityPopover() {
+    if (!els.identityPopover) return;
+    closeDrawers();
+    els.identityPopover.hidden = false;
+    if (els.btnOpenIdentity) els.btnOpenIdentity.setAttribute('aria-expanded', 'true');
+  }
+
+  function closeIdentityPopover() {
+    if (!els.identityPopover) return;
+    els.identityPopover.hidden = true;
+    if (els.btnOpenIdentity) els.btnOpenIdentity.setAttribute('aria-expanded', 'false');
+  }
+
+  function closeDrawers() {
+    if (els.accountDrawer) els.accountDrawer.hidden = true;
+    if (els.accountBackdrop) els.accountBackdrop.hidden = true;
+    if (els.diagnosticsDrawer) els.diagnosticsDrawer.hidden = true;
+    if (els.diagnosticsBackdrop) els.diagnosticsBackdrop.hidden = true;
+    if (els.btnOpenAccount) els.btnOpenAccount.setAttribute('aria-expanded', 'false');
+  }
+
+  function openAccountDrawer() {
+    if (!els.accountDrawer) return;
+    closeIdentityPopover();
+    closeDrawers();
+    els.accountDrawer.hidden = false;
+    if (els.accountBackdrop) els.accountBackdrop.hidden = false;
+    if (els.btnOpenAccount) els.btnOpenAccount.setAttribute('aria-expanded', 'true');
+  }
+
+  function closeAccountDrawer() {
+    if (els.accountDrawer) els.accountDrawer.hidden = true;
+    if (els.accountBackdrop) els.accountBackdrop.hidden = true;
+    if (els.btnOpenAccount) els.btnOpenAccount.setAttribute('aria-expanded', 'false');
+  }
+
+  function openDiagnosticsDrawer() {
+    if (!els.diagnosticsDrawer) return;
+    closeIdentityPopover();
+    closeDrawers();
+    els.diagnosticsDrawer.hidden = false;
+    if (els.diagnosticsBackdrop) els.diagnosticsBackdrop.hidden = false;
+  }
+
+  function closeDiagnosticsDrawer() {
+    if (els.diagnosticsDrawer) els.diagnosticsDrawer.hidden = true;
+    if (els.diagnosticsBackdrop) els.diagnosticsBackdrop.hidden = true;
+  }
+
+  function renderConnectMode() {
+    const l3 = Boolean(els.forceL3 && els.forceL3.checked);
+    if (els.modeAuto) {
+      els.modeAuto.classList.toggle('active', !l3);
+      els.modeAuto.setAttribute('aria-checked', String(!l3));
+    }
+    if (els.modeL3) {
+      els.modeL3.classList.toggle('active', l3);
+      els.modeL3.setAttribute('aria-checked', String(l3));
+    }
+  }
+
+  async function copyOwnId() {
+    const id = state.ownId || '';
+    if (!id) return;
+    try {
+      if (navigator.clipboard && navigator.clipboard.writeText) {
+        await navigator.clipboard.writeText(id);
+      } else {
+        const helper = document.createElement('textarea');
+        helper.value = id;
+        helper.setAttribute('readonly', '');
+        helper.className = 'sr-only';
+        document.body.appendChild(helper);
+        helper.select();
+        document.execCommand('copy');
+        document.body.removeChild(helper);
+      }
+      showToast(`已复制本机 ID：${id}`);
+    } catch (_) {
+      showToast('复制失败：请手动选中设备 ID');
+    }
+  }
+
+  function anyOverlayOpen() {
+    return Boolean(
+      (els.identityPopover && !els.identityPopover.hidden) ||
+        (els.accountDrawer && !els.accountDrawer.hidden) ||
+        (els.diagnosticsDrawer && !els.diagnosticsDrawer.hidden) ||
+        (els.connectedPanel && !els.connectedPanel.hidden) ||
+        (els.virtualKeyboard && !els.virtualKeyboard.hidden) ||
+        (els.virtualMouse && !els.virtualMouse.hidden),
+    );
+  }
+
+  function closeTopOverlay() {
+    if (els.diagnosticsDrawer && !els.diagnosticsDrawer.hidden) {
+      closeDiagnosticsDrawer();
+      return true;
+    }
+    if (els.accountDrawer && !els.accountDrawer.hidden) {
+      closeAccountDrawer();
+      return true;
+    }
+    if (els.identityPopover && !els.identityPopover.hidden) {
+      closeIdentityPopover();
+      return true;
+    }
+    if (els.virtualKeyboard && !els.virtualKeyboard.hidden) {
+      setVirtualKeyboard(false);
+      return true;
+    }
+    if (els.virtualMouse && !els.virtualMouse.hidden) {
+      setVirtualMouse(false);
+      return true;
+    }
+    if (els.connectedPanel && !els.connectedPanel.hidden) {
+      closePanel();
+      return true;
+    }
+    return false;
   }
 
   function renderConn() {
@@ -2605,10 +3011,40 @@
 
     els.btnConnect.disabled = busy || Boolean(ctx);
     els.btnDisconnect.disabled = !(busy || ctx);
+
+    // Connection page ↔ full-screen session. The session view is shown while
+    // connecting and while connected; failures/ended sessions return to the
+    // connection card with the error/note in #conn-sub.
+    const sessionVisible = Boolean(ctx) || busy;
+    setView(sessionVisible ? 'session' : 'connect');
+    if (els.sessionPeerId) {
+      els.sessionPeerId.textContent = ctx ? ctx.peerId : state.connectingTarget || '—';
+    }
+    if (els.connectedStatusLed) {
+      els.connectedStatusLed.className = 'status-led ' + (connected ? 'on' : busy ? 'busy' : 'off');
+    }
+    updateQualityLabel();
+    if (els.viewOnlyBadge) els.viewOnlyBadge.hidden = !state.viewOnly;
+    if (els.sessionView) els.sessionView.classList.toggle('is-view-only', state.viewOnly);
     updateComposer();
     updateDeviceButtons();
     renderRoleHint();
     updateVideoUi();
+  }
+
+  function updateQualityLabel() {
+    if (!els.connectionQuality) return;
+    const ctx = state.activeAttempt;
+    if (ctx && ctx.state === 'connected') {
+      const bits = [levelLabel(ctx.level, ctx)];
+      if (video.framesDecoded > 0) bits.push(`${video.fps.toFixed(0)} fps`);
+      if (video.lastWidth > 0) bits.push(`${video.lastWidth}×${video.lastHeight}`);
+      els.connectionQuality.textContent = bits.join(' · ');
+    } else if (state.connecting) {
+      els.connectionQuality.textContent = state.phase || '连接中…';
+    } else {
+      els.connectionQuality.textContent = '—';
+    }
   }
 
   // -------------------------------------------------------------------------
@@ -3050,6 +3486,14 @@
     firstFrameAt: 0,
     canvasCtx: null,
     drag: null,
+    // Client-side stats for the network page (no host support needed).
+    bytesTotal: 0,
+    byteWindow: [],
+    decodeStarts: new Map(),
+    decodeMs: 0,
+    decodeSamples: 0,
+    lastNetUiAt: 0,
+    fitIntrinsic: '',
   };
 
   function clamp01(value) {
@@ -3104,11 +3548,12 @@
     if (!stage || !stats) return;
     const ctx = state.activeAttempt;
     const live = video.framesDecoded > 0;
+    const connecting = Boolean(state.connecting || (ctx && ctx.state === 'connecting'));
     let stateName = 'idle';
     let text = '等待远端画面…';
     let placeholderTitle = '等待远端画面…';
     let placeholderText =
-      '连接 Rust HostSession 后，H.264 帧会在这里解码显示。点击画面 = Tap，拖动 = Swipe，聚焦后按特殊键 = Key，可打印字符 = Text。';
+      '连接建立后，对方的 H.264 画面会在这里解码显示。点击画面 = Tap，拖动 = Swipe，聚焦后按特殊键 = Key，可打印字符 = Text。';
 
     if (video.unsupported) {
       stateName = 'fallback';
@@ -3124,7 +3569,7 @@
     } else if (ctx && ctx.state === 'connected') {
       stateName = 'waiting';
       text = video.packets > 0 ? `已收到 ${video.packets} 帧，等待关键帧解码…` : '等待远端画面…（已连接，尚未收到 Media 帧）';
-    } else if (ctx && ctx.state === 'connecting') {
+    } else if (connecting) {
       stateName = 'waiting';
       text = '等待连接建立后接收远端画面…';
     }
@@ -3132,9 +3577,68 @@
     stage.dataset.state = stateName;
     stats.textContent = text;
     els.remoteVideo.hidden = !live;
-    els.videoPlaceholder.hidden = live;
     if (els.videoPlaceholderTitle) els.videoPlaceholderTitle.textContent = placeholderTitle;
     if (els.videoPlaceholderText) els.videoPlaceholderText.textContent = placeholderText;
+
+    // Full-screen overlay while connecting / waiting for the first Media frame.
+    const overlayShown = !live && !video.unsupported && !video.failed && (connecting || Boolean(ctx && ctx.state === 'connected'));
+    if (els.connectingOverlay) {
+      els.connectingOverlay.hidden = !overlayShown;
+      if (overlayShown) {
+        const target = (ctx && ctx.peerId) || state.connectingTarget || '远端设备';
+        if (els.connectingTitle) {
+          els.connectingTitle.textContent = connecting ? `正在连接 ${target}…` : `已连接 ${target}，等待远端画面…`;
+        }
+        if (els.connectingText) {
+          els.connectingText.textContent = connecting
+            ? state.phase || '准备中…'
+            : video.packets > 0
+              ? `已收到 ${video.packets} 帧，等待关键帧解码…`
+              : '连接已建立，尚未收到 Media 帧';
+        }
+      }
+    }
+    els.videoPlaceholder.hidden = live || overlayShown;
+
+    if (live) {
+      const intrinsic = `${els.remoteVideo.width}x${els.remoteVideo.height}`;
+      if (video.fitIntrinsic !== intrinsic) {
+        video.fitIntrinsic = intrinsic;
+        fitRemoteCanvas();
+      }
+    }
+    positionVirtualCursor();
+    updateNetworkUi();
+  }
+
+  /** Client-side stats (frames, bitrate, decode time, buffer, route) for the network page. */
+  function updateNetworkUi() {
+    const now = performance.now();
+    if (video.lastNetUiAt && now - video.lastNetUiAt < 250) return;
+    video.lastNetUiAt = now;
+    while (video.byteWindow.length && now - video.byteWindow[0].t > 1000) video.byteWindow.shift();
+    let bytesInWindow = 0;
+    for (const item of video.byteWindow) bytesInWindow += item.bytes;
+    const kbps = (bytesInWindow * 8) / 1000;
+    const ctx = state.activeAttempt;
+    const setText = (node, value) => {
+      if (node) node.textContent = value;
+    };
+    const resolution = video.lastWidth > 0 ? `${video.lastWidth}×${video.lastHeight}` : '—';
+    setText(els.netRoute, ctx ? levelLabel(ctx.level, ctx) : '—');
+    setText(els.netResolution, resolution);
+    setText(els.netFps, video.framesDecoded > 0 ? `${video.fps.toFixed(1)} fps` : '—');
+    setText(els.netBitrate, video.packets > 0 ? `${kbps.toFixed(0)} kbps` : '—');
+    setText(els.netPackets, video.packets > 0 ? `${video.packets} / ${video.keyframes}` : '—');
+    setText(els.netDropped, `${video.dropped}`);
+    setText(els.netBuffer, `${video.pending.length} 帧`);
+    setText(els.netDecode, video.decodeSamples > 0 ? `${video.decodeMs.toFixed(1)} ms` : '—');
+    setText(els.netRtt, '—（未采集）');
+    setText(els.videoPageResolution, resolution);
+    setText(els.videoPageFps, video.framesDecoded > 0 ? `${video.fps.toFixed(1)} fps` : '—');
+    setText(els.videoPageCodec, video.codec || '—');
+    setText(els.displayPageResolution, resolution);
+    updateQualityLabel();
   }
 
   function resetVideo() {
@@ -3160,6 +3664,13 @@
     video.unsupportedLogged = false;
     video.firstFrameAt = 0;
     video.drag = null;
+    video.bytesTotal = 0;
+    video.byteWindow.length = 0;
+    video.decodeStarts.clear();
+    video.decodeMs = 0;
+    video.decodeSamples = 0;
+    video.lastNetUiAt = 0;
+    video.fitIntrinsic = '';
     const canvas = els.remoteVideo;
     if (canvas) {
       try {
@@ -3170,6 +3681,8 @@
       }
       canvas.hidden = true;
       canvas.classList.remove('is-dragging');
+      canvas.style.width = '';
+      canvas.style.height = '';
     }
     if (els.videoPlaceholder) els.videoPlaceholder.hidden = false;
     updateVideoUi();
@@ -3181,6 +3694,7 @@
     video.configured = false;
     video.configKey = '';
     video.pending.length = 0;
+    video.decodeStarts.clear();
     const decoder = video.decoder;
     video.decoder = null;
     if (decoder) {
@@ -3211,6 +3725,13 @@
           video.lastWidth = width;
           video.lastHeight = height;
           const now = performance.now();
+          const decodeStarted = video.decodeStarts.get(frame.timestamp);
+          if (decodeStarted !== undefined) {
+            video.decodeStarts.delete(frame.timestamp);
+            const decodeMs = Math.max(0, now - decodeStarted);
+            video.decodeSamples += 1;
+            video.decodeMs = video.decodeMs === 0 ? decodeMs : video.decodeMs * 0.85 + decodeMs * 0.15;
+          }
           if (!video.firstFrameAt) {
             video.firstFrameAt = now;
             addLog(
@@ -3328,6 +3849,7 @@
         }
         video.pending.shift();
         try {
+          video.decodeStarts.set(item.timestamp, performance.now());
           video.decoder.decode(
             new EncodedVideoChunk({
               type: item.key ? 'key' : 'delta',
@@ -3376,6 +3898,10 @@
       updateVideoUi();
       return;
     }
+    // Client-side throughput sample for the network page (last 1s window).
+    video.bytesTotal += payload.length;
+    video.byteWindow.push({ t: performance.now(), bytes: payload.length });
+    while (video.byteWindow.length > 600) video.byteWindow.shift();
     if (key) video.keyframes += 1;
     if (width > 0) video.lastWidth = width;
     if (height > 0) video.lastHeight = height;
@@ -3409,6 +3935,7 @@
         // and reconfigure from this keyframe on the next pump.
         closeVideoDecoder();
         video.pending.length = 0;
+        video.decodeStarts.clear();
         video.configKey = configKey;
         video.codec = codec;
         video.failed = false;
@@ -3425,6 +3952,7 @@
     if (video.pending.length >= VIDEO_MAX_PENDING) {
       video.dropped += 1;
       video.pending.length = 0;
+      video.decodeStarts.clear();
       if (!key) {
         updateVideoUi();
         return;
@@ -3465,6 +3993,10 @@
 
   function sendInputEvent(event, description) {
     const ctx = state.activeAttempt;
+    if (state.viewOnly) {
+      noticeViewOnly();
+      return false;
+    }
     if (!transportReady(ctx)) {
       addLog(
         'warn',
@@ -3493,7 +4025,12 @@
   }
 
   function onCanvasMouseDown(event) {
-    if (event.button !== 0 || !channelReady()) return;
+    if (event.button !== 0) return;
+    if (state.viewOnly) {
+      noticeViewOnly();
+      return;
+    }
+    if (!channelReady()) return;
     event.preventDefault();
     try {
       els.remoteVideo.focus({ preventScroll: true });
@@ -3550,6 +4087,10 @@
 
   function onCanvasKeyDown(event) {
     if (!channelReady() || event.isComposing) return;
+    if (state.viewOnly) {
+      noticeViewOnly();
+      return;
+    }
     const modifier = event.key === 'Shift' || event.key === 'Control' || event.key === 'Alt' || event.key === 'Meta';
     if (!modifier && (event.ctrlKey || event.metaKey || event.altKey)) return;
     const code = ANDROID_KEYCODES[event.key];
@@ -3566,6 +4107,7 @@
 
   function onCanvasKeyUp(event) {
     if (!channelReady() || event.isComposing) return;
+    if (state.viewOnly) return;
     const code = ANDROID_KEYCODES[event.key];
     if (code === undefined) return;
     event.preventDefault();
@@ -3580,6 +4122,113 @@
       updateComposer();
       els.remoteTextInput.focus();
     }
+  }
+
+  // -------------------------------------------------------------------------
+  // Virtual keyboard / virtual mouse (pure front-end helpers over InputEvent)
+  // -------------------------------------------------------------------------
+
+  function onVirtualKeyboardClick(event) {
+    const button = event.target && event.target.closest ? event.target.closest('button') : null;
+    if (!button || !els.virtualKeyboard || !els.virtualKeyboard.contains(button)) return;
+    const action = button.getAttribute('data-key-action');
+    if (action === 'shift') {
+      state.shift = !state.shift;
+      updateKeyboardShift();
+      return;
+    }
+    const keycode = button.getAttribute('data-keycode');
+    if (keycode !== null) {
+      const code = Number(keycode);
+      sendInputEvent({ k: 'Key', code, down: true }, `Key code=${code} down（虚拟键盘）`);
+      sendInputEvent({ k: 'Key', code, down: false }, `Key code=${code} up（虚拟键盘）`);
+      return;
+    }
+    const raw = button.getAttribute('data-vkey');
+    if (raw !== null) {
+      const text = state.shift && /^[a-z]$/.test(raw) ? raw.toUpperCase() : raw;
+      sendInputEvent({ k: 'Text', text }, `Text ${JSON.stringify(text)}（虚拟键盘）`);
+    }
+  }
+
+  function virtualPadPoint(event) {
+    const rect = els.virtualMousePad.getBoundingClientRect();
+    const x = rect.width > 0 ? (event.clientX - rect.left) / rect.width : 0.5;
+    const y = rect.height > 0 ? (event.clientY - rect.top) / rect.height : 0.5;
+    return { x: clamp01(x), y: clamp01(y) };
+  }
+
+  function onVirtualPadDown(event) {
+    if (event.button !== undefined && event.button !== 0) return;
+    if (!channelReady()) return;
+    if (state.viewOnly) {
+      noticeViewOnly();
+      return;
+    }
+    event.preventDefault();
+    try {
+      els.virtualMousePad.setPointerCapture(event.pointerId);
+    } catch (_) {
+      // Synthetic events / browsers without pointer capture: fine.
+    }
+    const point = virtualPadPoint(event);
+    state.virtualCursor.x = point.x;
+    state.virtualCursor.y = point.y;
+    state.virtualDrag = {
+      startX: point.x,
+      startY: point.y,
+      startedAt: performance.now(),
+    };
+    els.virtualMousePad.classList.add('is-dragging');
+    positionVirtualCursor();
+  }
+
+  function onVirtualPadMove(event) {
+    if (!state.virtualDrag) return;
+    const point = virtualPadPoint(event);
+    state.virtualCursor.x = point.x;
+    state.virtualCursor.y = point.y;
+    positionVirtualCursor();
+  }
+
+  function onVirtualPadUp(event) {
+    const drag = state.virtualDrag;
+    if (!drag) return;
+    state.virtualDrag = null;
+    els.virtualMousePad.classList.remove('is-dragging');
+    try {
+      els.virtualMousePad.releasePointerCapture(event.pointerId);
+    } catch (_) {
+      // ignore
+    }
+    if (!channelReady()) return;
+    const point = virtualPadPoint(event);
+    state.virtualCursor.x = point.x;
+    state.virtualCursor.y = point.y;
+    const moved = Math.hypot(point.x - drag.startX, point.y - drag.startY);
+    const duration = Math.max(1, Math.round(performance.now() - drag.startedAt));
+    if (moved >= SWIPE_MIN_NORMALIZED) {
+      sendInputEvent({
+        k: 'Swipe',
+        from_x: roundCoord(drag.startX),
+        from_y: roundCoord(drag.startY),
+        to_x: roundCoord(point.x),
+        to_y: roundCoord(point.y),
+        duration_ms: duration,
+      });
+    } else {
+      sendInputEvent({ k: 'Tap', x: roundCoord(point.x), y: roundCoord(point.y) });
+    }
+    positionVirtualCursor();
+  }
+
+  function sendVirtualMouseTap() {
+    if (!channelReady()) return;
+    sendInputEvent({
+      k: 'Tap',
+      x: roundCoord(state.virtualCursor.x),
+      y: roundCoord(state.virtualCursor.y),
+    });
   }
 
   function sendText() {
@@ -3700,6 +4349,11 @@
     const loggedIn = Boolean(state.auth.token);
     els.authGuest.hidden = loggedIn;
     els.authUser.hidden = !loggedIn;
+    if (els.btnOpenAccount) {
+      const name = loggedIn && state.auth.user && state.auth.user.username ? state.auth.user.username : '';
+      els.btnOpenAccount.textContent = name || '我的设备';
+      els.btnOpenAccount.title = loggedIn ? '查看账号与我的设备' : '登录 / 注册账号，查看我的设备';
+    }
     if (loggedIn && state.auth.user) {
       const user = state.auth.user;
       els.accountName.textContent = user.username || '—';
@@ -4064,24 +4718,31 @@
       els.deviceId.value = next;
       void applyDeviceId(next);
     });
+    if (els.btnCopyId) {
+      els.btnCopyId.addEventListener('click', () => {
+        void copyOwnId();
+      });
+    }
 
     els.peerId.addEventListener('input', renderRoleHint);
-    els.peerId.addEventListener('keydown', (event) => {
-      if (event.key === 'Enter' && !event.isComposing) {
+    if (els.connectForm) {
+      els.connectForm.addEventListener('submit', (event) => {
         event.preventDefault();
-        // 连接按钮禁用（连接中/已连接）时，回车不重入 connectPeer。
         if (!els.btnConnect.disabled) void connectPeer(els.peerId.value);
-      }
-    });
-    els.btnConnect.addEventListener('click', () => {
-      void connectPeer(els.peerId.value);
-    });
+      });
+    }
     els.btnDisconnect.addEventListener('click', () => {
       disconnect('用户断开连接');
     });
+    if (els.btnSessionDisconnect) {
+      els.btnSessionDisconnect.addEventListener('click', () => {
+        disconnect('用户断开连接');
+      });
+    }
     if (els.forceL3) {
       els.forceL3.addEventListener('change', () => {
         state.forceRelay = Boolean(els.forceL3.checked);
+        renderConnectMode();
         addLog(
           'system',
           state.forceRelay
@@ -4091,6 +4752,117 @@
         renderRoleHint();
       });
     }
+    for (const [button, mode] of [
+      [els.modeAuto, 'auto'],
+      [els.modeL3, 'l3'],
+    ]) {
+      if (!button || !els.forceL3) continue;
+      button.addEventListener('click', () => {
+        const wantL3 = mode === 'l3';
+        if (Boolean(els.forceL3.checked) === wantL3) return;
+        els.forceL3.checked = wantL3;
+        els.forceL3.dispatchEvent(new Event('change', { bubbles: true }));
+      });
+    }
+
+    // --- redesign v1: theme, identity popover, drawers, panel, widgets ---
+    if (els.btnTheme) els.btnTheme.addEventListener('click', toggleTheme);
+
+    if (els.btnOpenIdentity) els.btnOpenIdentity.addEventListener('click', openIdentityPopover);
+    if (els.btnHeroIdentity) els.btnHeroIdentity.addEventListener('click', openIdentityPopover);
+    if (els.identityClose) els.identityClose.addEventListener('click', closeIdentityPopover);
+
+    if (els.btnOpenAccount) els.btnOpenAccount.addEventListener('click', openAccountDrawer);
+    if (els.btnHeroDevices) els.btnHeroDevices.addEventListener('click', openAccountDrawer);
+    if (els.accountClose) els.accountClose.addEventListener('click', closeAccountDrawer);
+    if (els.accountBackdrop) els.accountBackdrop.addEventListener('click', closeAccountDrawer);
+
+    for (const button of [els.btnOpenDiagnostics, els.btnFootDiagnostics]) {
+      if (button) button.addEventListener('click', openDiagnosticsDrawer);
+    }
+    if (els.diagnosticsClose) els.diagnosticsClose.addEventListener('click', closeDiagnosticsDrawer);
+    if (els.diagnosticsBackdrop) els.diagnosticsBackdrop.addEventListener('click', closeDiagnosticsDrawer);
+
+    if (els.panelCollapsedBar) {
+      els.panelCollapsedBar.addEventListener('click', () => openPanel('main'));
+    }
+    if (els.btnSessionPanel) els.btnSessionPanel.addEventListener('click', togglePanel);
+    if (els.sessionMenuClose) els.sessionMenuClose.addEventListener('click', closePanel);
+    if (els.sessionMenuBack) els.sessionMenuBack.addEventListener('click', () => setPanelPage('main'));
+
+    if (els.sessionViewOnly) {
+      els.sessionViewOnly.addEventListener('click', () => setViewOnly(!state.viewOnly));
+    }
+    if (els.sessionKeyboard) {
+      els.sessionKeyboard.addEventListener('click', () => setVirtualKeyboard(!state.virtualKeyboardOpen));
+    }
+    if (els.sessionMouse) {
+      els.sessionMouse.addEventListener('click', () => setVirtualMouse(!state.virtualMouseOpen));
+    }
+    for (const button of [els.sessionFullscreen, els.btnSessionFullscreen]) {
+      if (button) button.addEventListener('click', () => void toggleFullscreen());
+    }
+    for (const tile of document.querySelectorAll('#connected-panel .session-tile[data-page]')) {
+      tile.addEventListener('click', () => {
+        const page = tile.getAttribute('data-page');
+        if (page === 'diagnostics') {
+          openDiagnosticsDrawer();
+          return;
+        }
+        openPanel(page);
+      });
+    }
+    const fixedPointer = $('session-fixed-pointer');
+    if (fixedPointer) {
+      fixedPointer.addEventListener('click', () => {
+        showToast('暂未支持：协议暂无相对鼠标移动事件');
+        addLog('warn', '「固定指针」暂未支持：InputEvent 只有 Tap/Swipe/Key/Text，没有相对鼠标移动。');
+      });
+    }
+
+    if (els.keyboardClose) els.keyboardClose.addEventListener('click', () => setVirtualKeyboard(false));
+    if (els.btnOpenVirtualKeyboard) {
+      els.btnOpenVirtualKeyboard.addEventListener('click', () => setVirtualKeyboard(true));
+    }
+    if (els.virtualKeyboard) els.virtualKeyboard.addEventListener('click', onVirtualKeyboardClick);
+    if (els.virtualMouseClose) els.virtualMouseClose.addEventListener('click', () => setVirtualMouse(false));
+    if (els.virtualMouseTap) els.virtualMouseTap.addEventListener('click', sendVirtualMouseTap);
+    if (els.virtualMouseCenter) {
+      els.virtualMouseCenter.addEventListener('click', () => {
+        state.virtualCursor.x = 0.5;
+        state.virtualCursor.y = 0.5;
+        positionVirtualCursor();
+      });
+    }
+    if (els.virtualMousePad) {
+      els.virtualMousePad.addEventListener('pointerdown', onVirtualPadDown);
+      els.virtualMousePad.addEventListener('pointermove', onVirtualPadMove);
+      els.virtualMousePad.addEventListener('pointerup', onVirtualPadUp);
+      els.virtualMousePad.addEventListener('pointercancel', onVirtualPadUp);
+    }
+
+    document.addEventListener('keydown', (event) => {
+      if (event.key !== 'Escape' || !anyOverlayOpen()) return;
+      if (closeTopOverlay()) {
+        event.preventDefault();
+        event.stopPropagation();
+      }
+    }, true);
+
+    document.addEventListener('click', (event) => {
+      if (!els.identityPopover || els.identityPopover.hidden) return;
+      const target = event.target;
+      if (els.identityPopover.contains(target)) return;
+      if (els.btnOpenIdentity && els.btnOpenIdentity.contains(target)) return;
+      if (els.btnHeroIdentity && els.btnHeroIdentity.contains(target)) return;
+      closeIdentityPopover();
+    });
+
+    document.addEventListener('fullscreenchange', updateFullscreenUi);
+    window.addEventListener('resize', () => {
+      fitRemoteCanvas();
+      positionVirtualCursor();
+    });
 
     els.btnSend.addEventListener('click', sendText);
     els.btnSendBinary.addEventListener('click', sendBinarySample);
@@ -4132,10 +4904,19 @@
 
   function init() {
     detectEndpoints();
+    initTheme();
     state.ownId = loadOrCreateDeviceId();
     els.deviceId.value = state.ownId;
     if (els.forceL3) els.forceL3.checked = state.forceRelay;
+    renderConnectMode();
     wireEvents();
+    if (typeof ResizeObserver !== 'undefined' && els.videoStage) {
+      const observer = new ResizeObserver(() => {
+        fitRemoteCanvas();
+        positionVirtualCursor();
+      });
+      observer.observe(els.videoStage);
+    }
     renderAuth();
     renderDevices();
     renderIdentity();

@@ -20,7 +20,7 @@ pub mod types {
     pub const DEVICE_RING: &str = "device.ring";
     pub const DEVICE_RING_STOPPED: &str = "device.ring_stopped";
     /// Asks the other device to show where the user allows something there
-    /// (docs/protocol/v0.md §7.5). Sent only to a device offering `perm.ask`.
+    /// (docs/dev/protocol/v0.md §7.5). Sent only to a device offering `perm.ask`.
     pub const PERM_ASK: &str = "perm.ask";
     pub const UNLOCK_ENROLL: &str = "unlock.enroll";
     pub const UNLOCK_WRAPPED: &str = "unlock.wrapped";
@@ -568,7 +568,7 @@ pub struct RingStopped {
 }
 
 /// `perm.ask`: open the place on the receiving device where the user allows
-/// `what` (docs/protocol/v0.md §7.5).
+/// `what` (docs/dev/protocol/v0.md §7.5).
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct PermAsk {
     /// `"power"`, `"permission:<id>"` (an Android permission, e.g.
@@ -650,7 +650,7 @@ pub struct PairReveal {
     pub n_a: Vec<u8>,
 }
 
-// ---- Notifications (docs/protocol/notifications.md) ----
+// ---- Notifications (docs/dev/protocol/notifications.md) ----
 
 /// Size limits from the notifications spec (§2); senders and receivers both
 /// enforce them with [`Notification::sanitized`].
@@ -704,7 +704,7 @@ pub struct LivePoint {
     pub color: Option<u32>,
 }
 
-/// Live Update metadata on a mirrored notification (`docs/protocol/notifications.md` §2.2).
+/// Live Update metadata on a mirrored notification (`docs/dev/protocol/notifications.md` §2.2).
 #[derive(Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct NotificationLive {
     /// Schema version (currently `1`).
@@ -830,7 +830,7 @@ impl NotificationLive {
     }
 }
 
-/// One message in a `Notification.MessagingStyle` conversation (`docs/protocol/notifications.md` §2.3).
+/// One message in a `Notification.MessagingStyle` conversation (`docs/dev/protocol/notifications.md` §2.3).
 #[derive(Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct NotificationChatMessage {
     /// Sender display name (`None` when sent by the phone's user).
@@ -859,7 +859,7 @@ impl std::fmt::Debug for NotificationChatMessage {
     }
 }
 
-/// `Notification.MessagingStyle` conversation metadata on a mirrored notification (`docs/protocol/notifications.md` §2.3).
+/// `Notification.MessagingStyle` conversation metadata on a mirrored notification (`docs/dev/protocol/notifications.md` §2.3).
 #[derive(Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct NotificationConversation {
     /// Schema version (currently `1`).
@@ -1073,7 +1073,7 @@ pub struct NotifySnapshot {
     pub items: Vec<Notification>,
 }
 
-/// The chat between two paired devices (#698, docs/protocol/chat.md).
+/// The chat between two paired devices (#698, docs/dev/protocol/chat.md).
 pub mod chat {
     /// Takes `chat.message`, `chat.edit` and `chat.delete`.
     pub const CAP: &str = "chat.messages";
@@ -1186,9 +1186,9 @@ impl std::fmt::Debug for NotifyAction {
     }
 }
 
-// ---- Media (docs/protocol/media.md) ----
+// ---- Media (docs/dev/protocol/media.md) ----
 
-/// Limits from docs/protocol/media.md.
+/// Limits from docs/dev/protocol/media.md.
 pub mod media_limits {
     pub const PLAYERS: usize = 8;
     pub const ID_BYTES: usize = 256;
@@ -1309,7 +1309,7 @@ pub struct MediaCommand {
     pub position: Option<u64>,
 }
 
-/// Play on phone (`docs/protocol/media.md` §4).
+/// Play on phone (`docs/dev/protocol/media.md` §4).
 pub mod media_watch {
     /// Offered by phones that show a PC's playback streamed to them.
     pub const WATCH: &str = "media.watch";
@@ -1324,7 +1324,7 @@ pub mod media_watch {
 }
 
 /// A video file a PC player plays, offered with `media.watch` for the phone
-/// to play itself (`docs/protocol/media.md` §4).
+/// to play itself (`docs/dev/protocol/media.md` §4).
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct WatchFile {
     /// Its file name, for the phone's player to tell the format by.
@@ -1385,7 +1385,7 @@ impl MediaWatch {
     }
 }
 
-// ---- Actions (docs/protocol/actions.md) ----
+// ---- Actions (docs/dev/protocol/actions.md) ----
 
 /// Body of `pc.power`: `lock`, `sleep`, `hibernate` (only to a PC that
 /// offers [`pc_power::HIBERNATE`]) or `shutdown` (only to one offering
@@ -1408,7 +1408,7 @@ pub mod pc_power {
 /// The longest link sent, in bytes.
 pub const LINK_MAX_BYTES: usize = 4096;
 
-/// Constants and limits for Wake-on-LAN (`docs/protocol/actions.md` §2.3).
+/// Constants and limits for Wake-on-LAN (`docs/dev/protocol/actions.md` §2.3).
 pub mod wake {
     /// Offered by PCs that share their adapter addresses (`pc.wake_info`).
     pub const CAP: &str = "pc.wake";
@@ -1490,7 +1490,7 @@ fn parse_wake_broadcast(s: &str) -> Option<std::net::Ipv4Addr> {
     Some(ip)
 }
 
-/// Body of `pc.wake_info` (`docs/protocol/actions.md` §2.3): the PC's
+/// Body of `pc.wake_info` (`docs/dev/protocol/actions.md` §2.3): the PC's
 /// wake-capable adapter MAC addresses and directed subnet broadcast addresses.
 #[derive(Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub struct PcWakeInfo {
@@ -1610,7 +1610,7 @@ pub struct AudioPcmFrame {
     pub pcm: Vec<u8>,
 }
 
-// ---- Screen mirroring (docs/protocol/mirror.md) ----
+// ---- Screen mirroring (docs/dev/protocol/mirror.md) ----
 
 pub mod mirror {
     /// Offered by phones that share their screen (with the user's consent).
@@ -1690,7 +1690,7 @@ pub mod mirror {
     /// An app's icon (PNG), at most.
     pub const MAX_ICON_BYTES: usize = 8 * 1024;
     /// Offered by phones that take the PC's mouse over the edge of its screen,
-    /// with a pointer of their own (`pointer.*`, docs/protocol/mirror.md).
+    /// with a pointer of their own (`pointer.*`, docs/dev/protocol/mirror.md).
     pub const POINTER: &str = "mirror.pointer";
     /// `mirror.notice`: the phone refuses the PC's taps and keys (on Xiaomi,
     /// until USB debugging (Security settings) is on).
@@ -1714,7 +1714,7 @@ pub mod mirror {
 }
 
 /// What a phone says about the system it runs on, as capabilities
-/// (docs/protocol/capabilities.md). Older peers ignore them.
+/// (docs/dev/protocol/capabilities.md). Older peers ignore them.
 pub mod platform {
     /// Offered by phones that run on Huawei's HarmonyOS (#541): the
     /// Android-based versions (4 and older) and the Android app layer of
@@ -2493,10 +2493,10 @@ impl MirrorAudioConfig {
     }
 }
 
-// ---- Phone as webcam (docs/protocol/webcam.md) ----
+// ---- Phone as webcam (docs/dev/protocol/webcam.md) ----
 
-/// Phone as microphone (`docs/protocol/mic.md`).
-/// Elevated over USB (`docs/protocol/elevated-usb.md`): a phone without
+/// Phone as microphone (`docs/dev/protocol/mic.md`).
+/// Elevated over USB (`docs/dev/protocol/elevated-usb.md`): a phone without
 /// wireless debugging asks the PC it's plugged into to start its Elevated
 /// helper over USB debugging.
 pub mod elevated {
@@ -2729,7 +2729,7 @@ impl WebcamConfig {
     }
 }
 
-// ---- Continuity Camera (docs/protocol/v0.md §Continuity Camera) ----
+// ---- Continuity Camera (docs/dev/protocol/v0.md §Continuity Camera) ----
 
 pub mod continuity_camera {
     /// Offered by phones that can capture a still photo or scan a document on request.
@@ -2825,7 +2825,7 @@ pub struct CameraCaptureResultMeta {
     pub height: u32,
 }
 
-// ---- Messages (docs/protocol/sms.md) ----
+// ---- Messages (docs/dev/protocol/sms.md) ----
 
 pub mod sms {
     /// Offered by phones that share their text messages.
@@ -3176,7 +3176,7 @@ pub struct SmsChanged {
     pub thread: Option<String>,
 }
 
-// ---- Calls (docs/protocol/calls.md) ----
+// ---- Calls (docs/dev/protocol/calls.md) ----
 
 pub mod calls {
     /// Offered by phones that report their calls.
@@ -3487,7 +3487,7 @@ impl CallSims {
     }
 }
 
-// ---- Contacts (docs/protocol/contacts.md) ----
+// ---- Contacts (docs/dev/protocol/contacts.md) ----
 
 pub mod contacts {
     /// Offered by phones that share their contacts.
@@ -3580,7 +3580,7 @@ pub struct ContactsList {
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub struct ContactsChanged {}
 
-// ---- Photos (docs/protocol/photos.md) ----
+// ---- Photos (docs/dev/protocol/photos.md) ----
 
 pub mod photos {
     /// Offered by phones that announce new photos (and can read them).
@@ -3903,7 +3903,7 @@ impl std::fmt::Debug for LinkOpen {
     }
 }
 
-/// Limits for `task.notify` (`docs/protocol/actions.md`).
+/// Limits for `task.notify` (`docs/dev/protocol/actions.md`).
 pub mod task_notify {
     /// Maximum UTF-8 bytes in a task identifier.
     pub const MAX_ID_BYTES: usize = 64;
@@ -4000,7 +4000,7 @@ impl TaskNotify {
     }
 }
 
-// ---- Files (docs/protocol/files.md) ----
+// ---- Files (docs/dev/protocol/files.md) ----
 
 /// The files service and its one operation, for stream headers.
 pub mod files {
@@ -4021,7 +4021,7 @@ pub mod files {
     /// A file's folder: at most this many bytes and this many levels.
     pub const MAX_FOLDER_BYTES: usize = 1024;
     pub const MAX_FOLDER_DEPTH: usize = 32;
-    /// Offered by PCs that save and convert voice recordings (`docs/protocol/recorder.md`).
+    /// Offered by PCs that save and convert voice recordings (`docs/dev/protocol/recorder.md`).
     pub const RECORDER: &str = "recorder";
     /// Most markers on one voice recording.
     pub const MAX_MARKERS: usize = 256;
@@ -4029,7 +4029,7 @@ pub mod files {
     pub const MAX_MARKER_LABEL_BYTES: usize = 256;
 }
 
-/// A timestamped marker placed during a voice recording (`docs/protocol/recorder.md`).
+/// A timestamped marker placed during a voice recording (`docs/dev/protocol/recorder.md`).
 #[derive(Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct RecordingMarker {
     /// Elapsed milliseconds from the start of the recording (excluding pauses).
@@ -4095,7 +4095,7 @@ impl FileEntry {
 pub struct FilesOffer {
     pub id: String,
     pub files: Vec<FileEntry>,
-    /// True when this transfer is a voice recording (`docs/protocol/recorder.md`).
+    /// True when this transfer is a voice recording (`docs/dev/protocol/recorder.md`).
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub recording: bool,
     /// Timestamped markers placed during the recording.
@@ -4197,7 +4197,7 @@ impl FilesOffer {
     }
 }
 
-// ---- Clipboard (docs/protocol/clipboard.md) ----
+// ---- Clipboard (docs/dev/protocol/clipboard.md) ----
 
 /// Largest clipboard text sent or accepted, in UTF-8 bytes.
 pub const CLIP_MAX_BYTES: usize = 512 * 1024;
@@ -4278,9 +4278,9 @@ pub struct PeerIdentity {
     pub device: DeviceInfo,
 }
 
-/// Limits and wire constants for `remote.*` (`docs/protocol/remote.md`).
+/// Limits and wire constants for `remote.*` (`docs/dev/protocol/remote.md`).
 pub mod remote {
-    /// One-byte QUIC datagram channel tag (`docs/protocol/v0.md` §4).
+    /// One-byte QUIC datagram channel tag (`docs/dev/protocol/v0.md` §4).
     pub const DATAGRAM_TAG: u8 = 0x01;
     /// Largest datagram body accepted after [`DATAGRAM_TAG`].
     pub const MAX_DATAGRAM_BYTES: usize = 256;
@@ -4302,7 +4302,7 @@ pub mod remote {
 }
 
 /// A whole game controller at one moment, in the Xbox layout
-/// (`docs/protocol/remote.md` §3.1). Each update carries everything, so one
+/// (`docs/dev/protocol/remote.md` §3.1). Each update carries everything, so one
 /// lost on the way is made up for by the next.
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub struct PadState {
@@ -4350,7 +4350,7 @@ impl PadState {
     }
 }
 
-/// A mouse button on the PC (`docs/protocol/remote.md` §3).
+/// A mouse button on the PC (`docs/dev/protocol/remote.md` §3).
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
 #[serde(rename_all = "lowercase")]
 pub enum MouseButton {
@@ -4378,7 +4378,7 @@ pub enum KeyMod {
     Win,
 }
 
-/// A presentation remote action (`docs/protocol/remote.md` §3).
+/// A presentation remote action (`docs/dev/protocol/remote.md` §3).
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum SlideAction {
@@ -4464,7 +4464,7 @@ pub mod remote_keys {
 }
 
 /// A touchpad gesture with more than two fingers, or a pinch, done the way
-/// the PC's own touchpad would (`input.gestures`, `docs/protocol/remote.md`).
+/// the PC's own touchpad would (`input.gestures`, `docs/dev/protocol/remote.md`).
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum TouchGesture {
@@ -4490,7 +4490,7 @@ pub enum TouchGesture {
     ZoomOut,
 }
 
-/// An input event sent from a phone to a PC (`docs/protocol/remote.md`).
+/// An input event sent from a phone to a PC (`docs/dev/protocol/remote.md`).
 #[derive(Clone, PartialEq, Serialize, Deserialize)]
 #[serde(tag = "type", rename_all = "lowercase")]
 pub enum RemoteInput {
@@ -4634,7 +4634,7 @@ impl RemoteInput {
     }
 }
 
-// ---- Phone toggles (docs/protocol/toggles.md) ----
+// ---- Phone toggles (docs/dev/protocol/toggles.md) ----
 
 /// Capability IDs for `phone.toggles` and `phone.toggle.set`.
 pub mod toggles {
@@ -4682,7 +4682,7 @@ pub mod ringer_modes {
     pub const SILENT: &str = "silent";
 }
 
-/// Body of `phone.toggles` (`docs/protocol/toggles.md` §2.1): a phone's
+/// Body of `phone.toggles` (`docs/dev/protocol/toggles.md` §2.1): a phone's
 /// current quick settings state.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct PhoneToggles {
@@ -4736,7 +4736,7 @@ pub enum PhoneToggleValue {
     Mode(String),
 }
 
-/// Body of `phone.toggle.set` (`docs/protocol/toggles.md` §2.2).
+/// Body of `phone.toggle.set` (`docs/dev/protocol/toggles.md` §2.2).
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct PhoneToggleSet {
     pub id: String,
@@ -4770,7 +4770,7 @@ impl PhoneToggleSet {
     }
 }
 
-// ---- Deck (docs/protocol/deck.md) ----
+// ---- Deck (docs/dev/protocol/deck.md) ----
 
 pub mod deck {
     /// Offered by PCs that share their Deck layout and live state and run Deck actions.
@@ -4798,7 +4798,7 @@ pub mod deck {
     pub const MAX_DEVICE_NAME_BYTES: usize = 128;
 }
 
-/// Action kinds for [`DeckTile::kind`] (`docs/protocol/deck.md` §2.4).
+/// Action kinds for [`DeckTile::kind`] (`docs/dev/protocol/deck.md` §2.4).
 pub mod deck_kinds {
     pub const MEDIA_PLAY_PAUSE: &str = "media_play_pause";
     pub const MEDIA_NEXT: &str = "media_next";
@@ -4934,7 +4934,7 @@ pub mod deck_kinds {
     }
 }
 
-/// Fixed icon identifiers for [`DeckTile::icon`] (`docs/protocol/deck.md` §2.4).
+/// Fixed icon identifiers for [`DeckTile::icon`] (`docs/dev/protocol/deck.md` §2.4).
 pub mod deck_icons {
     pub const PLAY: &str = "play";
     pub const PAUSE: &str = "pause";
@@ -4990,7 +4990,7 @@ pub mod deck_icons {
     ];
 }
 
-/// Fixed color identifiers for [`DeckTile::color`] (`docs/protocol/deck.md` §2.4).
+/// Fixed color identifiers for [`DeckTile::color`] (`docs/dev/protocol/deck.md` §2.4).
 pub mod deck_colors {
     pub const AMBER: &str = "amber";
     pub const CORAL: &str = "coral";
@@ -5031,7 +5031,7 @@ fn sanitize_deck_label(s: &str) -> Option<String> {
     (!out.is_empty()).then_some(out)
 }
 
-/// One tile in a [`DeckPage`] (`docs/protocol/deck.md` §2.1).
+/// One tile in a [`DeckPage`] (`docs/dev/protocol/deck.md` §2.1).
 #[derive(Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct DeckTile {
     pub id: String,
@@ -5114,7 +5114,7 @@ impl DeckTile {
     }
 }
 
-/// One page of tiles in [`DeckLayout`] (`docs/protocol/deck.md` §2.1).
+/// One page of tiles in [`DeckLayout`] (`docs/dev/protocol/deck.md` §2.1).
 #[derive(Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct DeckPage {
     pub id: String,
@@ -5133,7 +5133,7 @@ impl std::fmt::Debug for DeckPage {
     }
 }
 
-/// Body of `deck.layout`: pages and tiles configured on the PC (`docs/protocol/deck.md` §2.1).
+/// Body of `deck.layout`: pages and tiles configured on the PC (`docs/dev/protocol/deck.md` §2.1).
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct DeckLayout {
     pub pages: Vec<DeckPage>,
@@ -5205,7 +5205,7 @@ impl DeckLayout {
             .find(|t| t.id == id)
     }
 
-    /// The default single-page Deck layout (`docs/protocol/deck.md`).
+    /// The default single-page Deck layout (`docs/dev/protocol/deck.md`).
     pub fn default_layout() -> Self {
         let tile = |id: &str, kind: &str| DeckTile {
             id: id.into(),
@@ -5244,7 +5244,7 @@ impl Default for DeckLayout {
     }
 }
 
-/// One active audio output endpoint on the PC (`docs/protocol/deck.md` §2.2).
+/// One active audio output endpoint on the PC (`docs/dev/protocol/deck.md` §2.2).
 #[derive(Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct AudioOutputDevice {
     pub id: String,
@@ -5301,7 +5301,7 @@ impl AudioOutputDevice {
     }
 }
 
-/// Body of `deck.state`: live PC state reflected on Deck tiles (`docs/protocol/deck.md` §2.2).
+/// Body of `deck.state`: live PC state reflected on Deck tiles (`docs/dev/protocol/deck.md` §2.2).
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub struct DeckState {
     #[serde(default)]
@@ -5389,7 +5389,7 @@ impl DeckState {
     }
 }
 
-/// Deck tile pictures (#490, `docs/protocol/deck.md` §2.7).
+/// Deck tile pictures (#490, `docs/dev/protocol/deck.md` §2.7).
 pub mod deck_image {
     /// An image's ID: the first 16 bytes of its PNG's SHA-256, in lowercase hex.
     pub const ID_LEN: usize = 32;
@@ -5449,7 +5449,7 @@ impl std::fmt::Debug for DeckImage {
     }
 }
 
-/// Body of `deck.press`: asks the PC to run a tile's action (`docs/protocol/deck.md` §2.3).
+/// Body of `deck.press`: asks the PC to run a tile's action (`docs/dev/protocol/deck.md` §2.3).
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct DeckPress {
     pub tile: String,
@@ -5463,7 +5463,7 @@ impl DeckPress {
 
 /// Body of `pc.audio.set`: asks the PC to change its master speaker volume
 /// (`0..=100`), mute state, and/or default output device
-/// (`docs/protocol/deck.md` §2.4).
+/// (`docs/dev/protocol/deck.md` §2.4).
 #[derive(Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub struct PcAudioSet {
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -5512,7 +5512,7 @@ impl PcAudioSet {
 }
 
 /// Body of `pc.radio.set`: turn the PC's Wi-Fi and/or Bluetooth on or off
-/// (`docs/protocol/deck.md` §2.6, #636).
+/// (`docs/dev/protocol/deck.md` §2.6, #636).
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub struct PcRadioSet {
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -5527,7 +5527,7 @@ impl PcRadioSet {
     }
 }
 
-// ---- Storage (docs/protocol/storage.md) ----
+// ---- Storage (docs/dev/protocol/storage.md) ----
 
 pub mod storage {
     /// Offered by phones that list folders and read files in shared storage.
@@ -5597,7 +5597,7 @@ pub fn is_valid_storage_id(id: &str) -> bool {
             .all(|b| (0x21..=0x7e).contains(&b) && b != b'/' && b != b'\\')
 }
 
-/// Body of `storage.list` (`docs/protocol/storage.md` §3.1).
+/// Body of `storage.list` (`docs/dev/protocol/storage.md` §3.1).
 #[derive(Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct StorageList {
     pub path: String,
@@ -5624,7 +5624,7 @@ impl StorageList {
     }
 }
 
-/// One directory entry in `storage.entries` (`docs/protocol/storage.md` §3).
+/// One directory entry in `storage.entries` (`docs/dev/protocol/storage.md` §3).
 #[derive(Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct StorageEntry {
     pub name: String,
@@ -5672,7 +5672,7 @@ pub struct StorageEntries {
     pub more: bool,
 }
 
-/// Body of `storage.read` on a `storage/read` stream (`docs/protocol/storage.md` §4.1).
+/// Body of `storage.read` on a `storage/read` stream (`docs/dev/protocol/storage.md` §4.1).
 #[derive(Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct StorageRead {
     pub path: String,
@@ -5705,7 +5705,7 @@ pub struct StorageReadMeta {
     pub length: u64,
 }
 
-/// Body of `storage.write` on a `storage/write` stream (`docs/protocol/storage.md` §4.2).
+/// Body of `storage.write` on a `storage/write` stream (`docs/dev/protocol/storage.md` §4.2).
 #[derive(Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct StorageWriteOffer {
     pub id: String,
@@ -5752,7 +5752,7 @@ pub struct StorageWriteDone {
     pub actual: bool,
 }
 
-/// Body of `storage.mkdir` (`docs/protocol/storage.md` §3.2).
+/// Body of `storage.mkdir` (`docs/dev/protocol/storage.md` §3.2).
 #[derive(Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct StorageMkdir {
     pub path: String,
@@ -5770,7 +5770,7 @@ impl StorageMkdir {
     }
 }
 
-/// Body of `storage.rename` (`docs/protocol/storage.md` §3.3).
+/// Body of `storage.rename` (`docs/dev/protocol/storage.md` §3.3).
 #[derive(Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct StorageRename {
     pub from: String,
@@ -5794,7 +5794,7 @@ impl StorageRename {
     }
 }
 
-/// Body of `storage.delete` (`docs/protocol/storage.md` §3.4).
+/// Body of `storage.delete` (`docs/dev/protocol/storage.md` §3.4).
 #[derive(Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct StorageDelete {
     pub path: String,
@@ -5816,7 +5816,7 @@ impl StorageDelete {
     }
 }
 
-/// Body of `storage.changed` (`docs/protocol/storage.md` §3.5).
+/// Body of `storage.changed` (`docs/dev/protocol/storage.md` §3.5).
 #[derive(Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct StorageChanged {
     pub path: String,
@@ -5834,7 +5834,7 @@ impl StorageChanged {
     }
 }
 
-// ---- Problem reports (docs/protocol/diag.md) ----
+// ---- Problem reports (docs/dev/protocol/diag.md) ----
 
 pub mod diag {
     /// Offered by devices that answer `diag.ask`.
@@ -5852,7 +5852,7 @@ pub mod diag {
     /// Longest single text value in a part.
     pub const MAX_TEXT: usize = 200;
     /// Offered by devices that answer link test streams (`sink` and
-    /// `source`, docs/protocol/diag.md §4).
+    /// `source`, docs/dev/protocol/diag.md §4).
     pub const LINK_TEST: &str = "diag.link";
     /// Stream service of the link test.
     pub const SERVICE: &str = "diag";
@@ -6083,7 +6083,7 @@ impl DiagLog {
     }
 }
 
-// ---- Unlock the PC with the phone (docs/protocol/unlock.md) ----
+// ---- Unlock the PC with the phone (docs/dev/protocol/unlock.md) ----
 
 pub mod unlock {
     /// Offered by a phone that can hold a PC's key behind a strong biometric.
@@ -6268,7 +6268,7 @@ pub struct UnlockForget {
     pub user: Option<String>,
 }
 
-// ---- Linux session unlock (docs/protocol/linux-unlock.md) ----
+// ---- Linux session unlock (docs/dev/protocol/linux-unlock.md) ----
 
 pub mod linux_unlock {
     pub const CAP_PC: &str = "unlock.linux.pc";
@@ -6372,7 +6372,7 @@ pub enum LinuxUnlockForget {
     All,
 }
 
-/// Proximity awareness (#862, docs/protocol/proximity.md): the phone judges
+/// Proximity awareness (#862, docs/dev/protocol/proximity.md): the phone judges
 /// whether it's near a PC by that PC's beacon or the network path, holds its
 /// notifications and refuses trusted actions while it's away, and tells the
 /// PC its verdict. Never raw readings, except the coarse one while a PC

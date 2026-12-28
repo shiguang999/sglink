@@ -3,7 +3,7 @@
 //! **L3 self-hosted TCP relay client** for sglink-server's 9585/TCP listener.
 //!
 //! The crate implements the client half of the v7 L3 path
-//! (`docs/连接与端口方案-v7-四级回落.md`):
+//! (`docs/deploy/连接与端口方案-v7-四级回落.md`):
 //!
 //! 0. [`SignalClient`] connects to `ws://<host>:9585/ws` and speaks
 //!    sglink-server's JSON signaling protocol: `register` (own device id),

@@ -11,6 +11,7 @@
 //! [`mint_credentials`], [`is_expired`] and [`TurnCredentials`].
 
 mod admin;
+mod admin_auth;
 mod api;
 mod auth;
 mod config;
@@ -19,6 +20,7 @@ mod devices;
 mod mxpyrd_ws;
 mod pages;
 mod relay;
+mod resources;
 mod server;
 mod signal;
 mod state;

@@ -32,7 +32,7 @@ cargo run -p sglink-relay -- 127.0.0.1:19090
 
 ## 规范与相关文档
 
-- [架构总览与目录规范](../../../docs/架构总览与目录规范.md) · [ADR-0005](../../../docs/adr/0005-工作区目录与命名规范.md) · [目录清理清单](../../../docs/调研-目录清理清单.md)
+- [架构总览与目录规范](../../../docs/dev/架构总览与目录规范.md) · [ADR-0005](../../../docs/dev/adr/0005-工作区目录与命名规范.md) · [目录清理清单](../../../docs/ai/调研-目录清理清单.md)
 
 ---
 
@@ -70,6 +70,6 @@ cargo run -p sglink-relay --example mxpyrd_relay_e2e -- 127.0.0.1:9585 demo-room
 
 - 传输载体不同：Go 直接监听裸 TCP；我们默认把它挂在 `sglink-server` 的 9585/TCP 同端口
   （首字节 `0x00` 分流，其余 HTTP/WS），也可 `--bind-relay-tcp 0.0.0.0:9586` 独立监听或
-  `off` 关闭（见 `docs/计划-v8-实施计划.md`）。
+  `off` 关闭（见 `docs/ai/计划-v8-实施计划.md`）。
 - `access` 仅校验 HMAC（`SGLINK_RELAY_ACCESS_KEY`）；`relay_nodes` 列表由 `SGLINK_RELAY_NODES` 提供。
 - 日志走 `eprintln!`（`[mxpyrd] …`），不是 Go 的 slog。

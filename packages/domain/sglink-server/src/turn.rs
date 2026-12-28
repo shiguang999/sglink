@@ -13,7 +13,7 @@
 //! validation, `turns:` rejected, default port 3478 when a URL omits it,
 //! de-duplication of normalized URLs and the 8 STUN / 8 TURN / 32 URL caps.
 //! Differences from crossdesk are documented in
-//! `docs/调研-coturn-crossdesk对齐.md`.
+//! `docs/ai/调研-coturn-crossdesk对齐.md`.
 
 use std::collections::{HashMap, VecDeque};
 use std::net::{IpAddr, SocketAddr};

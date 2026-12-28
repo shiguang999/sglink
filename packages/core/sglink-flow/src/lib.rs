@@ -3,11 +3,11 @@
 //! **WebRTC（L2/L4）** 与 **自研 TCP 中继（L3）** 串成 `connect_peer`（主动发起）、
 //! `connect_peer_as_offerer`（强制 offerer）与 `accept_incoming`（被动接收）调用。
 //!
-//! 对应 [`docs/连接与端口方案-v7-四级回落.md`] 与
-//! [`docs/计划-v8-实施计划.md`] §11。许可：AGPL-3.0-or-later。
+//! 对应 [`docs/deploy/连接与端口方案-v7-四级回落.md`] 与
+//! [`docs/ai/计划-v8-实施计划.md`] §11。许可：AGPL-3.0-or-later。
 //!
-//! [`docs/连接与端口方案-v7-四级回落.md`]: ../../../docs/连接与端口方案-v7-四级回落.md
-//! [`docs/计划-v8-实施计划.md`]: ../../../docs/计划-v8-实施计划.md
+//! [`docs/deploy/连接与端口方案-v7-四级回落.md`]: ../../../docs/deploy/连接与端口方案-v7-四级回落.md
+//! [`docs/ai/计划-v8-实施计划.md`]: ../../../docs/ai/计划-v8-实施计划.md
 //!
 //! # 组成
 //!

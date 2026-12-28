@@ -45,7 +45,10 @@ ENVIRONMENT (CLI flags take precedence over these; defaults apply when neither i
     SGLINK_TURN_URLS                     comma-separated stun:/turn:/turns: URLs, default turn:9585?transport=udp
     SGLINK_TURN_TTL_SECS                 default 600 (1-3600)
     SGLINK_SESSION_TTL_SECS              default 2592000 (30 days)
-    SGLINK_ADMIN_TOKEN                   bearer token for /api/admin/* on 9588; unset => 503 admin_disabled
+    SGLINK_ADMIN_TOKEN                   bearer token for /api/admin/* on 9588 (scripts/CI)
+    SGLINK_ADMIN_USERNAME                console login username (needs SGLINK_ADMIN_PASSWORD too)
+    SGLINK_ADMIN_PASSWORD                console login password (memory only; not trimmed)
+    SGLINK_ADMIN_SESSION_TTL_SECS        console cookie session TTL, 1-604800 (default 28800 = 8h)
     SGLINK_TURN_SECRET                   coturn REST shared secret; unset => 503 turn_disabled
 
 Secrets are read from the environment only (never from argv) so they do not
@@ -88,6 +91,21 @@ async fn main() -> ExitCode {
 
     let db_path = options.db_path.display().to_string();
     let admin_enabled = options.admin_token.is_some();
+    let admin_password_login = options
+        .admin_username
+        .as_deref()
+        .is_some_and(|username| !username.trim().is_empty())
+        && options
+            .admin_password
+            .as_deref()
+            .is_some_and(|password| !password.is_empty());
+    if !admin_password_login
+        && (options.admin_username.is_some() || options.admin_password.is_some())
+    {
+        println!(
+            "[sglink-server] admin console password login disabled: set both SGLINK_ADMIN_USERNAME and SGLINK_ADMIN_PASSWORD"
+        );
+    }
     let turn_enabled = options.turn_secret.is_some();
 
     let server = match RunningServer::start_with_relay_tcp_mode(config, options, relay_tcp).await {
@@ -112,13 +130,23 @@ async fn main() -> ExitCode {
     }
     if let Some(addr) = server.admin_addr() {
         println!(
-            "[sglink-server] admin console + API listening on {addr} (/, /admin, /api/admin/*, /health){}",
-            if admin_enabled {
-                ""
+            "[sglink-server] admin console + API listening on {addr} (/, /admin, /admin/assets/*, /api/admin/*, /health) — console password login: {}, bearer token: {}",
+            if admin_password_login {
+                "enabled"
             } else {
-                " — admin API disabled: set SGLINK_ADMIN_TOKEN"
+                "disabled (set SGLINK_ADMIN_USERNAME + SGLINK_ADMIN_PASSWORD)"
+            },
+            if admin_enabled {
+                "enabled"
+            } else {
+                "disabled (set SGLINK_ADMIN_TOKEN)"
             }
         );
+        if !admin_enabled && !admin_password_login {
+            println!(
+                "[sglink-server] admin API disabled: set SGLINK_ADMIN_TOKEN or SGLINK_ADMIN_USERNAME + SGLINK_ADMIN_PASSWORD"
+            );
+        }
     }
     if let Some(addr) = server.relay_tcp_addr() {
         println!(

@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: MPL-2.0
-//! Video packets on a mirroring stream (docs/protocol/mirror.md §3):
+//! Video packets on a mirroring stream (docs/dev/protocol/mirror.md §3):
 //! `u32 length (big-endian) || u8 kind || u64 time (µs, big-endian) || data`,
 //! where `length` counts kind, time and data.
 

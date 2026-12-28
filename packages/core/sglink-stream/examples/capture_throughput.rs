@@ -33,7 +33,7 @@ use sglink_media::capture::{CapturedFrame, ScreenCapture};
 use sglink_media::{VideoEncoder, VideoEncoderConfig};
 use sglink_stream::{FrameSource, XcapFrameSource};
 
-/// 本机桌面分辨率（合成 RGBA 的尺寸，与 `docs/调研-采集性能.md` 一致）。
+/// 本机桌面分辨率（合成 RGBA 的尺寸，与 `docs/ai/调研-采集性能.md` 一致）。
 const DESKTOP: (u32, u32) = (2560, 1440);
 /// 编码器帧率（被控端 UI 默认 30）。
 const ENCODER_FPS: u32 = 30;

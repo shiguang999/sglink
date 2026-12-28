@@ -27,7 +27,7 @@
 //! [`ByteStream`] 的默认实现，浏览器则通过 `GET /mxpyrd` WebSocket 端点
 //! （见 `sglink-server` 的 `mxpyrd_ws.rs`）把同一条帧协议塞进二进制消息。
 //! 两者的房间表是同一份 [`MxpyrdRelay`] 状态，所以「桌面端裸 TCP 注册 +
-//! 浏览器 WS 连接」可以直接配对。详见 `docs/调研-Web端L3迁移mxpyrd.md`。
+//! 浏览器 WS 连接」可以直接配对。详见 `docs/ai/调研-Web端L3迁移mxpyrd.md`。
 
 use std::collections::HashMap;
 use std::io::{self, BufReader, Read, Write};

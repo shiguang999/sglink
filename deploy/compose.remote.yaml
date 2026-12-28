@@ -28,12 +28,15 @@ name: sglink
 
 services:
   sglink-server:
-    image: ${SGLINK_IMAGE:-dockerpush.jdouzi.net/sglink/server:v0.6.0}
+    image: ${SGLINK_IMAGE:-dockerpush.jdouzi.net/sglink/server:v0.7.0}
     container_name: sglink-server
     restart: unless-stopped
     command: ["--role", "all", "--db", "/data/sglink.db"]
     environment:
       SGLINK_ADMIN_TOKEN: ${SGLINK_ADMIN_TOKEN:?需要 SGLINK_ADMIN_TOKEN（管理台/管理 API 令牌）}
+      # 管理台页面登录（账号密码 + Cookie + CSRF）；两个都设才启用，Bearer token 仍可用于脚本
+      SGLINK_ADMIN_USERNAME: ${SGLINK_ADMIN_USERNAME:-}
+      SGLINK_ADMIN_PASSWORD: ${SGLINK_ADMIN_PASSWORD:-}
       SGLINK_TURN_SECRET: ${SGLINK_TURN_SECRET:-}
       SGLINK_TURN_URLS: ${SGLINK_TURN_URLS:-}
       # coturn --external-ip：客户端可达的宿主 IP（NAT 后写公网/宿主 IP，或 <public>/<local> 两段式）
@@ -62,7 +65,7 @@ services:
       options: { max-size: "20m", max-file: "3" }
 
   sglink-web:
-    image: ${SGLINK_IMAGE:-dockerpush.jdouzi.net/sglink/server:v0.6.0}
+    image: ${SGLINK_IMAGE:-dockerpush.jdouzi.net/sglink/server:v0.7.0}
     container_name: sglink-web
     restart: unless-stopped
     command: ["--role", "web", "--bind-web", "0.0.0.0:9589", "--db", "/tmp/sglink-web.db"]

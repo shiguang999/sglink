@@ -1,0 +1,524 @@
+<!doctype html>
+<!-- SPDX-License-Identifier: AGPL-3.0-or-later -->
+<html lang="zh-CN">
+  <head>
+    <meta charset="utf-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1">
+    <meta name="color-scheme" content="light">
+    <title>SgLink 管理台</title>
+    <link rel="icon" type="image/svg+xml" href="/admin/assets/favicon.svg">
+    <link rel="stylesheet" href="/admin/assets/admin.css">
+  </head>
+  <body>
+    <a class="skip-link" href="#main-content">跳到主要内容</a>
+    <div class="app-shell">
+      <aside class="sidebar" aria-label="管理台导航">
+        <a class="brand" href="/admin/overview" aria-label="SgLink 管理台首页">
+          <span class="brand-badge" aria-hidden="true">S</span>
+          <span class="brand-text"><strong>SgLink</strong><small>服务端管理</small></span>
+        </a>
+        <nav class="nav" id="sidebar-nav" aria-label="主导航" hidden>
+          <div class="nav-group">
+            <span class="nav-label">监控</span>
+            <a href="/admin/overview" data-page-link="overview">
+              <svg class="nav-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M3 12h4l2.5-7 4 14L16 12h5"/></svg>
+              <span>运行概览</span>
+            </a>
+            <a href="/admin/resources" data-page-link="resources">
+              <svg class="nav-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="3" y="4" width="18" height="7" rx="1.5"/><rect x="3" y="13" width="18" height="7" rx="1.5"/><path d="M7 7.5h.01M7 16.5h.01"/></svg>
+              <span>服务器资源</span>
+            </a>
+          </div>
+          <div class="nav-group">
+            <span class="nav-label">管理</span>
+            <a href="/admin/data" data-page-link="data">
+              <svg class="nav-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><ellipse cx="12" cy="5" rx="7" ry="3"/><path d="M5 5v14c0 1.7 3.1 3 7 3s7-1.3 7-3V5"/><path d="M5 12c0 1.7 3.1 3 7 3s7-1.3 7-3"/></svg>
+              <span>数据管理</span>
+            </a>
+            <a href="/admin/risk" data-page-link="risk">
+              <svg class="nav-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 3 5 6v5c0 4.5 3 7.8 7 10 4-2.2 7-5.5 7-10V6l-7-3Z"/><path d="M12 8v4M12 16h.01"/></svg>
+              <span>风控管理</span>
+            </a>
+            <a href="/admin/announcements" data-page-link="announcements">
+              <svg class="nav-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m3 11 14-6v14L3 13v-2Z"/><path d="M7 13.5V18a2 2 0 0 0 2 2h1l1-6"/></svg>
+              <span>公告管理</span>
+            </a>
+          </div>
+          <div class="nav-group">
+            <span class="nav-label">系统</span>
+            <a href="/admin/settings" data-page-link="settings">
+              <svg class="nav-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4 6h9M17 6h3M4 12h3M11 12h9M4 18h9M17 18h3"/><circle cx="15" cy="6" r="2"/><circle cx="9" cy="12" r="2"/><circle cx="15" cy="18" r="2"/></svg>
+              <span>设置</span>
+            </a>
+            <a href="/admin/about" data-page-link="about">
+              <svg class="nav-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="12" r="9"/><path d="M12 11v5M12 8h.01"/></svg>
+              <span>关于</span>
+            </a>
+          </div>
+        </nav>
+        <div class="sidebar-foot">
+          <span id="sidebar-version">SgLink Server</span>
+          <span class="sidebar-foot-note">管理台 · 9588</span>
+        </div>
+      </aside>
+
+      <div class="workspace">
+        <header class="topbar">
+          <div class="topbar-context">
+            <span class="topbar-crumb">控制台</span>
+            <span class="topbar-sep" aria-hidden="true">/</span>
+            <h1 class="topbar-title" id="page-title">运行概览</h1>
+          </div>
+          <div class="topbar-actions">
+            <span class="refresh-status" id="refresh-status" role="status" aria-live="polite"></span>
+            <button class="btn" id="refresh-button" type="button" hidden>刷新</button>
+            <span class="session-user" id="session-user" hidden></span>
+            <button class="btn ghost" id="logout-button" type="button" hidden>退出登录</button>
+          </div>
+        </header>
+
+        <main class="main" id="main-content" tabindex="-1">
+          <section class="boot-view" id="loading-view" role="status" aria-live="polite">
+            <span class="spinner" aria-hidden="true"></span>
+            <span>正在加载管理台…</span>
+          </section>
+          <section class="boot-view" id="fatal-view" role="alert" hidden>
+            <h2>无法加载管理台</h2>
+            <p id="fatal-message"></p>
+          </section>
+
+          <section class="login-view" id="login-view" aria-labelledby="login-title" hidden>
+            <form class="login-card" id="login-form" novalidate>
+              <div class="login-brand">
+                <span class="brand-badge large" aria-hidden="true">S</span>
+                <div><strong>SgLink Server</strong><small>服务端管理台</small></div>
+              </div>
+              <h2 id="login-title">管理员登录</h2>
+              <p class="login-sub">使用服务端配置的管理员账号登录管理台。</p>
+              <label class="field" for="login-username">
+                <span>用户名</span>
+                <input id="login-username" name="username" type="text" autocomplete="username" maxlength="128" required>
+              </label>
+              <label class="field" for="login-password">
+                <span>密码</span>
+                <input id="login-password" name="password" type="password" autocomplete="current-password" maxlength="512" required>
+              </label>
+              <p class="form-error" id="login-error" role="alert"></p>
+              <button class="btn primary block" id="login-submit" type="submit">登录</button>
+              <p class="login-hint" id="login-hint">账号密码由服务端环境变量 <code>SGLINK_ADMIN_USERNAME</code> / <code>SGLINK_ADMIN_PASSWORD</code> 配置。脚本与 CI 请直接使用 Bearer token 调用 <code>/api/admin/*</code>。</p>
+            </form>
+          </section>
+
+          <div id="dashboard-view" hidden>
+            <!-- ============================ 运行概览 ============================ -->
+            <section class="page" data-page="overview" hidden aria-labelledby="overview-heading">
+              <div class="page-heading">
+                <div>
+                  <h2 id="overview-heading">运行概览</h2>
+                  <p class="page-desc">在线设备、中继负载、账号与登记设备。账号会话是登录会话，不是远控连接。</p>
+                </div>
+              </div>
+
+              <div class="metric-grid">
+                <article class="metric-card">
+                  <div class="metric-label">在线设备</div>
+                  <div class="metric-value" id="ov-online-devices">—</div>
+                  <div class="metric-sub" id="ov-online-connections">—</div>
+                </article>
+                <article class="metric-card">
+                  <div class="metric-label">中继会话</div>
+                  <div class="metric-value" id="ov-relay">—</div>
+                  <div class="metric-sub" id="ov-relay-sub">—</div>
+                </article>
+                <article class="metric-card">
+                  <div class="metric-label">注册账号</div>
+                  <div class="metric-value" id="ov-users">—</div>
+                  <div class="metric-sub" id="ov-users-sub">—</div>
+                </article>
+                <article class="metric-card">
+                  <div class="metric-label">登记设备</div>
+                  <div class="metric-value" id="ov-devices">—</div>
+                  <div class="metric-sub" id="ov-devices-sub">—</div>
+                </article>
+                <article class="metric-card">
+                  <div class="metric-label">账号会话</div>
+                  <div class="metric-value" id="ov-account-sessions">—</div>
+                  <div class="metric-sub">登录会话（未过期）</div>
+                </article>
+                <article class="metric-card">
+                  <div class="metric-label">运行时长</div>
+                  <div class="metric-value small" id="ov-uptime">—</div>
+                  <div class="metric-sub" id="ov-version-info">—</div>
+                </article>
+              </div>
+
+              <div class="card notice-card">
+                <div class="notice-head">
+                  <h3>未采集的指标</h3>
+                  <span class="badge muted">未采集</span>
+                </div>
+                <p class="muted">SgLink 的 P2P / LAN 直连不经过服务器，服务端也没有日活与直连率采集，因此以下指标不显示估算值：</p>
+                <div class="quality-row">
+                  <div><span class="quality-label">今日日活</span><strong>—</strong></div>
+                  <div><span class="quality-label">昨日日活</span><strong>—</strong></div>
+                  <div><span class="quality-label">首次直连率</span><strong>—</strong></div>
+                  <div><span class="quality-label">活动远控会话</span><strong id="ov-relay-note">—</strong></div>
+                </div>
+                <p class="small muted" id="ov-signal-note" hidden></p>
+              </div>
+
+              <div class="card">
+                <div class="card-head">
+                  <h3>设备在线状态</h3>
+                  <div class="segments" id="ov-filter" role="group" aria-label="设备筛选">
+                    <button type="button" data-filter="online" aria-pressed="true">在线 <span class="seg-count" id="ov-count-online">0</span></button>
+                    <button type="button" data-filter="offline" aria-pressed="false">离线 <span class="seg-count" id="ov-count-offline">0</span></button>
+                    <button type="button" data-filter="all" aria-pressed="false">全部 <span class="seg-count" id="ov-count-all">0</span></button>
+                  </div>
+                </div>
+                <div class="toolbar">
+                  <label class="toolbar-field grow"><span>搜索设备</span><input id="ov-search" type="search" placeholder="设备 ID / 名称 / 账号" autocomplete="off"></label>
+                  <label class="toolbar-field"><span>平台</span><select id="ov-platform"><option value="">全部</option></select></label>
+                  <label class="toolbar-field"><span>版本</span><select id="ov-version"><option value="">全部</option></select></label>
+                  <label class="toolbar-field"><span>排序</span><select id="ov-sort"><option value="last_seen">最近活动</option><option value="device_id">设备 ID</option><option value="online">在线状态</option></select></label>
+                  <button type="button" class="btn" id="ov-order" data-order="desc" title="切换升序 / 降序" aria-label="切换排序方向">降序 ↓</button>
+                </div>
+                <div class="table-wrap">
+                  <table class="data-table">
+                    <thead>
+                      <tr><th>设备</th><th>状态</th><th>归属账号</th><th>连接数</th><th>本次在线</th><th>最近活动</th><th>详情</th></tr>
+                    </thead>
+                    <tbody id="ov-devices-body"><tr><td colspan="7" class="empty">加载中…</td></tr></tbody>
+                  </table>
+                </div>
+                <div class="pager">
+                  <label class="pager-size">每页 <select id="ov-page-size"><option value="10">10</option><option value="50" selected>50</option><option value="100">100</option><option value="200">200</option></select> 条</label>
+                  <span class="muted" id="ov-page-info"></span>
+                  <span class="pager-buttons"><button type="button" class="btn" id="ov-prev">上一页</button><button type="button" class="btn" id="ov-next">下一页</button></span>
+                </div>
+              </div>
+
+              <div class="card">
+                <div class="card-head"><h3>活动会话</h3><span class="badge muted">部分未采集</span></div>
+                <p class="muted" id="ov-session-note">SgLink 的 P2P / LAN 直连不经过服务器，暂不可见；中继会话数量见上方指标卡。</p>
+              </div>
+
+              <details class="card details-card">
+                <summary>统计口径</summary>
+                <ul class="plain-list">
+                  <li>在线设备：本进程信令 WebSocket 目录中去重后的设备 ID 数（同一 ID 多连接只算 1）。</li>
+                  <li>在线连接：本进程所有 <code>/ws</code> 连接数；仅在 <code>--role all</code>（同一进程同时运行信令）时可用。</li>
+                  <li>中继会话：9585 的 WS <code>/relay</code> 与原生 mxpyrd 共享负载计数；未启用 mxpyrd 时显示「—」。</li>
+                  <li>账号会话：SQLite <code>sessions</code> 表中未过期的登录会话数，不是远控连接。</li>
+                  <li>今日新增：按 UTC 00:00 划分（服务端没有本地时区配置，页面明确标注 UTC 日）。</li>
+                  <li>未采集：今日 / 昨日日活、直连率与活动远控会话列表 —— 服务端没有对应采集，不显示估算值。</li>
+                </ul>
+              </details>
+            </section>
+
+            <!-- ============================ 服务器资源 ============================ -->
+            <section class="page" data-page="resources" hidden aria-labelledby="resources-heading">
+              <div class="page-heading">
+                <div>
+                  <h2 id="resources-heading">服务器资源</h2>
+                  <p class="page-desc">主机与进程采样（Linux 读取 /proc）；首次采样没有速率，非 Linux 平台显示「— / 未采集」。</p>
+                </div>
+              </div>
+              <p class="notice" id="rs-unsupported" hidden>当前平台未启用主机采样（管理台在 Linux 上通过 /proc 采样）；下列主机指标显示为「—」。</p>
+              <p class="notice" id="rs-signal" hidden>此进程没有接入信令状态（--role admin / web 只启动管理台或 Web 监听）；在线连接与中继数据不可见，请使用 --role all。</p>
+              <div class="metric-grid">
+                <article class="metric-card">
+                  <div class="metric-label">CPU</div>
+                  <div class="metric-value" id="rs-cpu">—</div>
+                  <progress class="meter" id="rs-cpu-bar" max="100" value="0">0%</progress>
+                  <div class="metric-sub">整机使用率 · 进程 <span id="rs-proc-cpu">—</span></div>
+                </article>
+                <article class="metric-card">
+                  <div class="metric-label">内存</div>
+                  <div class="metric-value" id="rs-memory">—</div>
+                  <progress class="meter" id="rs-memory-bar" max="100" value="0">0%</progress>
+                  <div class="metric-sub" id="rs-memory-sub">可用 / 总量</div>
+                  <div class="metric-sub">进程 RSS <span id="rs-rss">—</span></div>
+                </article>
+                <article class="metric-card">
+                  <div class="metric-label">网络</div>
+                  <div class="metric-value small" id="rs-network">—</div>
+                  <div class="metric-sub">入站 <span id="rs-rx">—</span> · 出站 <span id="rs-tx">—</span></div>
+                  <div class="metric-sub">网卡 <span id="rs-interface">—</span></div>
+                </article>
+                <article class="metric-card">
+                  <div class="metric-label">信令容量</div>
+                  <div class="metric-value" id="rs-connections">—</div>
+                  <progress class="meter" id="rs-connections-bar" max="100" value="0" hidden>0%</progress>
+                  <div class="metric-sub" id="rs-connections-sub">当前连接 / 上限（未设）</div>
+                  <div class="metric-sub">打开 fd <span id="rs-fd">—</span> · 上限 <span id="rs-fd-limit">—</span></div>
+                </article>
+              </div>
+              <div class="card">
+                <div class="card-head"><h3>中继与运行信息</h3></div>
+                <div class="kv" id="rs-info"></div>
+              </div>
+            </section>
+
+            <!-- ============================ 数据管理 ============================ -->
+            <section class="page" data-page="data" hidden aria-labelledby="data-heading">
+              <div class="page-heading">
+                <div>
+                  <h2 id="data-heading">数据管理</h2>
+                  <p class="page-desc">查询账号、登记设备与登录会话；设备数据请求可查询 / 导出 / 清理。</p>
+                </div>
+              </div>
+              <div class="metric-grid four">
+                <article class="metric-card"><div class="metric-label">用户</div><div class="metric-value" id="data-users">—</div></article>
+                <article class="metric-card"><div class="metric-label">登记设备</div><div class="metric-value" id="data-devices">—</div></article>
+                <article class="metric-card"><div class="metric-label">在线设备</div><div class="metric-value" id="data-online">—</div></article>
+                <article class="metric-card"><div class="metric-label">未过期账号会话</div><div class="metric-value" id="data-sessions">—</div></article>
+              </div>
+
+              <div class="card">
+                <div class="tabs" id="data-tabs" role="tablist" aria-label="数据分类">
+                  <button type="button" role="tab" data-tab="users" aria-selected="true">用户</button>
+                  <button type="button" role="tab" data-tab="devices" aria-selected="false">登记设备</button>
+                  <button type="button" role="tab" data-tab="sessions" aria-selected="false">账号会话</button>
+                  <button type="button" role="tab" data-tab="device-data" aria-selected="false">设备数据请求</button>
+                </div>
+
+                <div class="tab-panel" data-tab-panel="users">
+                  <div class="toolbar">
+                    <label class="toolbar-field grow"><span>搜索</span><input id="du-search" type="search" placeholder="邮箱 / 用户名 / ID" autocomplete="off"></label>
+                  </div>
+                  <div class="table-wrap">
+                    <table class="data-table">
+                      <thead><tr><th>ID</th><th>邮箱</th><th>用户名</th><th>设备数</th><th>活跃会话</th><th>注册时间</th></tr></thead>
+                      <tbody id="du-body"><tr><td colspan="6" class="empty">加载中…</td></tr></tbody>
+                    </table>
+                  </div>
+                  <div class="pager">
+                    <span class="muted" id="du-info"></span>
+                    <span class="pager-buttons"><button type="button" class="btn" id="du-prev">上一页</button><button type="button" class="btn" id="du-next">下一页</button></span>
+                  </div>
+                </div>
+
+                <div class="tab-panel" data-tab-panel="devices" hidden>
+                  <div class="toolbar">
+                    <label class="toolbar-field grow"><span>搜索</span><input id="dd-search" type="search" placeholder="设备 ID / 名称 / 账号" autocomplete="off"></label>
+                    <label class="toolbar-field"><span>在线</span><select id="dd-online"><option value="">全部</option><option value="true">在线</option><option value="false">离线</option></select></label>
+                    <label class="toolbar-field"><span>平台</span><input id="dd-platform" type="search" placeholder="如 macos" autocomplete="off"></label>
+                    <label class="toolbar-field"><span>版本</span><input id="dd-version" type="search" placeholder="如 0.1.0" autocomplete="off"></label>
+                  </div>
+                  <div class="table-wrap">
+                    <table class="data-table">
+                      <thead><tr><th>设备 ID</th><th>名称</th><th>平台</th><th>版本</th><th>归属账号</th><th>在线</th><th>最近活跃</th></tr></thead>
+                      <tbody id="dd-body"><tr><td colspan="7" class="empty">加载中…</td></tr></tbody>
+                    </table>
+                  </div>
+                  <div class="pager">
+                    <span class="muted" id="dd-info"></span>
+                    <span class="pager-buttons"><button type="button" class="btn" id="dd-prev">上一页</button><button type="button" class="btn" id="dd-next">下一页</button></span>
+                  </div>
+                </div>
+
+                <div class="tab-panel" data-tab-panel="sessions" hidden>
+                  <div class="toolbar">
+                    <label class="toolbar-field"><span>状态</span><select id="ds-status"><option value="">全部</option><option value="active">有效</option><option value="expired">已过期</option></select></label>
+                  </div>
+                  <div class="table-wrap">
+                    <table class="data-table">
+                      <thead><tr><th>用户 ID</th><th>用户名</th><th>邮箱</th><th>创建时间</th><th>最后使用</th><th>到期时间</th><th>状态</th></tr></thead>
+                      <tbody id="ds-body"><tr><td colspan="7" class="empty">加载中…</td></tr></tbody>
+                    </table>
+                  </div>
+                  <div class="pager">
+                    <span class="muted" id="ds-info"></span>
+                    <span class="pager-buttons"><button type="button" class="btn" id="ds-prev">上一页</button><button type="button" class="btn" id="ds-next">下一页</button></span>
+                  </div>
+                </div>
+
+                <div class="tab-panel" data-tab-panel="device-data" hidden>
+                  <p class="muted">输入设备 ID 查询服务器保存的登记信息。导出与清理是敏感操作：需要再次输入管理员密码（已配置账号密码登录时），并写入审计记录。</p>
+                  <div class="form-grid">
+                    <label class="field"><span>设备 ID</span><input id="ddata-device" type="text" autocomplete="off" placeholder="device-id"></label>
+                    <label class="field"><span>请求编号（可选）</span><input id="ddata-ref" type="text" autocomplete="off" maxlength="128" placeholder="例如 2026-0001"></label>
+                    <label class="field"><span>管理员密码（导出 / 清理时需要）</span><input id="ddata-password" type="password" autocomplete="current-password"></label>
+                  </div>
+                  <div class="button-row">
+                    <button class="btn primary" id="ddata-query" type="button">查询</button>
+                    <label class="check"><input id="ddata-verified" type="checkbox"> 我已人工核验该数据请求（导出前必须勾选）</label>
+                    <button class="btn" id="ddata-export" type="button">导出 JSON</button>
+                  </div>
+                  <div class="form-grid cleanup-grid">
+                    <label class="field"><span>清理范围</span><select id="ddata-scope"><option value="history">仅历史</option><option value="history_and_identity">历史 + 身份（删除登记记录）</option></select></label>
+                    <label class="field"><span>再次输入设备 ID 确认</span><input id="ddata-confirm" type="text" autocomplete="off" placeholder="重新输入设备 ID"></label>
+                    <button class="btn danger" id="ddata-cleanup" type="button">清理</button>
+                  </div>
+                  <p class="form-error" id="ddata-error" role="alert"></p>
+                  <div id="ddata-result" hidden>
+                    <h4>结果</h4>
+                    <div class="kv" id="ddata-summary"></div>
+                    <pre class="json-view" id="ddata-json"></pre>
+                  </div>
+                </div>
+              </div>
+
+              <div class="card">
+                <div class="card-head"><h3>最近管理操作</h3><span class="muted small">审计记录（最近 20 条）</span></div>
+                <div class="table-wrap">
+                  <table class="data-table">
+                    <thead><tr><th>时间</th><th>管理员</th><th>操作</th><th>对象</th><th>详情</th></tr></thead>
+                    <tbody id="audit-body"><tr><td colspan="5" class="empty">加载中…</td></tr></tbody>
+                  </table>
+                </div>
+              </div>
+            </section>
+
+            <!-- ============================ 风控管理 ============================ -->
+            <section class="page" data-page="risk" hidden aria-labelledby="risk-heading">
+              <div class="page-heading">
+                <div>
+                  <h2 id="risk-heading">风控管理</h2>
+                  <p class="page-desc">设备限制在信令 register 时生效；登录失败与 TURN 限速是进程内的自动保护。</p>
+                </div>
+              </div>
+              <div class="metric-grid four">
+                <article class="metric-card"><div class="metric-label">手动规则</div><div class="metric-value" id="rk-total">—</div><div class="metric-sub">全部设备限制</div></article>
+                <article class="metric-card"><div class="metric-label">正在生效</div><div class="metric-value" id="rk-active">—</div><div class="metric-sub">未过期规则</div></article>
+                <article class="metric-card"><div class="metric-label">登录失败（窗口内）</div><div class="metric-value" id="rk-failures">—</div><div class="metric-sub" id="rk-failures-sub">—</div></article>
+                <article class="metric-card"><div class="metric-label">已锁定来源 IP</div><div class="metric-value" id="rk-locked">—</div><div class="metric-sub" id="rk-locked-sub">—</div></article>
+              </div>
+
+              <div class="card">
+                <div class="card-head"><h3>添加设备限制</h3></div>
+                <form id="rk-add-form" class="form-grid" novalidate>
+                  <label class="field"><span>设备 ID</span><input id="rk-target" type="text" autocomplete="off" required placeholder="device-id"></label>
+                  <label class="field"><span>时长</span><select id="rk-duration"><option value="3600">1 小时</option><option value="86400" selected>1 天</option><option value="604800">7 天</option><option value="2592000">30 天</option></select></label>
+                  <label class="field"><span>备注（可选）</span><input id="rk-reason" type="text" maxlength="200" autocomplete="off" placeholder="例如：异常连接，待用户确认"></label>
+                  <button class="btn primary" type="submit" id="rk-add-submit">添加限制</button>
+                </form>
+                <p class="form-error" id="rk-error" role="alert"></p>
+              </div>
+
+              <div class="card">
+                <div class="card-head"><h3>设备限制规则</h3><span class="muted small" id="rk-updated"></span></div>
+                <div class="table-wrap">
+                  <table class="data-table">
+                    <thead><tr><th>设备 ID</th><th>状态</th><th>到期时间</th><th>备注</th><th>创建人</th><th>创建时间</th><th>操作</th></tr></thead>
+                    <tbody id="rk-body"><tr><td colspan="7" class="empty">加载中…</td></tr></tbody>
+                  </table>
+                </div>
+              </div>
+
+              <div class="info-grid">
+                <div class="card"><h3>登录失败限速</h3><p class="muted" id="rk-login-info">—</p></div>
+                <div class="card"><h3>TURN 凭据限速</h3><p class="muted" id="rk-turn-info">—</p></div>
+              </div>
+            </section>
+
+            <!-- ============================ 公告管理 ============================ -->
+            <section class="page" data-page="announcements" hidden aria-labelledby="announcements-heading">
+              <div class="page-heading">
+                <div>
+                  <h2 id="announcements-heading">公告管理</h2>
+                  <p class="page-desc">草稿与已发布公告保存在 SQLite。当前客户端尚未接入拉取与下发，发布后仅在此处可见。</p>
+                </div>
+              </div>
+              <div class="announcement-layout">
+                <div class="card announcement-list-card">
+                  <div class="card-head"><h3>公告列表</h3><button class="btn primary" type="button" id="an-new">新建公告</button></div>
+                  <div id="an-list" class="announcement-list"><p class="empty">加载中…</p></div>
+                </div>
+                <div class="card announcement-editor">
+                  <div class="card-head"><h3 id="an-editor-title">新建公告</h3><span class="badge muted" id="an-state-badge">草稿</span></div>
+                  <label class="field"><span>标题（≤ 240 字节）</span><input id="an-title" type="text" maxlength="240" autocomplete="off"></label>
+                  <label class="field"><span>正文（≤ 8000 字节，纯文本）</span><textarea id="an-body" rows="10" maxlength="8000"></textarea></label>
+                  <p class="muted small" id="an-meta"></p>
+                  <p class="form-error" id="an-error" role="alert"></p>
+                  <div class="button-row">
+                    <button class="btn" id="an-save" type="button">保存草稿</button>
+                    <button class="btn primary" id="an-publish" type="button">发布</button>
+                    <button class="btn" id="an-unpublish" type="button" disabled>撤回为草稿</button>
+                    <button class="btn danger" id="an-delete" type="button" disabled>删除</button>
+                  </div>
+                </div>
+              </div>
+            </section>
+
+            <!-- ============================ 设置 ============================ -->
+            <section class="page" data-page="settings" hidden aria-labelledby="settings-heading">
+              <div class="page-heading">
+                <div>
+                  <h2 id="settings-heading">设置</h2>
+                  <p class="page-desc">当前生效配置（只读）与本浏览器的管理偏好；运行时写入尚未支持。</p>
+                </div>
+              </div>
+              <div class="card">
+                <div class="card-head"><h3>接入与会话</h3><span class="badge muted">只读</span></div>
+                <div class="kv" id="set-server"></div>
+              </div>
+              <div class="card">
+                <div class="card-head"><h3>管理员安全</h3></div>
+                <div class="kv" id="set-admin"></div>
+              </div>
+              <div class="card">
+                <div class="card-head"><h3>ICE / TURN</h3></div>
+                <div class="kv" id="set-turn"></div>
+                <h4>生效的 ICE 端点</h4>
+                <ul class="url-list" id="set-turn-endpoints"></ul>
+                <h4>原始 TURN URL</h4>
+                <ul class="url-list" id="set-turn-urls"></ul>
+                <h4 id="set-turn-warnings-title" hidden>配置警告</h4>
+                <ul class="warning-list" id="set-turn-warnings"></ul>
+              </div>
+              <div class="card">
+                <div class="card-head"><h3>中继</h3></div>
+                <div class="kv" id="set-relay"></div>
+              </div>
+              <div class="card">
+                <div class="card-head"><h3>管理偏好（仅本浏览器）</h3></div>
+                <div class="prefs-grid">
+                  <label class="check"><input type="checkbox" id="pref-refresh"> 开启自动刷新（仅页面可见时；默认手动刷新）</label>
+                  <label class="field"><span>刷新间隔</span><select id="pref-interval"><option value="5">5 秒</option><option value="10">10 秒</option><option value="15" selected>15 秒</option><option value="30">30 秒</option><option value="60">60 秒</option></select></label>
+                </div>
+                <p class="muted small">仅保存到 localStorage，不上传服务端；刷新偏好不属于凭据。</p>
+              </div>
+              <p class="muted small" id="set-sources-note"></p>
+            </section>
+
+            <!-- ============================ 关于 ============================ -->
+            <section class="page" data-page="about" hidden aria-labelledby="about-heading">
+              <div class="page-heading"><div><h2 id="about-heading">关于</h2></div></div>
+              <div class="card about-card">
+                <span class="brand-badge large" aria-hidden="true">S</span>
+                <div>
+                  <h3>SgLink Server</h3>
+                  <p class="muted" id="about-version">—</p>
+                  <p class="muted">许可证：AGPL-3.0-or-later</p>
+                </div>
+              </div>
+              <div class="card">
+                <h3>链接与说明</h3>
+                <ul class="link-list">
+                  <li>源码仓库：<a href="https://gitee.com/weixy0719/sglink" target="_blank" rel="noreferrer noopener">gitee.com/weixy0719/sglink</a></li>
+                  <li>文档：仓库内 <code>docs/</code> 与 <code>packages/domain/sglink-server/README.md</code></li>
+                  <li>Web 客户端：由独立的 Web 监听端口提供（默认 9589，路径 <code>/app</code>）</li>
+                  <li>更新方式：部署新版本并重启服务；本管理台没有内置的检查 / 安装更新功能。</li>
+                </ul>
+              </div>
+              <div class="card">
+                <h3>运行信息</h3>
+                <div class="kv" id="about-runtime"></div>
+              </div>
+            </section>
+          </div>
+
+          <noscript><div class="notice">管理台需要启用 JavaScript 才能读取 <code>/api/admin/*</code>。</div></noscript>
+        </main>
+
+        <footer class="footer">
+          <span>SgLink Server · 管理台</span>
+          <span>数据来自本进程（信令 / 中继）与 SQLite；未采集的指标显示「—」。</span>
+        </footer>
+      </div>
+    </div>
+    <script src="/admin/assets/admin.js"></script>
+  </body>
+</html>

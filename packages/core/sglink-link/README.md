@@ -10,8 +10,8 @@
 > **TLS（WP7r）**：上述 `ws://` 与 `POST /api/relay-token` 都可换成
 > `wss://host:port` / `https://host:port`（rustls + 系统 roots，另支持
 > `SGLINK_TLS_EXTRA_CA` 追加私有 CA）。
-> 对应 [连接与端口方案 v7 · L3](../../../docs/连接与端口方案-v7-四级回落.md)、
-> [实施计划 v8 · S1 WP7b / S2 WP7d](../../../docs/计划-v8-实施计划.md)。
+> 对应 [连接与端口方案 v7 · L3](../../../docs/deploy/连接与端口方案-v7-四级回落.md)、
+> [实施计划 v8 · S1 WP7b / S2 WP7d](../../../docs/ai/计划-v8-实施计划.md)。
 > 许可：AGPL-3.0-or-later。
 
 ## 1. 这一版做了什么

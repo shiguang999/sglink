@@ -5,7 +5,7 @@
 SgLink 线协议 v0（**L0**）：设备 ID、消息表、CBOR 信封、长度前缀分帧、配对原语与视频包。
 
 > **许可：MPL-2.0**（派生自 NectarLink protocol，文件级；许可登记见 [`LICENSE-files-inventory.md`](../../../LICENSE-files-inventory.md)）。
-> 规格：[docs/protocol/v0.md](../../../docs/protocol/v0.md) · golden 向量：[docs/protocol/golden/](../../../docs/protocol/golden/)。
+> 规格：[docs/dev/protocol/v0.md](../../../docs/dev/protocol/v0.md) · golden 向量：[docs/dev/protocol/golden/](../../../docs/dev/protocol/golden/)。
 
 ## 模块
 
@@ -30,9 +30,9 @@ cargo run -p sglink-proto --example golden > /tmp/v0.json   # 重新生成 golde
 ```
 
 `tests/golden.rs` 校验分帧 / 信封 / 视频包头向量；`wire_compat` 覆盖旧格式兼容。
-改消息表或分帧必须同步 `docs/protocol/v0.md` 与 golden；`messages.rs`、`wire_compat.rs`
+改消息表或分帧必须同步 `docs/dev/protocol/v0.md` 与 golden；`messages.rs`、`wire_compat.rs`
 超过 800 行，登记为协议表例外（见清理清单 §7）。
 
 ## 规范与相关文档
 
-- [架构总览与目录规范](../../../docs/架构总览与目录规范.md) · [ADR-0005](../../../docs/adr/0005-工作区目录与命名规范.md)
+- [架构总览与目录规范](../../../docs/dev/架构总览与目录规范.md) · [ADR-0005](../../../docs/dev/adr/0005-工作区目录与命名规范.md)

@@ -2,9 +2,9 @@
 
 24 个共享 Rust 包（库 / 服务端 / 桌面 UI / FFI / CLI），外加 `apps/android/rust` 这个 L4 平台入口
 （包名 `sglink-android`）。2026-12-27（WP19j）目录由 `crates` 改名为 `packages/`，分组与包名不变；
-历史计划里的旧路径见 [计划 v8 · 目录分层](../docs/计划-v8-目录分层.md)。
+历史计划里的旧路径见 [计划 v8 · 目录分层](../docs/ai/计划-v8-目录分层.md)。
 
-- 分层、依赖方向、命名与「新代码放哪」：见 [架构总览与目录规范](../docs/架构总览与目录规范.md)、[ADR-0005](../docs/adr/0005-工作区目录与命名规范.md)。
+- 分层、依赖方向、命名与「新代码放哪」：见 [架构总览与目录规范](../docs/dev/架构总览与目录规范.md)、[ADR-0005](../docs/dev/adr/0005-工作区目录与命名规范.md)。
 - 24 个共享包继承 `[lints] workspace = true`；`apps/android/rust` 是 L4 例外（NativeActivity 入口，
   crate 级 `#![deny(unsafe_code)]` + 入口定点 allow）。
 - 包名仍是 `sglink-<domain>`：`use sglink_*`、C ABI/NAPI 符号、产物名都不变，只是目录多了一层分组。
@@ -82,10 +82,10 @@
 
 ## L4 · 平台应用（`apps/`，不在 `packages/`）
 
-- `apps/android/rust` — `sglink-android`：**Rust + Slint** Android 客户端（android-activity NativeActivity；Gradle 只打包）。见 [apps/android/README.md](../apps/android/README.md)、[ADR-0004](../docs/adr/0004-Android-Rust路线.md)。
+- `apps/android/rust` — `sglink-android`：**Rust + Slint** Android 客户端（android-activity NativeActivity；Gradle 只打包）。见 [apps/android/README.md](../apps/android/README.md)、[ADR-0004](../docs/dev/adr/0004-Android-Rust路线.md)。
 - `apps/web-v7/` — 9589 Web 客户端（原生 JS + WebCodecs）。
 - `apps/desktop/` — 桌面安装包资源（NSIS 脚本），不是 workspace member。
-- 已删除（2026-12-27，WP19h）：`apps/android-shell/`（Java 旧壳）、`apps/web/`（旧 CrossDesk Web）— 见 [目录清理清单](../docs/调研-目录清理清单.md) §0.2。
+- 已删除（2026-12-27，WP19h）：`apps/android-shell/`（Java 旧壳）、`apps/web/`（旧 CrossDesk Web）— 见 [目录清理清单](../docs/ai/调研-目录清理清单.md) §0.2。
 
 ## 构建 / 测试
 

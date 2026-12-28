@@ -31,11 +31,13 @@ use tokio::sync::mpsc;
 
 use crate::api;
 use crate::auth;
+use crate::db::Store;
 use crate::devices;
 use crate::health_json;
 use crate::relay::{ClaimError, RelayClaim, RelayHub};
 use crate::state::AppState;
 use crate::turn;
+use crate::unix_secs;
 
 type DeviceConnections = HashMap<u64, mpsc::UnboundedSender<String>>;
 
@@ -189,6 +191,23 @@ impl SignalHub {
         self.lock().len()
     }
 
+    /// Total number of live `/ws` connections across all devices.
+    pub(crate) fn online_connections(&self) -> usize {
+        self.lock().values().map(HashMap::len).sum()
+    }
+
+    /// Per-device connection counts (device id → live connections), sorted by
+    /// device id so pages and tests are deterministic.
+    pub(crate) fn snapshot(&self) -> Vec<(String, usize)> {
+        let mut entries: Vec<(String, usize)> = self
+            .lock()
+            .iter()
+            .map(|(device_id, connections)| (device_id.clone(), connections.len()))
+            .collect();
+        entries.sort_by(|left, right| left.0.cmp(&right.0));
+        entries
+    }
+
     fn lock(&self) -> MutexGuard<'_, HashMap<String, DeviceConnections>> {
         self.devices
             .lock()
@@ -233,7 +252,15 @@ async fn signal_session(mut ws: WebSocket, state: AppState) {
                 let Ok(message) = incoming else { break; };
                 match message {
                     Message::Text(text) => {
-                        let reply = handle_text(text.as_str(), hub, conn_id, &tx, &mut current, &mut subscribed);
+                        let reply = handle_text(
+                            text.as_str(),
+                            hub,
+                            &state.store,
+                            conn_id,
+                            &tx,
+                            &mut current,
+                            &mut subscribed,
+                        );
                         if ws.send(Message::Text(reply.into())).await.is_err() { break; }
                     }
                     Message::Binary(_) => {
@@ -271,6 +298,7 @@ async fn signal_session(mut ws: WebSocket, state: AppState) {
 fn handle_text(
     text: &str,
     hub: &SignalHub,
+    store: &Store,
     conn_id: u64,
     tx: &mpsc::UnboundedSender<String>,
     current: &mut Option<String>,
@@ -324,6 +352,28 @@ fn handle_text(
         ClientRequest::Register { device_id } => {
             if let Err(reason) = api::validate_device_id(&device_id) {
                 return error_message("invalid_request", reason, Some("register")).to_string();
+            }
+            // Manual risk rules: a restricted device cannot register until the
+            // rule is cleared or expires (see the admin console's risk page).
+            match store.device_is_restricted(&device_id, unix_secs()) {
+                Ok(true) => {
+                    return error_message(
+                        "device_restricted",
+                        &format!("device `{device_id}` is restricted by the server administrator"),
+                        Some("register"),
+                    )
+                    .to_string();
+                }
+                Ok(false) => {}
+                Err(error) => {
+                    eprintln!("[sglink-server] risk check failed: {error}");
+                    return error_message(
+                        "internal_error",
+                        "failed to evaluate device risk rules",
+                        Some("register"),
+                    )
+                    .to_string();
+                }
             }
             if let Some(previous) = current.take() {
                 hub.unregister(&previous, conn_id);

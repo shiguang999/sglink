@@ -8,8 +8,8 @@
 > L3 中继的 `send_bytes` 语义）端到端传输，并提供把
 > `帧源 → 编码 → 发送` / `接收 → 解码` / `输入 → 映射 → 注入` 串起来的**会话循环**
 > （`HostSession` / `ControllerSession`，见 §3.5）。
-> 对应 [实施计划 v8 · §15 S5 WP7j / §17 S6 WP7n / §21 S8 WP8b / §23 S9 WP8c](../../../docs/计划-v8-实施计划.md)、
-> [连接与端口方案 v7 · 四级回落](../../../docs/连接与端口方案-v7-四级回落.md)。
+> 对应 [实施计划 v8 · §15 S5 WP7j / §17 S6 WP7n / §21 S8 WP8b / §23 S9 WP8c](../../../docs/ai/计划-v8-实施计划.md)、
+> [连接与端口方案 v7 · 四级回落](../../../docs/deploy/连接与端口方案-v7-四级回落.md)。
 > 许可：AGPL-3.0-or-later。
 
 本 crate 负责**媒体/输入消息的打包、发送、解包与解码**，以及在其上的**会话循环**：
@@ -70,7 +70,7 @@ ControllerSession：Connection ──StreamReceiver──▶ DecodedFrame / Opus
 | **音频源（WP8c）** | `AudioSource`（`next_audio() -> Result<Option<PcmFrame>, StreamError>`）/ `SineToneSource` / 别名 `TestToneSource`：48 kHz 2ch 16-bit PCM 连续相位正弦，可配置帧数 / 频率 / 振幅 / 帧格式；`Box<dyn AudioSource>` 也可用 |
 | **Host 音频循环（WP8c）** | `HostSession::with_audio_source(...)` + `HostSessionConfig::audio: Option<HostAudioConfig>`；与视频/输入共用同一循环：视频按 fps、音频按帧长（默认 20 ms）取 `PcmFrame` → `AudioPipe::encode_frame` → `StreamSender::send_audio`（自动音频 PTS 0/20/40…）；8 帧视频 + 10–20 帧音频都能发完（谁先到点谁先发）；`HostStats.audio_frames_taken/audio_frames_sent`、`HostSummary.audio`（`AudioStats`）、`HostSession::audio_stats()` |
 | **Controller 音频（WP8c）** | `recv_audio()` / `recv_audio_timeout(timeout)` / `next_audio()` → `OpusFrame`（原始包 + `pts_ms`/`config`/`sequence`）；`recv_audio_pcm(pipe)` / `recv_audio_pcm_timeout(timeout, pipe)` → `AudioPipe::decode` 后 `PcmFrame`（调用方可选解码）；`audio_frames_received()`；期间视频/输入被缓存不丢 |
-| **采集吞吐（WP7w）** | `FrameSource::frame_ready()`（默认 `true`）；`XcapFrameSource` 后台线程连续抓帧 + 只保留最新帧（`start()` / `is_running()` / `captured_frames()` / `with_min_interval()`）；`HostSession` 无新帧时 2 ms 退避、不阻塞音频/输入；实测 1280×720 6.2–7.1 → 10.1–11.4 fps、会话循环 6–9 → 374–433 次/秒（`examples/capture_throughput.rs`、[docs/调研-采集吞吐.md](../../../docs/调研-采集吞吐.md)） |
+| **采集吞吐（WP7w）** | `FrameSource::frame_ready()`（默认 `true`）；`XcapFrameSource` 后台线程连续抓帧 + 只保留最新帧（`start()` / `is_running()` / `captured_frames()` / `with_min_interval()`）；`HostSession` 无新帧时 2 ms 退避、不阻塞音频/输入；实测 1280×720 6.2–7.1 → 10.1–11.4 fps、会话循环 6–9 → 374–433 次/秒（`examples/capture_throughput.rs`、[docs/ai/调研-采集吞吐.md](../../../docs/ai/调研-采集吞吐.md)） |
 | 会话统计 | `HostStats` / `HostSummary`（`stop_reason`、视频/音频/输入计数、`MediaStats`、`AudioStats`、`ReceiverStats`、`connection_closed`），可 serde JSON；`HostSession::stats()` 取消后仍可读 |
 | 会话 e2e 测试 | `tests/session_e2e.rs`：`HostSession`（8 帧 320×240 + `MockInjector`）↔ `ControllerSession`：解码 8 帧 + 收帧中交错发 `Tap`/`Swipe`/`Key`/`Tap` → Host 按序注入 18 条 `DesktopInput`；另含 `tokio::time::timeout` 取消 + `ConnectionClosed` 与 `max_frames=3` 结束条件用例 |
 | **音频会话 e2e 测试（WP8c）** | `tests/audio_session_e2e.rs`：`HostSession`（8 帧视频 + 20 帧 48 kHz 立体声 440 Hz 正弦 + `MockInjector`）↔ `ControllerSession`：先收 20 帧音频（视频缓存不丢）再取 8 帧视频，解码 corr / SNR 校验，收完媒体后发 `Tap` → Host 注入；另含 0 视频 + 10 帧单声道音频的 `next_audio`/`recv_audio_pcm_timeout` 用例与 `audio` 无音频源报错用例 |
@@ -386,7 +386,7 @@ impl XcapFrameSource {
   - 抓帧失败（权限撤销 / 显示器热插拔）→ 错误存槽，下一次 `next_frame()` 以
     `StreamError::Capture` 上抛（线程随后退出），不是静默黑屏；
   - `Drop` 通知线程退出并 `join`（最长等当前一帧，~100 ms）；
-  - 真实采集吞吐见 [docs/调研-采集吞吐.md](../../../docs/调研-采集吞吐.md)（本机 1280×720:
+  - 真实采集吞吐见 [docs/ai/调研-采集吞吐.md](../../../docs/ai/调研-采集吞吐.md)（本机 1280×720:
     抓帧仍是 ~97 ms 下限；解耦换来的是音频/输入不再被阻塞 + 画面永远是最新的）。
 - 帧尺寸必须与 `VideoEncoder` 配置一致，否则 `run` 在编码时以 `StreamError::Media` 结束
   （不自动缩放/改配置）。`FrameSource` 是**同步** trait；异步节奏与输入处理由 `HostSession`
@@ -910,7 +910,7 @@ bob.connect_peer("alice"))`，断言 `Connection::Rtc`、`Level::P2p`、`transpo
    `HostSession` 用 `frame_ready()` 非阻塞检查，抓帧**不再**占用 tokio 任务
    （OpenH264 编码仍在 async 任务里同步执行，14 ms 量级，未放 `spawn_blocking`）。
    e2e 仍用 `TestPatternSource`（真实抓帧只用 `examples/capture_throughput.rs` 量化：
-   1280×720 从 6.2–7.1 → 10.1–11.4 fps，见 [docs/调研-采集吞吐.md](../../../docs/调研-采集吞吐.md)）。
+   1280×720 从 6.2–7.1 → 10.1–11.4 fps，见 [docs/ai/调研-采集吞吐.md](../../../docs/ai/调研-采集吞吐.md)）。
    macOS 需「屏幕录制」权限（缺失 → `StreamError::Capture`，`CaptureError::hint()` 有指引），
    Windows/Linux 未真机验证。**剩余限制**：macOS `CGWindowListCreateImage` 单帧 74–100 ms
    （要 ~30 fps 需 ScreenCaptureKit/DXGI 连续流，xcap 的 `Monitor::video_recorder` 是路线）；

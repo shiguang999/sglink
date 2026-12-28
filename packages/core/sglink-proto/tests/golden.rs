@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: MPL-2.0
-//! Golden wire vectors: the encoders must reproduce `docs/protocol/golden/v0.json`.
+//! Golden wire vectors: the encoders must reproduce `docs/dev/protocol/golden/v0.json`.
 //! Other implementations (Dart/TS/ArkTS) test against the same file.
 
 use std::fs;
@@ -13,7 +13,7 @@ fn hex(bytes: &[u8]) -> String {
 
 fn vectors() -> Value {
     let path = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
-        .join("../../../docs/protocol/golden/v0.json");
+        .join("../../../docs/dev/protocol/golden/v0.json");
     let text = fs::read_to_string(&path).expect("read golden vectors");
     serde_json::from_str(&text).expect("parse golden vectors")
 }

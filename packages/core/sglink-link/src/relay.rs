@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 //! L3 self-hosted TCP relay client: token issuance and WebSocket `/relay` pairing.
 //!
-//! Wire flow (see `docs/连接与端口方案-v7-四级回落.md`, L3):
+//! Wire flow (see `docs/deploy/连接与端口方案-v7-四级回落.md`, L3):
 //!
 //! 1. One side calls `POST /api/relay-token` on sglink-server 9585
 //!    ([`RelayClient::request_token`]) and shares the returned

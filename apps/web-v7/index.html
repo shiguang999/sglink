@@ -1,215 +1,551 @@
 <!doctype html>
 <!-- SPDX-License-Identifier: AGPL-3.0-or-later -->
-<html lang="zh-CN">
+<html lang="zh-CN" data-theme="light">
 <head>
 <meta charset="utf-8">
-<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
 <title>SgLink · Web 客户端</title>
 <meta name="description" content="SgLink Web 客户端：浏览器原生 WebRTC（L2 P2P / L4 TURN）+ L3 WebSocket 自研中继 + WebCodecs 远程画面（9589），信令与 API 在 9585。">
-<meta name="color-scheme" content="light">
+<meta name="color-scheme" content="light dark">
 <link rel="icon" type="image/svg+xml" href="/favicon.svg">
 <link rel="stylesheet" href="/app.css">
 <script src="/app.js" defer></script>
 </head>
-<body>
+<body data-view="connect">
 <a class="skip-link" href="#main">跳到主要内容</a>
-<div class="shell">
-  <aside class="sidebar" aria-label="SgLink Web 客户端侧栏">
-    <div class="brand">
-      <span class="brand-mark" aria-hidden="true">sg</span>
-      <div class="brand-text"><strong>SgLink</strong><span>Web 客户端</span></div>
-    </div>
-    <div class="side-status">
-      <span class="dot" id="side-signal-dot" aria-hidden="true"></span>
-      <span id="side-signal-text">信令未连接</span>
-    </div>
-    <nav class="side-nav" aria-label="页面分区">
-      <a href="#identity"><span>01</span>本机身份</a>
-      <a href="#account"><span>02</span>账号与设备</a>
-      <a href="#connect"><span>03</span>连接目标</a>
-      <a href="#session"><span>04</span>会话</a>
-    </nav>
-    <div class="side-spacer"></div>
-    <div class="side-identity">
-      <span class="side-label">当前设备 ID</span>
-      <code id="side-device-id">—</code>
-    </div>
-    <div class="side-endpoints">
-      <div><span>API</span><code id="endpoint-api">—</code></div>
-      <div><span>WS</span><code id="endpoint-ws">—</code></div>
-    </div>
-    <p class="side-foot">SgLink v7 · WP9a<br>纯静态页面 · 无构建步骤</p>
-  </aside>
 
-  <main id="main" class="main">
-    <header class="page-head">
-      <div>
-        <h1>远程连接 <span class="head-tag">Web</span></h1>
-        <p class="sub">浏览器原生 WebRTC（L2/L4）· L3 WebSocket 中继 + WebCodecs · 信令与 API 9585 · 页面 9589</p>
+<div class="app" id="app">
+  <!-- ================================================================== -->
+  <!-- Connection view: hero + connection card                             -->
+  <!-- ================================================================== -->
+  <div class="connection-view" id="connection-view">
+    <header class="topbar">
+      <div class="brand">
+        <span class="brand-mark" aria-hidden="true">sg</span>
+        <div class="brand-text"><strong>SgLink</strong><span>Web 客户端</span></div>
       </div>
-      <div class="head-pills">
+      <div class="topbar-actions">
         <span class="pill" id="pill-signal"><i aria-hidden="true"></i><span id="pill-signal-text">信令未连接</span></span>
-        <span class="pill" id="pill-conn"><i aria-hidden="true"></i><span id="pill-conn-text">未连接</span></span>
+        <button id="btn-theme" class="icon-btn" type="button" aria-label="切换亮色/暗色主题" title="切换亮色/暗色主题">
+          <svg class="icon-sun" viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="4"/><path d="M12 2v2m0 16v2M4.9 4.9l1.4 1.4m11.4 11.4 1.4 1.4M2 12h2m16 0h2M4.9 19.1l1.4-1.4m11.4-11.4 1.4-1.4"/></svg>
+          <svg class="icon-moon" viewBox="0 0 24 24" aria-hidden="true"><path d="M20 14.5A8.5 8.5 0 0 1 9.5 4a8.5 8.5 0 1 0 10.5 10.5Z"/></svg>
+        </button>
+        <button id="btn-open-identity" class="btn ghost small" type="button" aria-haspopup="dialog" aria-expanded="false" aria-controls="identity-popover">本机</button>
+        <button id="btn-open-account" class="btn ghost small" type="button" aria-haspopup="dialog" aria-expanded="false" aria-controls="account-drawer">我的设备</button>
       </div>
     </header>
-    <noscript><p class="noscript">此页面需要启用 JavaScript 才能注册信令、登录账号并发起 WebRTC / WebSocket 中继连接。</p></noscript>
 
-    <section class="card" id="identity" aria-labelledby="identity-title">
-      <div class="card-head">
-        <h2 id="identity-title"><span class="step">01</span>本机身份</h2>
-        <span class="card-note">无需登录即可连接</span>
-      </div>
-      <p class="desc">本页自动生成 9 位大写字母/数字设备 ID，并以它注册到信令服务器 <code id="sig-endpoint">—</code>。自定义 ID 区分大小写；同一 ID 的多个连接会同时收到信令。</p>
-      <div class="field-row">
-        <label class="field grow" for="device-id">
-          <span class="field-label">本机设备 ID</span>
-          <input id="device-id" name="device-id" type="text" maxlength="128" spellcheck="false" autocomplete="off" autocapitalize="characters" placeholder="例如 A7K2M9QX4">
-        </label>
-        <button id="btn-apply-id" class="btn primary" type="button">应用并上线</button>
-        <button id="btn-new-id" class="btn ghost" type="button">换一个 ID</button>
-      </div>
-      <p id="identity-status" class="status-line" role="status" aria-live="polite">正在初始化…</p>
-    </section>
-
-    <section class="card" id="account" aria-labelledby="account-title">
-      <div class="card-head">
-        <h2 id="account-title"><span class="step">02</span>账号与设备</h2>
-        <span class="card-note" id="account-note">可选 · 登录后可查看我的设备</span>
-      </div>
-      <p class="desc">账号用于保存「我的设备」列表（<code>GET /api/devices</code>）；不登录也能通过设备 ID 直连。登录 token 只保存在本页内存，不写 Cookie / localStorage，刷新页面后需重新登录。</p>
-
-      <div id="auth-guest">
-        <div class="seg" role="tablist" aria-label="登录或注册">
-          <button class="seg-btn active" id="tab-login" type="button" role="tab" aria-selected="true" aria-controls="login-form" data-auth-tab="login">登录</button>
-          <button class="seg-btn" id="tab-register" type="button" role="tab" aria-selected="false" aria-controls="register-form" data-auth-tab="register">注册</button>
-        </div>
-
-        <form id="login-form" class="auth-form" role="tabpanel" aria-labelledby="tab-login" novalidate>
-          <label class="field grow" for="login-identifier">
-            <span class="field-label">邮箱或用户名</span>
-            <input id="login-identifier" name="identifier" type="text" autocomplete="username" spellcheck="false" placeholder="alice@example.com 或 alice">
-          </label>
-          <label class="field grow" for="login-password">
-            <span class="field-label">密码</span>
-            <input id="login-password" name="password" type="password" autocomplete="current-password" placeholder="至少 8 字节">
-          </label>
-          <button id="btn-login" class="btn primary" type="submit">登录</button>
-        </form>
-
-        <form id="register-form" class="auth-form" role="tabpanel" aria-labelledby="tab-register" novalidate hidden>
-          <label class="field grow" for="register-email">
-            <span class="field-label">邮箱</span>
-            <input id="register-email" name="email" type="email" autocomplete="email" spellcheck="false" placeholder="alice@example.com">
-          </label>
-          <label class="field grow" for="register-username">
-            <span class="field-label">用户名</span>
-            <input id="register-username" name="username" type="text" autocomplete="username" spellcheck="false" placeholder="3–32 位字母/数字/._-">
-          </label>
-          <label class="field grow" for="register-password">
-            <span class="field-label">密码</span>
-            <input id="register-password" name="password" type="password" autocomplete="new-password" placeholder="至少 8 字节">
-          </label>
-          <button id="btn-register" class="btn primary" type="submit">注册并登录</button>
-        </form>
-        <p id="auth-status" class="status-line" role="status" aria-live="polite">未登录。可登录查看设备列表，或直接填写对方设备 ID 连接。</p>
-      </div>
-
-      <div id="auth-user" hidden>
-        <div class="account-bar">
-          <div class="avatar" id="account-avatar" aria-hidden="true">?</div>
-          <div class="account-meta">
-            <strong id="account-name">—</strong>
-            <span id="account-email">—</span>
+    <main id="main" class="connection-main">
+      <noscript><p class="noscript">此页面需要启用 JavaScript 才能注册信令、登录账号并发起 WebRTC / WebSocket 中继连接。</p></noscript>
+      <div class="connection-layout">
+        <section class="connection-intro" aria-labelledby="hero-title">
+          <p class="eyebrow">SgLink · 浏览器远程控制</p>
+          <h1 id="hero-title">远程控制，<span>就在浏览器里。</span></h1>
+          <p class="lede">无需安装。输入已上线的 SgLink 设备 ID 即可发起连接：优先 WebRTC P2P 直连，失败自动切换自建 L3 中继与 L4 TURN；远端 H.264 画面经 WebCodecs 解码到 canvas，键鼠输入以 InputEvent 回传。</p>
+          <ul class="capability-list" aria-label="技术特性">
+            <li>WebRTC P2P</li>
+            <li>WebCodecs H.264</li>
+            <li>L3 自建中继</li>
+            <li>自托管 · 无外部资源</li>
+          </ul>
+          <div class="intro-actions">
+            <button id="btn-hero-devices" class="btn primary" type="button">打开我的设备</button>
+            <button id="btn-hero-identity" class="btn ghost" type="button">本机身份</button>
+            <button id="btn-open-diagnostics" class="btn link" type="button">连接诊断</button>
           </div>
-          <div class="account-actions">
-            <button id="btn-register-device" class="btn primary small" type="button">登记本机为我的设备</button>
-            <button id="btn-refresh-devices" class="btn ghost small" type="button">刷新设备</button>
-            <button id="btn-logout" class="btn ghost small" type="button">退出登录</button>
+          <p class="intro-foot">作为被控端：保持本页打开即可接收入站 offer（本机 ID 见「本机」）。</p>
+        </section>
+
+        <section class="connection-panel" aria-labelledby="connect-panel-title">
+          <header class="panel-top">
+            <div>
+              <h2 id="connect-panel-title">连接远程设备</h2>
+              <p class="panel-signal"><span class="dot" id="side-signal-dot" aria-hidden="true"></span><span id="side-signal-text">信令未连接</span></p>
+            </div>
+            <span class="panel-badge">L2 → L3 → L4</span>
+          </header>
+
+          <form id="connect-form" novalidate>
+            <label class="field" for="peer-id">
+              <span class="field-label">远程设备 ID</span>
+              <input id="peer-id" name="peer-id" type="text" maxlength="128" spellcheck="false" autocomplete="off" autocapitalize="characters" placeholder="输入对方设备 ID（9 位大写字母/数字）">
+            </label>
+
+            <div class="connect-mode">
+              <span class="field-label" id="connect-mode-label">连接方式</span>
+              <div class="seg" role="radiogroup" aria-labelledby="connect-mode-label">
+                <button class="seg-btn active" id="mode-auto" type="button" role="radio" aria-checked="true" data-conn-mode="auto">自动（P2P → 中继 → TURN）</button>
+                <button class="seg-btn" id="mode-l3" type="button" role="radio" aria-checked="false" data-conn-mode="l3">仅中继（L3）</button>
+              </div>
+              <label class="l3-toggle" for="force-l3">
+                <input id="force-l3" class="sr-only" type="checkbox">
+                <span>跳过 L2 P2P（等价于 URL 加 <code>?l3=1</code>）</span>
+              </label>
+            </div>
+
+            <div class="connect-actions">
+              <button id="btn-connect" class="btn primary block" type="submit">连接</button>
+            </div>
+          </form>
+
+          <p id="role-hint" class="hint">填写对方设备 ID 后点击「连接」：本机发起，作为 offerer 发 rtc_offer。</p>
+
+          <div class="conn-panel" id="conn-panel" data-state="idle" role="status" aria-live="polite">
+            <div class="conn-line">
+              <span class="state-dot" id="conn-dot" aria-hidden="true"></span>
+              <div class="conn-text">
+                <strong id="conn-status">未连接</strong>
+                <span id="conn-sub" class="conn-sub">填写对方设备 ID 后点击「连接」。</span>
+              </div>
+            </div>
           </div>
+
+          <p class="panel-foot">SgLink Web v7 · 纯静态页面，无构建步骤 · <button id="btn-foot-diagnostics" class="link-btn" type="button">查看诊断日志</button></p>
+        </section>
+      </div>
+    </main>
+
+    <footer class="connection-footer">
+      <span>信令 / API 默认同主机 9585</span>
+      <span aria-hidden="true">·</span>
+      <span>可用 <code>?server=host:port</code> 覆盖</span>
+      <span aria-hidden="true">·</span>
+      <span>L3 默认 mxpyrd，可 <code>?l3=legacy</code> / <code>?l3proto=</code> 指定</span>
+    </footer>
+  </div>
+
+  <!-- ================================================================== -->
+  <!-- Session view: full-screen stage + floating remote-control panel     -->
+  <!-- ================================================================== -->
+  <section id="session" class="session" aria-label="远程会话" hidden>
+    <div class="video-stage" id="video-stage" data-state="idle">
+      <canvas id="remote-video" class="remote-video" width="320" height="240" tabindex="0" aria-label="远端画面：点击发送 Tap，拖动发送 Swipe，聚焦后按键发送 Key/Text" hidden></canvas>
+      <div class="video-placeholder" id="video-placeholder">
+        <strong id="video-placeholder-title">等待远端画面…</strong>
+        <span id="video-placeholder-text">连接建立后，对方的 H.264 画面会在这里解码显示。点击画面 = Tap，拖动 = Swipe，聚焦后按键 = Key，可打印字符 = Text。</span>
+      </div>
+      <div class="connecting-overlay" id="connecting-overlay" hidden>
+        <span class="spinner" aria-hidden="true"></span>
+        <strong id="connecting-title">正在连接…</strong>
+        <span id="connecting-text">准备中…</span>
+      </div>
+      <div class="view-only-badge" id="view-only-badge" hidden>仅观看模式 · 输入已禁用</div>
+    </div>
+
+    <header class="session-topbar" id="session-topbar">
+      <div class="session-peer">
+        <span class="brand-mark small" aria-hidden="true">sg</span>
+        <div class="session-peer-text">
+          <span class="session-peer-label">远程设备</span>
+          <strong id="session-peer-id">—</strong>
         </div>
-        <p id="devices-status" class="status-line" role="status" aria-live="polite">登录后显示设备列表。</p>
-        <ul id="device-list" class="device-list" aria-live="polite"></ul>
-      </div>
-    </section>
-
-    <section class="card" id="connect" aria-labelledby="connect-title">
-      <div class="card-head">
-        <h2 id="connect-title"><span class="step">03</span>连接目标</h2>
-        <span class="card-note">L2 P2P → L3 TCP 中继 → L4 TURN</span>
-      </div>
-      <p class="desc">输入对方设备 ID，或从上方设备列表点「连接」。本机是发起方，作为 <strong>offerer</strong> 发 <code>rtc_offer</code>（L2/L4 同一套 <code>rtc_offer</code>/<code>rtc_answer</code>，不再按 <code>device_id</code> 字典序）；L2 失败后自动走 <strong>L3 TCP 中继</strong>：<code>POST /api/relay-token</code> → 经 <code>/ws</code> 发 <code>relay_token</code> → 连接 <code>ws(s)://…/relay?token=…</code> 与对端配对，帧加/去 <code>0x02</code>（二进制）/ <code>0x01</code>（文本）前缀，复用同一套 WebCodecs/画布/输入；再失败才走 L4 TURN。若闲置时已暂存对方的 <code>rtc_offer</code>，点「连接」则以 answerer 应答。</p>
-      <div class="field-row">
-        <label class="field grow" for="peer-id">
-          <span class="field-label">对方设备 ID</span>
-          <input id="peer-id" name="peer-id" type="text" maxlength="128" spellcheck="false" autocomplete="off" autocapitalize="characters" placeholder="例如 B8N3P5RW2">
-        </label>
-        <button id="btn-connect" class="btn primary" type="button">连接</button>
-        <button id="btn-disconnect" class="btn ghost" type="button" disabled>断开</button>
-      </div>
-      <label class="l3-toggle" for="force-l3">
-        <input id="force-l3" type="checkbox">
-        <span>强制走 TCP 中继（L3 <code>WebSocket /relay</code>，跳过 L2 P2P；也可在 URL 加 <code>?l3=1</code>）</span>
-      </label>
-      <p id="role-hint" class="hint">填写对方设备 ID 后点击「连接」：本机发起，作为 offerer 发 rtc_offer。</p>
-
-      <div class="conn-panel" id="conn-panel" data-state="idle">
-        <div class="conn-line">
-          <span class="state-dot" id="conn-dot" aria-hidden="true"></span>
-          <strong id="conn-status">未连接</strong>
-          <span id="conn-sub" class="conn-sub">填写对方设备 ID 后点击「连接」。</span>
-        </div>
-        <dl class="facts">
-          <div><dt>角色</dt><dd id="fact-role">—</dd></div>
-          <div><dt>层级</dt><dd id="fact-level">—</dd></div>
-          <div><dt>ICE 状态</dt><dd id="fact-ice">—</dd></div>
-          <div><dt>传输通道</dt><dd id="fact-dc">—</dd></div>
-        </dl>
-      </div>
-    </section>
-
-    <section class="card" id="session" aria-labelledby="session-title">
-      <div class="card-head">
-        <h2 id="session-title"><span class="step">04</span>会话</h2>
+        <span class="pill" id="pill-conn"><i aria-hidden="true"></i><span id="pill-conn-text">未连接</span></span>
         <span class="pill" id="pill-dc"><i aria-hidden="true"></i><span id="pill-dc-text">DataChannel 未打开</span></span>
-        <button id="btn-clear-log" class="btn ghost small" type="button">清空记录</button>
       </div>
-      <p class="desc">传输抽象：L2/L4 用 DataChannel（标签 <code>sglink</code>，非 trickle SDP），L3 用 WebSocket <code>/relay</code>（<code>0x02</code> 二进制 / <code>0x01</code> 文本前缀）。收到的 <code>LinkMessage::Media</code>（H.264 Annex-B）经 <strong>WebCodecs <code>VideoDecoder</code></strong> 解码到下方画布；画布上的点击/拖动/按键会作为 <code>InputEvent</code> 发回。文本消息与日志仍走原输入框与日志区。</p>
-      <div class="video-panel" id="video-panel">
-        <div class="video-head">
-          <span class="video-title">远程画面 <small>WebCodecs · H.264 Annex-B</small></span>
-          <span class="video-stats" id="video-stats" aria-live="polite">等待远端画面…</span>
+      <span class="video-stats" id="video-stats" aria-live="polite">等待远端画面…</span>
+      <div class="session-topbar-actions">
+        <button id="btn-session-fullscreen" class="icon-btn" type="button" aria-label="进入全屏" title="进入全屏">
+          <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 9V4h5m6 0h5v5M20 15v5h-5m-6 0H4v-5"/></svg>
+        </button>
+        <button id="btn-session-panel" class="btn small primary" type="button" aria-expanded="false" aria-controls="connected-panel">远程控制</button>
+        <button id="btn-session-disconnect" class="btn small danger" type="button">退出</button>
+      </div>
+    </header>
+
+    <button id="panel-collapsed-bar" class="panel-collapsed-bar" type="button" aria-label="打开远程控制面板" aria-expanded="false" aria-controls="connected-panel" title="远程控制面板">
+      <span class="brand-mark small" aria-hidden="true">sg</span>
+    </button>
+
+    <section class="connected-panel" id="connected-panel" role="dialog" aria-labelledby="session-menu-title" hidden>
+      <header class="session-menu-header">
+        <button id="session-menu-back" class="icon-btn" type="button" aria-label="返回主面板" hidden>‹</button>
+        <div class="session-menu-heading">
+          <strong id="session-menu-title">远程控制</strong>
+          <p id="connection-quality">—</p>
         </div>
-        <div class="video-stage" id="video-stage" data-state="idle">
-          <canvas id="remote-video" class="remote-video" width="320" height="240" tabindex="0" aria-label="远端画面：点击发送 Tap，拖动发送 Swipe，聚焦后按键发送 Key/Text" hidden></canvas>
-          <div class="video-placeholder" id="video-placeholder">
-            <strong id="video-placeholder-title">等待远端画面…</strong>
-            <span id="video-placeholder-text">连接 Rust <code>HostSession</code> 后，H.264 帧会在这里解码显示。点击画面 = Tap，拖动 = Swipe，聚焦后按特殊键 = Key，可打印字符 = Text。</span>
+        <span class="status-led" id="connected-status-led" aria-hidden="true"></span>
+        <button id="session-menu-close" class="icon-btn" type="button" aria-label="关闭控制面板">×</button>
+      </header>
+
+      <div class="session-menu-body" id="session-menu-body">
+        <div class="session-page" data-session-page="main">
+          <div class="session-grid">
+            <button type="button" id="session-view-only" class="session-tile" aria-pressed="false">
+              <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M2 12s3.6-7 10-7 10 7 10 7-3.6 7-10 7S2 12 2 12Z"/><circle cx="12" cy="12" r="3"/></svg>
+              <span>仅观看</span>
+            </button>
+            <button type="button" id="session-keyboard" class="session-tile" aria-pressed="false">
+              <svg viewBox="0 0 24 24" aria-hidden="true"><rect x="2" y="5" width="20" height="14" rx="2"/><path d="M6 9h1m3 0h1m3 0h1m3 0h1M6 12h1m3 0h1m3 0h1m3 0h1M7 16h10"/></svg>
+              <span>虚拟键盘</span>
+            </button>
+            <button type="button" id="session-mouse" class="session-tile" aria-pressed="false">
+              <svg viewBox="0 0 24 24" aria-hidden="true"><rect x="6" y="2" width="12" height="20" rx="6"/><path d="M12 2v7M6 10h12"/></svg>
+              <span>虚拟鼠标</span>
+            </button>
+            <button type="button" id="session-fixed-pointer" class="session-tile is-unavailable" aria-disabled="true" data-unavailable="fixed-pointer">
+              <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M5 3l14 7-6 2-2 6-6-15Z"/></svg>
+              <span>固定指针</span>
+              <em>暂未支持</em>
+            </button>
+            <button type="button" id="session-fullscreen" class="session-tile" aria-pressed="false">
+              <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 9V4h5m6 0h5v5M20 15v5h-5m-6 0H4v-5"/></svg>
+              <span>全屏</span>
+            </button>
+            <button type="button" id="session-network" class="session-tile" data-page="network">
+              <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 3v18h17M8 16v-4m5 4V8m5 8V5"/></svg>
+              <span>网络状态</span>
+            </button>
+            <button type="button" id="session-video" class="session-tile is-unavailable" data-page="video" data-unavailable="video">
+              <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 5h16M4 12h16M4 19h16"/><circle cx="8" cy="5" r="2"/><circle cx="16" cy="12" r="2"/><circle cx="10" cy="19" r="2"/></svg>
+              <span>画面设置</span>
+              <em>暂未支持</em>
+            </button>
+            <button type="button" id="session-display" class="session-tile is-unavailable" data-page="display" data-unavailable="display">
+              <svg viewBox="0 0 24 24" aria-hidden="true"><rect x="2" y="3" width="20" height="14" rx="2"/><path d="M8 21h8m-4-4v4"/></svg>
+              <span>显示器</span>
+              <em>暂未支持</em>
+            </button>
+            <button type="button" id="session-audio" class="session-tile is-unavailable" data-page="audio" data-unavailable="audio">
+              <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 10v4h4l5 4V6l-5 4H4Z"/><path d="M16 9a4 4 0 0 1 0 6m3-9a8 8 0 0 1 0 12"/></svg>
+              <span>声音</span>
+              <em>暂未支持</em>
+            </button>
+            <button type="button" id="session-files" class="session-tile is-unavailable" data-page="files" data-unavailable="files">
+              <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M14 2H5v20h14V7Z M14 2v5h5M8 13h8m-3-3 3 3-3 3"/></svg>
+              <span>文件传输</span>
+              <em>暂未支持</em>
+            </button>
+            <button type="button" id="session-clipboard" class="session-tile is-unavailable" data-page="clipboard" data-unavailable="clipboard">
+              <svg viewBox="0 0 24 24" aria-hidden="true"><rect x="5" y="4" width="14" height="18" rx="2"/><rect x="9" y="2" width="6" height="4" rx="1"/><path d="M9 11h6m-6 4h6"/></svg>
+              <span>剪贴板</span>
+              <em>暂未支持</em>
+            </button>
+            <button type="button" id="session-diagnostics" class="session-tile" data-page="diagnostics">
+              <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 5h16v14H4z"/><path d="m7 10 2 2-2 2m4 0h4"/></svg>
+              <span>诊断日志</span>
+            </button>
           </div>
         </div>
-        <div class="remote-input-row">
-          <label class="sr-only" for="remote-text-input">发送文本输入事件（InputEvent::Text）</label>
-          <input id="remote-text-input" type="text" autocomplete="off" placeholder="发送 InputEvent::Text（远程文本输入，Enter 发送）" disabled>
-          <button id="btn-send-remote-text" class="btn ghost small" type="button" disabled title="以 LinkMessage::Input / InputEvent::Text 发送（不是聊天文本）">发送文本输入</button>
+
+        <div class="session-page" data-session-page="network" hidden>
+          <h3>网络状态</h3>
+          <p class="session-detail">以下指标由浏览器端实时统计（WebCodecs 解码 + 传输层），不依赖被控端上报。</p>
+          <dl class="session-network">
+            <div><dt>连接方式</dt><dd id="net-route">—</dd></div>
+            <div><dt>分辨率</dt><dd id="net-resolution">—</dd></div>
+            <div><dt>帧率</dt><dd id="net-fps">—</dd></div>
+            <div><dt>视频码率</dt><dd id="net-bitrate">—</dd></div>
+            <div><dt>已收视频包 / 关键帧</dt><dd id="net-packets">—</dd></div>
+            <div><dt>丢帧（跳过）</dt><dd id="net-dropped">—</dd></div>
+            <div><dt>解码缓冲</dt><dd id="net-buffer">—</dd></div>
+            <div><dt>解码耗时（均值）</dt><dd id="net-decode">—</dd></div>
+            <div><dt>信令往返延迟</dt><dd id="net-rtt">—（未采集）</dd></div>
+          </dl>
+          <p class="session-detail">往返延迟：当前 <code>/ws</code> 信令协议没有 ping/pong 计时，<strong>未采集</strong>（不显示估算值）。</p>
+        </div>
+
+        <div class="session-page" data-session-page="keyboard" hidden>
+          <h3>文本输入</h3>
+          <p class="session-detail">以 <code>InputEvent::Text</code> 发送文本；特殊键走 Android keycode 的 <code>InputEvent::Key</code>。</p>
+          <label class="session-field-label" for="remote-text-input">发送文本输入</label>
+          <div class="inline-field">
+            <input id="remote-text-input" type="text" autocomplete="off" placeholder="输入要发送的文本，Enter 发送" disabled>
+            <button id="btn-send-remote-text" class="btn small primary" type="button" disabled title="以 LinkMessage::Input / InputEvent::Text 发送（不是聊天文本）">发送文本输入</button>
+          </div>
+          <button id="btn-open-virtual-keyboard" class="btn small ghost" type="button">打开虚拟键盘</button>
+        </div>
+
+        <div class="session-page" data-session-page="video" hidden>
+          <h3>画面设置</h3>
+          <p class="session-detail">画质档位、帧率上限、画面偏好都需要被控端配合编码器与新的控制消息；当前 SgLink 远控协议（<code>LinkMessage::Media</code> 单路 H.264）<strong>暂未支持</strong>。</p>
+          <p class="session-detail">当前可读的只有浏览器端统计：分辨率 <span id="video-page-resolution">—</span> · 帧率 <span id="video-page-fps">—</span> · 解码器 <span id="video-page-codec">—</span>。</p>
+          <fieldset class="unavailable-fieldset" disabled>
+            <legend>画面质量</legend>
+            <div class="session-segments"><button type="button" disabled>低</button><button type="button" disabled>中</button><button type="button" disabled>高</button></div>
+          </fieldset>
+          <fieldset class="unavailable-fieldset" disabled>
+            <legend>帧率上限</legend>
+            <div class="session-segments"><button type="button" disabled>30</button><button type="button" disabled>60</button><button type="button" disabled>120</button></div>
+          </fieldset>
+          <fieldset class="unavailable-fieldset" disabled>
+            <legend>画面偏好</legend>
+            <div class="session-segments"><button type="button" disabled>帧率优先</button><button type="button" disabled>画质优先</button><button type="button" disabled>平衡</button></div>
+          </fieldset>
+        </div>
+
+        <div class="session-page" data-session-page="display" hidden>
+          <h3>显示器</h3>
+          <p class="session-detail">当前只接收单路 H.264 画面，没有显示器枚举/切换协议，<strong>暂未支持</strong>多显示器选择。</p>
+          <p class="session-detail">已收到的画面分辨率：<span id="display-page-resolution">—</span>。</p>
+        </div>
+
+        <div class="session-page" data-session-page="audio" hidden>
+          <h3>声音</h3>
+          <p class="session-detail">被控端尚未采集音频，也没有音频媒体轨或 <code>LinkMessage</code> 变体，<strong>暂未支持</strong>声音播放/静音开关。</p>
+        </div>
+
+        <div class="session-page" data-session-page="files" hidden>
+          <h3>文件传输</h3>
+          <p class="session-detail">远控通道目前只有 <code>Media</code> / <code>Input</code> 两类 <code>LinkMessage</code>，没有文件分片通道，<strong>暂未支持</strong>文件发送与接收。</p>
+        </div>
+
+        <div class="session-page" data-session-page="clipboard" hidden>
+          <h3>剪贴板</h3>
+          <p class="session-detail">协议没有剪贴板消息，也未被授权读取本机剪贴板，<strong>暂未支持</strong>自动同步与手动发送。</p>
         </div>
       </div>
-      <div id="message-log" class="message-log" role="log" aria-live="polite" aria-label="会话消息与事件记录"></div>
+
+      <button id="btn-disconnect" class="session-disconnect danger" type="button" disabled>断开连接</button>
+    </section>
+
+    <!-- Virtual keyboard -->
+    <div id="virtual-keyboard" class="virtual-keyboard" role="group" aria-label="虚拟键盘" hidden>
+      <div class="keyboard-header">
+        <span>虚拟键盘</span>
+        <span class="keyboard-note">可打印键 → Text · 特殊键 → Key</span>
+        <button id="keyboard-close" class="icon-btn" type="button" aria-label="关闭虚拟键盘">×</button>
+      </div>
+      <div class="keyboard-layout">
+        <div class="keyboard-row">
+          <button class="keyboard-key keyboard-key-wide" type="button" data-keycode="4">Esc</button>
+          <button class="keyboard-key" type="button" data-vkey="1">1</button>
+          <button class="keyboard-key" type="button" data-vkey="2">2</button>
+          <button class="keyboard-key" type="button" data-vkey="3">3</button>
+          <button class="keyboard-key" type="button" data-vkey="4">4</button>
+          <button class="keyboard-key" type="button" data-vkey="5">5</button>
+          <button class="keyboard-key" type="button" data-vkey="6">6</button>
+          <button class="keyboard-key" type="button" data-vkey="7">7</button>
+          <button class="keyboard-key" type="button" data-vkey="8">8</button>
+          <button class="keyboard-key" type="button" data-vkey="9">9</button>
+          <button class="keyboard-key" type="button" data-vkey="0">0</button>
+          <button class="keyboard-key" type="button" data-vkey="-">-</button>
+          <button class="keyboard-key" type="button" data-vkey="=">=</button>
+          <button class="keyboard-key keyboard-key-wide" type="button" data-keycode="67">⌫</button>
+        </div>
+        <div class="keyboard-row">
+          <button class="keyboard-key keyboard-key-wide" type="button" data-keycode="61">Tab</button>
+          <button class="keyboard-key" type="button" data-vkey="q">Q</button>
+          <button class="keyboard-key" type="button" data-vkey="w">W</button>
+          <button class="keyboard-key" type="button" data-vkey="e">E</button>
+          <button class="keyboard-key" type="button" data-vkey="r">R</button>
+          <button class="keyboard-key" type="button" data-vkey="t">T</button>
+          <button class="keyboard-key" type="button" data-vkey="y">Y</button>
+          <button class="keyboard-key" type="button" data-vkey="u">U</button>
+          <button class="keyboard-key" type="button" data-vkey="i">I</button>
+          <button class="keyboard-key" type="button" data-vkey="o">O</button>
+          <button class="keyboard-key" type="button" data-vkey="p">P</button>
+          <button class="keyboard-key" type="button" data-vkey="[">[</button>
+          <button class="keyboard-key" type="button" data-vkey="]">]</button>
+          <button class="keyboard-key" type="button" data-vkey="\\">\</button>
+        </div>
+        <div class="keyboard-row">
+          <button class="keyboard-key keyboard-key-wide" type="button" data-keycode="112">Del</button>
+          <button class="keyboard-key" type="button" data-vkey="a">A</button>
+          <button class="keyboard-key" type="button" data-vkey="s">S</button>
+          <button class="keyboard-key" type="button" data-vkey="d">D</button>
+          <button class="keyboard-key" type="button" data-vkey="f">F</button>
+          <button class="keyboard-key" type="button" data-vkey="g">G</button>
+          <button class="keyboard-key" type="button" data-vkey="h">H</button>
+          <button class="keyboard-key" type="button" data-vkey="j">J</button>
+          <button class="keyboard-key" type="button" data-vkey="k">K</button>
+          <button class="keyboard-key" type="button" data-vkey="l">L</button>
+          <button class="keyboard-key" type="button" data-vkey=";">;</button>
+          <button class="keyboard-key" type="button" data-vkey="'">'</button>
+          <button class="keyboard-key keyboard-key-wide" type="button" data-keycode="66">Enter</button>
+        </div>
+        <div class="keyboard-row">
+          <button class="keyboard-key keyboard-key-wide" type="button" id="keyboard-shift" data-key-action="shift" aria-pressed="false">Shift</button>
+          <button class="keyboard-key" type="button" data-vkey="z">Z</button>
+          <button class="keyboard-key" type="button" data-vkey="x">X</button>
+          <button class="keyboard-key" type="button" data-vkey="c">C</button>
+          <button class="keyboard-key" type="button" data-vkey="v">V</button>
+          <button class="keyboard-key" type="button" data-vkey="b">B</button>
+          <button class="keyboard-key" type="button" data-vkey="n">N</button>
+          <button class="keyboard-key" type="button" data-vkey="m">M</button>
+          <button class="keyboard-key" type="button" data-vkey=",">,</button>
+          <button class="keyboard-key" type="button" data-vkey=".">.</button>
+          <button class="keyboard-key" type="button" data-vkey="/">/</button>
+          <button class="keyboard-key keyboard-key-wide" type="button" id="keyboard-shift-right" data-key-action="shift" aria-pressed="false">Shift</button>
+        </div>
+        <div class="keyboard-row">
+          <button class="keyboard-key keyboard-key-space" type="button" data-keycode="62">Space</button>
+          <button class="keyboard-key" type="button" data-keycode="19" aria-label="上">↑</button>
+          <button class="keyboard-key" type="button" data-keycode="20" aria-label="下">↓</button>
+          <button class="keyboard-key" type="button" data-keycode="21" aria-label="左">←</button>
+          <button class="keyboard-key" type="button" data-keycode="22" aria-label="右">→</button>
+          <button class="keyboard-key" type="button" data-keycode="3">Home</button>
+          <button class="keyboard-key" type="button" data-keycode="123">End</button>
+        </div>
+      </div>
+    </div>
+
+    <!-- Virtual mouse / trackpad -->
+    <div id="virtual-mouse" class="virtual-mouse" role="group" aria-label="虚拟鼠标" hidden>
+      <div class="virtual-mouse-head">
+        <span>虚拟鼠标</span>
+        <button id="virtual-mouse-close" class="icon-btn" type="button" aria-label="关闭虚拟鼠标">×</button>
+      </div>
+      <div class="virtual-mouse-pad" id="virtual-mouse-pad" role="application" tabindex="0" aria-label="触控板：点击发送 Tap，拖动发送 Swipe">
+        <span class="pad-hint">点击 = Tap · 拖动 = Swipe</span>
+      </div>
+      <div class="virtual-mouse-row">
+        <button id="virtual-mouse-tap" type="button" class="btn small primary" title="在虚拟指针当前位置发送 Tap">单击</button>
+        <button id="virtual-mouse-center" type="button" class="btn small ghost">回到中心</button>
+      </div>
+      <p class="session-detail">协议仅支持 Tap / Swipe：触控板点击发送 Tap，拖动发送 Swipe。右键与滚轮暂未支持。</p>
+    </div>
+    <div id="virtual-cursor" class="virtual-cursor" aria-hidden="true" hidden></div>
+  </section>
+
+  <!-- ================================================================== -->
+  <!-- Identity popover (local device ID / signaling)                      -->
+  <!-- ================================================================== -->
+  <div id="identity-popover" class="popover" role="dialog" aria-labelledby="identity-title" hidden>
+    <header class="popover-head">
+      <h2 id="identity-title">本机身份</h2>
+      <button id="identity-close" class="icon-btn" type="button" aria-label="关闭本机身份">×</button>
+    </header>
+    <p class="desc">本页自动生成 9 位大写字母/数字设备 ID，并以它注册到信令服务器 <code id="sig-endpoint">—</code>。自定义 ID 区分大小写；同一 ID 的多个连接会同时收到信令。无需登录即可连接。</p>
+    <div class="field-row">
+      <label class="field grow" for="device-id">
+        <span class="field-label">本机设备 ID</span>
+        <input id="device-id" name="device-id" type="text" maxlength="128" spellcheck="false" autocomplete="off" autocapitalize="characters" placeholder="例如 A7K2M9QX4">
+      </label>
+      <button id="btn-apply-id" class="btn primary" type="button">应用并上线</button>
+      <button id="btn-new-id" class="btn ghost" type="button">换一个 ID</button>
+      <button id="btn-copy-id" class="btn ghost" type="button">复制</button>
+    </div>
+    <p id="identity-status" class="status-line" role="status" aria-live="polite">正在初始化…</p>
+    <dl class="kv">
+      <div><dt>当前 ID</dt><dd><code id="side-device-id">—</code></dd></div>
+      <div><dt>信令</dt><dd><code id="endpoint-ws">—</code></dd></div>
+      <div><dt>API</dt><dd><code id="endpoint-api">—</code></dd></div>
+    </dl>
+    <p class="hint">保持此页打开即可作为被控端接收入站 <code>rtc_offer</code>（闲置时暂存 60 秒，需在连接卡填入对方 ID 并点「连接」应答）。</p>
+  </div>
+
+  <!-- ================================================================== -->
+  <!-- Account / my devices drawer                                         -->
+  <!-- ================================================================== -->
+  <div id="account-drawer-backdrop" class="drawer-backdrop" hidden></div>
+  <aside id="account-drawer" class="drawer" role="dialog" aria-modal="true" aria-labelledby="account-title" hidden>
+    <header class="drawer-head">
+      <div>
+        <h2 id="account-title">账号与我的设备</h2>
+        <p class="drawer-sub">可选 · 不登录也能用设备 ID 直连</p>
+      </div>
+      <button id="account-close" class="icon-btn" type="button" aria-label="关闭账号与设备抽屉">×</button>
+    </header>
+    <p class="desc">账号用于保存「我的设备」列表（<code>GET /api/devices</code>）；不登录也能通过设备 ID 直连。登录 token 只保存在本页内存，不写 Cookie / localStorage，刷新页面后需重新登录。</p>
+
+    <div id="auth-guest">
+      <div class="seg" role="tablist" aria-label="登录或注册">
+        <button class="seg-btn active" id="tab-login" type="button" role="tab" aria-selected="true" aria-controls="login-form" data-auth-tab="login">登录</button>
+        <button class="seg-btn" id="tab-register" type="button" role="tab" aria-selected="false" aria-controls="register-form" data-auth-tab="register">注册</button>
+      </div>
+
+      <form id="login-form" class="auth-form" role="tabpanel" aria-labelledby="tab-login" novalidate>
+        <label class="field grow" for="login-identifier">
+          <span class="field-label">邮箱或用户名</span>
+          <input id="login-identifier" name="identifier" type="text" autocomplete="username" spellcheck="false" placeholder="alice@example.com 或 alice">
+        </label>
+        <label class="field grow" for="login-password">
+          <span class="field-label">密码</span>
+          <input id="login-password" name="password" type="password" autocomplete="current-password" placeholder="至少 8 字节">
+        </label>
+        <button id="btn-login" class="btn primary" type="submit">登录</button>
+      </form>
+
+      <form id="register-form" class="auth-form" role="tabpanel" aria-labelledby="tab-register" novalidate hidden>
+        <label class="field grow" for="register-email">
+          <span class="field-label">邮箱</span>
+          <input id="register-email" name="email" type="email" autocomplete="email" spellcheck="false" placeholder="alice@example.com">
+        </label>
+        <label class="field grow" for="register-username">
+          <span class="field-label">用户名</span>
+          <input id="register-username" name="username" type="text" autocomplete="username" spellcheck="false" placeholder="3–32 位字母/数字/._-">
+        </label>
+        <label class="field grow" for="register-password">
+          <span class="field-label">密码</span>
+          <input id="register-password" name="password" type="password" autocomplete="new-password" placeholder="至少 8 字节">
+        </label>
+        <button id="btn-register" class="btn primary" type="submit">注册并登录</button>
+      </form>
+      <p id="auth-status" class="status-line" role="status" aria-live="polite">未登录。可登录查看设备列表，或直接填写对方设备 ID 连接。</p>
+    </div>
+
+    <div id="auth-user" hidden>
+      <div class="account-bar">
+        <div class="avatar" id="account-avatar" aria-hidden="true">?</div>
+        <div class="account-meta">
+          <strong id="account-name">—</strong>
+          <span id="account-email">—</span>
+        </div>
+        <div class="account-actions">
+          <button id="btn-register-device" class="btn primary small" type="button">登记本机为我的设备</button>
+          <button id="btn-refresh-devices" class="btn ghost small" type="button">刷新设备</button>
+          <button id="btn-logout" class="btn ghost small" type="button">退出登录</button>
+        </div>
+      </div>
+      <p class="account-note" id="account-note">已登录 · token 仅保存在本页内存</p>
+      <p id="devices-status" class="status-line" role="status" aria-live="polite">登录后显示设备列表。</p>
+      <ul id="device-list" class="device-list" aria-live="polite"></ul>
+    </div>
+  </aside>
+
+  <!-- ================================================================== -->
+  <!-- Diagnostics drawer: facts + text/binary composer + event log        -->
+  <!-- ================================================================== -->
+  <div id="diagnostics-backdrop" class="drawer-backdrop" hidden></div>
+  <aside id="diagnostics-drawer" class="drawer diagnostics" role="dialog" aria-modal="true" aria-labelledby="diagnostics-title" hidden>
+    <header class="drawer-head">
+      <div>
+        <h2 id="diagnostics-title">连接诊断</h2>
+        <p class="drawer-sub">调试信息 · 默认折叠 · 不参与正常操作</p>
+      </div>
+      <button id="diagnostics-close" class="icon-btn" type="button" aria-label="关闭诊断抽屉">×</button>
+    </header>
+
+    <section class="diag-section">
+      <h3>连接信息</h3>
+      <dl class="facts">
+        <div><dt>角色</dt><dd id="fact-role">—</dd></div>
+        <div><dt>层级</dt><dd id="fact-level">—</dd></div>
+        <div><dt>ICE 状态</dt><dd id="fact-ice">—</dd></div>
+        <div><dt>传输通道</dt><dd id="fact-dc">—</dd></div>
+      </dl>
+    </section>
+
+    <section class="diag-section">
+      <h3>会话消息</h3>
+      <p id="composer-hint" class="hint">连接建立并打开传输通道（DataChannel 或 L3 中继）后才能收发消息。</p>
       <div class="composer">
         <label class="sr-only" for="message-input">要发送的文本消息</label>
         <textarea id="message-input" rows="2" placeholder="输入要发送的文本，Enter 发送，Shift+Enter 换行" disabled></textarea>
         <div class="composer-actions">
-          <button id="btn-send" class="btn primary" type="button" disabled>发送</button>
+          <button id="btn-send" class="btn primary small" type="button" disabled>发送</button>
           <button id="btn-send-binary" class="btn ghost small" type="button" disabled title="发送 8 字节二进制测试帧（00 01 02 03 04 05 06 07）">发送二进制示例</button>
         </div>
       </div>
-      <p id="composer-hint" class="hint">连接建立并打开传输通道（DataChannel 或 L3 /relay）后才能收发消息。</p>
     </section>
 
-    <footer class="page-foot">
-      <p><strong>协议</strong>：与 <code>sglink-flow</code> 一致——<code>rtc_offer</code> / <code>rtc_answer</code> 经 <code>/ws</code> 信令转发；点「连接」= 发起方 = offerer（L2/L4 同一套，不再按 <code>device_id</code> 字典序；只有暂存 offer 时以 answerer 应答）；L2 不带 <code>level</code>，L4 带 <code>"level":"turn"</code>；DataChannel 标签 <code>sglink</code>。L3：<code>POST /api/relay-token</code> 取一次性 token → <code>signal.data = {"type":"relay_token",token,relay_path,expires_in_secs,pair_timeout_secs,device_id}</code> → <code>ws(s)://&lt;api host&gt;:9585/relay?token=…</code> 与对端配对 → 每帧 <code>tag || payload</code>（<code>0x02</code> 二进制 / <code>0x01</code> UTF-8）；对端 <code>accept_incoming</code> 收到 <code>relay_token</code> 即直接加入 <code>/relay</code>。</p>
-      <p><strong>回退</strong>：连接顺序 L2 P2P（STUN <code>stun:&lt;host&gt;:9585</code>）→ <strong>L3 TCP 中继（WebSocket /relay）</strong> → L4 TURN（需 9585 配置 <code>SGLINK_TURN_SECRET</code>）。勾选「强制走 TCP 中继」或 URL 加 <code>?l3=1</code> 可跳过 L2 直接验证 L3。任一层失败都会记录原因并继续下一层；全失败时给出合并原因，可重新点击「连接」重试。</p>
-      <p><strong>端点</strong>：默认推导为同 host 的 9585 端口；也可在 URL 加 <code>?server=host:port</code> 覆盖（例如 <code>/app?server=127.0.0.1:19585</code>）；<code>?l3=1</code> 强制跳过 L2（与页面复选框联动）。</p>
-    </footer>
-  </main>
+    <section class="diag-section diag-log">
+      <div class="diag-head">
+        <h3>事件日志</h3>
+        <button id="btn-clear-log" class="btn ghost small" type="button">清空记录</button>
+      </div>
+      <div id="message-log" class="message-log" role="log" aria-live="polite" aria-label="会话消息与事件记录"></div>
+    </section>
+
+    <section class="diag-section diag-about">
+      <h3>协议与端点</h3>
+      <p><strong>协议</strong>：与 <code>sglink-flow</code> 一致——<code>rtc_offer</code> / <code>rtc_answer</code> 经 <code>/ws</code> 信令转发；点「连接」= 发起方 = offerer（L2/L4 同一套，不再按 <code>device_id</code> 字典序；只有暂存 offer 时以 answerer 应答）；L2 不带 <code>level</code>，L4 带 <code>"level":"turn"</code>；DataChannel 标签 <code>sglink</code>。L3：<code>POST /api/relay-token</code> 取一次性 token → <code>signal.data = {"type":"relay_token",token,relay_path,expires_in_secs,pair_timeout_secs,device_id}</code> → <code>ws(s)://&lt;api host&gt;:9585/mxpyrd</code>（默认）或 <code>/relay?token=…</code>（回退）与对端配对。</p>
+      <p><strong>回退</strong>：连接顺序 L2 P2P（STUN <code>stun:&lt;host&gt;:9585</code>）→ L3 TCP 中继（mxpyrd 优先，回退旧 <code>/relay</code>）→ L4 TURN（需 9585 配置 <code>SGLINK_TURN_SECRET</code>）。勾选「跳过 L2 P2P」或 URL 加 <code>?l3=1</code> 可直接验证 L3；<code>?l3=legacy</code> / <code>?l3proto=mxpyrd</code> 指定载具。</p>
+      <p><strong>端点</strong>：默认推导为同 host 的 9585 端口；也可在 URL 加 <code>?server=host:port</code> 覆盖（例如 <code>/app?server=127.0.0.1:19585</code>）。</p>
+    </section>
+  </aside>
+
+  <div id="toast" class="toast" role="status" aria-live="polite" hidden></div>
 </div>
 </body>
 </html>

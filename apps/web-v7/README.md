@@ -21,6 +21,13 @@
 > `?l3=1` 或「强制走 TCP 中继」复选框跳过 L2。Chrome ↔ Rust `web_host_stream --l3-only`
 > 的 L3 端到端验证见 §5.5 与 §8.6。
 
+> **Web 改版 v1（2026-12-28）**：页面从「深色侧栏 + 4 张卡片」重排为 crossdesk Web 风格的
+> **两栏 hero 连接页 → 全屏会话 + 顶部折叠条 + 浮动「远程控制」面板**；新增仅观看、虚拟键盘、
+> 虚拟鼠标（Tap/Swipe）、全屏、网络状态（客户端自算）、亮/暗主题、诊断抽屉；声音/画面设置/显示器/
+> 文件/剪贴板/固定指针为灰态「暂未支持」并附原因。协议、`/ws`、L2/L3/L4、WebCodecs、InputEvent、
+> 账号/我的设备、`?l3=`/`?server=` 开关全部保持；现有 4 个测试脚本未改动、全部通过（见 §8.8）。
+> 页面结构见 §3，偏离设计说明见 §3.3。
+
 ![已连接：Chrome（9589 页面）↔ Rust web_peer 的 L2 P2P DataChannel 文本/二进制往返](../../docs/design/live/51-web-v7-interop-connected.png)
 
 ![WebCodecs 解码：Chrome 页面显示 Rust HostSession 的 H.264 测试图案（320×240，已解码 30 帧 · 14.0 fps · avc1.640c14）](../../docs/design/live/52-web-v7-video-host-stream.png)
@@ -29,11 +36,11 @@
 
 | 文件 | 说明 |
 |---|---|
-| [`index.html`](index.html) | 单页结构：侧栏 + 4 张卡片（01 本机身份 / 02 账号与设备 / 03 连接目标 / 04 会话）；无内联脚本/样式 |
-| [`styles.css`](styles.css) | 全部样式（SgLink v4 的浅色卡片 + 深海军蓝侧栏 + 蓝色强调）；由服务端以 `/app.css`（别名 `/styles.css`）提供 |
-| [`app.js`](app.js) | 全部逻辑（原生 JS，无依赖、无打包）：WS 信令、WebRTC、DataChannel、**L3 中继（默认 mxpyrd `/mxpyrd` WS，回退旧 `/relay` WS）**、账号/设备 API、DOM 渲染 |
+| [`index.html`](index.html) | 改版 v1 结构：`#connection-view`（顶栏 + 左 hero + 右连接卡 + 本机 popover + 账号抽屉 + 诊断抽屉）与 `#session`（全屏 stage + 顶栏 + 折叠条 + 浮动控制面板 + 虚拟键盘/虚拟鼠标）；无内联脚本/样式 |
+| [`styles.css`](styles.css) | 全部样式（crossdesk 风格浅色 hero + 卡片；`[data-theme=dark]` 暗色；全屏会话黑底 + 浮动面板；响应式 1020/760/460 断点）；由服务端以 `/app.css`（别名 `/styles.css`）提供 |
+| [`app.js`](app.js) | 全部逻辑（原生 JS，无依赖、无打包）：WS 信令、WebRTC、DataChannel、**L3 中继（默认 mxpyrd `/mxpyrd` WS，回退旧 `/relay` WS）**、账号/设备 API、DOM 渲染；改版新增 `setView/openPanel/closePanel/setPanelPage`、`setViewOnly`、虚拟键盘/鼠标（`onVirtualKeyboardClick/onVirtualPad*`）、`updateNetworkUi`、`fitRemoteCanvas`、主题与抽屉/popover 管理 |
 | [`favicon.svg`](favicon.svg) | 小图标（蓝色 `sg`） |
-| 截图归档 | **统一在 [`docs/design/live/`](../../docs/design/live/)（现存 `50–52`、`61`）**；`apps/web-v7/screenshots/` 仅为 CDP 测试脚本的临时输出，**不入库**（见 `.gitignore`）。说明：`50-…-account-devices`（登录+设备列表）、`51-…-interop-connected`（WP9a 与 Rust `web_peer` 互通）、`52-…-video-host-stream`（WebCodecs 解码）、`61-…-l3-relay`（L3 `/relay` 解码）。**2026-12-27 精简**：原 `53/54`（WebCodecs 输入/整页）与 `62/63`（L3 输入/整页）已按 [调研-文档精简清单](../../docs/调研-文档精简清单.md) §3.1 删除（零引用历史截图）；截图引用请写真实文件名 |
+| 截图归档 | **统一在 [`docs/design/live/`](../../docs/design/live/)（现存 `50–52`、`61`）**；`apps/web-v7/screenshots/` 仅为 CDP 测试脚本的临时输出，**不入库**（见 `.gitignore`）。说明：`50-…-account-devices`（登录+设备列表）、`51-…-interop-connected`（WP9a 与 Rust `web_peer` 互通）、`52-…-video-host-stream`（WebCodecs 解码）、`61-…-l3-relay`（L3 `/relay` 解码）。**2026-12-27 精简**：原 `53/54`（WebCodecs 输入/整页）与 `62/63`（L3 输入/整页）已按 [调研-文档精简清单](../../docs/ai/调研-文档精简清单.md) §3.1 删除（零引用历史截图）；截图引用请写真实文件名。**2026-12-28 改版后**：现有 `50–52`、`61` 仍是改版前界面，待 docs 同步；本次仅改 `apps/web-v7/**`，未动 `docs/design/live/` |
 | [`tests/video-input-cdp.mjs`](tests/video-input-cdp.mjs) | WP9b 端到端脚本（Node 24 + 原生 CDP/WebSocket，无第三方依赖）：起 headless Chrome + `web_host_stream`，验证 canvas 像素、Tap/Swipe/Key/Text、`INPUT`/`SUMMARY` 与截图 |
 | [`tests/l3-relay-cdp.mjs`](tests/l3-relay-cdp.mjs) | WP9c 端到端脚本：必要时自起 `sglink-server`，headless Chrome 打开 `/app?server=…&l3=1`（跳过 L2）+ `web_host_stream --l3-only`；断言 `level=TcpRelay`、WebCodecs 画面、`0x02` 前缀输入到达、`SUMMARY` 与截图 |
 | [`tests/l3-mxpyrd-wire.mjs`](tests/l3-mxpyrd-wire.mjs) | **WP20b 协议级**（Node，无浏览器）：Node TCP host（裸 9585）+ Node WS viewer（`/mxpyrd`）配对，验证房间键、`registered`/`incoming`/`paired`/`relay`/`relay-ack`、`0x02 \|\| u32 len` 双向、`0x01` 文本、`status.n` |
@@ -128,17 +135,54 @@ node apps/web-v7/tests/l3-relay-cdp.mjs
 所以它与新版页面直接走 mxpyrd；`l3-relay-cdp.mjs` 已加 `l3proto=legacy` 以继续覆盖旧 `/relay` 路径。
 新增验证：`node apps/web-v7/tests/l3-mxpyrd-wire.mjs`（13/13）、`node apps/web-v7/tests/l3-mxpyrd-cdp.mjs`（28/28）。
 
-## 3. 页面功能
+## 3. 页面功能（改版 v1，2026-12-28）
 
-| 区块 | 行为 |
+> 布局对标 `desk-gitea-demo/crossdesk` Web 客户端（两栏 hero 连接页 → 全屏会话 + 浮动「远程控制」面板），
+> 协议/数据全部沿用 SgLink 原有实现。设计依据见 [调研-管理台与Web改版.md](../../docs/ai/调研-管理台与Web改版.md) §6。
+> **旧的四张卡片（01–04）+ 深色侧栏已移除**；被测试断言的 DOM id 契约保持不变
+> （`#device-id`、`#peer-id`、`#force-l3`、`#role-hint`、`#conn-panel[data-state]`、`#conn-status`、`#conn-sub`、
+> `#fact-*`、`#pill-*`、`#video-stage[data-state]`、`#remote-video`、`#video-stats`、`#video-placeholder`、
+> `#message-log`、`#remote-text-input`、`#btn-*` 等），现有 4 个测试脚本无需改选择器即可全部通过。
+
+### 3.1 连接页（`#connection-view`，`body[data-view="connect"]`）
+
+| 区域 | 行为 |
 |---|---|
-| **01 本机身份** | 自动生成 9 位大写字母/数字（`A-Z` 去掉 `I/O`、`2-9`，32 字符表，无偏 `& 31`），存 localStorage（仅设备 ID，不存 token）；自动 `register`；可改自定义 ID（区分大小写，trim 后 1–128 字节、无空白/控制字符）→「应用并上线」；「换一个 ID」自动生成并注册。同一 `device_id` 的多个 WS 连接会同时收到信令（服务端 fan-out）。 |
-| **02 账号与设备** | 登录（`POST /api/auth/login`，字段 `email_or_username` + `password`）或注册（`POST /api/auth/register`，`email` + `username` + `password`）；成功后 Bearer token 只放 JS 内存，刷新即丢；`GET /api/devices` 展示我的设备（ID / 名称 / 平台 / 版本 / 在线徽标 / 最近活跃）；「登记本机为我的设备」`POST /api/devices`（`device_id` 为当前本机 ID，`name`=SgLink Web 客户端，`platform`=web，`app_version`=web-v7）；点设备行的「连接」即填目标并发起连接；「刷新设备」重新拉列表；「退出登录」`POST /api/auth/logout` 并清本地登录态。401 会清登录态并提示重新登录。 |
-| **03 连接目标** | 填对方设备 ID（或从设备列表点连接）；**点「连接」= 本机发起 = offerer**（L2/L4 同一套 `rtc_offer`/`rtc_answer`，不再按 `device_id` 字典序）；若闲置时收到过该 peer 的 `rtc_offer`（已暂存 60 秒），点连接会改为 answerer 应答。角色提示随状态显示。`lookup` 预检（对方离线立即提示）；「断开」在连接中/已连接时可用。**「强制走 TCP 中继」复选框**（与 URL `?l3=1` 联动）：跳过 L2，直接走 L3 `WebSocket /relay`。状态栏显示连接/失败原因、角色、层级（L2 P2P / **L3 TCP 中继（WebSocket）** / L4 TURN）、ICE 状态（L3 显示「—（WebSocket，无需 ICE）」）、传输通道（`open · /relay` 或 DataChannel 状态）。 |
-| **04 会话** | **远程画面**：`<canvas id="remote-video">`（WebCodecs 解码 `LinkMessage::Media`；等待时显示占位「等待远端画面…」，收到首帧显示；`#video-stats` 显示已解码帧数 / fps / 宽高 / codec；不可用时降级为帧信息）。**传输抽象**：DataChannel（L2/L4，无前缀）或 L3 `/relay` WebSocket（发送前加 `0x02`/`0x01` 前缀、收到后剥离）；WebCodecs、canvas、输入、日志全部共用。**远程输入**：画布点击=Tap、拖动=Swipe、聚焦后特殊键=Key/可打印字符=Text；「发送 InputEvent::Text」输入框；均显示为「发出 · 输入」日志。**日志面板**：系统事件（加载/注册/连接/断开/忽略的信令等）、发出/收到的文本、发出/收到的二进制（十六进制预览，最多前 64 字节并注明总长）、错误。原文本消息输入框 Enter 发送、Shift+Enter 换行（IME composing 时不误发）；「发送二进制示例」发 `00..07` 8 字节；「清空记录」清空日志。消息与日志一律 `textContent` 渲染，不拼 HTML。 |
+| 顶栏 | 品牌；`#pill-signal`（信令状态）、`#btn-theme` 亮/暗主题（localStorage `sglink.web-v7.theme`）、`#btn-open-identity`「本机」popover、`#btn-open-account`「我的设备/账号」抽屉（登录后显示用户名） |
+| 左 hero | 「远程控制，就在浏览器里。」+ 说明 + 能力徽标（WebRTC P2P / WebCodecs H.264 / L3 自建中继 / 自托管）+ 「打开我的设备」「本机身份」「连接诊断」入口 |
+| 右连接卡 | `#peer-id` + `#connect-form`（提交 = 连接）、连接方式分段控件（自动 / 仅中继，驱动隐藏的 `#force-l3` 复选框，仍与 `?l3=1` 联动）、`#btn-connect`、`#role-hint`、`#conn-panel[data-state=idle/connecting/connected/error]`（`#conn-status` / `#conn-sub`）、诊断日志入口 |
+| 本机 popover | 原「01 本机身份」全部内容：`#device-id`、应用并上线 / 换一个 ID / 复制、`#identity-status`、当前 ID、信令/API 端点；作为被控端能力保留 |
+| 账号抽屉 | 原「02 账号与设备」全部内容：登录/注册、我的设备列表、登记本机、刷新、退出；设备行「连接」仍会填 `#peer-id` 并直接连接 |
+| 连接诊断抽屉 | 全局右侧抽屉（连接页与会话内都可打开）：`#fact-role/level/ice/dc`、会话消息输入框（`#message-input`、`#btn-send`、`#btn-send-binary`）、`#message-log` 与清空按钮、协议/端点说明。默认折叠 |
+| 连接方式 / 协议 | 不变：点「连接」= 发起方 = offerer；L2 P2P（STUN 9585）→ L3 中继（默认 mxpyrd `/mxpyrd`，回退旧 `/relay`）→ L4 TURN；`?l3=1`、`?l3=legacy`、`?l3proto=`、`?server=` 全部保留 |
 
-连接失败/超时都会给出原因并可再次点「连接」重试（不做自动重连）；信令断开时若正在协商会
-中止本次尝试并提示；**已建立的 DataChannel / L3 `/relay` 都不依赖信令 WS**，信令断开不影响会话。
+### 3.2 会话页（`#session`，`body[data-view="session"]`，全屏黑底）
+
+连接中即切到会话页（连接失败/断开后回到连接页并在 `#conn-sub` 显示原因）。
+
+| 组件 | 行为 |
+|---|---|
+| 画面 stage | `#video-stage[data-state=idle/waiting/live/fallback/error]`；`<canvas id="remote-video">` 保持 320×240 固有像素（WebCodecs 解码），CSS 等比放大适配舞台（`fitRemoteCanvas()`，不改 canvas 内部像素与坐标归一化）；`#video-placeholder`、`#connecting-overlay`（spinner + 当前阶段 `state.phase`）；首帧后隐藏占位 |
+| 顶部条 | 对方 ID（`#session-peer-id`）、连接 pill（`#pill-conn` / `#pill-conn-text`）、传输 pill（`#pill-dc` / `#pill-dc-text`）、`#video-stats`（已解码帧数 / fps / 宽高 / codec）、全屏、远程控制、退出 |
+| 折叠条 / 浮动面板 | 右上角 `#panel-collapsed-bar`（圆形 SgLink 品牌 icon，点开 `#connected-panel`）；顶栏「远程控制」也可开合。面板 `role=dialog`：标题 + `#connection-quality`（层级 · fps · 分辨率）+ 状态 LED；3 列 tile 网格；底部红色「断开连接」 |
+| 主面板 tiles | **仅观看**（`#session-view-only`，`aria-pressed`，纯前端禁用输入发送 + 顶部徽标）、**虚拟键盘**（`#session-keyboard` → `#virtual-keyboard`）、**虚拟鼠标**（`#session-mouse` → `#virtual-mouse` 触控板：点击 Tap / 拖动 Swipe + 虚拟指针 `#virtual-cursor`）、**全屏**（`requestFullscreen`）、**网络状态**（`data-page=network`）、**诊断日志**（打开诊断抽屉）；**固定指针 / 画面设置 / 显示器 / 声音 / 文件传输 / 剪贴板** 为 `is-unavailable` 灰态 + 「暂未支持」徽标，点击进入说明页（写明缺的协议能力，不造假） |
+| 网络状态子页 | 客户端自算：连接方式、分辨率、帧率、1s 窗口码率（kbps）、已收包/关键帧、丢帧（跳过）、解码缓冲（`video.pending.length`）、解码耗时均值（`decode()` → `onVideoFrame` 实测，EMA）、信令往返延迟显示「—（未采集）」（`/ws` 无 ping/pong 计时，不估算） |
+| 虚拟键盘 | 5 行 QWERTY + 数字行 + Esc/Tab/Del/Enter/Shift/Space/方向键/Home/End；可打印键 → `InputEvent::Text`（Shift 只改本地大小写），特殊键 → `InputEvent::Key`（Android keycode，down+up）；可关闭；一次只开键盘或鼠标之一 |
+| 虚拟鼠标 | 264px 浮层：触控板 `#virtual-mouse-pad`（pointerdown/up：位移 < 阈值 = Tap，否则 Swipe，带 duration）、「单击」（在虚拟指针位置 Tap）、「回到中心」；虚拟指针是画布上的十字准星，不发送移动事件（协议没有 Move） |
+| 仅观看 | 开关时写日志 + toast；`sendInputEvent` 与画布/虚拟键鼠入口均拦截并节流提示（2s）；画布仍可接收画面；顶部 `#view-only-badge` 常驻提示 |
+| 诊断 | 面板「诊断日志」tile 打开全局诊断抽屉；`#message-log` 与 `#message-input` 不在主视觉内（默认隐藏，`textContent/innerText` 仍可读，测试不受影响） |
+| 断开 | 面板底部 `#btn-disconnect` 与顶栏「退出」`#btn-session-disconnect` 立即断开（**不做二次确认**，见 §3.3）；断开后回到连接页并显示 `#conn-sub` 原因 |
+| 其他 | 主题切换只在连接页顶栏（会话画面为黑底，面板跟随 `[data-theme]`）；Esc 关闭最上层浮层；`pagehide` 仍关闭信令 WS |
+
+### 3.3 与 crossdesk 的差异 / 偏离设计说明
+
+- 没有 6 位密码（SgLink 协议没有设备密码）→ 只有设备 ID；`?l3=1` 的 UI 化为「仅中继（L3）」分段 + 隐藏复选框。
+- 声音 / 画面质量 / 帧率 / 画面偏好 / 显示器 / 分辨率 / 文件传输 / 剪贴板：被控端协议没有对应 `LinkMessage`/媒体轨 → **灰态「暂未支持」+ 说明页**，不发送假请求。
+- 固定指针 / 相对鼠标 / 滚轮：`InputEvent` 只有 Tap/Swipe/Key/Text → 固定指针灰态「暂未支持」；虚拟鼠标只发 Tap/Swipe，明确标注右键与滚轮暂未支持。
+- 网络 RTT：`/ws` 没有 ping/pong → 显示「—（未采集）」。
+- 断开连接：crossdesk 有二次确认页；为保持既有测试对 `#btn-disconnect` 的点击语义，本版立即断开。
+- 设备列表 / 登录注册 / 本机身份（作为被控端）：crossdesk 没有，本版保留在抽屉 / popover。
+- 未做：多显示器、音频、PWA、i18n、触控双指缩放 / 长按菜单、重连按钮（沿用原逻辑：失败后回到连接页重新点连接）。
 
 ## 4. 端点推导 / `?server=` 覆盖
 
@@ -302,7 +346,7 @@ offer/answer**；对端 `accept_incoming`（例如 `web_host_stream --l3` / `--l
 ### 5.6 L3 默认载具：mxpyrd `/mxpyrd` WebSocket（WP20b，2026-12-28）
 
 背景与参考项目调研（CrossDesk Web 客户端无 L3 TCP 中继；mxpyrd 官方 Web 网关也是浏览器↔网关 WSS）
-见 [`docs/调研-Web端L3迁移mxpyrd.md`](../../docs/调研-Web端L3迁移mxpyrd.md)。
+见 [`docs/ai/调研-Web端L3迁移mxpyrd.md`](../../docs/ai/调研-Web端L3迁移mxpyrd.md)。
 
 **载具**：`GET /mxpyrd`（与信令同一个 9585 listener，WebSocket）。**一条 WS 二进制消息 = mxpyrd 字节流的任意一段**
 （可半条）。帧格式与 TCP 一致：握手 `4 字节大端长度 + JSON`；`relay`/`relay-ack` 之后是裸字节。
@@ -414,7 +458,7 @@ DataChannel 每条**二进制**消息 = `uleb128(len) || CBOR(LinkMessage)`；L3
 > 用局域网 IP 的明文 `http://192.168.x.x:9589` 打开时 `VideoDecoder` 未定义 → 页面走降级路径并提示。
 > 本机验证使用 `http://127.0.0.1:19589/app`（`isSecureContext === true`）。
 
-截图（统一归档）：`docs/design/live/52-web-v7-video-host-stream.png`（解码中）；原 `53-…-video-input`（最终帧 + 输入日志）、`54-…-video-fullpage`（整页）已于 2026-12-27 精简（见 [调研-文档精简清单](../../docs/调研-文档精简清单.md) §3.1）。
+截图（统一归档）：`docs/design/live/52-web-v7-video-host-stream.png`（解码中）；原 `53-…-video-input`（最终帧 + 输入日志）、`54-…-video-fullpage`（整页）已于 2026-12-27 精简（见 [调研-文档精简清单](../../docs/ai/调研-文档精简清单.md) §3.1）。
 
 ### 6.3 输入：canvas 鼠标 / 键盘 → `InputEvent`
 
@@ -718,7 +762,20 @@ Chrome：`/Applications/Google Chrome.app/Contents/MacOS/Google Chrome` **150.0.
   （`/tmp/sglink-web-l3-result.json`）：旧 `/relay` + `web_host_stream --l3-only` + WebCodecs 30 帧 + 6 条输入 + 失败链未回归。
 - `./scripts/check-conventions.sh --strict`：0 ERROR / 0 WARN；`python3 scripts/check-doc-links.py`：0 断链。
 - 未验证：Rust `web_host_stream --l3-only` 经 `/mxpyrd` 的端到端；`wss` 反代下的 `/mxpyrd`；跨网络；其它浏览器；
-  Web 端 host；回退窗口与老 host 预算重叠问题（见 [调研-Web端L3迁移mxpyrd.md](../../docs/调研-Web端L3迁移mxpyrd.md) §5）。
+  Web 端 host；回退窗口与老 host 预算重叠问题（见 [调研-Web端L3迁移mxpyrd.md](../../docs/ai/调研-Web端L3迁移mxpyrd.md) §5）。
+
+### 8.8 Web 改版 v1：连接页 → 全屏会话 + 浮动控制面板（2026-12-28）
+
+- 构建：`PATH="$HOME/.cargo/bin:$PATH" cargo build -p sglink-server --config 'source.ustc.registry="sparse+https://mirrors.ustc.edu.cn/crates.io-index/"'`（本机 ustc git 索引 fetch 失败，改用同镜像的 sparse 索引；页面 `include_str!` 内嵌，必须重编 server bin）。
+- `node --check apps/web-v7/app.js`：通过。
+- `node apps/web-v7/tests/l3-mxpyrd-wire.mjs`：**13/13**（未改动）。
+- `node apps/web-v7/tests/l3-mxpyrd-cdp.mjs`：**28/28**，exit 0（未改动脚本/选择器）。
+- `node apps/web-v7/tests/l3-relay-cdp.mjs`：**44/44**，exit 0。
+- `node apps/web-v7/tests/video-input-cdp.mjs`（需先起 `sglink-server`）：**30/30**，exit 0。
+- 4 个测试脚本**未改动**：新页面保留了所有被断言 DOM id 与文案；隐藏元素仍可被 `textContent/innerText` 读取。
+- 新增 UI QA（临时脚本 `/tmp/sglink-web-qa.mjs`，不入库）：23/24 通过；唯一 FAIL 是 QA 自身 500ms 内没等到 host 输出（host 最终日志确有 `INPUT {"type":"text","text":"a"}`，非产品缺陷）。覆盖：主题切换、popover/drawer/Esc、面板开合、仅观看拦截 Tap、虚拟键盘 Text+Key、虚拟鼠标 Tap/Swipe、网络页真实统计（320×240 / 14 fps / kbps / 0.8ms / RTT 未采集）、画面设置说明页、诊断抽屉、断开回到连接页。
+- `./scripts/check-conventions.sh --strict`：0 WARN；`python3 scripts/check-doc-links.py`：0 断（见下方最终记录）。
+- 未验证：真实跨网络 L3/L4（沿用 §8.5）；Safari/Firefox（虚拟键盘/虚拟鼠标用 pointer events，未测）；全屏 API 的真实全屏态（headless 只验证点击不抛错）；`docs/design/live/` 的旧截图（50–52、61）仍是改版前界面（docs 不在本任务写入范围，未更新；新界面 QA 截图在 `/tmp/sglink-qa/`，临时）。
 
 ## 9. 与 WP9a 验收对应
 
@@ -773,7 +830,7 @@ Chrome：`/Applications/Google Chrome.app/Contents/MacOS/Google Chrome` **150.0.
   `renderConn` / `updateComposer` / `sendInputEvent` / `sendText` / `sendBinarySample` 按 transport 分流。
 - `apps/web-v7/index.html`：`#force-l3` 复选框与文案（保留既有 SPDX 头）；`apps/web-v7/styles.css`：`.l3-toggle`；
   `apps/web-v7/tests/l3-relay-cdp.mjs`：新增 WP9c 端到端（含失败链）；
-  `apps/web-v7/../../docs/design/live/61-web-v7-l3-relay.png`（同批 `62`、`63` 已于 2026-12-27 精简，见 [调研-文档精简清单](../../docs/调研-文档精简清单.md) §3.1）。
+  `apps/web-v7/../../docs/design/live/61-web-v7-l3-relay.png`（同批 `62`、`63` 已于 2026-12-27 精简，见 [调研-文档精简清单](../../docs/ai/调研-文档精简清单.md) §3.1）。
 - `packages/core/sglink-flow/examples/web_host_stream.rs`：`--l3` / `--l3-only`（默认仍 L2-only）、`l3_enabled` /
   `l2_enabled`、`ACCEPTED` 已含 `level=TcpRelay`、单测 7/7；L4 仍禁用。
 
@@ -789,9 +846,9 @@ Chrome：`/Applications/Google Chrome.app/Contents/MacOS/Google Chrome` **150.0.
 | 回退：连接失败或 5 s 内没 `paired` → 同一 token 旧 `/relay?token=`；`?l3=legacy` / `?l3=mxpyrd` | §5.6「回退」；`performL3Attempt`；CDP 场景 B |
 | 日志/状态可区分载具（`L3 中继（mxpyrd/WS）` vs `L3 中继（旧 WS /relay）`） | §5.6「文案」；`levelLabel(level, ctx)` / `l3CarrierLabel` / `l3PathLabel` |
 | 可选：host（`register`/`accept`） | 未做 Web 端 host；桌面 Rust `Connection::Mxpyrd` 已实现（§5.6 4） |
-| 文档：新调研文档 + README + docs 索引 | [`docs/调研-Web端L3迁移mxpyrd.md`](../../docs/调研-Web端L3迁移mxpyrd.md)、本节、§5.6、§8.7 |
+| 文档：新调研文档 + README + docs 索引 | [`docs/ai/调研-Web端L3迁移mxpyrd.md`](../../docs/ai/调研-Web端L3迁移mxpyrd.md)、本节、§5.6、§8.7 |
 | 验证：`node --check`、WS 客户端对 19585 `/mxpyrd`、`check-conventions --strict` 0 WARN、`check-doc-links` 0 断 | §8.7；`tests/l3-mxpyrd-wire.mjs` 13/13、`tests/l3-mxpyrd-cdp.mjs` 28/28 |
 
 **WP20b 变更清单**（不 commit）：`apps/web-v7/app.js`、`apps/web-v7/README.md`、
 `apps/web-v7/tests/l3-relay-cdp.mjs`（钉 legacy + 文案）、新增 `apps/web-v7/tests/l3-mxpyrd-wire.mjs`、
-`apps/web-v7/tests/l3-mxpyrd-cdp.mjs`、新增 `docs/调研-Web端L3迁移mxpyrd.md`、`docs/README.md`（索引）。
+`apps/web-v7/tests/l3-mxpyrd-cdp.mjs`、新增 `docs/ai/调研-Web端L3迁移mxpyrd.md`、`docs/README.md`（索引）。

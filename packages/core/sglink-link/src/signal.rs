@@ -3,7 +3,7 @@
 //! exchange that joins signaling with the L3 `/relay` connection.
 //!
 //! sglink-server's `/ws` endpoint speaks JSON text frames
-//! (`docs/连接与端口方案-v7-四级回落.md`, server README §8):
+//! (`docs/deploy/连接与端口方案-v7-四级回落.md`, server README §8):
 //!
 //! | request | server reply |
 //! |---|---|
