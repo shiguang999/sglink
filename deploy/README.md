@@ -243,7 +243,10 @@ docker compose -f deploy/compose.server.yaml start sglink-v8-server
 - 桌面端「设置 → 网络 → 服务器」默认 `api.sglink.jdouzi.net:9585`；要 TLS 就写 `wss://api.sglink.jdouzi.net:9585`（或 `https://…`）。
 - Web 端（`apps/web-v7/app.js`）在 `*.sglink.jdouzi.net` 页面下默认把接口主机映射成 `api.sglink.jdouzi.net:9585`；`?server=host:port` 可覆盖。
 - **ws / wss 判定**：Rust 端看 endpoint scheme（`wss://`/`https://` ⇒ TLS，裸 `host:port`/`ws://` ⇒ 明文）；Web 端 `secure` = 页面是否 `https:`（或有 `?server=` 的 scheme）。
-  ⚠️ HTTPS 页面（`https://sglink.jdouzi.net`）会被浏览器禁止连明文 `ws://` → 给 Web 用的话，`api.sglink.jdouzi.net:9585` 需要有 TLS 终结（nginx 443 反代到 9585），或让 nginx 把 `/ws`、`/mxpyrd`、`/api/*` 也反代（Web 用 `?server=wss://sglink.jdouzi.net`）。
+  ⚠️ **WS 也一律走 api 域名**：`ws://api.sglink.jdouzi.net:9585/ws`（明文，http 页面 / 桌面裸 `host:port`）或 `wss://api.sglink.jdouzi.net:9585/ws`（TLS）。
+  HTTPS 页面（`https://sglink.jdouzi.net`）会被浏览器禁止连明文 `ws://` → 给 Web 用的话，`api.sglink.jdouzi.net:9585` 需要有 TLS 终结
+  （nginx 443 反代到 9585）；或 Web 先用 http 页面（`http://sglink.jdouzi.net:9589/`）自动走 `ws://api.sglink.jdouzi.net:9585/ws`。**不要**把 ws 指到 `sglink.jdouzi.net`（那是 Web 页面域名）。
+- TURN 凭据下发的 `ice_servers` 也走 api 域名：`stun:api.sglink.jdouzi.net:9585`、`turn:api.sglink.jdouzi.net:9585?transport=udp`（2026-12-28 起，`SGLINK_TURN_URLS` 已改）。
 
 
 ---
