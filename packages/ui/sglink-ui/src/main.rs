@@ -1464,6 +1464,7 @@ async fn run_controller_session(
     // 日志用：对端名称在下面会被 move 进镜像窗口回调。
     let device_name_for_log = device_name.clone();
     // 数据面：ControllerSession 拥有 Connection，收帧与发输入以 &mut self 串行。
+    let transport_for_log = connection.transport_label();
     let mut session = match ControllerSession::new(connection) {
         Ok(session) => session,
         Err(error) => {
@@ -1498,6 +1499,7 @@ async fn run_controller_session(
     let mut disconnect_reason = None;
     let mut fps_counter = frame::FpsCounter::new();
     let mut shown = false;
+    log_info!("[远程] 会话已就绪，开始等待首帧（对端 {device_name_for_log}，{transport_for_log}）");
     // 观测：会话时长与收帧数只写日志（不参与任何会话决策）。
     let session_started = Instant::now();
     let mut frames_received: u64 = 0;
@@ -1521,6 +1523,15 @@ async fn run_controller_session(
         match session.recv_frame_timeout(Duration::from_millis(500)).await {
             Ok(Some(frame)) => {
                 frames_received = frames_received.saturating_add(1);
+                if !shown {
+                    log_info!(
+                        "[远程] 收到首帧：{}x{}（对端 {device_name_for_log}，{}，距会话开始 {:.1}s）",
+                        frame.width,
+                        frame.height,
+                        transport_for_log,
+                        session_started.elapsed().as_secs_f64()
+                    );
+                }
                 let render_start = Instant::now();
                 let rgba = frame::yuv420_to_rgba(&frame.yuv);
                 // `slint::Image` 不是 Send：YUV→RGBA 在后台线程做，RGBA 缓冲
@@ -1569,6 +1580,17 @@ async fn run_controller_session(
     if let Some(mut client) = client {
         let _ = client.close().await;
     }
+    // 无论是否仍是当前会话（被新连接接管时 mark_disconnected 为 false）都记一条，
+    // 便于现场判断「连上了但没画面」是收不到帧还是被取消。
+    log_info!(
+        "[远程] 会话结束（对端 {device_name_for_log}，{}，时长 {:.1}s，收到 {} 帧）：{}",
+        transport_for_log,
+        session_started.elapsed().as_secs_f64(),
+        frames_received,
+        disconnect_reason
+            .as_deref()
+            .unwrap_or("被取消或被新连接接管")
+    );
 
     if state.mark_disconnected(&token) {
         let text = match disconnect_reason {
