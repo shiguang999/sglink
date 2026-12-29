@@ -246,6 +246,25 @@ pub fn map_interconnect_event(
             });
             events
         }
+        InputEvent::Move { x, y } => {
+            if screen_w == 0 || screen_h == 0 {
+                return Vec::new();
+            }
+            let (x, y) = normalized_to_pixel(*x, *y, screen_w, screen_h);
+            vec![move_to(x, y)]
+        }
+        InputEvent::Button { button, down } => {
+            let button = match button {
+                0 => MouseButton::Left,
+                1 => MouseButton::Right,
+                2 => MouseButton::Middle,
+                _ => return Vec::new(),
+            };
+            vec![DesktopInput::MouseButton {
+                button,
+                down: *down,
+            }]
+        }
         InputEvent::Text { text } => vec![DesktopInput::Text { text: text.clone() }],
         InputEvent::Key { code, down } => match android_keycode_to_named_key(*code) {
             Some(key) => vec![DesktopInput::Key { key, down: *down }],
@@ -319,6 +338,77 @@ mod tests {
     fn tap_maps_to_move_press_release() {
         let events = map_event(&InputEvent::Tap { x: 0.5, y: 0.25 }, 1920, 1080);
         assert_eq!(events, vec![mv(960, 270), left_down(), left_up()]);
+    }
+
+    #[test]
+    fn move_and_button_map_to_desktop_move_and_press_release() {
+        assert_eq!(
+            map_event(&InputEvent::Move { x: 0.5, y: 0.25 }, 1920, 1080),
+            vec![mv(960, 270)]
+        );
+        assert_eq!(
+            map_event(
+                &InputEvent::Button {
+                    button: 0,
+                    down: true
+                },
+                1920,
+                1080
+            ),
+            vec![left_down()]
+        );
+        assert_eq!(
+            map_event(
+                &InputEvent::Button {
+                    button: 0,
+                    down: false
+                },
+                1920,
+                1080
+            ),
+            vec![left_up()]
+        );
+        assert!(
+            map_event(
+                &InputEvent::Button {
+                    button: 9,
+                    down: true
+                },
+                1920,
+                1080
+            )
+            .is_empty()
+        );
+        assert!(map_event(&InputEvent::Move { x: 0.5, y: 0.5 }, 0, 0).is_empty());
+    }
+
+    #[test]
+    fn drag_sequence_is_move_down_moves_up_in_order() {
+        // 控制端拖动窗口：按下（Move+Button down）→ 移动若干 → 抬起（Button up）。
+        let mut out = Vec::new();
+        out.extend(map_event(&InputEvent::Move { x: 0.2, y: 0.2 }, 100, 100));
+        out.extend(map_event(
+            &InputEvent::Button {
+                button: 0,
+                down: true,
+            },
+            100,
+            100,
+        ));
+        out.extend(map_event(&InputEvent::Move { x: 0.5, y: 0.5 }, 100, 100));
+        out.extend(map_event(&InputEvent::Move { x: 0.8, y: 0.8 }, 100, 100));
+        out.extend(map_event(
+            &InputEvent::Button {
+                button: 0,
+                down: false,
+            },
+            100,
+            100,
+        ));
+        assert_eq!(
+            out,
+            vec![mv(20, 20), left_down(), mv(50, 50), mv(79, 79), left_up(),]
+        );
     }
 
     #[test]

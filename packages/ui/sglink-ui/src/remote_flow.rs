@@ -177,25 +177,7 @@ pub fn format_connect_failure(error: &FlowError) -> String {
     if report.attempts.is_empty() {
         return "连接失败：没有可尝试的层级".to_string();
     }
-    let attempts = report
-        .attempts
-        .iter()
-        .map(|attempt| {
-            let head = format!(
-                "L{} {}={}",
-                attempt.level.index() + 1,
-                attempt.level.label(),
-                attempt.outcome.label()
-            );
-            match attempt.detail.as_deref().map(str::trim) {
-                Some(detail) if !detail.is_empty() => {
-                    format!("{head}（{}）", truncate_chars(detail, 80))
-                }
-                _ => head,
-            }
-        })
-        .collect::<Vec<_>>()
-        .join("；");
+    let attempts = format_report_attempts(report);
     format!(
         "连接失败（已尝试 {} 级）：{attempts}",
         report.attempts.len()
@@ -391,6 +373,8 @@ pub struct FlowConnection {
     pub connection: Connection,
     /// 成功文案（含最终层级与尝试次数）。
     pub message: String,
+    /// 最近一次连接报告逐级展开（`L1 局域网直连=失败（…）；L2 …=成功`），写日志用。
+    pub report_detail: String,
 }
 
 /// 建一次 ID 模式连接：`Endpoint::new(server, local_id).connect()` →
@@ -438,15 +422,39 @@ pub async fn connect_flow_with(
         .connect()
         .await?;
     let connection = client.connect_peer_as_offerer(remote_device_id).await?;
-    let attempts = client
-        .last_report()
-        .map_or(0, |report| report.attempts.len());
+    let report = client.last_report();
+    let attempts = report.map_or(0, |report| report.attempts.len());
     let message = format_connect_success(connection.transport_label(), attempts);
+    let report_detail = report.map(format_report_attempts).unwrap_or_default();
     Ok(FlowConnection {
         client,
         connection,
         message,
+        report_detail,
     })
+}
+
+/// 把连接报告展开成一行：`L1 局域网直连=失败（detail）；L2 P2P 直连=超时；L3 TCP 中继=成功`。
+pub fn format_report_attempts(report: &sglink_connect::ConnectReport) -> String {
+    report
+        .attempts
+        .iter()
+        .map(|attempt| {
+            let head = format!(
+                "L{} {}={}",
+                attempt.level.index() + 1,
+                attempt.level.label(),
+                attempt.outcome.label()
+            );
+            match attempt.detail.as_deref().map(str::trim) {
+                Some(detail) if !detail.is_empty() => {
+                    format!("{head}（{}）", truncate_chars(detail, 120))
+                }
+                _ => head,
+            }
+        })
+        .collect::<Vec<_>>()
+        .join("；")
 }
 
 /// 一次 ID 模式连接会话的取消令牌；新会话会让旧令牌失效。

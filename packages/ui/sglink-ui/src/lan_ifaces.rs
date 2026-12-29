@@ -22,6 +22,21 @@ pub struct LanIface {
 
 /// 枚举本机所有可用 IPv4 地址（非空：至少有一条回退地址）。
 pub fn lan_interfaces() -> Vec<LanIface> {
+    // Windows 没有 ifconfig / ip 命令：用 sglink-flow 的跨平台枚举（UDP 路由探测 +
+    // ipconfig 输出解析），与 L1 候选 `lan_candidate.ips` 用同一份地址来源。
+    #[cfg(windows)]
+    {
+        let found: Vec<LanIface> = sglink_flow::lan_local_ipv4_addresses()
+            .into_iter()
+            .map(|ip| LanIface {
+                name: "网卡".to_string(),
+                ip: ip.to_string(),
+            })
+            .collect();
+        if !found.is_empty() {
+            return normalize(found, fallback_ip());
+        }
+    }
     let mut found = ifconfig_output()
         .map(|text| parse_ifconfig(&text))
         .unwrap_or_default();

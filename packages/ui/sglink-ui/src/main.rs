@@ -24,7 +24,7 @@ use sglink_ui::lan_ifaces;
 use sglink_ui::link_service::{LinkService, local_lan_ip};
 use sglink_ui::logging;
 use sglink_ui::remote_flow::{self, FlowPrefs, FlowSessionToken, RemoteFlowState};
-use sglink_ui::remote_session::{FlowInputChannel, tap_event};
+use sglink_ui::remote_session::FlowInputChannel;
 use sglink_ui::settings::{self, ConnectMode, NetworkSettings};
 use sglink_ui::video;
 use sglink_ui::{log_error, log_info, log_warn};
@@ -358,6 +358,19 @@ fn main() -> Result<(), slint::PlatformError> {
             };
             match copy_to_clipboard(&local_id) {
                 Ok(()) => ui.set_copy_notice("已复制本机 ID".into()),
+                Err(error) => ui.set_copy_notice(format!("复制失败：{error}").into()),
+            }
+        });
+    }
+    {
+        let window_weak = window.as_weak();
+        window.on_copy_local_address(move || {
+            let Some(ui) = window_weak.upgrade() else {
+                return;
+            };
+            let address = ui.get_local_address().to_string();
+            match copy_to_clipboard(&address) {
+                Ok(()) => ui.set_copy_notice(format!("已复制本机地址 {address}").into()),
                 Err(error) => ui.set_copy_notice(format!("复制失败：{error}").into()),
             }
         });
@@ -1073,6 +1086,135 @@ fn main() -> Result<(), slint::PlatformError> {
             ui.set_device_more_open(true);
         });
     }
+    // 设备「…」菜单：关闭 / 动作 / 提交（v0.2.1 起接线；之前 Slint 声明了回调但 Rust 没接，
+    // 点「关闭」没反应 → 弹窗关不掉）。
+    {
+        let window_weak = window.as_weak();
+        window.on_device_more_close(move || {
+            if let Some(ui) = window_weak.upgrade() {
+                ui.set_device_more_open(false);
+                ui.set_device_more_stage(0);
+                ui.set_device_more_error("".into());
+                ui.set_device_more_draft("".into());
+            }
+        });
+    }
+    {
+        let window_weak = window.as_weak();
+        let archive = device_archive.clone();
+        window.on_device_more_action(move |action| {
+            let Some(ui) = window_weak.upgrade() else {
+                return;
+            };
+            let id = ui.get_device_more_id().to_string();
+            match action {
+                0 | 1 => {
+                    // 重命名 / 改分组 → 进入输入 stage（draft 预填当前名称/分组）
+                    ui.set_device_more_stage(if action == 0 { 1 } else { 2 });
+                    ui.set_device_more_draft(if action == 0 {
+                        ui.get_device_more_name()
+                    } else {
+                        ui.get_device_more_group()
+                    });
+                    ui.set_device_more_error("".into());
+                }
+                2 => {
+                    // 信任切换
+                    let trusted = !ui.get_device_more_trusted();
+                    match archive.set_device_trusted(&id, trusted) {
+                        Ok((_, now_trusted)) => {
+                            ui.set_device_more_trusted(now_trusted);
+                            refresh_devices(&ui, &archive);
+                        }
+                        Err(error) => ui.set_device_more_error(error.into()),
+                    }
+                }
+                3 => {
+                    ui.set_device_more_stage(3);
+                    ui.set_device_more_error("".into());
+                }
+                4 => match archive.remove_device(&id) {
+                    Ok(_) => {
+                        ui.set_device_more_open(false);
+                        ui.set_device_more_stage(0);
+                        refresh_devices(&ui, &archive);
+                    }
+                    Err(error) => ui.set_device_more_error(error.into()),
+                },
+                _ => {}
+            }
+        });
+    }
+    {
+        let window_weak = window.as_weak();
+        let archive = device_archive.clone();
+        window.on_device_more_submit(move || {
+            let Some(ui) = window_weak.upgrade() else {
+                return;
+            };
+            let id = ui.get_device_more_id().to_string();
+            let draft = ui.get_device_more_draft().to_string();
+            let stage = ui.get_device_more_stage();
+            let result = if stage == 1 {
+                archive.rename_device(&id, &draft).map(|(_, name)| name)
+            } else if stage == 2 {
+                archive
+                    .set_device_group(&id, &draft)
+                    .map(|(_, group)| group)
+            } else {
+                return;
+            };
+            match result {
+                Ok(value) => {
+                    if stage == 1 {
+                        ui.set_device_more_name(value.into());
+                    } else {
+                        ui.set_device_more_group(value.into());
+                    }
+                    ui.set_device_more_stage(0);
+                    ui.set_device_more_error("".into());
+                    refresh_devices(&ui, &archive);
+                }
+                Err(error) => ui.set_device_more_error(error.into()),
+            }
+        });
+    }
+    // 「添加设备」表单：关闭 / 提交
+    {
+        let window_weak = window.as_weak();
+        window.on_add_device_close(move || {
+            if let Some(ui) = window_weak.upgrade() {
+                ui.set_add_device_open(false);
+                ui.set_add_device_error("".into());
+            }
+        });
+    }
+    {
+        let window_weak = window.as_weak();
+        let archive = device_archive.clone();
+        window.on_add_device_submit(move || {
+            let Some(ui) = window_weak.upgrade() else {
+                return;
+            };
+            let input = devices::NewDevice {
+                name: ui.get_add_device_name().to_string(),
+                id: ui.get_add_device_id().to_string(),
+                group: ui.get_add_device_group().to_string(),
+                trusted: ui.get_add_device_trusted(),
+            };
+            match archive.add_device(&input) {
+                Ok(view) => {
+                    ui.set_add_device_open(false);
+                    ui.set_add_device_error("".into());
+                    ui.set_device_notice(
+                        format!("已添加设备：{}（{}）", view.name, view.id).into(),
+                    );
+                    refresh_devices(&ui, &archive);
+                }
+                Err(error) => ui.set_add_device_error(error.into()),
+            }
+        });
+    }
     {
         let window_weak = window.as_weak();
         window.on_add_device(move || {
@@ -1319,13 +1461,15 @@ fn main() -> Result<(), slint::PlatformError> {
             }
         });
     }
-    // 反向控制：镜像窗口点击 → 归一化坐标 → flow 控制会话（无 flow 会话时回退旧链路）。
+    // 反向控制：镜像窗口指针事件（按下/移动/抬起）→ 归一化坐标 → flow 控制会话。
+    // 按下 = Move + 左键 Button down；移动 = Move；抬起 = Button up → 被控端可拖动窗口/选中文字。
+    // 无 flow 会话时回退旧链路（只支持点击）。
     // Slint 画面是 ImageFit.contain：先按帧尺寸与实际画面区算出真实绘制区域，再归一化。
     {
         let service = service.clone();
         let flow_input = flow_input.clone();
         let mirror_weak = mirror.as_weak();
-        mirror.on_frame_tap(move |fx: f32, fy: f32, aw: f32, ah: f32| {
+        mirror.on_frame_pointer(move |fx: f32, fy: f32, aw: f32, ah: f32, phase: i32| {
             let (fw, fh) = mirror_weak
                 .upgrade()
                 .map(|m| {
@@ -1336,12 +1480,22 @@ fn main() -> Result<(), slint::PlatformError> {
                 })
                 .unwrap_or((0.0, 0.0));
             let (x, y) = contain_to_unit(fx, fy, aw, ah, fw, fh);
-            let sent = if flow_input.is_active() {
-                flow_input.send(tap_event(x, y))
-            } else {
-                service.send_input_tap(x, y)
-            };
-            if !sent && !flow_input.only_view() {
+            if flow_input.is_active() {
+                match phase {
+                    0 => {
+                        let _ = flow_input.send(sglink_ui::remote_session::move_event(x, y));
+                        let _ = flow_input.send(sglink_ui::remote_session::button_event(0, true));
+                    }
+                    1 => {
+                        let _ = flow_input.send(sglink_ui::remote_session::move_event(x, y));
+                    }
+                    2 => {
+                        let _ = flow_input.send(sglink_ui::remote_session::move_event(x, y));
+                        let _ = flow_input.send(sglink_ui::remote_session::button_event(0, false));
+                    }
+                    _ => {}
+                }
+            } else if phase == 2 && !service.send_input_tap(x, y) && !flow_input.only_view() {
                 log_warn!("[远程] 点击未发送：当前没有可用的远程连接");
             }
         });
@@ -1752,11 +1906,12 @@ fn spawn_flow_connect(
                     mut client,
                     connection,
                     message,
+                    report_detail,
                 } = flow;
                 let transport = connection.transport_label();
                 if state.mark_connected(&token, transport) {
                     log_info!(
-                        "[远程] 连接成功：目标 {remote_device_id}，{message}，建连耗时 {} ms",
+                        "[远程] 连接成功：目标 {remote_device_id}，{message}，建连耗时 {} ms；各级：{report_detail}",
                         connect_started.elapsed().as_millis()
                     );
                     service.log(format!("[远程] {message}"));

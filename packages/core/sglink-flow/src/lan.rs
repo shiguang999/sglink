@@ -176,12 +176,78 @@ pub fn is_lan_candidate_request(data: &Value) -> bool {
 pub fn lan_local_ipv4_addresses() -> Vec<IpAddr> {
     #[cfg(unix)]
     {
-        normalize_lan_ipv4(collect_unix_ipv4_addresses())
+        let mut addresses = collect_unix_ipv4_addresses();
+        if addresses.is_empty()
+            && let Some(primary) = udp_route_local_ipv4()
+        {
+            addresses.push(primary);
+        }
+        normalize_lan_ipv4(addresses)
     }
-    #[cfg(not(unix))]
+    #[cfg(windows)]
+    {
+        normalize_lan_ipv4(collect_windows_ipv4_addresses())
+    }
+    #[cfg(not(any(unix, windows)))]
     {
         Vec::new()
     }
+}
+
+/// Windows：枚举本机 IPv4 候选。
+///
+/// 1. UDP 路由探测（`connect` 到 TEST-NET 地址不实际发包，只让内核选默认出口源地址）；
+/// 2. `ipconfig` 输出里**所有 IPv4 形态的 token**（不依赖本地化标签），排除 `255.x`
+///    子网掩码；`normalize_lan_ipv4` 再做过滤 / 去重 / 私网优先排序。
+///
+/// 之前 Windows 走 `#[cfg(not(unix))]` 直接返回空列表 → 被控端 `lan_candidate.ips`
+/// 为空 → 控制端拿不到候选，L1 永远失败回落 L3（v0.2.0 的实测现象）。
+#[cfg(windows)]
+fn collect_windows_ipv4_addresses() -> Vec<Ipv4Addr> {
+    let mut out = Vec::new();
+    if let Some(primary) = udp_route_local_ipv4() {
+        out.push(primary);
+    }
+    if let Ok(output) = std::process::Command::new("ipconfig").output()
+        && output.status.success()
+    {
+        let text = String::from_utf8_lossy(&output.stdout);
+        out.extend(parse_ipv4_tokens(&text));
+    }
+    out
+}
+
+/// 不发送任何包：UDP `connect` 只让内核选路并绑定源地址。
+fn udp_route_local_ipv4() -> Option<Ipv4Addr> {
+    let socket = std::net::UdpSocket::bind("0.0.0.0:0").ok()?;
+    socket.connect("192.0.2.1:9").ok()?;
+    match socket.local_addr().ok()?.ip() {
+        IpAddr::V4(ip) => Some(ip),
+        IpAddr::V6(_) => None,
+    }
+}
+
+/// 从任意文本（如 `ipconfig` 输出）里抽取所有 IPv4 形态的 token。
+///
+/// 与系统语言无关：只认 `数字.数字.数字.数字`；排除 `255.x` 开头的子网掩码
+/// （255.255.255.0 等）。是否可用（回环 / 链路本地 / 0.x …）交给 `normalize_lan_ipv4`。
+#[cfg_attr(not(windows), allow(dead_code))]
+fn parse_ipv4_tokens(text: &str) -> Vec<Ipv4Addr> {
+    let mut out = Vec::new();
+    for token in text.split(|c: char| !(c.is_ascii_digit() || c == '.')) {
+        let token = token.trim_matches('.');
+        if token.is_empty() || !token.contains('.') {
+            continue;
+        }
+        let Ok(ip) = token.parse::<Ipv4Addr>() else {
+            continue;
+        };
+        if ip.octets()[0] == 255 {
+            continue;
+        }
+        out.push(ip);
+    }
+    out
 }
 
 /// 纯函数：过滤不可作 LAN 候选的 IPv4，去重，私网优先，组内按数值升序。
@@ -560,6 +626,34 @@ fn _assert_send_sync() {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn windows_ipconfig_tokens_are_extracted_without_localized_labels() {
+        // 英文 ipconfig 输出
+        let en = "Windows IP Configuration\n\nEthernet adapter Ethernet:\n\n   Connection-specific DNS Suffix  . : localdomain\n   IPv4 Address. . . . . . . . . . . : 10.211.55.15\n   Subnet Mask . . . . . . . . . . . : 255.255.255.0\n   Default Gateway . . . . . . . . . : 10.211.55.1\n";
+        let parsed = normalize_lan_ipv4(parse_ipv4_tokens(en));
+        assert_eq!(
+            parsed,
+            vec![
+                IpAddr::V4(Ipv4Addr::new(10, 211, 55, 1)),
+                IpAddr::V4(Ipv4Addr::new(10, 211, 55, 15)),
+            ],
+            "取到 IP 与网关；255.255.255.0 掩码被排除"
+        );
+        // 中文 ipconfig 输出 + 多条网卡 + 回环
+        let zh = "Windows IP 配置\n\n以太网适配器 以太网:\n\n   连接特定的 DNS 后缀 . . . . . . . : localdomain\n   IPv4 地址 . . . . . . . . . . . . : 192.168.1.50(首选)\n   子网掩码  . . . . . . . . . . . . : 255.255.255.0\n\n无线局域网适配器 WLAN:\n   IPv4 地址 . . . . . . . . . . . . : 192.168.1.77\n   子网掩码  . . . . . . . . . . . . : 255.255.255.0\n";
+        let parsed = normalize_lan_ipv4(parse_ipv4_tokens(zh));
+        assert_eq!(
+            parsed,
+            vec![
+                IpAddr::V4(Ipv4Addr::new(192, 168, 1, 50)),
+                IpAddr::V4(Ipv4Addr::new(192, 168, 1, 77)),
+            ],
+            "带 (首选) 后缀的 IP 也能取出，且不依赖文案"
+        );
+        // 掩码 / 非 IPv4 token 被忽略
+        assert!(parse_ipv4_tokens("255.255.0.0 999.1.2.3 abc 1.2.3").is_empty());
+    }
 
     #[test]
     fn normalize_lan_ipv4_filters_loopback_link_local_and_dedups() {

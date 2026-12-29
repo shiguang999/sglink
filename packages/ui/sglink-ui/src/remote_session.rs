@@ -111,6 +111,19 @@ pub fn tap_event(x: f32, y: f32) -> InputEvent {
     }
 }
 
+/// 鼠标移动到（归一化坐标）→ `InputEvent::Move`（桌面被控端的拖动/悬停）。
+pub fn move_event(x: f32, y: f32) -> InputEvent {
+    InputEvent::Move {
+        x: clamp_unit(x),
+        y: clamp_unit(y),
+    }
+}
+
+/// 鼠标按键 → `InputEvent::Button`（0 = 左键，1 = 右键，2 = 中键）。
+pub fn button_event(button: u8, down: bool) -> InputEvent {
+    InputEvent::Button { button, down }
+}
+
 /// 镜像窗口系统按键 → 按下 + 抬起两条 `InputEvent::Key`。
 ///
 /// 只发 `down: true` 会让对端 `HostSession`（enigo）一直按住该键；这里成对发送。

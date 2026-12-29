@@ -1033,7 +1033,9 @@ mod tests {
 
     #[test]
     fn version_is_set() {
-        assert_eq!(super::version(), "0.1.0");
+        // 与 workspace 版本一致（随 Cargo.toml 的 version 走，不再硬编码旧版本号）
+        assert_eq!(super::version(), env!("CARGO_PKG_VERSION"));
+        assert!(!super::version().is_empty());
     }
 
     #[test]

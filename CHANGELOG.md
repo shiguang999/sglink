@@ -1,3 +1,21 @@
+## [Unreleased] — 2026-12-29 晚：v0.2.1 修复（L1 Windows 候选 / 界面 / 拖动）
+
+### Fixed
+- **L1 局域网直连在 Windows 被控端永远失败**：`lan_local_ipv4_addresses()` 的 `#[cfg(not(unix))]` 分支直接返回空列表 →
+  Windows 的 `lan_candidate.ips = []` → 控制端拿不到候选，L1 必失败回落 TCP 中继。新增 Windows 枚举（UDP 路由探测 +
+  `ipconfig` IPv4 token 解析，语言无关；过滤 255.x 掩码），`sglink-ui/lan_ifaces.rs` 在 Windows 也改用同一枚举。
+- **连接成功日志增加逐级结果**：`连接成功：…；各级：L1 局域网直连=失败（…）；L2 P2P 直连=超时；L3 TCP 中继=成功`。
+- **拖动**：新增 `InputEvent::Move` / `InputEvent::Button`（`sglink-interconnect`）+ `sglink-input` 映射；远程画面窗口
+  指针按下/移动/抬起 → Move + 左键 Button down / Move / Button up（被控端 enigo 可拖动窗口、选中文字）；旧链路仍回退 Tap。
+- **界面**（`sglink-ui`）：
+  - 侧栏「未登录 · 点此登录」点不动：`TouchArea` 在 `HorizontalLayout` 里被压成 0 宽 → 外层改 `Rectangle` + 铺满的 TouchArea，走 `open-account-page`。
+  - 输入框文字不垂直居中：所有 `TextInput` 加 `vertical-alignment: center; height: parent.height; y: 0`。
+  - 本机卡片下方大片空白：去掉两张卡片的固定高度（按内容自适应）。
+  - IP 连接页按 crossdesk：大字段显示**选中的本机 IP:端口** + 复制图标；下方网卡单选列表（切换 IP）；修改端口 + 应用端口。
+  - 复制 / 隐藏-查看 / 刷新 / 编辑 全部换成 SVG 图标（`ui/icons/*.svg`）；新增 `copy-local-address`。
+  - 「设备 … 菜单」的关闭/动作/提交、以及「添加设备」表单的关闭/提交回调在 Slint 里有声明但 **Rust 从未接线** → 弹窗关不掉；
+    本轮在 `main.rs` 接线（重命名 / 改分组 / 信任 / 删除 / 添加设备 均落到设备档案并刷新列表）。
+
 ## [Unreleased] — 2026-12-29：v0.2.0 收口（远程页 v2 / 局域网 L1 直连 / 账号登录）
 
 ### Added

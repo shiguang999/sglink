@@ -62,6 +62,10 @@ pub enum InputEvent {
     Key { code: u32, down: bool },
     /// 文本输入。
     Text { text: String },
+    /// 鼠标移动到（归一化坐标 0.0–1.0；桌面被控端用于拖动/悬停）。
+    Move { x: f32, y: f32 },
+    /// 鼠标按键按下/抬起（`button`：0 = 左键，1 = 右键，2 = 中键）。
+    Button { button: u8, down: bool },
 }
 
 impl InputEvent {
@@ -70,6 +74,10 @@ impl InputEvent {
         let scale = |value: f32, limit: u32| value.clamp(0.0, 1.0) * limit as f32;
         match self {
             Self::Tap { x, y } => Self::Tap {
+                x: scale(*x, width),
+                y: scale(*y, height),
+            },
+            Self::Move { x, y } => Self::Move {
                 x: scale(*x, width),
                 y: scale(*y, height),
             },
