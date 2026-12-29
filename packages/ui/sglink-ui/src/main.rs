@@ -21,7 +21,7 @@ use sglink_ui::frame;
 use sglink_ui::link_service::{LinkService, local_lan_ip};
 use sglink_ui::logging;
 use sglink_ui::remote_flow::{self, FlowPrefs, FlowSessionToken, RemoteFlowState};
-use sglink_ui::remote_session::{FlowInputChannel, key_events, tap_event};
+use sglink_ui::remote_session::{FlowInputChannel, tap_event};
 use sglink_ui::settings::{self, ConnectMode, NetworkSettings};
 use sglink_ui::video;
 use sglink_ui::{log_error, log_info, log_warn};
@@ -813,49 +813,30 @@ fn main() -> Result<(), slint::PlatformError> {
             }
         });
     }
-    // 反向控制：镜像窗口点击 → 归一化坐标 → flow 控制会话（无 flow 会话时回退旧链路）
+    // 反向控制：镜像窗口点击 → 归一化坐标 → flow 控制会话（无 flow 会话时回退旧链路）。
+    // Slint 画面是 ImageFit.contain：先按帧尺寸与实际画面区算出真实绘制区域，再归一化。
     {
         let service = service.clone();
         let flow_input = flow_input.clone();
         let mirror_weak = mirror.as_weak();
-        mirror.on_frame_tap(move |x, y| {
+        mirror.on_frame_tap(move |fx: f32, fy: f32, aw: f32, ah: f32| {
+            let (fw, fh) = mirror_weak
+                .upgrade()
+                .map(|m| {
+                    (
+                        m.get_frame_width().max(0) as f32,
+                        m.get_frame_height().max(0) as f32,
+                    )
+                })
+                .unwrap_or((0.0, 0.0));
+            let (x, y) = contain_to_unit(fx, fy, aw, ah, fw, fh);
             let sent = if flow_input.is_active() {
                 flow_input.send(tap_event(x, y))
             } else {
                 service.send_input_tap(x, y)
             };
-            if let Some(m) = mirror_weak.upgrade() {
-                m.set_latency(if sent {
-                    "已发送点击".into()
-                } else {
-                    "未连接：点击未发送".into()
-                });
-            }
-        });
-    }
-
-    // 反向控制：镜像窗口系统按键（返回/主页/最近）
-    {
-        let service = service.clone();
-        let flow_input = flow_input.clone();
-        let mirror_weak = mirror.as_weak();
-        mirror.on_frame_key(move |code| {
-            let sent = if flow_input.is_active() {
-                // HostSession 的 enigo 注入需要成对的按下/抬起，否则按键会一直按住。
-                let mut sent = true;
-                for event in key_events(code) {
-                    sent &= flow_input.send(event);
-                }
-                sent
-            } else {
-                service.send_input_key(code as u32)
-            };
-            if let Some(m) = mirror_weak.upgrade() {
-                m.set_latency(if sent {
-                    "已发送按键".into()
-                } else {
-                    "未连接：按键未发送".into()
-                });
+            if !sent {
+                log_warn!("[远程] 点击未发送：当前没有可用的远程连接");
             }
         });
     }
@@ -1502,11 +1483,15 @@ async fn run_controller_session(
     // 连接成功：准备镜像窗口（第一帧到达时才 show，避免空窗口闪出）。
     {
         let mirror = mirror.clone();
+        let transport_for_ui = transport_for_log;
         let _ = slint::invoke_from_event_loop(move || {
             if let Some(m) = mirror.upgrade() {
                 m.set_device_name(device_name.into());
                 m.set_mirroring(true);
                 m.set_fps("0 fps · 远程".into());
+                m.set_transport(transport_for_ui.into());
+                m.set_frame_width(0);
+                m.set_frame_height(0);
             }
         });
     }
@@ -1568,6 +1553,8 @@ async fn run_controller_session(
                         let image = frame::to_image(&rgba, width, height);
                         let render_ms = convert_ms + image_start.elapsed().as_secs_f64() * 1000.0;
                         m.set_frame(image);
+                        m.set_frame_width(i32::try_from(width).unwrap_or(0));
+                        m.set_frame_height(i32::try_from(height).unwrap_or(0));
                         m.set_stat(stat.into());
                         m.set_latency(format!("{render_ms:.1} ms").into());
                         if let Some(fps) = fps_text {
@@ -1629,6 +1616,23 @@ async fn run_controller_session(
                 }
             });
         }
+    }
+}
+
+/// ImageFit.contain 的点击换算：`fx/fy` 是画面区里的像素，`aw/ah` 是画面区尺寸，
+/// `fw/fh` 是当前帧尺寸；返回 0..1 归一化坐标（落在留黑边处会 clamp 到边缘）。
+fn contain_to_unit(fx: f32, fy: f32, aw: f32, ah: f32, fw: f32, fh: f32) -> (f32, f32) {
+    if fw > 0.0 && fh > 0.0 && aw > 0.0 && ah > 0.0 {
+        let scale = (aw / fw).min(ah / fh);
+        let drawn_w = fw * scale;
+        let drawn_h = fh * scale;
+        let off_x = (aw - drawn_w) / 2.0;
+        let off_y = (ah - drawn_h) / 2.0;
+        ((fx - off_x) / drawn_w, (fy - off_y) / drawn_h)
+    } else if aw > 0.0 && ah > 0.0 {
+        (fx / aw, fy / ah)
+    } else {
+        (0.0, 0.0)
     }
 }
 
