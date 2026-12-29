@@ -1,16 +1,21 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 //! L1 局域网直连（9587/TCP）端到端测试：
-//! 连接码握手 → `Connection::Lan` 文本/二进制 → 四级回落里的 L1 → L1 失败回落 L2。
+//! 连接码握手 → `Connection::Lan` 文本/二进制 → 四级回落里的 L1 → L1 失败回落 L2；
+//! 以及**信令候选交换**（`lan_candidate_request` → `lan_candidate` → 并行 `lan_connect`，
+//! 见 `lan_candidate_exchange_*` 测试）。
 //!
 //! 全部用 `127.0.0.1:0` 随机端口，不依赖真实 9587 或外网。
 
-use std::net::SocketAddr;
+use std::net::{IpAddr, Ipv4Addr, SocketAddr};
 use std::path::PathBuf;
+use std::sync::Arc;
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::Duration;
 
 use sglink_connect::{AttemptOutcome, Level};
 use sglink_flow::{
-    Endpoint, FlowClient, FlowConfig, LanListener, Message, RelayProto, lan_connect,
+    Connection, Endpoint, FlowClient, FlowConfig, FlowError, IncomingConnection, LanListener,
+    Message, RelayProto, lan_connect,
 };
 use sglink_rtc::RtcConfig;
 use sglink_server::{Role, RunningServer, ServerConfig, ServerOptions};
@@ -287,5 +292,259 @@ async fn connect_peer_falls_back_to_l2_when_l1_fails() {
     );
     let _ = a.close().await;
     let _ = b.close().await;
+    server.shutdown().await;
+}
+
+/// 模拟 UI 被控端 presence：循环 `accept_incoming(200ms)`（内部会应答
+/// `lan_candidate_request`），直到 `stop` 置位或收到非 L1 的入站连接（L2/L3/L4）。
+///
+/// L1 的数据连接由 `LanListener` 接受、不经过 `accept_incoming`，所以正常 L1 场景
+/// 这个循环只会返回 `Ok(None)` —— 与 UI `run_presence` 的形态一致。
+async fn run_host_presence(
+    mut client: FlowClient,
+    stop: Arc<AtomicBool>,
+) -> Result<Option<IncomingConnection>, FlowError> {
+    loop {
+        if stop.load(Ordering::SeqCst) {
+            client.close().await?;
+            return Ok(None);
+        }
+        match client.accept_incoming(Duration::from_millis(200)).await {
+            Ok(Some(incoming)) => {
+                client.close().await?;
+                return Ok(Some(incoming));
+            }
+            Ok(None) => {}
+            Err(error @ FlowError::Link(_)) => return Err(error),
+            Err(_) => {}
+        }
+    }
+}
+
+/// 跑一轮「信令候选交换 → L1」：被控端 `LanListener` 监听 `127.0.0.1:0` 并在
+/// `lan_candidate` 里通告该端口 + `127.0.0.1`；控制端只用连接码，不配置 `lan_target`。
+///
+/// `as_offerer = true` 用 `connect_peer_as_offerer`（UI 控制端形态）；
+/// `false` 用 `connect_peer`（对等双端形态；与两端 device_id 大小无关，L1 探针始终拨号）。
+async fn l1_candidate_round(
+    addr: SocketAddr,
+    controller_id: &str,
+    host_id: &str,
+    as_offerer: bool,
+) -> (Connection, Connection, sglink_connect::ConnectReport) {
+    let listener = LanListener::bind("127.0.0.1:0", CODE, host_id, "Host")
+        .await
+        .expect("bind LAN listener");
+    let lan_port = listener.local_addr().expect("lan local addr").port();
+
+    let host_config = lan_config(FlowConfig::default())
+        .with_connection_code(CODE)
+        .with_lan_candidate_ips([IpAddr::V4(Ipv4Addr::LOCALHOST)])
+        .with_lan_listen_port(lan_port);
+    let host = register_with(addr, host_id, host_config).await;
+    let controller_config = lan_config(FlowConfig::default()).with_connection_code(CODE);
+    let mut controller = register_with(addr, controller_id, controller_config).await;
+
+    let stop = Arc::new(AtomicBool::new(false));
+    let presence = tokio::spawn(run_host_presence(host, Arc::clone(&stop)));
+    let accept = tokio::spawn(async move { listener.accept().await });
+
+    let connect = async {
+        if as_offerer {
+            controller.connect_peer_as_offerer(host_id).await
+        } else {
+            controller.connect_peer(host_id).await
+        }
+    };
+    let connection = tokio::time::timeout(Duration::from_secs(10), connect)
+        .await
+        .expect("connect_peer timeout")
+        .expect("connect via LAN candidate");
+    assert_eq!(connection.level(), Level::LanDirect);
+    assert_eq!(connection.transport_label(), "局域网直连");
+    assert!(connection.is_lan());
+
+    let report = controller.last_report().cloned().expect("report");
+    assert_eq!(report.final_level, Some(Level::LanDirect));
+    assert_eq!(
+        report.attempts.len(),
+        1,
+        "L1 success stops the fallback: {report:?}"
+    );
+    assert_eq!(report.attempts[0].level, Level::LanDirect);
+    assert_eq!(report.attempts[0].outcome, AttemptOutcome::Succeeded);
+
+    let accepted = tokio::time::timeout(Duration::from_secs(5), accept)
+        .await
+        .expect("accept timeout")
+        .expect("accept join")
+        .expect("accept LAN connection");
+    assert_eq!(accepted.peer_id, controller_id);
+    let host_side = accepted.connection;
+    assert_eq!(host_side.level(), Level::LanDirect);
+
+    stop.store(true, Ordering::SeqCst);
+    let presence_result = tokio::time::timeout(Duration::from_secs(5), presence)
+        .await
+        .expect("presence task timeout")
+        .expect("presence task join")
+        .expect("host presence");
+    assert!(
+        presence_result.is_none(),
+        "the L1 data connection must be accepted by LanListener, not accept_incoming"
+    );
+
+    controller.close().await.expect("controller signal close");
+    (connection, host_side, report)
+}
+
+/// 5) 信令候选交换（UI 形态）：被控端 `LanListener` 随机端口 + `accept_incoming` 循环
+///    应答候选请求；控制端 `connect_peer_as_offerer` 只凭连接码 → L1 成功，不落 L2。
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn lan_candidate_exchange_connects_via_l1_as_offerer() {
+    let (server, addr) = start_server().await;
+    let (mut connection, mut host_side, _report) =
+        l1_candidate_round(addr, "alice", "bob", true).await;
+
+    connection
+        .send_text("hello from controller via L1 candidate")
+        .await
+        .expect("controller send text");
+    assert_eq!(
+        host_side
+            .recv_timeout(Duration::from_secs(5))
+            .await
+            .expect("host recv"),
+        Some(Message::Text(
+            "hello from controller via L1 candidate".to_string()
+        ))
+    );
+    host_side
+        .send_bytes(&[9, 8, 7])
+        .await
+        .expect("host send bytes");
+    assert_eq!(
+        connection
+            .recv_timeout(Duration::from_secs(5))
+            .await
+            .expect("controller recv"),
+        Some(Message::Bytes(vec![9, 8, 7]))
+    );
+
+    let _ = connection.close().await;
+    let _ = host_side.close().await;
+    server.shutdown().await;
+}
+
+/// 6) `connect_peer`（对等双端形态）也做候选交换，且与 device_id 大小无关：
+///    控制端 `zoe` > 被控端 `bob`（Auto 下 `zoe` 本应是 answerer）仍由 L1 探针拨号成功。
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn lan_candidate_exchange_connects_via_l1_with_connect_peer() {
+    let (server, addr) = start_server().await;
+    let (mut connection, mut host_side, report) =
+        l1_candidate_round(addr, "zoe", "bob", false).await;
+    assert_eq!(report.final_level, Some(Level::LanDirect));
+
+    connection
+        .send_text("auto connect_peer via L1")
+        .await
+        .expect("controller send text");
+    assert_eq!(
+        host_side
+            .recv_timeout(Duration::from_secs(5))
+            .await
+            .expect("host recv"),
+        Some(Message::Text("auto connect_peer via L1".to_string()))
+    );
+
+    let _ = connection.close().await;
+    let _ = host_side.close().await;
+    server.shutdown().await;
+}
+
+/// 7) 候选不可用（端口有监听但从不完成握手，模拟非 SgLink 服务 / 不可用端口）→
+///    L1 失败/超时，照常回落 L2 WebRTC（loopback）。
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn lan_candidate_unreachable_falls_back_to_l2() {
+    let (server, addr) = start_server().await;
+
+    // 保留监听但从不 `accept`：TCP 建连成功、连接码握手永远等不到响应，2s L1 预算
+    // 超时后回落；同时避免「bind 后 drop」的端口被并发测试复用造成偶然成功。
+    let silent = tokio::net::TcpListener::bind("127.0.0.1:0")
+        .await
+        .expect("bind silent port");
+    let silent_port = silent.local_addr().expect("silent addr").port();
+
+    let host_config = lan_config(FlowConfig::default())
+        .with_connection_code(CODE)
+        .with_lan_candidate_ips([IpAddr::V4(Ipv4Addr::LOCALHOST)])
+        .with_lan_listen_port(silent_port);
+    let mut host = register_with(addr, "bob", host_config).await;
+    let controller_config = lan_config(FlowConfig::default()).with_connection_code(CODE);
+    let mut controller = register_with(addr, "alice", controller_config).await;
+
+    // 被控端只有信令循环（无 LanListener）：它仍会应答 lan_candidate_request，
+    // 但控制端拨号 127.0.0.1:silent_port 完不成握手 → 回落 L2，由同一个
+    // accept_incoming 承接。
+    let host_task =
+        tokio::spawn(async move { host.accept_incoming(Duration::from_secs(10)).await });
+    let mut connection = tokio::time::timeout(
+        Duration::from_secs(15),
+        controller.connect_peer_as_offerer("bob"),
+    )
+    .await
+    .expect("connect_peer timeout")
+    .expect("fallback to L2");
+    assert_eq!(connection.level(), Level::P2p);
+
+    let report = controller.last_report().cloned().expect("report");
+    assert_eq!(report.final_level, Some(Level::P2p));
+    let l1 = report
+        .attempts
+        .iter()
+        .find(|attempt| attempt.level == Level::LanDirect)
+        .expect("L1 attempt recorded");
+    assert!(
+        matches!(
+            l1.outcome,
+            AttemptOutcome::Failed | AttemptOutcome::TimedOut
+        ),
+        "L1 must not succeed with an unreachable candidate: {report:?}"
+    );
+    let l2 = report
+        .attempts
+        .iter()
+        .find(|attempt| attempt.level == Level::P2p)
+        .expect("L2 attempt recorded");
+    assert_eq!(l2.outcome, AttemptOutcome::Succeeded);
+
+    let incoming = tokio::time::timeout(Duration::from_secs(5), host_task)
+        .await
+        .expect("host timeout")
+        .expect("host join")
+        .expect("host accept_incoming")
+        .expect("host should accept the L2 fallback");
+    assert_eq!(incoming.peer_id, "alice");
+    assert_eq!(incoming.connection.level(), Level::P2p);
+    let mut host_side = incoming.connection;
+
+    connection
+        .send_text("fallback after unreachable LAN candidate")
+        .await
+        .expect("send");
+    assert_eq!(
+        host_side
+            .recv_timeout(Duration::from_secs(5))
+            .await
+            .expect("recv"),
+        Some(Message::Text(
+            "fallback after unreachable LAN candidate".to_string()
+        ))
+    );
+
+    let _ = connection.close().await;
+    let _ = host_side.close().await;
+    controller.close().await.expect("controller close");
+    drop(silent);
     server.shutdown().await;
 }

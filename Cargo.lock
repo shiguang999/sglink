@@ -233,9 +233,12 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "aeb9553e62312c8756a5979254fc6d7da8bbeb5986a1e17037fab932f7037917"
 dependencies = [
  "clipboard-win",
+ "image",
  "log",
  "objc2 0.6.5",
  "objc2-app-kit 0.3.2",
+ "objc2-core-foundation",
+ "objc2-core-graphics",
  "objc2-foundation 0.3.2",
  "parking_lot",
  "percent-encoding",
@@ -6261,6 +6264,7 @@ dependencies = [
 name = "sglink-flow"
 version = "0.1.0"
 dependencies = [
+ "libc",
  "rand 0.9.5",
  "rcgen",
  "rtc",
@@ -6501,6 +6505,7 @@ dependencies = [
 name = "sglink-ui"
 version = "0.1.0"
 dependencies = [
+ "arboard",
  "chrono",
  "openh264",
  "serde",
@@ -6520,6 +6525,7 @@ dependencies = [
  "slint",
  "slint-build",
  "tokio",
+ "ureq",
 ]
 
 [[package]]

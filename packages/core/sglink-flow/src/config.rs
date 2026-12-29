@@ -6,7 +6,7 @@
 //!
 //! [`FlowClient`]: crate::FlowClient
 
-use std::net::SocketAddr;
+use std::net::{IpAddr, SocketAddr};
 use std::path::PathBuf;
 use std::time::Duration;
 
@@ -18,6 +18,8 @@ use crate::error::FlowError;
 use crate::flow::FlowClient;
 use crate::http::TurnCredentials;
 
+/// v7 / L1 默认局域网直连端口（被控端 `LanListener` 监听；也是 `lan_candidate.port` 的缺省）。
+pub const DEFAULT_LAN_PORT: u16 = 9587;
 /// v7 默认 STUN 端口（L2，`stun:<host>:9585`）。
 pub const DEFAULT_STUN_PORT: u16 = 9585;
 /// v7 默认 TURN 端口（L4，`turn:<host>:9585?transport=udp`）。
@@ -126,10 +128,26 @@ pub struct FlowConfig {
     pub preflight_lookup: bool,
     /// L1 局域网直连目标 `ip:port`（例如 `192.168.1.20:9587`）。设置后
     /// `connect_peer` 会先尝试 L1（用 `lan_code` 做连接码握手），失败再回落
-    /// L2/L3/L4；为 `None` 时 L1 保持「未实现」快速失败。
+    /// L2/L3/L4——仍可在此模式下使用（跳过 `lookup` 预检）。
+    ///
+    /// 为 `None` 时 L1 **不再直接失败**：改为经 `/ws` 信令向对端发
+    /// `lan_candidate_request` → 等 `lan_candidate`（对端本机 LAN IPv4 列表 +
+    /// 监听端口）→ 并行 `lan_connect` 所有候选；超时/失败仍回落 L2/L3/L4。
+    /// 候选列表由对端 [`FlowConfig::lan_listen_port`]（默认 9587）与
+    /// [`crate::lan::lan_local_ipv4_addresses`]（或 [`Self::lan_candidate_ips`]）决定。
     pub lan_target: Option<String>,
-    /// L1 连接码（6 位，与被控端本机连接码一致）；设置 `lan_target` 时必填。
+    /// L1 连接码（6 位，与被控端本机连接码一致）；未设置 `lan_target` 时
+    /// 也用于信令候选路径的握手。为 `None` 时 L1 回退用 [`Self::connection_code`]。
     pub lan_code: Option<String>,
+    /// 覆盖 `lan_candidate` 通告的本机 IPv4 列表（测试 / 多网卡手动选择）。
+    ///
+    /// `None` = 用 [`crate::lan::lan_local_ipv4_addresses`]（getifaddrs；过滤 loopback /
+    /// link-local / 未指定 / 广播 / 组播，去重，私网（10/172.16-31/192.168）优先）。
+    /// `Some` 原样使用（仅去重，**不过滤** loopback —— 本机回环测试可通告 `127.0.0.1`）。
+    pub lan_candidate_ips: Option<Vec<IpAddr>>,
+    /// 本机 `LanListener` 的 TCP 监听端口，也是 `lan_candidate.port` 里通告的端口
+    /// （默认 [`DEFAULT_LAN_PORT`] = 9587）。测试 / 修改端口时须与实际 bind 的端口一致。
+    pub lan_listen_port: u16,
     /// 建连后的 **6 位连接码**（D09=B）：L2/L3/L4 建连成功后做一次
     /// challenge-response 认证（发起方 [`sglink_identity::ClientAuthState`]、
     /// 接收方 [`sglink_identity::ServerAuthState`]）；对端连接码不一致时该级失败并
@@ -138,6 +156,13 @@ pub struct FlowConfig {
     /// L1 的连接码握手已内置在 `lan_connect` / `LanListener`，设置 [`Self::lan_code`]
     /// 时用 `lan_code`；只设置本字段时 L1 也回退用它作为握手连接码。
     pub connection_code: Option<String>,
+    /// 额外的可接受连接码（例如界面上的「临时密码」）。仅用于**接收方**
+    /// （`accept_incoming` / `connect_peer` 的应答侧）：L2/L3/L4 建连后的认证会
+    /// 依次尝试 `connection_code` 与这里的每个码。发起方只应设置用户输入的那一个码。
+    ///
+    /// 说明：L1 局域网握手（`LanListener` / `lan_connect`）仍只使用 `lan_code` /
+    /// `connection_code` 的单个码；临时码只覆盖 L2/L3/L4 的认证。
+    pub extra_connection_codes: Vec<String>,
     /// 连接码认证超时（默认 [`DEFAULT_AUTH_TIMEOUT`] = 5s）。
     pub auth_timeout: Duration,
     /// L3 中继客户端协议；`None` = 按 `SGLINK_RELAY_PROTO`（未设置时 `auto`）。
@@ -161,7 +186,10 @@ impl Default for FlowConfig {
             preflight_lookup: true,
             lan_target: None,
             lan_code: None,
+            lan_candidate_ips: None,
+            lan_listen_port: DEFAULT_LAN_PORT,
             connection_code: None,
+            extra_connection_codes: Vec::new(),
             auth_timeout: DEFAULT_AUTH_TIMEOUT,
             relay_proto: None,
         }
@@ -263,8 +291,28 @@ impl FlowConfig {
     }
 
     /// L1 连接码（6 位，与被控端本机连接码一致）；与 [`Self::with_lan_target`] 配套。
+    /// 未设置时 L1 回退用 [`Self::connection_code`]（只取单个码；额外码不参与 L1）。
     pub fn with_lan_code(mut self, code: impl Into<String>) -> Self {
         self.lan_code = Some(code.into());
+        self
+    }
+
+    /// 覆盖 `lan_candidate` 通告的本机 IPv4 列表（测试 / 多网卡手动选择）。
+    ///
+    /// 不设置时用 [`crate::lan::lan_local_ipv4_addresses`]（getifaddrs 枚举 + 过滤）。
+    /// 设置后原样通告（仅去重；不过滤 loopback，便于本机回环测试）。
+    pub fn with_lan_candidate_ips<I>(mut self, ips: I) -> Self
+    where
+        I: IntoIterator<Item = IpAddr>,
+    {
+        self.lan_candidate_ips = Some(ips.into_iter().collect());
+        self
+    }
+
+    /// 设置本机 `LanListener` 的监听端口（`lan_candidate.port`；默认
+    /// [`DEFAULT_LAN_PORT`] = 9587）。测试 / 自定义端口时应与实际 bind 的端口一致。
+    pub fn with_lan_listen_port(mut self, port: u16) -> Self {
+        self.lan_listen_port = port;
         self
     }
 
@@ -280,6 +328,31 @@ impl FlowConfig {
     /// **client**；接收方（`accept_incoming`、`LanListener`）是 **server**。
     pub fn with_connection_code(mut self, code: impl Into<String>) -> Self {
         self.connection_code = Some(code.into());
+        self
+    }
+
+    /// 追加一个「也可接受」的连接码（临时码）。接收方认证时依次尝试
+    /// `connection_code` 与全部额外码；发起方不应设置（只应设置用户输入的那个码）。
+    pub fn with_extra_connection_code(mut self, code: impl Into<String>) -> Self {
+        self.extra_connection_codes.push(code.into());
+        self
+    }
+
+    /// 一次设置多个可接受的连接码（第一个为主码，其余为额外码）。
+    ///
+    /// 用于「固定密码 + 临时密码」：被控端的流认证接受两者之一。空列表等价于
+    /// 未配置（跳过认证）；非法码会在 connect / accept 时返回
+    /// [`FlowError::ConnectionCode`]。
+    pub fn with_connection_codes<I, S>(mut self, codes: I) -> Self
+    where
+        I: IntoIterator<Item = S>,
+        S: Into<String>,
+    {
+        let mut iter = codes.into_iter().map(Into::into);
+        if let Some(primary) = iter.next() {
+            self.connection_code = Some(primary);
+        }
+        self.extra_connection_codes = iter.collect();
         self
     }
 
@@ -393,8 +466,45 @@ impl ResolvedFlowConfig {
     }
 
     /// 归一化后的 6 位连接码：`None` = 未配置（跳过认证）；`Some(code)` = 大写且
-    /// 已校验的 canonical 形式。配置不合法 → [`FlowError::ConnectionCode`]。
+    /// 已校验的 canonical 形式。
+    ///
+    /// 配置了额外码（`extra_connection_codes`）时，多个码用一个 `|` 连接成一个
+    /// 字符串返回（`auth.rs` 负责拆分并依次尝试）——`flow.rs` 的认证调用点只传
+    /// 一个 `&str`，这样无需改动它即可支持「固定密码或临时密码」。
+    /// 任一个码不合法 → [`FlowError::ConnectionCode`]。
     pub(crate) fn connection_code(&self) -> Result<Option<String>, FlowError> {
+        let mut codes: Vec<String> = Vec::new();
+        for raw in self
+            .flow
+            .connection_code
+            .iter()
+            .chain(self.flow.extra_connection_codes.iter())
+        {
+            let normalized = sglink_identity::normalize_connection_code(raw).map_err(|_| {
+                FlowError::ConnectionCode(
+                    "6 位连接码只能包含大写字母（不含 I/O）与数字 2-9".to_string(),
+                )
+            })?;
+            if !codes.contains(&normalized) {
+                codes.push(normalized);
+            }
+        }
+        Ok(if codes.is_empty() {
+            None
+        } else {
+            Some(codes.join("|"))
+        })
+    }
+
+    /// L1 局域网握手用的**单个**连接码：`FlowConfig::lan_code` 优先，否则
+    /// `FlowConfig::connection_code`（归一化）。额外连接码（`extra_connection_codes`）
+    /// 只参与 L2/L3/L4 的建连后认证，不参与 L1 的 `sglink-interconnect` 握手。
+    ///
+    /// `Ok(None)` = 都未配置（信令候选路径无法完成握手，L1 该级失败）。
+    pub(crate) fn lan_handshake_code(&self) -> Result<Option<String>, FlowError> {
+        if let Some(code) = self.flow.lan_code.as_deref() {
+            return Ok(Some(code.to_string()));
+        }
         match self.flow.connection_code.as_deref() {
             None => Ok(None),
             Some(raw) => sglink_identity::normalize_connection_code(raw)
@@ -404,6 +514,15 @@ impl ResolvedFlowConfig {
                         "6 位连接码只能包含大写字母（不含 I/O）与数字 2-9".to_string(),
                     )
                 }),
+        }
+    }
+
+    /// 本机 `lan_candidate` 里通告的 IPv4 列表：`FlowConfig::lan_candidate_ips` 覆盖优先
+    /// （仅去重、不过滤），否则 [`crate::lan::lan_local_ipv4_addresses`]（getifaddrs）。
+    pub(crate) fn lan_candidate_ips(&self) -> Vec<IpAddr> {
+        match &self.flow.lan_candidate_ips {
+            Some(ips) => crate::lan::dedup_ip_addrs(ips.iter().copied()),
+            None => crate::lan::lan_local_ipv4_addresses(),
         }
     }
 }
@@ -840,5 +959,73 @@ mod tests {
             FlowConfig::default().with_relay_proto(RelayProto::Auto),
         );
         assert_eq!(resolved.mxpyrd_addr(), "[::1]:9585");
+    }
+
+    #[test]
+    fn lan_config_defaults_and_builders() {
+        let flow = FlowConfig::default();
+        assert_eq!(flow.lan_listen_port, DEFAULT_LAN_PORT);
+        assert_eq!(DEFAULT_LAN_PORT, 9587);
+        assert!(flow.lan_candidate_ips.is_none());
+        assert!(flow.lan_target.is_none());
+        assert!(flow.lan_code.is_none());
+
+        let flow = FlowConfig::default()
+            .with_lan_listen_port(12345)
+            .with_lan_candidate_ips([
+                IpAddr::V4(std::net::Ipv4Addr::LOCALHOST),
+                IpAddr::V4(std::net::Ipv4Addr::new(192, 168, 1, 20)),
+                IpAddr::V4(std::net::Ipv4Addr::LOCALHOST),
+            ]);
+        assert_eq!(flow.lan_listen_port, 12345);
+        let resolved = ResolvedFlowConfig::resolve("127.0.0.1:9585", flow);
+        assert_eq!(
+            resolved.lan_candidate_ips(),
+            vec![
+                IpAddr::V4(std::net::Ipv4Addr::LOCALHOST),
+                IpAddr::V4(std::net::Ipv4Addr::new(192, 168, 1, 20)),
+            ],
+            "override keeps loopback (tests) and de-duplicates"
+        );
+    }
+
+    #[test]
+    fn lan_handshake_code_prefers_lan_code_and_falls_back_to_single_connection_code() {
+        let resolved = ResolvedFlowConfig::resolve(
+            "127.0.0.1:9585",
+            FlowConfig::default()
+                .with_lan_code("abc234")
+                .with_connection_code("XYZ789")
+                .with_extra_connection_code("QWER23"),
+        );
+        assert_eq!(
+            resolved.lan_handshake_code().unwrap(),
+            Some("abc234".to_string()),
+            "explicit lan_code wins verbatim"
+        );
+
+        // 无 lan_code：回退到单个 connection_code（归一化），额外码不参与 L1 握手。
+        let resolved = ResolvedFlowConfig::resolve(
+            "127.0.0.1:9585",
+            FlowConfig::default()
+                .with_connection_code(" xyz789 ")
+                .with_extra_connection_code("QWER23"),
+        );
+        assert_eq!(
+            resolved.lan_handshake_code().unwrap(),
+            Some("XYZ789".to_string())
+        );
+
+        let resolved = ResolvedFlowConfig::resolve("127.0.0.1:9585", FlowConfig::default());
+        assert_eq!(resolved.lan_handshake_code().unwrap(), None);
+
+        let resolved = ResolvedFlowConfig::resolve(
+            "127.0.0.1:9585",
+            FlowConfig::default().with_lan_code("bad code"),
+        );
+        assert_eq!(
+            resolved.lan_handshake_code().unwrap(),
+            Some("bad code".to_string())
+        );
     }
 }

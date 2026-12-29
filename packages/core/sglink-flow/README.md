@@ -23,7 +23,7 @@
 | 本地端点：`SignalClient` 连接 `ws://<server>/ws`（TLS 时 `wss://`）+ `register(device_id)` | `Endpoint::new(server, device_id)` / `Endpoint::from_addr` / `Endpoint::connect() -> FlowClient` |
 | 回落配置：四级计划/超时 + L2/L4 的 RTC 参数 + TURN 凭据地址 + TLS 额外 CA | `FlowConfig`（`with_connect_config` / `disable_level` / `force_level` / `with_stun_host` / `with_turn_host` / `with_turn_url` / `with_udp_addrs` / `with_l2_rtc` / `with_tls_extra_ca` / …） |
 | **TLS（WP7r）** | `Endpoint::new("wss://host:port", ...)` 或 `"https://host:port"`：信令 `wss://`、中继 `wss://`、TURN 凭据 `https://`；系统 roots + `SGLINK_TLS_EXTRA_CA`（PEM）或 `FlowConfig::with_tls_extra_ca(path)`；`FlowClient::server()` 返回归一化 endpoint（TLS 为 `wss://host:port`） |
-| **L1 `LanDirect`（9587/TCP，S9 / WP7s）** | **已实现**：`FlowConfig::with_lan_target(addr)` + `with_lan_code(code)` → `lan_connect`（6 位连接码握手，`Connection::Lan`）；未配置时仍 `UnimplementedLevel` 快速失败。另有 `LanListener` 被控端监听（`accept()`，错码继续等） |
+| **L1 `LanDirect`（9587/TCP，S9 / WP7s / 信令候选交换）** | 两种模式：① `FlowConfig::with_lan_target(addr)` + `with_lan_code(code)` → 直接 `lan_connect`（6 位连接码握手，`Connection::Lan`）；② 默认经 `/ws` 信令候选交换：L1 探针发 `lan_candidate_request` → 对端（`accept_incoming` 或并发 `connect_peer`）回 `lan_candidate`（本机 LAN IPv4 列表 + 监听端口）→ 控制端对所有候选并行 `lan_connect`，先成功者胜；被控端由独立 `LanListener` 接受（flow 不监听 9587）。另有 `LanListener` 被控端监听（`accept()`，错码继续等）与 `lan_local_ipv4_addresses()`（getifaddrs 枚举 + 过滤） |
 | **L2 `P2p`（WebRTC）** | `RtcConfig::l2(stun_host)`（`stun:<host>:9585`，策略 `All`，不带 TURN）；SDP/ICE 经 `/ws` `signal` 交换；等 `ChannelOpen` → `Connection::Rtc`（`level() == P2p`） |
 | **L3 `TcpRelay`（mxpyrd 原生帧 + legacy 回退，WP19k）** | 两端从信令 `relay_token` 得到同一随机 token → 房间键 `sha256("mxpyrd-room-v1\0" + "sglink" + "\0" + token)`。offerer（控制端）= **viewer**：`connect_viewer` → `paired` → 发 `RELAY` → 收 `RELAY_ACK` → 裸字节管道；answerer（被控端）= **host**：`register_host` → `incoming` → `accept_session` → 收 `RELAY` → 回 `RELAY_ACK` → 管道。成功即 `Connection::Mxpyrd`；auto 先试 mxpyrd，失败记录原因后回退旧 WS `/relay?token=`（`Connection::Relay`） |
 | **L4 `Turn`（WebRTC，Relay 策略）** | `POST /api/turn-credentials` 取临时凭据 → `RtcConfig::l4_url(url, username, password)`（等价于 `RtcConfig::l4`，策略 `Relay`）→ 同一套 SDP 交换（带 `"level":"turn"`）→ `Connection::Rtc`（`level() == Turn`） |
@@ -48,11 +48,62 @@
   边界，所以比 L3 relay 的 `tag||bytes` 多了 4 字节长度。
 - **握手**：复用 `sglink-interconnect` 的 `Link::handshake_with_code` /
   `handshake_responder_with_code`（6 位连接码、BLAKE3 challenge-response、防重放）。
-- **回落**：`FlowConfig::default().with_lan_target("192.168.1.20:9587").with_lan_code("ABC234")`
-  → `connect_peer` 先试 L1；成功即停（report `final_level=LanDirect`），失败自动 L2→L3→L4。
-  设置 `lan_target` 时跳过 `lookup` 预检（局域网直连不依赖信令在线）。
-- **限制**：mDNS/UDP 发现未做（手工 IP:port）；UI 的 IP 模式尚未切到本路径（下一轮）；
-  未做 LAN 内多播发现/端口转发/NAT 穿透。
+- **回落**：`connect_peer` / `connect_peer_as_offerer` 的 L1 探针先试局域网直连；成功即停
+  （report `final_level=LanDirect`），失败/超时自动回落 L2→L3→L4。整级预算为
+  `ConnectConfig::timeout_for(Level::LanDirect)`（默认 **2s**）。
+
+#### 自动候选交换（默认；无需配置 `lan_target`）
+
+可用于「ID 连接」：控制端只知道对端 device_id 和 6 位连接码，二者都在同一局域网时
+L1 直接成功，不再必然落到 L3 TCP 中继。
+
+1. **请求**：L1 探针用 `/ws` 信令向对端发
+   `{"type":"lan_candidate_request"}`（任意 JSON `signal.data`，服务器原样转发）。
+2. **应答**：对端在 `accept_incoming` 的信令读取循环里识别该类型（也支持并发
+   `connect_peer` 的对端在 L1 等待中识别），**后台**回一条：
+   ```json
+   {"type":"lan_candidate","device_id":"bob","ips":["192.168.1.20","10.0.0.8"],"port":9587}
+   ```
+   - `ips`：本机 LAN IPv4 列表（`lan_local_ipv4_addresses()`：`getifaddrs(3)` 枚举 UP 且
+     非 loopback 的 `AF_INET`；过滤 loopback / link-local(169.254/16) / 未指定 / 广播 /
+     组播；去重；私网 10/8、172.16/12、192.168/16 优先，其余其后，组内按数值升序）。
+     可用 `FlowConfig::with_lan_candidate_ips([...])` 覆盖（测试 / 手动选网卡；**不过滤**
+     loopback，仅去重，便于本机回环测试）。
+   - `port`：对端 `LanListener` 监听端口；来自 `FlowConfig::lan_listen_port`（默认
+     `DEFAULT_LAN_PORT` = 9587，可用 `with_lan_listen_port(port)` 修改，须与 UI 实际 bind
+     的端口一致）。
+   - `device_id`：可选；存在时必须与信令 `from` 一致，否则控制端忽略该条。
+   - 回复是 `tokio::spawn` 的后台发送，不阻塞 `accept_incoming` 的候选读取（每次读只持
+     `Shared::signal` 锁 `SIGNAL_READ_SLICE` = 20ms）。
+3. **拨号**：控制端收齐候选后，对每个 `ip:port` **并行** `lan_connect`（6 位连接码握手）；
+   **先成功者胜**，其余取消。成功回来的连接要核对握手 `Hello` 的 device_id 等于目标
+   `peer_id`（同一端口上的其它设备视为失败）。候选为空/全部不可达/候选交换把 2s 预算
+   耗尽 → L1 失败，照常回落 L2。
+4. **数据连接由谁接受**：被控端的 `LanListener`（UI 的 `spawn_lan_listener`，独立循环，
+   监听 `0.0.0.0:9587`）接受该连接并交给 `HostSession`。**flow 自身不监听 9587**，
+   `accept_incoming` 收到 `lan_candidate_request` 只回候选、不返回连接（L1 不在
+   `IncomingConnection` 里；`accept_incoming` 的候选仍是 L2/L3/L4）。
+5. **连接码**：`lan_connect` 用单个 6 位码：`FlowConfig::lan_code` 优先，否则
+   `FlowConfig::connection_code`（归一化）。`extra_connection_codes`（临时码）只参与
+   L2/L3/L4 建连后的认证，**不参与 L1 握手**。
+6. **兼容性**：新信令只是普通 `signal.data` JSON。旧版对端收到 `lan_candidate_request` /
+   `lan_candidate` 时 `classify_incoming` 不识别 → 视为无关信令**忽略并缓存进 flow
+   backlog**（不误接、不报错，可用 `recv_signal()` 取回）；不回复候选 → 新版控制端 L1
+   等满 2s 超时后回落 L2，与改造前行为一致。旧版控制端不会发请求，新版被控端也不会
+   主动发候选 → 旧控制端 + 新被控端走 L2 及以下。**旧控制端不会承受额外的 2s 等待**
+   （旧版 L1 探针直接 `UnimplementedLevel` 失败）。
+
+手动指定目标仍可用（跳过信令候选交换，也跳过 `lookup` 预检）：
+`FlowConfig::default().with_lan_target("192.168.1.20:9587").with_lan_code("ABC234")`。
+只设置 `with_connection_code` 时也会回退作 L1 握手码（含 `lan_target` 路径）。
+
+- **限制**：mDNS/UDP 多播发现未做（候选来自信令，不依赖发现）；VPN/TUN 等虚拟接口的
+  私网地址也可能被枚举进候选，控制端并行拨号，不可达候选由 TCP 失败或 2s 预算兜底；
+  未做端口转发 / NAT 穿透。被控端 UI 修改监听端口 / 多网卡选择时，需同时把新的端口传入
+  `FlowConfig::with_lan_listen_port`（与 `LanListener::bind` 同值）。**对等双端
+  `connect_peer` 时两端都会拨号对端候选**：若只有一端运行 `LanListener`，只有那端会
+  L1 成功，另一端会继续回落（它的 L2 请求已无人应答而失败）；对等模式建议两端都开
+  `LanListener`，或采用「控制端 `connect_peer_as_offerer` + 被控端 `accept_incoming`」。
 
 **没有引入新的第三方运行时依赖**：TLS 复用 `sglink-link` 的 `rustls` / `tokio-rustls`
 实现（`sglink_link::tls`）。dev-dependency 新增 `rcgen`（自签 CA / 服务器证书）、
@@ -78,7 +129,7 @@ let mut bob = Endpoint::new(addr.to_string(), "bob")
     .connect()
     .await?;
 
-// 两端必须并发调用；默认顺序 L1(未配置则失败) → L2 → L3 → L4。
+// 两端必须并发调用；默认顺序 L1(信令候选交换 → 并行 lan_connect) → L2 → L3 → L4。
 let (a, b) = tokio::join!(alice.connect_peer("bob"), bob.connect_peer("alice"));
 let (mut a, mut b) = (a?, b?);
 
@@ -207,12 +258,17 @@ impl Endpoint {
 | `tls_extra_ca: Option<PathBuf>` | `None` | TLS 额外受信任 root 的 PEM 文件（优先于 `SGLINK_TLS_EXTRA_CA`）；同时用于 wss 信令 / 中继与 https TURN 凭据 |
 | `turn_http_timeout: Duration` | 5s | TURN 凭据 HTTP 超时 |
 | `preflight_lookup: bool` | `true` | `connect_peer` 前 `lookup` 对端是否在线 |
+| `lan_target: Option<String>` | `None` | L1 手动直连目标 `ip:port`；设置后跳过信令候选交换与 `lookup` 预检 |
+| `lan_code: Option<String>` | `None` | L1 握手码（6 位）；`None` 时回退 `connection_code`（单个码，不含额外码） |
+| `lan_candidate_ips: Option<Vec<IpAddr>>` | `None` → `lan_local_ipv4_addresses()` | `lan_candidate.ips` 覆盖（测试 / 手动选网卡；仅去重、**不过滤** loopback） |
+| `lan_listen_port: u16` | `9587`（`DEFAULT_LAN_PORT`） | `lan_candidate.port`；须与 `LanListener::bind` 的实际端口一致 |
 | `relay_proto: Option<RelayProto>` | `None` | L3 客户端协议：`None` → 读 `SGLINK_RELAY_PROTO`（`mxpyrd` / `legacy` / `auto`，未设置时 `auto`）；显式 `Some(...)` 优先于环境变量。`auto` = 先 mxpyrd，失败回退旧 WS `/relay` |
 
 便捷构造：`FlowConfig::new()`、`with_connect_config`、`force_level`、`disable_level`、
 `with_stun_host`、`with_turn_host`、`with_turn_url`、`with_turn_credentials_url`、
 `with_udp_addrs`、`with_l2_rtc`、`with_tls_extra_ca`、`with_turn_http_timeout`、
-`with_preflight_lookup`、`with_relay_proto`（`RelayProto::{Auto, Mxpyrd, Legacy}`）。
+`with_preflight_lookup`、`with_relay_proto`（`RelayProto::{Auto, Mxpyrd, Legacy}`）、
+`with_lan_target`、`with_lan_code`、`with_lan_candidate_ips`、`with_lan_listen_port`。
 `RelayProto::parse` 接受 `auto` / `mxpyrd`（别名 `native`）/ `legacy`（别名 `old`、`sglink`）；
 未知的 `SGLINK_RELAY_PROTO` 按 `auto` 处理并打印提示。`FlowClient::config().relay_proto`
 仍保留原始配置（`None`）；实际走哪条传输看 `Connection::is_mxpyrd()`，是否发生过 auto
@@ -392,7 +448,7 @@ impl Connection {
 | `PeerOffline(String)` | 预检 `lookup` 返回 `device_not_found` |
 | `ConnectFailed(ConnectReport)` | 四级回落全部失败；`Display` 列出每级结果与 detail |
 | `Protocol(String)` | 信令缺少 `sdp` / 非法 `peer_id` / 报告与连接层级不一致等 |
-| `UnimplementedLevel(Level)` | 未配置 `lan_target` 的 L1（`LanDirect`） |
+| `UnimplementedLevel(Level)` | 内部探针收到不支持的层级（如对非 P2P/TURN 走 RTC）；L1 不再返回该错误 |
 | `LanHandshake(String)` | L1 连接码握手失败（错码/协议不匹配） |
 | `TurnCredentials { status, body }` | `/api/turn-credentials` 非 200（如 503 `turn_disabled`、429 `rate_limited`） |
 | `TurnResponse(String)` | TURN 凭据 HTTP 响应格式 / JSON 非法 |
@@ -573,7 +629,7 @@ mxpyrd 切中继后是**裸 TCP 字节流**，没有消息边界。`Connection::
 
 | 级 | 探针实现 | 成功结果 |
 |---|---|---|
-| L1 `LanDirect` | `FlowConfig::lan_target` 已设 → `lan_connect(target, lan_code, local_id)`（6 位码握手）；未设 → `Err(UnimplementedLevel)` | `Connection::Lan`，`level() == LanDirect` |
+| L1 `LanDirect` | `lan_target` 已设 → `lan_connect(target, 握手码, local_id)`（跳过 lookup）；否则发 `lan_candidate_request` → 等 `lan_candidate` → 对所有候选并行 `lan_connect`（6 位码握手，先成功者胜）。握手码 = `lan_code` 否则 `connection_code`；整级 2s 预算 | `Connection::Lan`，`level() == LanDirect` |
 | L2 `P2p` | `RtcConfig::l2(stun_host)`（或 `l2_rtc` 覆盖）→ SDP 交换 → `ChannelOpen` | `Connection::Rtc`，`level() == P2p` |
 | L3 `TcpRelay` | 经信令取/发 `relay_token`；`auto` 先 mxpyrd（viewer/host 握手），失败回退旧 `/relay`；`mxpyrd`/`legacy` 强制对应一条 | `Connection::Mxpyrd`（或 auto 回退后的 `Connection::Relay`） |
 | L4 `Turn` | `/api/turn-credentials` → `RtcConfig::l4_url`（`Relay`）→ SDP 交换（`level:"turn"`）→ `ChannelOpen` | `Connection::Rtc`，`level() == Turn` |
@@ -584,7 +640,8 @@ mxpyrd 切中继后是**裸 TCP 字节流**，没有消息边界。`Connection::
 - 每次尝试都从计划首级开始；成功即停。超时由引擎取消探针 future（`RtcPeer` 由
   `PeerGuard` / `RtcConnection::Drop` 清理）。
 - 报告：`FlowClient::last_report()`；`ConnectReport` 的 `attempts[].detail` 是各探针的
-  错误字符串（例如 `level `局域网直连` is not implemented yet`、L4 的
+  错误字符串（例如 L1 的 `LAN direct requires `lan_code` or `connection_code` …` 或
+  `peer `bob` advertised no usable LAN IPv4 candidates` / `LAN candidate exchange timed out …`；L4 的
   `turn credentials request returned HTTP 503: {...}`）。
 - 全部失败：`FlowError::ConnectFailed(report)`，`Display` 形如
   `connection failed at every level: L1 局域网直连=失败 (...); L2 P2P 直连=超时 (...); ...`。
@@ -617,7 +674,10 @@ clippy / fmt 干净。
   临时凭据 + URL 选择）、`turn_request_body` name 校验、`Endpoint` builder；
   TLS endpoint（`wss://` / `https://`）推导 `https://` TURN 凭据地址、`with_tls_extra_ca`；
   `RelayProto::parse` / `.name()` 与别名、`with_relay_proto` 覆盖、`mxpyrd_addr()` 从
-  `wss://host:port` / `127.0.0.1:9585` / `[::1]:9585` 取 authority。
+  `wss://host:port` / `127.0.0.1:9585` / `[::1]:9585` 取 authority；
+  L1 配置默认值（`lan_listen_port == DEFAULT_LAN_PORT == 9587`）、
+  `with_lan_candidate_ips` 覆盖（保留 loopback + 去重）、`lan_handshake_code`
+  （`lan_code` 优先 / 回退单个 `connection_code`（归一化）/ 额外码不参与）。
 - `connection`：中继 `0x01` / `0x02` 标记往返（含空 payload）、未知标记 / 空帧按原始
   `Bytes`、非法 UTF-8 文本 → `Protocol`、层级中文文案。
 - `mxpyrd`：房间键公式（`sha256("mxpyrd-room-v1\0"+"sglink"\0+token)`，64 位十六进制，
@@ -626,7 +686,11 @@ clippy / fmt 干净。
 - `flow`：L2 payload 恰为 `type`+`sdp`；L4 payload 带 `level:"turn"`；RTC 信令谓词
   （peer / type / level）；无关信令不匹配；`sdp` 字段校验；入站分类（只认 L2/L4
   `rtc_offer` 与 `relay_token`，拒绝 `rtc_answer` / 聊天 / 未知 level / 缺 sdp）与
-  `ConnectConfig::plan()` 过滤（L2-only / L3-only / L4-only / L1-only）。
+  `ConnectConfig::plan()` 过滤（L2-only / L3-only / L4-only / L1-only）；
+  L1 控制信令（`lan_candidate_request` / `lan_candidate`）不会被当成入站连接候选。
+- `lan`：`normalize_lan_ipv4`（过滤 / 去重 / 私网优先 / 边界）、`dedup_ip_addrs`、
+  `LanCandidate` JSON round-trip / 缺省端口 / 坏 IP 跳过 / 端口与候选数上限、
+  `is_lan_candidate_request`、`lan_local_ipv4_addresses()` 不变量。
 - `http`：URL 解析（`http://` 与 `https://`、缺主机 / 非法 scheme）、`Content-Length` / 503 /
   chunked 响应、畸形输入、`TurnCredentials` 反序列化、`Debug` 密码打码；
   **https TURN 凭据**：自签 CA + `tokio-rustls` 一次性 HTTPS 服务器，`fetch_turn_credentials`
@@ -715,7 +779,28 @@ username 动态派生密码**（`sglink_server::turn_password(secret, username)`
 | `mxpyrd_forced_times_out_when_host_never_accepts` | 对端在线但从不接单：viewer 按 200ms 重试到 L3 预算（1.5s 级超时 → 约 1.3s），返回 `ConnectFailed`，L3 Failed detail 含 `offline` / `timed out` |
 | `mxpyrd_wrong_room_key_cannot_pair` | 直接对 SamePort 服务器用 `sglink_relay::mxpyrd`：host 用 token-a 键注册、viewer 用 token-b 键 → viewer 报 `offline`、host 等不到 `incoming`（读超时） |
 
-### 7.6 测试说明
+### 7.6 L1（`tests/lan_e2e.rs`，7 个）
+
+全部用 `127.0.0.1:0` 随机端口（`lan_e2e` 不依赖真实 9587 / 外网）。信令候选测试把
+`FlowConfig::with_lan_candidate_ips([127.0.0.1])` + `with_lan_listen_port(<随机端口>)`
+作为被控端通告（真实枚举会过滤 loopback，测试用覆盖值），控制端只配连接码。
+
+| 测试 | 覆盖 |
+|---|---|
+| `lan_connect_and_listener_exchange_text_and_bytes` | `LanListener` + `lan_connect`：错码被拒后 listener 继续 accept；正确码成功；双向文本/二进制/空帧；关闭后 `recv` 返回 `Ok(None)` |
+| `lan_listener_accepts_sequentially` | 同一 listener 顺序接受两条连接，各自收发 |
+| `connect_peer_with_lan_target_uses_l1` | 旧路径：`with_lan_target` + `with_lan_code` → 报告 `[L1 Succeeded]`、`attempts.len()==1` |
+| `connect_peer_falls_back_to_l2_when_l1_fails` | 旧路径 `lan_target` 指向已关闭端口 → L1 失败 → L2 loopback 成功 |
+| `lan_candidate_exchange_connects_via_l1_as_offerer` | UI 形态：被控端 `LanListener`（随机端口）+ `accept_incoming` 循环应答候选请求；控制端 `connect_peer_as_offerer` 只凭连接码 → `level == LanDirect`、`transport_label == "局域网直连"`、报告只有 `[L1 Succeeded]`（不落 L2）、数据连接由 `LanListener` 接受、双向文本/二进制 |
+| `lan_candidate_exchange_connects_via_l1_with_connect_peer` | 对等 `connect_peer` 形态，且控制端 id 更大（`zoe` > `bob`）仍由 L1 探针拨号成功（候选拨号与 offerer 选举无关） |
+| `lan_candidate_unreachable_falls_back_to_l2` | 候选端口无监听 → L1 `Failed`/`TimedOut` → L2 loopback 成功；报告含 L1 失败 + L2 Succeeded，被控端同一个 `accept_incoming` 承接 L2 |
+
+单测（`src/lan.rs`）覆盖 `normalize_lan_ipv4`（过滤 loopback/link-local/未指定/广播/
+组播、去重、私网优先、边界 172.15/172.32）、`dedup_ip_addrs`、`LanCandidate` 的
+JSON round-trip / 缺省端口 / 坏 IP 跳过 / 空列表 / 端口 0 与越界拒绝 / 候选数上限、
+`is_lan_candidate_request`，以及 `lan_local_ipv4_addresses()` 的过滤不变量。
+
+### 7.7 测试说明
 
 - **L2 本机测试用 `RtcConfig::loopback()` 覆盖**：本机没有 9585/UDP STUN 服务，
   默认 `RtcConfig::l2("127.0.0.1")` 的 STUN 无法响应。默认 L2 配置构造（`stun:<host>:9585`、
@@ -785,7 +870,8 @@ packages/core/sglink-flow/
 │   ├── config.rs     # FlowConfig / ResolvedFlowConfig / Endpoint / host 与 TURN URL 解析
 │   ├── connection.rs # Connection / RtcConnection / Message / 中继帧标记与编解码
 │   ├── error.rs      # FlowError + ConnectReport 汇总
-│   ├── flow.rs       # FlowClient / Shared / 探针（L2、L3、L4）/ 信令谓词与 backlog
+│   ├── flow.rs       # FlowClient / Shared / 探针（L1 候选交换、L2、L3、L4）/ 信令谓词与 backlog
+│   ├── lan.rs        # L1：LanListener / lan_connect / LanCandidate 信令 / lan_local_ipv4_addresses（getifaddrs）
 │   ├── http.rs       # 手写 HTTP POST + TurnCredentials + chunked 解析
 │   └── mxpyrd.rs     # L3 mxpyrd 原生帧客户端：房间键、viewer/host 握手、阻塞 Pipe 线程、MxpyrdConnection
 └── tests/
@@ -793,6 +879,7 @@ packages/core/sglink-flow/
     ├── relay_mxpyrd_e2e.rs  # L3 mxpyrd（SamePort）+ legacy 回退 / 强制协议 / 重试 / 超时 / 错键（10）
     ├── l4_mock_turn.rs      # L4 mock TURN 端到端 + TURN 未配置 + accept_incoming L4 + 强制 offerer L4（4）
     ├── tls_e2e.rs           # wss/https + 自签 CA + TLS 终结代理：L3 中继与 L4 TURN 凭据（2）
+    ├── lan_e2e.rs           # L1 连接码握手 + 信令候选交换 / 不可达回落 L2（7）
     └── support/
         ├── mod.rs
         ├── mock_turn.rs     # 最小 TURN UDP relay 夹具（按 username 派生密码）
@@ -805,8 +892,9 @@ packages/core/sglink-flow/
 - 运行时依赖（crate 内部）：`sglink-connect`、`sglink-link`（TLS 复用其 `tls` 模块）、`sglink-rtc`、
   `sglink-relay`（mxpyrd 帧协议 + 客户端助手/`Pipe`，WP19k 起）、`serde` / `serde_json`、
   `thiserror`、`tokio`（`net` / `rt` / `macros` / `time` / `sync` / `io-util`）、`sha2`
-  （房间键）、`rand`（legacy 端点关闭时的本地 token）。`sha2` / `rand` 已在 workspace
-  依赖与 `Cargo.lock` 中（`sglink-relay` 也使用），**没有引入新的第三方 crate**。
+  （房间键）、`rand`（legacy 端点关闭时的本地 token）、`libc`（L1 的 `getifaddrs`
+  IPv4 枚举；仅 `lan::lan_local_ipv4_addresses` 内部使用 `unsafe`，已在 `Cargo.lock`
+  中，属既有传递依赖，未新增 `if-addrs` 等 crate）。
 - dev-dependencies：`sglink-server`（端到端测试）、`tokio` 的 `rt-multi-thread`、
   `rcgen`（测试 CA / 证书）、`rustls` / `tokio-rustls`（TLS HTTP 测试服务器）、`tempfile`
   （CA PEM 临时文件）、
@@ -818,9 +906,14 @@ packages/core/sglink-flow/
 
 ## 11. 遗留 / 未验证
 
-1. **L1 已实现（9587/TCP + 连接码握手）**：`lan_connect` / `LanListener` + `FlowConfig::with_lan_target/with_lan_code`；
-   未配置 `lan_target` 时仍 `UnimplementedLevel`。**mDNS 发现未做**（需手工 IP:port），UDP 发现未做，
-   也未接入 UI 的 IP 模式（下一轮）。
+1. **L1 已实现（9587/TCP + 连接码握手 + 信令候选交换）**：`lan_connect` / `LanListener`；
+   `with_lan_target` 手动直连，或默认 `lan_candidate_request` → `lan_candidate` → 并行拨号。
+   **mDNS / UDP 广播发现未做**（不需要：候选经 `/ws` 信令交换，只能找到在线且注册在同一
+   信令服务器的设备）。`lan_local_ipv4_addresses()` 用 `getifaddrs`，可能包含 VPN/TUN
+   虚拟接口地址（并行拨号，不可达由 TCP 失败 / 2s 预算兜底）；未验证跨网段路由、
+   多网卡手动选择 UI、端口转发 / NAT 穿透。UI 被控端修改监听端口时必须同步
+   `FlowConfig::with_lan_listen_port`（与 `LanListener::bind` 同值）。
+   `extra_connection_codes` 临时码不参与 L1 握手（只用于 L2/L3/L4 建连后认证）。
 2. **真实 STUN / coturn 未验证**：默认 L2 使用 `RtcConfig::l2(host)`（`stun:<host>:9585`），
    L4 使用 `/api/turn-credentials` + `RtcConfig::l4_url`（`Relay` 策略）。本仓库测试用
    `RtcConfig::loopback()`（L2）与 mock TURN（L4）验证编排与数据收发；**未连真实 coturn

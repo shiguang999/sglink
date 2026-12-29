@@ -42,6 +42,11 @@ openh264 = { version = "0.9", features = ["source"] } # P2 视频编解码（BSD
 tokio = { workspace = true, features = ["rt", "time", "sync", "macros"] }
 # WP18a 文件日志：本地日期文件名 + 每行本地时间戳（已在 i-slint-core 的依赖图里，无额外编译成本）
 chrono = "0.4"
+# WB：账号登录（sglink-server v0.7.0 HTTP API）。ureq 2 与 sglink-cli 共用同一版本，
+# TLS 复用 workspace 已有的 rustls，不引入新的重依赖。
+ureq = { version = "2", features = ["json"] }
+# WB：复制本机 ID / 固定密码 / 临时密码。arboard 与 Slint winit 后端同一版本（已在依赖图里）。
+arboard = "3.7"
 
 [lints]
 workspace = true

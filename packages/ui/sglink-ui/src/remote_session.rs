@@ -14,6 +14,7 @@
 //! （转换约 0.8 s），降到 720p 可显著减轻采集/编码/带宽压力；输入映射仍用桌面
 //! **原始像素**尺寸（`EnigoInjector::screen_size()`，失败时回退显示器枚举）。
 
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
 
 use sglink_flow::Connection;
@@ -40,6 +41,8 @@ pub const HOST_MONITOR_INDEX: usize = 0;
 #[derive(Debug, Clone, Default)]
 pub struct FlowInputChannel {
     sender: Arc<Mutex<Option<UnboundedSender<InputEvent>>>>,
+    /// 「仅观看」：置位后控制端只接收画面，丢弃所有输入（不发送给被控端）。
+    only_view: Arc<AtomicBool>,
 }
 
 impl FlowInputChannel {
@@ -55,11 +58,26 @@ impl FlowInputChannel {
 
     /// UI 线程投递输入；没有 flow 控制会话（或会话已结束）时返回 `false`，
     /// 调用方据此回退旧 `LinkService` 输入路径。
+    ///
+    /// 「仅观看」置位时直接丢弃事件并返回 `false`（不会入队、不会发给对端）。
     pub fn send(&self, event: InputEvent) -> bool {
+        if self.only_view() {
+            return false;
+        }
         match self.lock().as_ref() {
             Some(sender) => sender.send(event).is_ok(),
             None => false,
         }
+    }
+
+    /// 设置「仅观看」（可在会话中途切换：会话任务每轮都读这个原子标记）。
+    pub fn set_only_view(&self, only_view: bool) {
+        self.only_view.store(only_view, Ordering::SeqCst);
+    }
+
+    /// 当前是否处于「仅观看」。
+    pub fn only_view(&self) -> bool {
+        self.only_view.load(Ordering::SeqCst)
     }
 
     /// 当前是否登记了 flow 控制会话。
@@ -294,6 +312,33 @@ mod tests {
         channel.clear_if_current(&second);
         assert!(!channel.is_active());
         assert!(!channel.send(tap_event(0.5, 0.5)));
+    }
+
+    #[test]
+    fn only_view_drops_input_events_even_when_a_session_is_installed() {
+        let channel = FlowInputChannel::new();
+        let (sender, mut receiver) = unbounded_channel();
+        channel.install(sender);
+        assert!(channel.send(tap_event(0.4, 0.6)));
+        assert!(receiver.try_recv().is_ok());
+
+        channel.set_only_view(true);
+        assert!(channel.only_view());
+        assert!(channel.is_active(), "仅观看不应断开输入通道");
+        assert!(!channel.send(tap_event(0.4, 0.6)), "仅观看必须拒绝发送");
+        assert!(!channel.send(key_events(4)[0].clone()));
+        assert!(receiver.try_recv().is_err(), "事件不应入队");
+
+        // 取消「仅观看」后恢复发送（可在会话中途切换）。
+        channel.set_only_view(false);
+        assert!(channel.send(tap_event(0.1, 0.2)));
+        assert_eq!(
+            receiver.try_recv().expect("恢复后的点击"),
+            InputEvent::Tap { x: 0.1, y: 0.2 }
+        );
+
+        // 默认不是仅观看。
+        assert!(!FlowInputChannel::new().only_view());
     }
 
     #[test]

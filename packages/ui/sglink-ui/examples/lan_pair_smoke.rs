@@ -32,6 +32,7 @@ fn main() {
     // 被控端：UI 启动时同样是这个调用（本机连接码 + canonical device_id）。
     let _listener = remote_flow::spawn_lan_listener(
         CODE.to_string(),
+        "0.0.0.0:9587".to_string(),
         HOST_ID.to_string(),
         listener_state,
         move |line| println!("{line}"),

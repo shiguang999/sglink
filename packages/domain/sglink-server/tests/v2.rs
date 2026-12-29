@@ -795,6 +795,291 @@ async fn devices_are_owned_upserted_and_validated() {
     server.shutdown().await;
 }
 
+/// The exact contract the desktop client relies on for
+/// 「账号登录 → 我的设备 → 发起 ID 连接 → 退出登录」, exercised as one flow:
+/// register + login (by email or username) → upsert/list the account's devices
+/// → a second account cannot see them → logout revokes only the presented
+/// token.
+#[tokio::test]
+async fn account_login_devices_and_logout_end_to_end() {
+    let server = RunningServer::start_with(base_config(Role::Signal), memory_options())
+        .await
+        .expect("start server");
+    let addr = server.signal_addr().expect("signal listener");
+
+    // 1. Register: 201 + a bearer token + public user fields (never a hash).
+    let password = "alice-password";
+    let registered = register(addr, "Alice@Example.com", "Alice", password).await;
+    assert_eq!(registered.status, 201, "register: {}", registered.body);
+    let reg = registered.json();
+    assert_eq!(reg["ok"], json!(true));
+    assert_eq!(reg["token_type"], json!("Bearer"));
+    assert_eq!(reg["user"]["email"], json!("alice@example.com"));
+    assert_eq!(reg["user"]["username"], json!("Alice"));
+    assert!(!registered.body.contains("argon2"));
+    let alice_id = reg["user"]["id"].as_i64().expect("user id");
+    let first_token = reg["token"].as_str().expect("register token").to_string();
+
+    // 2. Login accepts either email or username, each login gets its own token.
+    let login_email = post_json(
+        addr,
+        "/api/auth/login",
+        None,
+        &json!({"email_or_username": "alice@example.com", "password": password}).to_string(),
+    )
+    .await;
+    assert_eq!(
+        login_email.status, 200,
+        "login by email: {}",
+        login_email.body
+    );
+    let login_email = login_email.json();
+    assert_eq!(login_email["ok"], json!(true));
+    assert_eq!(login_email["token_type"], json!("Bearer"));
+    assert_eq!(login_email["user"]["username"], json!("Alice"));
+    assert!(
+        login_email["expires_in_secs"]
+            .as_u64()
+            .is_some_and(|value| value > 0)
+    );
+    assert!(
+        login_email["expires_at"]
+            .as_u64()
+            .is_some_and(|value| value > unix_secs())
+    );
+    let email_token = login_email["token"]
+        .as_str()
+        .expect("login token")
+        .to_string();
+    assert_ne!(email_token, first_token);
+
+    let login_username = post_json(
+        addr,
+        "/api/auth/login",
+        None,
+        &json!({"email_or_username": "alice", "password": password}).to_string(),
+    )
+    .await;
+    assert_eq!(
+        login_username.status, 200,
+        "login by username: {}",
+        login_username.body
+    );
+    let username_token = token_of(&login_username);
+    let wrong_password = post_json(
+        addr,
+        "/api/auth/login",
+        None,
+        &json!({"email_or_username": "alice", "password": "wrong password"}).to_string(),
+    )
+    .await;
+    assert_eq!(wrong_password.status, 401);
+    assert_eq!(wrong_password.json()["error"], json!("invalid_credentials"));
+
+    // 3. Register the computer itself and a second device under Alice's account.
+    let mac = post_json(
+        addr,
+        "/api/devices",
+        Some(&email_token),
+        &json!({
+            "device_id": "alice-mac",
+            "name": "Alice MacBook",
+            "platform": "macos",
+            "app_version": "0.2.0"
+        })
+        .to_string(),
+    )
+    .await;
+    assert_eq!(mac.status, 200, "create device: {}", mac.body);
+    let mac = mac.json();
+    assert_eq!(mac["ok"], json!(true));
+    assert_eq!(mac["created"], json!(true));
+    assert_eq!(mac["device"]["device_id"], json!("alice-mac"));
+    assert_eq!(mac["device"]["name"], json!("Alice MacBook"));
+    assert_eq!(mac["device"]["platform"], json!("macos"));
+    assert_eq!(mac["device"]["app_version"], json!("0.2.0"));
+    assert_eq!(mac["device"]["online"], json!(false));
+    assert_eq!(mac["device"]["user_id"], json!(alice_id));
+    assert!(
+        mac["device"]["last_seen_at"]
+            .as_u64()
+            .is_some_and(|value| value > 1_600_000_000)
+    );
+
+    let phone = post_json(
+        addr,
+        "/api/devices",
+        Some(&email_token),
+        &json!({
+            "device_id": "alice-phone",
+            "name": "Alice Phone",
+            "platform": "android",
+            "app_version": "0.2.0"
+        })
+        .to_string(),
+    )
+    .await;
+    assert_eq!(phone.status, 200, "create second device: {}", phone.body);
+    assert_eq!(phone.json()["created"], json!(true));
+    assert_eq!(phone.json()["device"]["device_id"], json!("alice-phone"));
+
+    // 4. List with the register-issued token: both devices, sorted by
+    //    last_seen_at DESC, each carrying everything "我的设备" needs.
+    let list = get_bearer(addr, "/api/devices", &first_token).await;
+    assert_eq!(list.status, 200, "list: {}", list.body);
+    let listed = list.json();
+    assert_eq!(listed["ok"], json!(true));
+    let devices = listed["devices"].as_array().expect("devices array");
+    assert_eq!(devices.len(), 2, "only Alice's two devices: {listed}");
+    let mut ids: Vec<&str> = devices
+        .iter()
+        .map(|device| device["device_id"].as_str().expect("device_id"))
+        .collect();
+    ids.sort_unstable();
+    assert_eq!(ids, vec!["alice-mac", "alice-phone"]);
+    for device in devices {
+        for field in [
+            "user_id",
+            "device_id",
+            "name",
+            "platform",
+            "app_version",
+            "created_at",
+            "updated_at",
+            "last_seen_at",
+            "online",
+        ] {
+            assert!(
+                device.get(field).is_some(),
+                "device field `{field}` missing from {device}"
+            );
+        }
+    }
+    let seen: Vec<u64> = devices
+        .iter()
+        .map(|device| device["last_seen_at"].as_u64().expect("last_seen_at"))
+        .collect();
+    assert!(
+        seen.windows(2).all(|pair| pair[0] >= pair[1]),
+        "devices must be sorted by last_seen_at DESC: {seen:?}"
+    );
+
+    // 5. Fetch one device by the id a client uses for an ID connection.
+    let one = get_bearer(addr, "/api/devices/alice-mac", &username_token).await;
+    assert_eq!(one.status, 200, "get device: {}", one.body);
+    assert_eq!(one.json()["device"]["device_id"], json!("alice-mac"));
+    assert_eq!(one.json()["device"]["name"], json!("Alice MacBook"));
+
+    // 6. A second account sees none of Alice's devices and any foreign id is
+    //    an indistinguishable 404 (no existence leak).
+    let bob_registered = register(addr, "bob@example.com", "bob", "bob-password").await;
+    assert_eq!(
+        bob_registered.status, 201,
+        "bob register: {}",
+        bob_registered.body
+    );
+    let bob = token_of(&bob_registered);
+    let bob_list = get_bearer(addr, "/api/devices", &bob).await;
+    assert_eq!(bob_list.status, 200);
+    assert_eq!(bob_list.json()["devices"], json!([]));
+    let stolen = get_bearer(addr, "/api/devices/alice-mac", &bob).await;
+    assert_eq!(stolen.status, 404, "foreign device: {}", stolen.body);
+    assert_eq!(stolen.json()["error"], json!("device_not_found"));
+    let bob_upsert = post_json(
+        addr,
+        "/api/devices",
+        Some(&bob),
+        &json!({"device_id": "bob-pc", "name": "Bob PC", "platform": "windows"}).to_string(),
+    )
+    .await;
+    assert_eq!(bob_upsert.status, 200, "bob upsert: {}", bob_upsert.body);
+    assert_eq!(bob_upsert.json()["created"], json!(true));
+    assert_eq!(
+        get_bearer(addr, "/api/devices", &first_token).await.json()["devices"]
+            .as_array()
+            .unwrap()
+            .len(),
+        2,
+        "Bob's device must not appear in Alice's list"
+    );
+    assert_eq!(
+        get_bearer(addr, "/api/devices", &bob).await.json()["devices"]
+            .as_array()
+            .unwrap()
+            .len(),
+        1
+    );
+
+    // 7. Presence: `online` reflects a live WS `register` of the same
+    //    device_id, so the list can show which account devices are reachable
+    //    for an ID connection.
+    let mut ws = connect_ws(addr, "/ws").await;
+    ws_send(
+        &mut ws,
+        json!({"type": "register", "device_id": "alice-mac"}),
+    )
+    .await;
+    let ack = ws_recv(&mut ws).await;
+    assert_eq!(ack["type"], json!("ack"));
+    assert_eq!(ack["op"], json!("register"));
+    let listed = get_bearer(addr, "/api/devices", &first_token).await.json();
+    let listed = listed["devices"].as_array().expect("devices array");
+    let mac_row = listed
+        .iter()
+        .find(|device| device["device_id"] == json!("alice-mac"))
+        .expect("alice-mac listed");
+    assert_eq!(
+        mac_row["online"],
+        json!(true),
+        "a WS-registered device is online: {listed:?}"
+    );
+    let phone_row = listed
+        .iter()
+        .find(|device| device["device_id"] == json!("alice-phone"))
+        .expect("alice-phone listed");
+    assert_eq!(phone_row["online"], json!(false));
+    drop(ws);
+
+    // 8. Logout revokes only the presented token, immediately; the other
+    //    sessions of the same account and Bob's session stay valid.
+    let logout = post_empty(addr, "/api/auth/logout", Some(&email_token)).await;
+    assert_eq!(logout.status, 200, "logout: {}", logout.body);
+    assert_eq!(logout.json()["ok"], json!(true));
+    for path in ["/api/auth/me", "/api/devices", "/api/devices/alice-mac"] {
+        let reply = get_bearer(addr, path, &email_token).await;
+        assert_eq!(reply.status, 401, "{path} after logout: {}", reply.body);
+        assert_eq!(reply.json()["error"], json!("unauthorized"));
+    }
+    assert_eq!(
+        get_bearer(addr, "/api/auth/me", &first_token).await.status,
+        200
+    );
+    assert_eq!(
+        get_bearer(addr, "/api/devices", &username_token)
+            .await
+            .status,
+        200
+    );
+    assert_eq!(get_bearer(addr, "/api/devices", &bob).await.status, 200);
+    // Logout changes nothing about the account: password login still works.
+    let again = post_json(
+        addr,
+        "/api/auth/login",
+        None,
+        &json!({"email_or_username": "alice", "password": password}).to_string(),
+    )
+    .await;
+    assert_eq!(again.status, 200, "login after logout: {}", again.body);
+    assert_eq!(
+        get_bearer(addr, "/api/auth/me", &token_of(&again))
+            .await
+            .status,
+        200
+    );
+
+    server.shutdown().await;
+}
+
 // ---------------------------------------------------------------------------
 // Admin API + console
 // ---------------------------------------------------------------------------

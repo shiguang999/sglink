@@ -5,6 +5,10 @@
 //! - `server_address`：信令服务器地址（默认 `api.sglink.jdouzi.net:9585`）；
 //! - `connect_mode`：连接方式（`auto` / `lan_only` / `p2p_only` / `relay_only`）；
 //! - `p2p_timeout_secs`：L2 P2P 穿透最多等待秒数（默认 12，范围 `1..=120`）。
+//! - `lan_port` / `lan_listen_ip`：L1 局域网监听的端口与绑定 IP（默认 `9587` /
+//!   空 = 所有网卡 `0.0.0.0`）；
+//! - `only_view`：连接设备时的「仅观看」开关（不发送鼠标/键盘输入）；
+//! - `recent_lan`：最近通过「IP:端口」连过的局域网地址（新的在前，最多 6 条）。
 //!
 //! 读取：文件不存在 → 默认值（不创建文件）；读取失败 / JSON 损坏 → 默认值 + warn；
 //! 单个字段非法（服务器地址无效、连接方式未知、超时越界）→ 该字段回退默认值 + warn，
@@ -31,6 +35,10 @@ pub const DEFAULT_P2P_TIMEOUT_SECS: u32 = 12;
 pub const MIN_P2P_TIMEOUT_SECS: u32 = 1;
 /// P2P 等待秒数上限。
 pub const MAX_P2P_TIMEOUT_SECS: u32 = 120;
+/// 默认 L1 局域网直连 / 监听端口。
+pub const DEFAULT_LAN_PORT: u16 = 9587;
+/// 本机 IP 历史最多保存的条数。
+pub const MAX_RECENT_LAN: usize = 6;
 /// 设置文件名（与 `identity.key` / `access.code` / `devices.json` 同目录）。
 pub const SETTINGS_FILE: &str = "settings.json";
 
@@ -113,6 +121,27 @@ pub struct NetworkSettings {
     pub connect_mode: ConnectMode,
     /// L2 P2P 穿透最多等待秒数（`1..=120`）。
     pub p2p_timeout_secs: u32,
+    /// L1 局域网监听端口（默认 [`DEFAULT_LAN_PORT`]）。
+    #[serde(default = "default_lan_port")]
+    pub lan_port: u16,
+    /// L1 局域网监听绑定的本机 IPv4；空字符串 = 所有网卡（`0.0.0.0`）。
+    #[serde(default)]
+    pub lan_listen_ip: String,
+    /// 连接设备时「仅观看」（只收画面、不发送输入）。
+    #[serde(default)]
+    pub only_view: bool,
+    /// 最近连接过的局域网地址（`ip:端口`，新的在前）。
+    #[serde(default)]
+    pub recent_lan: Vec<RecentLan>,
+}
+
+/// 一条「IP 连接」历史（只保存局域网 / 已知地址 + 时间，不保存连接码）。
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct RecentLan {
+    /// 连接目标 `ip:port`（已规范化）。
+    pub address: String,
+    /// 最近一次成功连接的 Unix 秒。
+    pub last_connected_at: u64,
 }
 
 impl Default for NetworkSettings {
@@ -121,8 +150,17 @@ impl Default for NetworkSettings {
             server_address: DEFAULT_SERVER_ADDRESS.to_string(),
             connect_mode: ConnectMode::Auto,
             p2p_timeout_secs: DEFAULT_P2P_TIMEOUT_SECS,
+            lan_port: DEFAULT_LAN_PORT,
+            lan_listen_ip: String::new(),
+            only_view: false,
+            recent_lan: Vec::new(),
         }
     }
+}
+
+/// `serde` 默认值：老版本 `settings.json` 没有 `lan_port` 时用 9587。
+fn default_lan_port() -> u16 {
+    DEFAULT_LAN_PORT
 }
 
 /// 设置文件路径：`<config_dir>/settings.json`（与身份/连接码/设备档案同目录）。
@@ -173,6 +211,68 @@ pub fn parse_p2p_timeout_input(raw: &str) -> Result<u32, String> {
     validate_p2p_timeout_secs(secs).map_err(|_| message)
 }
 
+/// 校验局域网监听端口（`1..=65535`；`0` 表示随机端口，不适合让对方手动填写）。
+pub fn validate_lan_port(port: u16) -> Result<u16, String> {
+    if port == 0 {
+        Err("局域网端口需为 1–65535".to_string())
+    } else {
+        Ok(port)
+    }
+}
+
+/// 解析 UI 端口输入框（trim 后必须是 1–65535 的十进制整数）。
+pub fn parse_lan_port_input(raw: &str) -> Result<u16, String> {
+    let message = "局域网端口需为 1–65535 的整数".to_string();
+    let port = raw.trim().parse::<u16>().map_err(|_| message.clone())?;
+    validate_lan_port(port).map_err(|_| message)
+}
+
+/// 校验并规范化「L1 局域网监听 IP」：空 = 所有网卡（`0.0.0.0`），否则必须是 IPv4。
+pub fn validate_lan_listen_ip(raw: &str) -> Result<String, String> {
+    let trimmed = raw.trim();
+    if trimmed.is_empty() {
+        return Ok(String::new());
+    }
+    match trimmed.parse::<std::net::Ipv4Addr>() {
+        Ok(ip) => Ok(ip.to_string()),
+        Err(_) => Err(format!(
+            "监听 IP 需要是本机 IPv4（例如 192.168.1.20），留空 = 所有网卡（{trimmed}）"
+        )),
+    }
+}
+
+/// 校验「IP 连接」历史里的地址：`host:port` 或 `ip:port`（端口 1–65535）。
+pub fn validate_lan_address(raw: &str) -> Result<String, String> {
+    let trimmed = raw.trim();
+    let Some((host, port)) = trimmed.rsplit_once(':') else {
+        return Err(format!("不是「IP:端口」格式：{trimmed}"));
+    };
+    if host.is_empty() {
+        return Err(format!("IP / 主机为空：{trimmed}"));
+    }
+    let port = port
+        .parse::<u16>()
+        .map_err(|_| format!("端口无效：{trimmed}"))?;
+    validate_lan_port(port)?;
+    Ok(format!("{host}:{port}"))
+}
+
+/// 记录一次成功连接的局域网地址（去重、新的在前、最多 [`MAX_RECENT_LAN`] 条）。
+pub fn record_recent_lan(items: &mut Vec<RecentLan>, address: &str, at: u64) {
+    let Ok(address) = validate_lan_address(address) else {
+        return;
+    };
+    items.retain(|item| item.address != address);
+    items.insert(
+        0,
+        RecentLan {
+            address,
+            last_connected_at: at,
+        },
+    );
+    items.truncate(MAX_RECENT_LAN);
+}
+
 impl NetworkSettings {
     /// 校验并返回规范化后的设置（不写盘）。
     pub fn validate(&self) -> Result<Self, String> {
@@ -180,6 +280,22 @@ impl NetworkSettings {
             server_address: validate_server_address(&self.server_address)?,
             connect_mode: self.connect_mode,
             p2p_timeout_secs: validate_p2p_timeout_secs(self.p2p_timeout_secs)?,
+            lan_port: validate_lan_port(self.lan_port)?,
+            lan_listen_ip: validate_lan_listen_ip(&self.lan_listen_ip)?,
+            only_view: self.only_view,
+            recent_lan: self
+                .recent_lan
+                .iter()
+                .filter_map(|item| {
+                    validate_lan_address(&item.address)
+                        .ok()
+                        .map(|address| RecentLan {
+                            address,
+                            last_connected_at: item.last_connected_at,
+                        })
+                })
+                .take(MAX_RECENT_LAN)
+                .collect(),
         })
     }
 
@@ -267,6 +383,55 @@ fn parse_settings(text: &str) -> (NetworkSettings, Vec<String>) {
         }
     }
 
+    if let Some(value) = object.get("lan_port") {
+        match value.as_u64().and_then(|port| u16::try_from(port).ok()) {
+            Some(port) => match validate_lan_port(port) {
+                Ok(port) => settings.lan_port = port,
+                Err(error) => warnings.push(format!("lan_port={port} {error}")),
+            },
+            None => warnings.push(format!("lan_port 非法（{value}）：应为 1–65535 的整数")),
+        }
+    }
+
+    if let Some(value) = object.get("lan_listen_ip") {
+        match value.as_str() {
+            Some(raw) => match validate_lan_listen_ip(raw) {
+                Ok(ip) => settings.lan_listen_ip = ip,
+                Err(error) => warnings.push(format!("lan_listen_ip {error}")),
+            },
+            None => warnings.push("lan_listen_ip 不是字符串".to_string()),
+        }
+    }
+
+    if let Some(value) = object.get("only_view") {
+        match value.as_bool() {
+            Some(flag) => settings.only_view = flag,
+            None => warnings.push("only_view 不是布尔值".to_string()),
+        }
+    }
+
+    if let Some(value) = object.get("recent_lan") {
+        match serde_json::from_value::<Vec<RecentLan>>(value.clone()) {
+            Ok(items) => {
+                settings.recent_lan = items
+                    .into_iter()
+                    .filter_map(|item| {
+                        validate_lan_address(&item.address)
+                            .ok()
+                            .map(|address| RecentLan {
+                                address,
+                                last_connected_at: item.last_connected_at,
+                            })
+                    })
+                    .take(MAX_RECENT_LAN)
+                    .collect();
+            }
+            Err(_) => {
+                warnings.push("recent_lan 非法：应为 [{address, last_connected_at}]".to_string())
+            }
+        }
+    }
+
     (settings, warnings)
 }
 
@@ -351,6 +516,10 @@ mod tests {
         assert_eq!(settings.server_address, "api.sglink.jdouzi.net:9585");
         assert_eq!(settings.connect_mode, ConnectMode::Auto);
         assert_eq!(settings.p2p_timeout_secs, 12);
+        assert_eq!(settings.lan_port, DEFAULT_LAN_PORT);
+        assert_eq!(settings.lan_listen_ip, "");
+        assert!(!settings.only_view);
+        assert!(settings.recent_lan.is_empty());
     }
 
     #[test]
@@ -370,6 +539,13 @@ mod tests {
             server_address: "wss://relay.example.com:9585".to_string(),
             connect_mode: ConnectMode::P2pOnly,
             p2p_timeout_secs: 30,
+            lan_port: 9600,
+            lan_listen_ip: "192.168.1.20".to_string(),
+            only_view: true,
+            recent_lan: vec![RecentLan {
+                address: "192.168.1.30:9600".to_string(),
+                last_connected_at: 1_800_000_000,
+            }],
         };
         settings.save(&path).expect("save");
         assert_eq!(NetworkSettings::load(&path), settings);
@@ -379,6 +555,10 @@ mod tests {
         assert!(text.contains("\"server_address\": \"wss://relay.example.com:9585\""));
         assert!(text.contains("\"connect_mode\": \"p2p_only\""));
         assert!(text.contains("\"p2p_timeout_secs\": 30"));
+        assert!(text.contains("\"lan_port\": 9600"));
+        assert!(text.contains("\"lan_listen_ip\": \"192.168.1.20\""));
+        assert!(text.contains("\"only_view\": true"));
+        assert!(text.contains("\"address\": \"192.168.1.30:9600\""));
         // 原子写不留下临时文件。
         let leftovers: Vec<_> = fs::read_dir(&dir)
             .expect("read dir")
@@ -549,5 +729,76 @@ mod tests {
         }
         assert_eq!(ConnectMode::from_index(-1), None);
         assert_eq!(ConnectMode::from_index(4), None);
+    }
+
+    #[test]
+    fn old_settings_without_lan_fields_keep_backward_compatible_defaults() {
+        let dir = temp_dir("old-format");
+        let path = write_settings(
+            &dir,
+            r#"{
+                "server_address": "127.0.0.1:9585",
+                "connect_mode": "relay_only",
+                "p2p_timeout_secs": 9
+            }"#,
+        );
+        let loaded = NetworkSettings::load(&path);
+        assert_eq!(loaded.server_address, "127.0.0.1:9585");
+        assert_eq!(loaded.connect_mode, ConnectMode::RelayOnly);
+        assert_eq!(loaded.p2p_timeout_secs, 9);
+        assert_eq!(loaded.lan_port, DEFAULT_LAN_PORT);
+        assert_eq!(loaded.lan_listen_ip, "");
+        assert!(!loaded.only_view);
+        assert!(loaded.recent_lan.is_empty());
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn lan_port_and_listen_ip_are_validated() {
+        assert_eq!(parse_lan_port_input(" 9587 "), Ok(9587));
+        assert_eq!(parse_lan_port_input("1"), Ok(1));
+        assert_eq!(parse_lan_port_input("65535"), Ok(65535));
+        for invalid in ["", "  ", "0", "65536", "-1", "9x", "9.5"] {
+            assert!(
+                parse_lan_port_input(invalid).is_err(),
+                "应拒绝非法端口 {invalid:?}"
+            );
+        }
+        assert_eq!(validate_lan_listen_ip(""), Ok(String::new()));
+        assert_eq!(
+            validate_lan_listen_ip(" 192.168.1.20 "),
+            Ok("192.168.1.20".to_string())
+        );
+        assert_eq!(validate_lan_listen_ip("0.0.0.0"), Ok("0.0.0.0".to_string()));
+        for invalid in ["localhost", "192.168.1", "::1", "192.168.1.20:9587"] {
+            assert!(
+                validate_lan_listen_ip(invalid).is_err(),
+                "应拒绝非 IPv4 监听地址 {invalid:?}"
+            );
+        }
+    }
+
+    #[test]
+    fn recent_lan_dedupes_newest_first_and_caps_the_list() {
+        let mut items = Vec::new();
+        record_recent_lan(&mut items, "192.168.1.20:9587", 10);
+        record_recent_lan(&mut items, "192.168.1.21:9587", 20);
+        record_recent_lan(&mut items, "192.168.1.20:9587", 30);
+        assert_eq!(items.len(), 2, "同一地址不应重复");
+        assert_eq!(items[0].address, "192.168.1.20:9587");
+        assert_eq!(items[0].last_connected_at, 30, "重复连接更新时间");
+        assert_eq!(items[1].address, "192.168.1.21:9587");
+
+        for octet in 30..40 {
+            record_recent_lan(&mut items, &format!("10.0.0.{octet}:9587"), octet as u64);
+        }
+        assert_eq!(items.len(), MAX_RECENT_LAN);
+        assert_eq!(items[0].address, "10.0.0.39:9587", "最新地址在最前");
+
+        // 非法地址不写入。
+        let before = items.clone();
+        record_recent_lan(&mut items, "not-an-address", 99);
+        record_recent_lan(&mut items, "host:0", 99);
+        assert_eq!(items, before);
     }
 }

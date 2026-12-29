@@ -207,6 +207,13 @@ pub fn lan_local_address(ip: &str) -> String {
     format!("{ip}:{LAN_PORT}")
 }
 
+/// L1 局域网监听绑定地址：空 / `0.0.0.0` = 所有网卡，否则绑定到指定本机 IPv4。
+pub fn lan_listen_addr(ip: &str, port: u16) -> String {
+    let ip = ip.trim();
+    let ip = if ip.is_empty() { "0.0.0.0" } else { ip };
+    format!("{ip}:{port}")
+}
+
 /// L1 局域网直连成功文案：`已连接：局域网直连（192.168.1.20:9587）`。
 pub fn format_lan_success(transport_label: &str, target: &str) -> String {
     format!("已连接：{transport_label}（{target}）")
@@ -232,34 +239,57 @@ fn truncate_chars(text: &str, limit: usize) -> String {
     out
 }
 
-/// 被控端 L1 局域网监听句柄：UI 重新生成连接码后用它更新监听器握手用的连接码。
+/// 被控端 L1 局域网监听配置（连接码 + 绑定地址）。
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct LanListenConfig {
+    /// 握手用的 6 位连接码（固定密码）。
+    pub code: String,
+    /// 绑定地址（`0.0.0.0:9587` / `192.168.1.20:9600`）。
+    pub addr: String,
+}
+
+/// 被控端 L1 局域网监听句柄：UI 改固定密码 / 监听 IP / 端口后用它更新并重绑监听。
 #[derive(Debug, Clone)]
 pub struct LanListenerHandle {
-    code_tx: tokio::sync::watch::Sender<String>,
+    config_tx: tokio::sync::watch::Sender<LanListenConfig>,
 }
 
 impl LanListenerHandle {
-    /// 更新连接码：监听循环会放弃旧连接码，用新连接码重新绑定 `0.0.0.0:9587`。
+    /// 更新连接码：监听循环会放弃旧连接码，用新连接码重新绑定同一地址。
     pub fn update_code(&self, code: &str) {
-        let _ = self.code_tx.send(code.to_string());
+        self.config_tx.send_modify(|config| {
+            config.code = code.to_string();
+        });
+    }
+
+    /// 更新监听地址（切换 IP / 修改端口）：监听循环用新地址重新绑定。
+    pub fn update_listen(&self, addr: &str) {
+        self.config_tx.send_modify(|config| {
+            config.addr = addr.to_string();
+        });
     }
 }
 
-/// 启动被控端 L1 局域网监听线程（`0.0.0.0:9587`，用本机连接码做握手）。
+/// 启动被控端 L1 局域网监听线程（默认 `0.0.0.0:9587`，用本机连接码做握手）。
 ///
 /// - 绑定失败（端口占用 / 权限不足）只记日志，[`LAN_LISTEN_RETRY`] 后重试，不致命；
 /// - `accept()` 返回 `LanAccept { peer_id, connection }` → 记录 `host_peer` →
 ///   `remote_session::run_host_session`（`HostSession` 720p30 推流 + 注入输入）；
 /// - 与 `spawn_presence` 的 `/ws` 信令 `accept_incoming` 是两个独立线程/循环，可并存；
-/// - 连接码更新（[`LanListenerHandle::update_code`]）后重新绑定监听。
+/// - 连接码 / 地址更新（[`LanListenerHandle::update_code`] /
+///   [`LanListenerHandle::update_listen`]）后重新绑定监听。
 pub fn spawn_lan_listener(
     code: String,
+    listen_addr: String,
     device_id: String,
     state: RemoteFlowState,
     log: impl Fn(String) + Send + 'static,
 ) -> LanListenerHandle {
-    let (code_tx, code_rx) = tokio::sync::watch::channel(code);
-    let handle = LanListenerHandle { code_tx };
+    let (config_tx, config_rx) = tokio::sync::watch::channel(LanListenConfig {
+        code,
+        addr: listen_addr,
+    });
+    let handle = LanListenerHandle { config_tx };
     let spawned = std::thread::Builder::new()
         .name("sglink-lan-listener".to_string())
         .spawn(move || {
@@ -273,7 +303,7 @@ pub fn spawn_lan_listener(
                     return;
                 }
             };
-            runtime.block_on(run_lan_listener(code_rx, &device_id, &state, &log));
+            runtime.block_on(run_lan_listener(config_rx, &device_id, &state, &log));
         });
     if let Err(error) = spawned {
         crate::log_warn!("[LAN] 启动局域网监听线程失败：{error}");
@@ -282,35 +312,40 @@ pub fn spawn_lan_listener(
 }
 
 async fn run_lan_listener<F: Fn(String)>(
-    mut code_rx: tokio::sync::watch::Receiver<String>,
+    mut config_rx: tokio::sync::watch::Receiver<LanListenConfig>,
     device_id: &str,
     state: &RemoteFlowState,
     log: &F,
 ) {
     loop {
-        let code = code_rx.borrow_and_update().clone();
-        let listener =
-            match LanListener::bind(LAN_LISTEN_ADDR, code, device_id, LAN_DEVICE_NAME).await {
-                Ok(listener) => listener,
-                Err(error) => {
-                    log(format!(
-                        "[LAN] 监听 {LAN_LISTEN_ADDR} 失败：{error}；{} 秒后重试（不影响 ID 信令）",
-                        LAN_LISTEN_RETRY.as_secs()
-                    ));
-                    tokio::select! {
-                        _ = tokio::time::sleep(LAN_LISTEN_RETRY) => {}
-                        changed = code_rx.changed() => {
-                            if changed.is_err() {
-                                return;
-                            }
+        let config = config_rx.borrow_and_update().clone();
+        let listener = match LanListener::bind(
+            &config.addr,
+            config.code.clone(),
+            device_id,
+            LAN_DEVICE_NAME,
+        )
+        .await
+        {
+            Ok(listener) => listener,
+            Err(error) => {
+                log(format!(
+                    "[LAN] 监听 {} 失败：{error}；{} 秒后重试（不影响 ID 信令）",
+                    config.addr,
+                    LAN_LISTEN_RETRY.as_secs()
+                ));
+                tokio::select! {
+                    _ = tokio::time::sleep(LAN_LISTEN_RETRY) => {}
+                    changed = config_rx.changed() => {
+                        if changed.is_err() {
+                            return;
                         }
                     }
-                    continue;
                 }
-            };
-        log(format!(
-            "[LAN] 正在监听 {LAN_LISTEN_ADDR}（6 位连接码握手）"
-        ));
+                continue;
+            }
+        };
+        log(format!("[LAN] 正在监听 {}（6 位连接码握手）", config.addr));
         loop {
             tokio::select! {
                 accepted = listener.accept() => match accepted {
@@ -323,7 +358,8 @@ async fn run_lan_listener<F: Fn(String)>(
                         remote_session::run_host_session(connection, &peer_id, log).await;
                         state.mark_host_disconnected();
                         log(format!(
-                            "[LAN] 与 {peer_id} 的局域网会话结束，继续监听 {LAN_LISTEN_ADDR}"
+                            "[LAN] 与 {peer_id} 的局域网会话结束，继续监听 {}",
+                            config.addr
                         ));
                     }
                     Err(error) => {
@@ -335,11 +371,11 @@ async fn run_lan_listener<F: Fn(String)>(
                         break;
                     }
                 },
-                changed = code_rx.changed() => {
+                changed = config_rx.changed() => {
                     if changed.is_err() {
                         return;
                     }
-                    log("[LAN] 连接码已更新，重新绑定监听".to_string());
+                    log("[LAN] 监听配置已更新，重新绑定监听".to_string());
                     break;
                 }
             }
@@ -610,14 +646,50 @@ impl RemoteFlowState {
 ///
 /// 这是旧 `LinkService::register_to_server` / `spawn_registration_keepalive` 的替代：
 /// 旧实现走 `sglink-relay` 的 HTTP 目录，与新 Rust 服务器不兼容。
+/// 被控端在线保活句柄：改固定密码 / 临时密码 / LAN 端口后立即重连信令并重新注册
+/// （`FlowConfig` 不可变，只有重建 client 才能让新配置生效）。
+#[derive(Debug, Clone)]
+pub struct PresenceHandle {
+    fixed_tx: tokio::sync::watch::Sender<String>,
+    temp_tx: tokio::sync::watch::Sender<String>,
+    port_tx: tokio::sync::watch::Sender<u16>,
+}
+
+impl PresenceHandle {
+    /// 更新固定密码（`access.code`）。
+    pub fn update_code(&self, code: &str) {
+        let _ = self.fixed_tx.send_replace(code.to_string());
+    }
+
+    /// 更新临时密码（`access.temp`）。
+    pub fn update_temp_code(&self, code: &str) {
+        let _ = self.temp_tx.send_replace(code.to_string());
+    }
+
+    /// 更新 LAN 监听端口（`lan_candidate` 里通告的端口，须与监听器 bind 的端口一致）。
+    pub fn update_lan_port(&self, port: u16) {
+        let _ = self.port_tx.send_replace(port);
+    }
+}
+
 pub fn spawn_presence(
     server: String,
     device_id: String,
     connection_code: String,
+    temp_code: String,
+    lan_port: u16,
     state: RemoteFlowState,
     log: impl Fn(String) + Send + 'static,
-) -> std::thread::JoinHandle<()> {
-    std::thread::Builder::new()
+) -> PresenceHandle {
+    let (fixed_tx, mut fixed_rx) = tokio::sync::watch::channel(connection_code.clone());
+    let (temp_tx, mut temp_rx) = tokio::sync::watch::channel(temp_code.clone());
+    let (port_tx, mut port_rx) = tokio::sync::watch::channel(lan_port);
+    let handle = PresenceHandle {
+        fixed_tx,
+        temp_tx,
+        port_tx,
+    };
+    let spawned = std::thread::Builder::new()
         .name("sglink-presence".to_string())
         .spawn(move || {
             let runtime = match tokio::runtime::Builder::new_current_thread()
@@ -631,46 +703,83 @@ pub fn spawn_presence(
                 }
             };
             loop {
-                match runtime.block_on(run_presence(
-                    &server,
-                    &device_id,
-                    &connection_code,
-                    &state,
-                    &log,
-                )) {
-                    Ok(()) => log(format!(
-                        "[信令] 与服务器 {server} 的连接已断开，{} 秒后重试",
-                        PRESENCE_RETRY.as_secs()
-                    )),
+                // 每次重连都取最新配置（用户可能在设置里改了端口 / 刷新了密码）。
+                let fixed_code = fixed_rx.borrow_and_update().clone();
+                let temp_code = temp_rx.borrow_and_update().clone();
+                let lan_port = *port_rx.borrow_and_update();
+                let live = PresenceLive {
+                    connection_code: &fixed_code,
+                    temp_code: &temp_code,
+                    lan_port,
+                    fixed_rx: &fixed_rx,
+                    temp_rx: &temp_rx,
+                    port_rx: &port_rx,
+                };
+                match runtime.block_on(run_presence(&server, &device_id, &live, &state, &log)) {
+                    Ok(()) => {}
                     Err(error) => log(format!(
                         "[信令] 注册/保持在线失败（{server}）：{error}；{} 秒后重试",
                         PRESENCE_RETRY.as_secs()
                     )),
                 }
+                // 配置在本次连接期间被改过：立即用新配置重连（不额外等 5 秒）。
+                let config_changed = fixed_rx.has_changed().unwrap_or(false)
+                    || temp_rx.has_changed().unwrap_or(false)
+                    || port_rx.has_changed().unwrap_or(false);
+                if config_changed {
+                    log("[信令] 连接码 / LAN 端口已更新，立即重连信令并重新注册".to_string());
+                    continue;
+                }
+                log(format!(
+                    "[信令] 与服务器 {server} 的连接已断开，{} 秒后重试",
+                    PRESENCE_RETRY.as_secs()
+                ));
                 std::thread::sleep(PRESENCE_RETRY);
             }
-        })
-        .unwrap_or_else(|error| {
-            // 线程创建失败时没有后台任务可跑；返回一个立即结束的句柄。
-            crate::log_warn!("[信令] 启动在线保活线程失败：{error}");
-            std::thread::spawn(|| {})
-        })
+        });
+    if let Err(error) = spawned {
+        // 线程创建失败时没有后台任务可跑；句柄仍可返回（更新只会改 watch 值，无人消费）。
+        crate::log_warn!("[信令] 启动在线保活线程失败：{error}");
+    }
+    handle
+}
+
+/// 被控端 presence 的「可热更新」配置：固定密码 / 临时密码 / LAN 监听端口，
+/// 以及 UI 改配置后用于感知变化的 watch 接收端（`has_changed`）。
+struct PresenceLive<'a> {
+    connection_code: &'a str,
+    temp_code: &'a str,
+    lan_port: u16,
+    fixed_rx: &'a tokio::sync::watch::Receiver<String>,
+    temp_rx: &'a tokio::sync::watch::Receiver<String>,
+    port_rx: &'a tokio::sync::watch::Receiver<u16>,
 }
 
 async fn run_presence<F: Fn(String)>(
     server: &str,
     device_id: &str,
-    connection_code: &str,
+    live: &PresenceLive<'_>,
     state: &RemoteFlowState,
     log: &F,
 ) -> Result<(), FlowError> {
-    let config = sglink_flow::FlowConfig::default().with_connection_code(connection_code);
+    // 被控端流认证接受「固定密码」或「临时密码」；`lan_listen_port` 与 LAN 监听器
+    // 实际绑定的端口同值（lan_candidate 里通告的端口；不设会回默认 9587）。
+    let config = sglink_flow::FlowConfig::default()
+        .with_connection_codes([live.connection_code, live.temp_code])
+        .with_lan_listen_port(live.lan_port);
     let mut client = Endpoint::new(server, device_id)
         .with_config(config)
         .connect()
         .await?;
     log(format!("[信令] 已注册在线：{device_id} @ {server}"));
     let mut last_ping = Instant::now();
+    // 配置（固定密码 / 临时密码 / LAN 端口）在本次连接期间被改过 → 结束本轮，
+    // 让外层用新的 `FlowConfig` 立即重连 / 重新注册。
+    let config_changed = || {
+        live.fixed_rx.has_changed().unwrap_or(false)
+            || live.temp_rx.has_changed().unwrap_or(false)
+            || live.port_rx.has_changed().unwrap_or(false)
+    };
     loop {
         match client.accept_incoming(INCOMING_POLL).await {
             Ok(Some(incoming)) => {
@@ -698,12 +807,18 @@ async fn run_presence<F: Fn(String)>(
                 }
                 state.mark_host_disconnected();
                 last_ping = Instant::now();
+                if config_changed() {
+                    return Ok(());
+                }
             }
             Ok(None) => {
                 // 空闲时定期 ping，保持 NAT/代理映射；失败则走重连。
                 if last_ping.elapsed() >= PRESENCE_POLL {
                     client.signal_client().lock().await.ping().await?;
                     last_ping = Instant::now();
+                }
+                if config_changed() {
+                    return Ok(());
                 }
             }
             // 信令/链接层断开：结束本轮，外层重连并重新 register。
@@ -712,6 +827,9 @@ async fn run_presence<F: Fn(String)>(
             Err(error) => {
                 log(format!("[被控] 接受入站连接失败：{error}；继续等待"));
                 tokio::time::sleep(Duration::from_millis(500)).await;
+                if config_changed() {
+                    return Ok(());
+                }
             }
         }
     }
@@ -999,13 +1117,30 @@ mod tests {
 
     #[test]
     fn lan_listener_handle_updates_the_code_for_rebinding() {
-        let (tx, mut rx) = tokio::sync::watch::channel("ABCDEF".to_string());
-        assert_eq!(*rx.borrow_and_update(), "ABCDEF");
-        let handle = LanListenerHandle { code_tx: tx };
+        let (tx, mut rx) = tokio::sync::watch::channel(LanListenConfig {
+            code: "ABCDEF".to_string(),
+            addr: "0.0.0.0:9587".to_string(),
+        });
+        assert_eq!(rx.borrow_and_update().code, "ABCDEF");
+        let handle = LanListenerHandle { config_tx: tx };
         handle.update_code("GHJKLM");
         assert!(rx.has_changed().unwrap_or(false));
-        assert_eq!(*rx.borrow_and_update(), "GHJKLM");
+        assert_eq!(rx.borrow_and_update().code, "GHJKLM");
         assert!(!rx.has_changed().unwrap_or(true));
+
+        handle.update_listen("192.168.1.20:9600");
+        assert!(rx.has_changed().unwrap_or(false));
+        let config = rx.borrow_and_update().clone();
+        assert_eq!(config.code, "GHJKLM", "换监听地址不应改变连接码");
+        assert_eq!(config.addr, "192.168.1.20:9600");
+        assert!(!rx.has_changed().unwrap_or(true));
+    }
+
+    #[test]
+    fn lan_listen_addr_defaults_to_all_interfaces_and_accepts_a_specific_ip() {
+        assert_eq!(lan_listen_addr("", 9587), "0.0.0.0:9587");
+        assert_eq!(lan_listen_addr("  ", 9600), "0.0.0.0:9600");
+        assert_eq!(lan_listen_addr("192.168.1.20", 9587), "192.168.1.20:9587");
     }
 
     #[test]
@@ -1086,6 +1221,7 @@ mod tests {
             server_address: "wss://relay.example.com:9585".to_string(),
             connect_mode: ConnectMode::RelayOnly,
             p2p_timeout_secs: 30,
+            ..NetworkSettings::default()
         };
         let prefs = FlowPrefs::from(&settings);
         assert_eq!(prefs.connect_mode, ConnectMode::RelayOnly);

@@ -1,3 +1,28 @@
+## [Unreleased] — 2026-12-29：v0.2.0 收口（远程页 v2 / 局域网 L1 直连 / 账号登录）
+
+### Added
+- **局域网 L1 直连**（`sglink-flow`）：`Level::LanDirect` 实现。控制端 `/ws` 发 `lan_candidate_request` → 对端回
+  `lan_candidate`（本机 LAN IPv4 列表 + 端口）→ 控制端对候选 `lan_connect`（9587/TCP + 6 位连接码）；失败按原 L2→L3→L4 回落。
+  新增 `lan_local_ipv4_addresses()`（多网卡枚举/过滤/排序）、`FlowConfig::with_lan_listen_port` / `with_lan_candidate_ips`。
+- **固定密码 + 临时密码**：`FlowConfig::with_connection_codes([fixed, temp])`；`access.code`（固定、可编辑）与
+  `access.temp`（临时、刷新即换）任一通过认证。
+- **远程页 v2**（Slint）：本机 ID 复制；密码 固定/临时 切换、复制、隐藏/查看、刷新、编辑（弹层，固定码可自定义）；
+  「仅观看」开关（`only_view` 持久化 + `FlowInputChannel::set_only_view`）；近期连接来自真实设备档案，点击卡片直接带出目标连接；
+  IP 连接：**多网卡列表**（`lan_ifaces.rs`）切换监听 IP、**修改监听端口**（`settings.json` 的 `lan_port` / `lan_listen_ip`）。
+- **账号登录**（`sglink-ui/src/account.rs`）：`POST /api/auth/register|login`、`GET /api/auth/me`、`POST /api/auth/logout`、
+  `GET /api/devices`；token 存 `account.json`（0600），登录后 `POST /api/devices` 上报本机；账号页（page 4）真实登录/注册表单 +
+  「我的设备（账号）」列表（刷新 / 连接 / 退出登录）。
+
+### Changed
+- `sglink-server` v0.7.0：管理台 7 页 + 登录（Cookie+CSRF）/ 新 API；Web 客户端改版 v1；镜像 v0.7.0 已部署。
+- 客户端 v0.1.3 → v0.1.5：会话诊断日志（等待首帧/收到首帧/会话结束）、被控端「断开被控」按钮、远程画面窗口改为「电脑被控端」界面
+  （真实链路/分辨率/fps/渲染耗时，去掉手机镜像占位），画面区点击映射到远程画面（contain 留边换算）。
+- 文档：`docs/ai/计划-v9-收口.md`（本计划）；`docs/dev/近期变更.md` 2026-12-29 条目。
+
+### Fixed
+- `sglink-ui` 单元测试：HTTP mock 读完整请求体（修偶发 `Invalid argument (os error 22)`）；`lan_ifaces` fixture 空白；近期连接 id 小写断言。
+- 已知未解：TURN Allocate 公网 401（coturn 4.19.2 `stateless-nonce`，计划 §43 待办）；键盘输入到电脑被控端未做。
+
 ## [Unreleased] — 2026-12-28：服务端 v0.6.0 单容器 / 安装包 v0.1.2 / docs 四类重组
 
 ### Changed / Added

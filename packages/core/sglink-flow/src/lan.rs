@@ -20,11 +20,13 @@
 //! 卡住 `accept` 循环）。`LanListener::accept` 在一次握手失败（错码等）后会继续
 //! 等待下一个入站连接，而不是返回错误。
 
-use std::net::SocketAddr;
+use std::collections::HashSet;
+use std::net::{IpAddr, Ipv4Addr, SocketAddr};
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::Duration;
 
+use serde_json::{Value, json};
 use sglink_interconnect::channel::{ChannelError, Link};
 use sglink_interconnect::{InterconnectHello, LinkRole};
 use tokio::io::{AsyncReadExt, AsyncWriteExt};
@@ -32,6 +34,7 @@ use tokio::net::tcp::{OwnedReadHalf, OwnedWriteHalf};
 use tokio::net::{TcpListener, TcpStream};
 use tokio::sync::Mutex;
 
+use crate::config::DEFAULT_LAN_PORT;
 use crate::connection::{Connection, Message};
 use crate::error::FlowError;
 
@@ -45,6 +48,218 @@ pub const LAN_MAX_FRAME: usize = 16 * 1024 * 1024;
 pub const LAN_HANDSHAKE_TIMEOUT: Duration = Duration::from_secs(5);
 /// `lan_connect` 的 TCP 建连超时。
 pub const LAN_CONNECT_TIMEOUT: Duration = Duration::from_secs(3);
+
+/// L1 信令：控制端请求对端通告局域网候选的 `signal.data.type`。
+///
+/// 载荷只有 `{"type":"lan_candidate_request"}`；对端用 [`LAN_CANDIDATE_TYPE`] 回复。
+pub const LAN_CANDIDATE_REQUEST_TYPE: &str = "lan_candidate_request";
+/// L1 信令：被控端回复的局域网候选 `signal.data.type`（见 [`LanCandidate`]）。
+pub const LAN_CANDIDATE_TYPE: &str = "lan_candidate";
+/// `lan_candidate.ips` 最多接受的候选数（防止异常 / 恶意信令触发大量拨号）。
+pub const LAN_MAX_CANDIDATES: usize = 16;
+
+/// `lan_candidate` 信令的载荷：对端的本机 LAN IPv4 列表 + `LanListener` 监听端口。
+///
+/// JSON 形状（`signal.data`）：
+///
+/// ```json
+/// {"type":"lan_candidate","device_id":"bob","ips":["192.168.1.20","10.0.0.8"],"port":9587}
+/// ```
+///
+/// - `device_id` 可缺省（信令本身的 `from` 就是发送方）；存在时应与 `from` 一致。
+/// - `ips` 必须存在（可为空数组：对端没有可用的 LAN IPv4，控制端应立即失败回落）。
+/// - `port` 可缺省（默认 [`DEFAULT_LAN_PORT`] = 9587）。
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct LanCandidate {
+    /// 发送方的 device_id（可选；若存在应与信令 `from` 一致）。
+    pub device_id: Option<String>,
+    /// 本机 LAN IPv4 候选（按优先级排序；空 = 对端没有可用 LAN 地址）。
+    pub ips: Vec<IpAddr>,
+    /// 对端 `LanListener` 的监听端口（默认 9587）。
+    pub port: u16,
+}
+
+impl LanCandidate {
+    /// 构造一条候选通告。
+    pub fn new(device_id: Option<String>, ips: Vec<IpAddr>, port: u16) -> Self {
+        Self {
+            device_id,
+            ips,
+            port,
+        }
+    }
+
+    /// 序列化为 `signal.data`（`{"type":"lan_candidate","device_id":…,"ips":[…],"port":…}`）。
+    pub fn to_json(&self) -> Value {
+        let mut data = json!({
+            "type": LAN_CANDIDATE_TYPE,
+            "ips": self.ips.iter().map(IpAddr::to_string).collect::<Vec<_>>(),
+            "port": self.port,
+        });
+        if let Some(device_id) = &self.device_id {
+            data["device_id"] = json!(device_id);
+        }
+        data
+    }
+
+    /// 从 `signal.data` 解析候选。
+    ///
+    /// `None` = 不是 `lan_candidate` / 缺 `ips` 数组 / 端口不是合法 `u16`（0 也非法）。
+    /// 单条 IP 不合法（非 IPv4 字符串）会被跳过；最多保留 [`LAN_MAX_CANDIDATES`] 条并去重。
+    pub fn parse(data: &Value) -> Option<Self> {
+        let object = data.as_object()?;
+        if object.get("type").and_then(Value::as_str) != Some(LAN_CANDIDATE_TYPE) {
+            return None;
+        }
+        let raw_ips = object.get("ips")?.as_array()?;
+        let mut ips = Vec::new();
+        for raw in raw_ips {
+            if ips.len() >= LAN_MAX_CANDIDATES {
+                break;
+            }
+            let Some(text) = raw.as_str() else {
+                continue;
+            };
+            let Ok(ipv4) = text.trim().parse::<Ipv4Addr>() else {
+                continue;
+            };
+            let ip = IpAddr::V4(ipv4);
+            if !ips.contains(&ip) {
+                ips.push(ip);
+            }
+        }
+        let port = match object.get("port") {
+            None | Some(Value::Null) => DEFAULT_LAN_PORT,
+            Some(value) => {
+                let port = value.as_u64()?;
+                if port == 0 || port > u64::from(u16::MAX) {
+                    return None;
+                }
+                port as u16
+            }
+        };
+        let device_id = match object.get("device_id") {
+            None | Some(Value::Null) => None,
+            Some(value) => Some(value.as_str()?.to_string()),
+        };
+        Some(Self {
+            device_id,
+            ips,
+            port,
+        })
+    }
+
+    /// 候选的可拨号 `ip:port` 列表（最多 [`LAN_MAX_CANDIDATES`] 条）。
+    pub fn socket_addrs(&self) -> Vec<SocketAddr> {
+        self.ips
+            .iter()
+            .take(LAN_MAX_CANDIDATES)
+            .map(|ip| SocketAddr::new(*ip, self.port))
+            .collect()
+    }
+}
+
+/// `signal.data` 是否为控制端发来的 `lan_candidate_request`。
+pub fn is_lan_candidate_request(data: &Value) -> bool {
+    data.get("type").and_then(Value::as_str) == Some(LAN_CANDIDATE_REQUEST_TYPE)
+}
+
+/// 枚举本机可作 L1 候选的 **LAN IPv4** 地址。
+///
+/// 通过 `getifaddrs(3)` 读取所有 UP、非 loopback 接口的 `AF_INET` 地址；过滤
+/// loopback / link-local（169.254/16）/ 未指定 / 广播 / 组播，去重，私网
+/// （10/8、172.16/12、192.168/16）优先排序。非 Unix 平台返回空列表。
+///
+/// 注意：可能包含 VPN / TUN 等虚拟接口的私网地址（macOS 的 `utun` 常带 IPv4）。
+/// 控制端会对所有候选**并行**拨号，只有真正完成 6 位连接码握手的那个会成功；
+/// 不可达的候选由 TCP 失败或 L1 总超时兜底，不影响随后回落 L2。
+pub fn lan_local_ipv4_addresses() -> Vec<IpAddr> {
+    #[cfg(unix)]
+    {
+        normalize_lan_ipv4(collect_unix_ipv4_addresses())
+    }
+    #[cfg(not(unix))]
+    {
+        Vec::new()
+    }
+}
+
+/// 纯函数：过滤不可作 LAN 候选的 IPv4，去重，私网优先，组内按数值升序。
+pub(crate) fn normalize_lan_ipv4(addresses: impl IntoIterator<Item = Ipv4Addr>) -> Vec<IpAddr> {
+    let mut seen = HashSet::new();
+    let mut private = Vec::new();
+    let mut other = Vec::new();
+    for ip in addresses {
+        if !is_usable_lan_ipv4(ip) || !seen.insert(ip) {
+            continue;
+        }
+        if ip.is_private() {
+            private.push(ip);
+        } else {
+            other.push(ip);
+        }
+    }
+    private.sort_unstable();
+    other.sort_unstable();
+    private.into_iter().chain(other).map(IpAddr::V4).collect()
+}
+
+/// 去掉重复地址（保持原有顺序；不过滤 loopback，供测试 / 手动覆盖使用）。
+pub(crate) fn dedup_ip_addrs(addresses: impl IntoIterator<Item = IpAddr>) -> Vec<IpAddr> {
+    let mut seen = HashSet::new();
+    addresses
+        .into_iter()
+        .filter(|ip| seen.insert(*ip))
+        .collect()
+}
+
+fn is_usable_lan_ipv4(ip: Ipv4Addr) -> bool {
+    !(ip.is_loopback()
+        || ip.is_link_local()
+        || ip.is_unspecified()
+        || ip.is_broadcast()
+        || ip.is_multicast())
+}
+
+/// `getifaddrs(3)`：收集 UP、非 loopback 接口的 IPv4 地址。
+#[cfg(unix)]
+#[allow(unsafe_code)]
+fn collect_unix_ipv4_addresses() -> Vec<Ipv4Addr> {
+    use std::ptr;
+
+    let mut head: *mut libc::ifaddrs = ptr::null_mut();
+    // SAFETY: `getifaddrs` writes a linked-list head into `head` on success. On failure it
+    // leaves `head` unspecified, so it is only read when the return value is 0.
+    if unsafe { libc::getifaddrs(&mut head) } != 0 || head.is_null() {
+        return Vec::new();
+    }
+
+    let mut addresses = Vec::new();
+    let mut current = head;
+    while !current.is_null() {
+        // SAFETY: `current` is a node of the list returned by `getifaddrs`, valid until
+        // `freeifaddrs`; `ifa_next` is either null or another such node.
+        let interface = unsafe { &*current };
+        let flags = interface.ifa_flags as u32;
+        let is_up = flags & (libc::IFF_UP as u32) != 0;
+        let is_loopback = flags & (libc::IFF_LOOPBACK as u32) != 0;
+        // SAFETY: `ifa_addr` is null or points to a valid `sockaddr` for this entry.
+        if is_up && !is_loopback && !interface.ifa_addr.is_null() {
+            // SAFETY: non-null `ifa_addr` points to a valid `sockaddr`.
+            let address = unsafe { &*interface.ifa_addr };
+            if i32::from(address.sa_family) == libc::AF_INET {
+                // SAFETY: the family is `AF_INET`, so the pointer is a `sockaddr_in`.
+                let socket_address = unsafe { &*(interface.ifa_addr as *const libc::sockaddr_in) };
+                let octets = socket_address.sin_addr.s_addr.to_ne_bytes();
+                addresses.push(Ipv4Addr::new(octets[0], octets[1], octets[2], octets[3]));
+            }
+        }
+        current = interface.ifa_next;
+    }
+    // SAFETY: `head` is the list returned by a successful `getifaddrs` call.
+    unsafe { libc::freeifaddrs(head) };
+    addresses
+}
 
 /// 一条已认证的 L1 局域网直连（`Connection::Lan` 的载荷）。
 #[derive(Debug)]
@@ -291,6 +506,10 @@ async fn handshake(
     std_stream.set_nonblocking(false).map_err(FlowError::Io)?;
     let join = tokio::task::spawn_blocking(move || {
         let mut std_stream = std_stream;
+        // 即使外层 future 被 L1 整级预算取消（JoinHandle 被 drop），阻塞握手本身也要在
+        // `LAN_HANDSHAKE_TIMEOUT` 内结束，否则该 blocking 线程会一直卡在 read 上。
+        let _ = std_stream.set_read_timeout(Some(LAN_HANDSHAKE_TIMEOUT));
+        let _ = std_stream.set_write_timeout(Some(LAN_HANDSHAKE_TIMEOUT));
         let result = if responder {
             Link::handshake_responder_with_code(&mut std_stream, &hello, &code)
         } else {
@@ -336,4 +555,182 @@ fn _assert_send_sync() {
     assert_send_sync::<LanListener>();
     assert_send_sync::<LanConnection>();
     let _ = Arc::new(());
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn normalize_lan_ipv4_filters_loopback_link_local_and_dedups() {
+        let addresses = [
+            Ipv4Addr::new(127, 0, 0, 1),
+            Ipv4Addr::new(169, 254, 1, 1),
+            Ipv4Addr::new(0, 0, 0, 0),
+            Ipv4Addr::new(255, 255, 255, 255),
+            Ipv4Addr::new(224, 0, 0, 1),
+            Ipv4Addr::new(192, 168, 1, 20),
+            Ipv4Addr::new(10, 0, 0, 8),
+            Ipv4Addr::new(172, 16, 0, 3),
+            Ipv4Addr::new(192, 168, 1, 20),
+            Ipv4Addr::new(8, 8, 8, 8),
+            Ipv4Addr::new(172, 15, 0, 1),
+            Ipv4Addr::new(203, 0, 113, 7),
+        ];
+        let normalized = normalize_lan_ipv4(addresses);
+        assert_eq!(
+            normalized,
+            vec![
+                IpAddr::V4(Ipv4Addr::new(10, 0, 0, 8)),
+                IpAddr::V4(Ipv4Addr::new(172, 16, 0, 3)),
+                IpAddr::V4(Ipv4Addr::new(192, 168, 1, 20)),
+                IpAddr::V4(Ipv4Addr::new(8, 8, 8, 8)),
+                IpAddr::V4(Ipv4Addr::new(172, 15, 0, 1)),
+                IpAddr::V4(Ipv4Addr::new(203, 0, 113, 7)),
+            ],
+            "private IPv4 first (sorted), then other public IPv4; loopback/link-local/etc filtered"
+        );
+    }
+
+    #[test]
+    fn normalize_lan_ipv4_handles_empty_and_boundaries() {
+        assert!(normalize_lan_ipv4([]).is_empty());
+        assert_eq!(
+            normalize_lan_ipv4([Ipv4Addr::new(192, 168, 1, 9), Ipv4Addr::new(192, 168, 1, 2)]),
+            vec![
+                IpAddr::V4(Ipv4Addr::new(192, 168, 1, 2)),
+                IpAddr::V4(Ipv4Addr::new(192, 168, 1, 9)),
+            ]
+        );
+        // 172.16-31 是私网，172.15 / 172.32 不是。
+        assert_eq!(
+            normalize_lan_ipv4([
+                Ipv4Addr::new(172, 32, 0, 1),
+                Ipv4Addr::new(172, 31, 255, 255),
+                Ipv4Addr::new(172, 15, 0, 1),
+            ]),
+            vec![
+                IpAddr::V4(Ipv4Addr::new(172, 31, 255, 255)),
+                IpAddr::V4(Ipv4Addr::new(172, 15, 0, 1)),
+                IpAddr::V4(Ipv4Addr::new(172, 32, 0, 1)),
+            ]
+        );
+    }
+
+    #[test]
+    fn dedup_ip_addrs_keeps_order_and_loopback() {
+        let v4 = IpAddr::V4(Ipv4Addr::LOCALHOST);
+        let v6 = IpAddr::V6(std::net::Ipv6Addr::LOCALHOST);
+        assert_eq!(
+            dedup_ip_addrs([v4, v6, v4, IpAddr::V4(Ipv4Addr::new(10, 0, 0, 2))]),
+            vec![v4, v6, IpAddr::V4(Ipv4Addr::new(10, 0, 0, 2))]
+        );
+    }
+
+    #[test]
+    fn lan_candidate_roundtrips_and_serializes_type() {
+        let candidate = LanCandidate::new(
+            Some("bob".to_string()),
+            vec![
+                IpAddr::V4(Ipv4Addr::new(192, 168, 1, 20)),
+                IpAddr::V4(Ipv4Addr::new(10, 0, 0, 8)),
+            ],
+            9587,
+        );
+        let json = candidate.to_json();
+        assert_eq!(json["type"], json!(LAN_CANDIDATE_TYPE));
+        assert_eq!(json["device_id"], json!("bob"));
+        assert_eq!(json["ips"], json!(["192.168.1.20", "10.0.0.8"]));
+        assert_eq!(json["port"], json!(9587));
+        assert_eq!(LanCandidate::parse(&json), Some(candidate.clone()));
+        assert_eq!(
+            candidate.socket_addrs(),
+            vec![
+                "192.168.1.20:9587".parse::<SocketAddr>().unwrap(),
+                "10.0.0.8:9587".parse::<SocketAddr>().unwrap(),
+            ]
+        );
+    }
+
+    #[test]
+    fn lan_candidate_parse_defaults_port_and_skips_bad_addresses() {
+        let parsed = LanCandidate::parse(&json!({
+            "type": "lan_candidate",
+            "ips": ["192.168.1.2", "not-an-ip", "::1", " 10.0.0.3 ", 42],
+        }))
+        .expect("candidate");
+        assert_eq!(parsed.device_id, None);
+        assert_eq!(parsed.port, DEFAULT_LAN_PORT);
+        assert_eq!(
+            parsed.ips,
+            vec![
+                IpAddr::V4(Ipv4Addr::new(192, 168, 1, 2)),
+                IpAddr::V4(Ipv4Addr::new(10, 0, 0, 3)),
+            ]
+        );
+
+        // 空列表是合法通告（对端没有可用 LAN 地址 → 控制端快速失败回落）。
+        let empty = LanCandidate::parse(&json!({"type": "lan_candidate", "ips": []})).unwrap();
+        assert!(empty.ips.is_empty());
+        assert!(empty.socket_addrs().is_empty());
+    }
+
+    #[test]
+    fn lan_candidate_parse_rejects_malformed_payloads() {
+        for bad in [
+            json!({"type": "relay_token", "ips": ["192.168.1.2"]}),
+            json!({"type": "lan_candidate"}),
+            json!({"type": "lan_candidate", "ips": "192.168.1.2"}),
+            json!({"type": "lan_candidate", "ips": [], "port": 0}),
+            json!({"type": "lan_candidate", "ips": [], "port": 70000}),
+            json!({"type": "lan_candidate", "ips": [], "port": "9587"}),
+            json!({"type": "lan_candidate", "ips": [], "device_id": 42}),
+            json!("lan_candidate"),
+        ] {
+            assert_eq!(LanCandidate::parse(&bad), None, "{bad}");
+        }
+    }
+
+    #[test]
+    fn lan_candidate_parse_caps_the_address_count() {
+        let raw_ips: Vec<String> = (1..=40).map(|last| format!("10.0.0.{last}")).collect();
+        let parsed = LanCandidate::parse(&json!({"type": "lan_candidate", "ips": raw_ips}))
+            .expect("candidate");
+        assert_eq!(parsed.ips.len(), LAN_MAX_CANDIDATES);
+        assert_eq!(parsed.socket_addrs().len(), LAN_MAX_CANDIDATES);
+    }
+
+    #[test]
+    fn lan_candidate_request_detection_only_matches_the_request_type() {
+        assert!(is_lan_candidate_request(
+            &json!({"type": "lan_candidate_request"})
+        ));
+        assert!(!is_lan_candidate_request(
+            &json!({"type": "lan_candidate", "ips": []})
+        ));
+        assert!(!is_lan_candidate_request(
+            &json!({"type": "rtc_offer", "sdp": "v=0"})
+        ));
+        assert!(!is_lan_candidate_request(&json!("lan_candidate_request")));
+        assert_eq!(
+            LanCandidate::parse(&json!({"type": "lan_candidate_request"})),
+            None
+        );
+    }
+
+    #[test]
+    fn local_lan_ipv4_addresses_are_filtered() {
+        let addresses = lan_local_ipv4_addresses();
+        for ip in &addresses {
+            let IpAddr::V4(v4) = ip else {
+                panic!("only IPv4 candidates are advertised: {ip}");
+            };
+            assert!(!v4.is_loopback(), "loopback must be filtered: {ip}");
+            assert!(!v4.is_link_local(), "link-local must be filtered: {ip}");
+        }
+        let mut unique = addresses.clone();
+        unique.sort_unstable();
+        unique.dedup();
+        assert_eq!(unique.len(), addresses.len(), "duplicates: {addresses:?}");
+    }
 }

@@ -258,6 +258,32 @@ impl DeviceArchive {
         }
     }
 
+    /// 「近期连接」卡片的数据：只含**连接过**（`last_connected` 非空）的设备，
+    /// 按最近连接时间倒序，最多 `limit` 条。没有连接记录 → 空（页面显示空态）。
+    ///
+    /// 新连接但不在档案里的设备由 [`Self::record_connection`] 自动补记录，
+    /// 因此这里能直接覆盖「近期连接」的需求，不需要另存一份历史。
+    pub fn recent(&self, now: u64, limit: usize) -> Vec<DeviceView> {
+        let store = self.lock();
+        let mut connected: Vec<&StoreRecord> = store
+            .list()
+            .into_iter()
+            .filter(|record| record.last_connected.is_some())
+            .collect();
+        connected.sort_by(|left, right| {
+            right
+                .last_connected
+                .unwrap_or(0)
+                .cmp(&left.last_connected.unwrap_or(0))
+                .then_with(|| left.id.cmp(&right.id))
+        });
+        connected
+            .into_iter()
+            .take(limit)
+            .map(|record| device_view(record, now))
+            .collect()
+    }
+
     /// 记录一次成功的连接：更新最近连接时间并原子保存。
     ///
     /// 设备不在档案中时由 [`DeviceStore::record_connection`] 自动补一条
@@ -860,6 +886,50 @@ mod tests {
         );
         assert_eq!(std::fs::read_to_string(&path).unwrap(), broken);
 
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn recent_returns_only_connected_devices_newest_first_without_fake_placeholders() {
+        let dir = temp_dir("recent");
+        let archive = DeviceArchive::load_from_dir(&dir);
+        assert!(
+            archive.recent(1_800_000_000, 3).is_empty(),
+            "空档案的近期连接必须为空（界面显示空态，不注入占位数据）"
+        );
+
+        let _store = seeded_store(&dir);
+        let archive = DeviceArchive::load_from_dir(&dir);
+        let recent = archive.recent(1_800_000_000, 3);
+        assert_eq!(recent.len(), 3, "最多返回 limit 条");
+        assert_eq!(
+            recent
+                .iter()
+                .map(|item| item.name.as_str())
+                .collect::<Vec<_>>(),
+            vec!["我的手机 · Pixel 8", "办公室电脑", "MacBook Pro"],
+            "按最近连接时间倒序（从未连接的设备不出现）"
+        );
+        assert_eq!(recent[0].id, "621359144");
+        assert_eq!(recent[0].display_id, "621 359 144");
+        assert!(
+            !recent
+                .iter()
+                .any(|item| item.name == "备用手机" || item.name == "书房主机"),
+            "从未连接的设备不应出现在近期连接"
+        );
+
+        // 一次新连接（未知设备会自动补记录）→ 立刻排到最前。
+        archive
+            .record_connection("BD93603B6", 1_800_000_100)
+            .expect("record");
+        let recent = archive.recent(1_800_000_100, 3);
+        assert_eq!(
+            recent[0].id, "bd93603b6",
+            "档案里的 id 是 normalize 后的小写"
+        );
+        assert_eq!(recent[0].name, "bd93603b6", "未知设备以设备 ID 作为名称");
+        assert_eq!(recent.len(), 3);
         let _ = std::fs::remove_dir_all(&dir);
     }
 

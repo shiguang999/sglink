@@ -16,8 +16,11 @@ slint::include_modules!();
 
 use sglink_flow::{Connection, FlowClient};
 use sglink_stream::{ControllerSession, StreamError};
+use sglink_ui::account;
 use sglink_ui::devices::{self, DeviceArchive};
 use sglink_ui::frame;
+use sglink_ui::identity_store;
+use sglink_ui::lan_ifaces;
 use sglink_ui::link_service::{LinkService, local_lan_ip};
 use sglink_ui::logging;
 use sglink_ui::remote_flow::{self, FlowPrefs, FlowSessionToken, RemoteFlowState};
@@ -27,6 +30,8 @@ use sglink_ui::video;
 use sglink_ui::{log_error, log_info, log_warn};
 use slint::Model as _;
 
+use std::path::PathBuf;
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
@@ -75,6 +80,23 @@ struct ConnectContext {
     devices: DeviceArchive,
     /// 当前生效的网络设置（`on_net_save` 写、连接时读；设置表单的草稿不直接参与连接）。
     network_settings: Arc<Mutex<NetworkSettings>>,
+    /// `settings.json` 的路径（仅观看 / LAN 端口 / 近期 IP 记录写回用）。
+    settings_path: PathBuf,
+}
+
+/// 账号登录/注册/设备列表的共享上下文（全部 HTTP 在后台线程里做，结果回 UI 线程）。
+#[derive(Clone)]
+struct AccountContext {
+    window: slint::Weak<MainWindow>,
+    /// 当前本地会话（`None` = 未登录）。
+    state: Arc<Mutex<Option<account::StoredAccount>>>,
+    /// `<config_dir>/account.json` 的路径。
+    path: PathBuf,
+    local_device_id: String,
+    local_device_name: String,
+    network_settings: Arc<Mutex<NetworkSettings>>,
+    /// 同一时刻只跑一个账号请求（登录 / 同步设备）。
+    busy: Arc<AtomicBool>,
 }
 
 fn main() -> Result<(), slint::PlatformError> {
@@ -161,6 +183,20 @@ fn main() -> Result<(), slint::PlatformError> {
             sglink_ui::identity_store::random_code()
         }
     };
+    // 临时密码：每次启动换新（`access.temp`），与固定密码相互独立；界面上可点「刷新」再换。
+    let temp_code = match identity_store::regenerate_temp_code(&config_dir) {
+        Ok(code) => {
+            log_info!(
+                "[身份] 已生成临时密码：{}（值不写日志）",
+                config_dir.join("access.temp").display()
+            );
+            code
+        }
+        Err(error) => {
+            log_warn!("[身份] 生成临时密码失败（{error}），本次使用内存中的临时码");
+            identity_store::random_code()
+        }
+    };
 
     // 「我的设备」本机档案：与 identity 同配置目录的 devices.json（支持
     // SGLINK_CONFIG_DIR）。只读加载：文件不存在 = 空档案（页面空态）；
@@ -176,12 +212,41 @@ fn main() -> Result<(), slint::PlatformError> {
     let window = MainWindow::new()?;
     window.set_local_id(short_id.as_str().into());
     window.set_local_password(access_code.as_str().into());
+    window.set_local_temp_password(temp_code.as_str().into());
     // 设置页显示日志目录（用户反馈问题时按此路径打包日志）。
     window.set_log_dir(logging::log_dir_label().into());
-    // IP 页「本机地址」：本机局域网 IP + L1 局域网直连固定端口 9587。
-    window.set_local_address(remote_flow::lan_local_address(&local_lan_ip()).into());
+    // 本机 IP 列表：真实枚举所有 IPv4 网卡（多个网卡都显示，不只是默认路由那一个）。
+    // 监听地址来自 settings.json：空 = 所有网卡（0.0.0.0），否则绑定到选中的网卡 IP。
+    let startup_settings = network_settings
+        .lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner)
+        .clone();
+    let interfaces = lan_ifaces::lan_interfaces();
+    let lan_ifaces_model: Vec<LanIface> = interfaces
+        .iter()
+        .map(|item| LanIface {
+            name: item.name.as_str().into(),
+            ip: item.ip.as_str().into(),
+        })
+        .collect();
+    window.set_lan_interfaces(std::rc::Rc::new(slint::VecModel::from(lan_ifaces_model)).into());
+    window.set_lan_selected_ip(startup_settings.lan_listen_ip.as_str().into());
+    window.set_lan_port_input(startup_settings.lan_port.to_string().into());
+    window.set_only_view(startup_settings.only_view);
+    // IP 页「本机地址」：选中的监听 IP（空则取第一个可用网卡）+ 监听端口。
+    let display_lan_ip = if startup_settings.lan_listen_ip.is_empty() {
+        interfaces
+            .first()
+            .map(|item| item.ip.clone())
+            .unwrap_or_else(local_lan_ip)
+    } else {
+        startup_settings.lan_listen_ip.clone()
+    };
+    window.set_local_address(format!("{display_lan_ip}:{}", startup_settings.lan_port).into());
     // 真实档案 → 「我的设备」模型（默认 全部 + 空搜索）。
     refresh_devices(&window, &device_archive);
+    // IP 连接页的真实近期地址（空 = 空态）。
+    refresh_lan_recent(&window, &startup_settings);
 
     // 旧的 LinkService（互联页 19222 / 聊天）与 flow 连接状态：提前创建，让
     // 「重新生成连接码」也能同步到 L1 LAN 监听器（见下）。
@@ -189,16 +254,45 @@ fn main() -> Result<(), slint::PlatformError> {
     // ID 模式的 flow 连接状态：定时刷新用它覆盖 LinkService 的 connected/transport，
     // 否则旧的 LinkService 快照会把 flow 连接状态每 400ms 覆盖回「未连接」。
     let remote_state = RemoteFlowState::new();
+    // 输入通道：仅观看状态先按 settings 初始化（会话建立前就生效）。
+    let flow_input = FlowInputChannel::new();
+    flow_input.set_only_view(startup_settings.only_view);
     // 被控端 L1 局域网监听（9587/TCP）：用本机连接码做握手，accept 后跑 HostSession。
     // 与 ID 信令 `spawn_presence` 是两个独立线程/循环，可并存；绑定失败只记日志并重试。
     let lan_listener = {
         let log_service = service.clone();
         remote_flow::spawn_lan_listener(
             access_code.clone(),
+            remote_flow::lan_listen_addr(
+                &startup_settings.lan_listen_ip,
+                startup_settings.lan_port,
+            ),
             local_device_id.clone(),
             remote_state.clone(),
             move |text| {
                 // 观测：被控端 LAN 监听 / 入站会话同时写文件日志（消息里没有连接码）。
+                log_info!("{text}");
+                log_service.log(text);
+            },
+        )
+    };
+
+    // 启动即用新 `/ws` 信令 `register(device_id)` 保持设备在线（取代旧 HTTP 目录注册；
+    // 旧的 register_to_server / spawn_registration_keepalive 走 sglink-relay 协议，
+    // 与新 Rust 服务器不兼容，已不再调用）。断线后由后台线程自动重连。
+    // 被控端认证接受「固定密码」或「临时密码」（L2/L3/L4；L1 仍只认固定密码）。
+    let presence = {
+        let log_service = service.clone();
+        log_info!("[信令] 启动在线保活与入站接入：{startup_server}（设备 ID {local_device_id}）");
+        remote_flow::spawn_presence(
+            startup_server.clone(),
+            local_device_id.clone(),
+            access_code.clone(),
+            temp_code.clone(),
+            startup_settings.lan_port,
+            remote_state.clone(),
+            move |text| {
+                // 观测：在线注册 / 入站接受 / 被控会话同时写文件日志（消息里没有连接码）。
                 log_info!("{text}");
                 log_service.log(text);
             },
@@ -210,20 +304,285 @@ fn main() -> Result<(), slint::PlatformError> {
         let window_weak = window.as_weak();
         let config_dir = config_dir.clone();
         let lan_listener = lan_listener.clone();
+        let presence = presence.clone();
         window.on_regenerate_code(move || {
             match sglink_ui::identity_store::regenerate_code(&config_dir) {
                 Ok(code) => {
                     // 被控端 LAN 监听用同一个连接码握手：重新生成后立即换码并重绑监听。
                     lan_listener.update_code(&code);
+                    // 信令入站认证（L2/L3/L4）的固定码同步更新（presence 立即重连）。
+                    presence.update_code(&code);
                     if let Some(ui) = window_weak.upgrade() {
                         ui.set_local_password(code.as_str().into());
-                        ui.set_remote_connect_result("已生成新的连接码（旧连接码立即失效）".into());
+                        ui.set_copy_notice("已生成新的固定密码（旧固定密码立即失效）".into());
                     }
                 }
                 Err(error) => {
                     if let Some(ui) = window_weak.upgrade() {
-                        ui.set_remote_connect_result(format!("生成连接码失败：{error}").into());
+                        ui.set_copy_notice(format!("生成固定密码失败：{error}").into());
                     }
+                }
+            }
+        });
+    }
+
+    // 远程页 v2：临时密码刷新 / 剪贴板复制（本机 ID、当前显示的密码）。
+    {
+        let window_weak = window.as_weak();
+        let config_dir = config_dir.clone();
+        let presence = presence.clone();
+        window.on_refresh_temp_code(move || {
+            match identity_store::regenerate_temp_code(&config_dir) {
+                Ok(code) => {
+                    // 被控端流认证的临时码同步更新（presence 立即重连）。
+                    presence.update_temp_code(&code);
+                    if let Some(ui) = window_weak.upgrade() {
+                        ui.set_local_temp_password(code.as_str().into());
+                        ui.set_copy_notice("已生成新的临时密码（旧临时密码立即失效）".into());
+                    }
+                }
+                Err(error) => {
+                    if let Some(ui) = window_weak.upgrade() {
+                        ui.set_copy_notice(format!("生成临时密码失败：{error}").into());
+                    }
+                }
+            }
+        });
+    }
+    {
+        let window_weak = window.as_weak();
+        let local_id = short_id.clone();
+        window.on_copy_local_id(move || {
+            let Some(ui) = window_weak.upgrade() else {
+                return;
+            };
+            match copy_to_clipboard(&local_id) {
+                Ok(()) => ui.set_copy_notice("已复制本机 ID".into()),
+                Err(error) => ui.set_copy_notice(format!("复制失败：{error}").into()),
+            }
+        });
+    }
+    {
+        let window_weak = window.as_weak();
+        window.on_copy_password(move || {
+            let Some(ui) = window_weak.upgrade() else {
+                return;
+            };
+            // password-kind：0 = 固定密码，1 = 临时密码（与界面下拉一致）。
+            let (label, value) = if ui.get_password_kind() == 1 {
+                ("临时密码", ui.get_local_temp_password().to_string())
+            } else {
+                ("固定密码", ui.get_local_password().to_string())
+            };
+            match copy_to_clipboard(&value) {
+                Ok(()) => ui.set_copy_notice(format!("已复制{label}").into()),
+                Err(error) => ui.set_copy_notice(format!("复制失败：{error}").into()),
+            }
+        });
+    }
+
+    // 自定义固定密码（弹层输入 → 校验 → 持久化 access.code → 同步 LAN / 信令认证）。
+    {
+        let window_weak = window.as_weak();
+        window.on_open_code_edit(move || {
+            if let Some(ui) = window_weak.upgrade() {
+                ui.set_code_edit_draft(ui.get_local_password());
+                ui.set_code_edit_error("".into());
+                ui.set_code_edit_open(true);
+            }
+        });
+    }
+    {
+        let window_weak = window.as_weak();
+        window.on_code_edit_cancel(move || {
+            if let Some(ui) = window_weak.upgrade() {
+                ui.set_code_edit_open(false);
+                ui.set_code_edit_error("".into());
+            }
+        });
+    }
+    {
+        let window_weak = window.as_weak();
+        let config_dir = config_dir.clone();
+        let lan_listener = lan_listener.clone();
+        let presence = presence.clone();
+        window.on_code_edit_submit(move || {
+            let Some(ui) = window_weak.upgrade() else {
+                return;
+            };
+            match identity_store::set_fixed_code(&config_dir, &ui.get_code_edit_draft()) {
+                Ok(code) => {
+                    lan_listener.update_code(&code);
+                    presence.update_code(&code);
+                    ui.set_local_password(code.as_str().into());
+                    ui.set_code_edit_open(false);
+                    ui.set_code_edit_error("".into());
+                    ui.set_copy_notice("已保存固定密码（本机显示之外的地方需同步新密码）".into());
+                    log_info!("[身份] 固定密码已由用户自定义（值不写日志）");
+                }
+                Err(error) => {
+                    ui.set_code_edit_error(error.into());
+                }
+            }
+        });
+    }
+
+    // 「仅观看」：开关状态写回 settings.json 并立即作用于控制端输入通道。
+    {
+        let window_weak = window.as_weak();
+        let network_settings = network_settings.clone();
+        let settings_path = network_settings_path.clone();
+        let flow_input = flow_input.clone();
+        window.on_only_view_changed(move |only_view| {
+            flow_input.set_only_view(only_view);
+            let mut candidate = network_settings
+                .lock()
+                .unwrap_or_else(std::sync::PoisonError::into_inner)
+                .clone();
+            candidate.only_view = only_view;
+            let result = candidate.save(&settings_path);
+            if result.is_ok() {
+                *network_settings
+                    .lock()
+                    .unwrap_or_else(std::sync::PoisonError::into_inner) = candidate;
+            }
+            if let Some(ui) = window_weak.upgrade() {
+                ui.set_only_view(only_view);
+                match result {
+                    Ok(()) => ui.set_copy_notice(
+                        if only_view {
+                            "仅观看已开启：不发送鼠标 / 键盘输入（画面照常传输）"
+                        } else {
+                            "仅观看已关闭：恢复发送鼠标 / 键盘输入"
+                        }
+                        .into(),
+                    ),
+                    Err(error) => {
+                        ui.set_copy_notice(format!("仅观看已生效，但保存设置失败：{error}").into())
+                    }
+                }
+            }
+        });
+    }
+
+    // IP 连接页：多网卡「切换 IP」与「修改端口」（持久化到 settings.json 并重绑 LAN 监听）。
+    {
+        let window_weak = window.as_weak();
+        let network_settings = network_settings.clone();
+        let settings_path = network_settings_path.clone();
+        let lan_listener = lan_listener.clone();
+        let interfaces_for_ui = interfaces.clone();
+        window.on_lan_select_ip(move |raw_ip| {
+            let Some(ui) = window_weak.upgrade() else {
+                return;
+            };
+            let ip = raw_ip.trim().to_string();
+            let ip = if ip == "-" { String::new() } else { ip };
+            match settings::validate_lan_listen_ip(&ip) {
+                Ok(ip) => {
+                    let mut candidate = network_settings
+                        .lock()
+                        .unwrap_or_else(std::sync::PoisonError::into_inner)
+                        .clone();
+                    candidate.lan_listen_ip = ip.clone();
+                    match candidate.save(&settings_path) {
+                        Ok(()) => {
+                            *network_settings
+                                .lock()
+                                .unwrap_or_else(std::sync::PoisonError::into_inner) =
+                                candidate.clone();
+                            lan_listener.update_listen(&remote_flow::lan_listen_addr(
+                                &candidate.lan_listen_ip,
+                                candidate.lan_port,
+                            ));
+                            let display_ip = if ip.is_empty() {
+                                interfaces_for_ui
+                                    .first()
+                                    .map(|item| item.ip.clone())
+                                    .unwrap_or_else(local_lan_ip)
+                            } else {
+                                ip.clone()
+                            };
+                            ui.set_lan_selected_ip(ip.as_str().into());
+                            ui.set_local_address(
+                                format!("{display_ip}:{}", candidate.lan_port).into(),
+                            );
+                            ui.set_lan_save_result(
+                                if ip.is_empty() {
+                                    format!(
+                                        "已切换：监听所有网卡（0.0.0.0:{}）",
+                                        candidate.lan_port
+                                    )
+                                } else {
+                                    format!("已切换：仅监听 {ip}:{}", candidate.lan_port)
+                                }
+                                .into(),
+                            );
+                        }
+                        Err(error) => {
+                            ui.set_lan_save_result(format!("切换监听 IP 失败：{error}").into());
+                        }
+                    }
+                }
+                Err(error) => ui.set_lan_save_result(format!("切换监听 IP 被拒：{error}").into()),
+            }
+        });
+    }
+    {
+        let window_weak = window.as_weak();
+        let network_settings = network_settings.clone();
+        let settings_path = network_settings_path.clone();
+        let lan_listener = lan_listener.clone();
+        let presence = presence.clone();
+        let interfaces_for_ui = interfaces.clone();
+        window.on_lan_apply_port(move |raw_port| {
+            let Some(ui) = window_weak.upgrade() else {
+                return;
+            };
+            let port = match settings::parse_lan_port_input(&raw_port) {
+                Ok(port) => port,
+                Err(error) => {
+                    ui.set_lan_save_result(format!("端口未保存：{error}").into());
+                    return;
+                }
+            };
+            let mut candidate = network_settings
+                .lock()
+                .unwrap_or_else(std::sync::PoisonError::into_inner)
+                .clone();
+            candidate.lan_port = port;
+            match candidate.save(&settings_path) {
+                Ok(()) => {
+                    *network_settings
+                        .lock()
+                        .unwrap_or_else(std::sync::PoisonError::into_inner) = candidate.clone();
+                    lan_listener.update_listen(&remote_flow::lan_listen_addr(
+                        &candidate.lan_listen_ip,
+                        candidate.lan_port,
+                    ));
+                    // 信令入站通告的 lan_candidate 端口也要同步（否则对端 L1 会拨 9587）。
+                    presence.update_lan_port(candidate.lan_port);
+                    let display_ip = if candidate.lan_listen_ip.is_empty() {
+                        interfaces_for_ui
+                            .first()
+                            .map(|item| item.ip.clone())
+                            .unwrap_or_else(local_lan_ip)
+                    } else {
+                        candidate.lan_listen_ip.clone()
+                    };
+                    ui.set_lan_port_input(port.to_string().into());
+                    ui.set_local_address(format!("{display_ip}:{port}").into());
+                    ui.set_lan_save_result(
+                        format!("端口已保存：{port}（LAN 监听已重绑，接入方填 对方IP:{port}）")
+                            .into(),
+                    );
+                    log_info!(
+                        "[LAN] 监听端口已改为 {port}（{}），信令 lan_candidate 同步更新",
+                        remote_flow::lan_listen_addr(&candidate.lan_listen_ip, port)
+                    );
+                }
+                Err(error) => {
+                    ui.set_lan_save_result(format!("保存端口失败：{error}").into());
                 }
             }
         });
@@ -263,11 +622,14 @@ fn main() -> Result<(), slint::PlatformError> {
                 fail(&ui, "连接方式无效（应为 4 档之一）".to_string());
                 return;
             };
-            let candidate = NetworkSettings {
-                server_address: server.clone(),
-                connect_mode,
-                p2p_timeout_secs: timeout,
-            };
+            // 保留其它字段（仅观看 / LAN 端口 / 监听 IP / 近期 IP 记录），只改网络表单三项。
+            let mut candidate = network_settings
+                .lock()
+                .unwrap_or_else(std::sync::PoisonError::into_inner)
+                .clone();
+            candidate.server_address = server.clone();
+            candidate.connect_mode = connect_mode;
+            candidate.p2p_timeout_secs = timeout;
             match candidate.save(&settings_path) {
                 Ok(()) => {
                     *network_settings
@@ -400,13 +762,113 @@ fn main() -> Result<(), slint::PlatformError> {
         window.set_net_config_path(network_settings_path.display().to_string().into());
     }
 
-    let account_name = std::env::var("USER")
-        .or_else(|_| std::env::var("USERNAME"))
-        .unwrap_or_else(|_| "本地用户".to_string());
     // 蓝牙可用性（仅用于配对/唤醒提示；蓝牙不承载视频流）
     window.set_ble_status(sglink_ble::availability().label().into());
-    window.set_account_name(account_name.into());
-    window.set_account_server("已登录 · api.sglink.jdouzi.net".into());
+    window.set_account_id(short_id.as_str().into());
+
+    // ---- 账号登录（真实 sglink-server v0.7.0 HTTP API；token 存 account.json 0600）----
+    // 本地已有未过期会话 → 先用缓存显示（不阻塞启动），随后后台 /api/auth/me 校验并同步设备。
+    let account_path = account::account_path(&config_dir);
+    let account_state: Arc<Mutex<Option<account::StoredAccount>>> =
+        Arc::new(Mutex::new(account::load_account(&account_path)));
+    let account_context = AccountContext {
+        window: window.as_weak(),
+        state: account_state.clone(),
+        path: account_path.clone(),
+        local_device_id: local_device_id.clone(),
+        local_device_name: local_host_name(),
+        network_settings: network_settings.clone(),
+        busy: Arc::new(AtomicBool::new(false)),
+    };
+    {
+        let mut guard = account_state
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        if let Some(stored) = guard.clone() {
+            if stored.is_expired(devices::current_unix()) {
+                log_info!("[账号] 本地会话已过期，清理 token（请重新登录）");
+                let _ = account::clear_account(&account_path);
+                *guard = None;
+            } else {
+                apply_account_to_ui(&window, &stored);
+            }
+        }
+    }
+    if account_state
+        .lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner)
+        .is_some()
+    {
+        // 校验 token + 上报本机设备 + 拉账号设备列表。
+        spawn_account_sync(&account_context);
+    } else {
+        apply_signed_out_to_ui(&window, "");
+    }
+
+    // 登录 / 注册提交（后台线程 HTTP；busy 期间拒绝重复提交）。
+    {
+        let ctx = account_context.clone();
+        window.on_account_auth_submit(move || {
+            let Some(ui) = ctx.window.upgrade() else {
+                return;
+            };
+            let mode = ui.get_account_auth_mode();
+            let identifier = ui.get_account_identifier().to_string();
+            let email = ui.get_account_email_input().to_string();
+            let username = ui.get_account_username_input().to_string();
+            let password = ui.get_account_password_input().to_string();
+            ui.set_account_auth_error("".into());
+            ui.set_account_auth_notice("".into());
+            if password.is_empty() {
+                ui.set_account_auth_error("请输入密码".into());
+                return;
+            }
+            if mode == 0 && identifier.trim().is_empty() {
+                ui.set_account_auth_error("请输入邮箱或用户名".into());
+                return;
+            }
+            if mode == 1 && (email.trim().is_empty() || username.trim().is_empty()) {
+                ui.set_account_auth_error("注册需要邮箱与用户名".into());
+                return;
+            }
+            if mode == 1 && password.len() < 8 {
+                ui.set_account_auth_error("密码至少 8 位".into());
+                return;
+            }
+            spawn_account_auth(&ctx, mode, identifier, email, username, password);
+        });
+    }
+    {
+        let window_weak = window.as_weak();
+        window.on_account_auth_switch(move |mode| {
+            if let Some(ui) = window_weak.upgrade() {
+                ui.set_account_auth_mode(if mode == 1 { 1 } else { 0 });
+                ui.set_account_auth_error("".into());
+                ui.set_account_auth_notice("".into());
+            }
+        });
+    }
+    {
+        let ctx = account_context.clone();
+        window.on_account_refresh_devices(move || {
+            spawn_account_sync(&ctx);
+        });
+    }
+    {
+        let window_weak = window.as_weak();
+        window.on_open_account_page(move || {
+            if let Some(ui) = window_weak.upgrade() {
+                ui.set_page(4);
+            }
+        });
+    }
+    // 个人中心：退出登录 = 调 POST /api/auth/logout（尽力而为）+ 清本地 token/状态。
+    {
+        let ctx = account_context.clone();
+        window.on_sign_out(move || {
+            spawn_account_logout(&ctx);
+        });
+    }
 
     // 远程页：ID/IP 模式切换与连接（P1 先做校验与提示，真实会话在 P2 接远程控制）
     {
@@ -425,37 +887,9 @@ fn main() -> Result<(), slint::PlatformError> {
             }
         });
     }
-    {
-        let window_weak = window.as_weak();
-        window.on_open_remote_input(move || {
-            if let Some(ui) = window_weak.upgrade() {
-                // P1：文本框弹窗在 P2 实现，这里填入示例值便于验证交互
-                let sample = if ui.get_remote_tab() == 0 {
-                    "BD9 360 3B6"
-                } else {
-                    "192.168.1.20:9587"
-                };
-                ui.set_remote_id_input(sample.into());
-            }
-        });
-    }
-    // 个人中心：退出登录（P1 仅本地清态；账号系统在 P4 接入）
-    {
-        let window_weak = window.as_weak();
-        window.on_sign_out(move || {
-            if let Some(ui) = window_weak.upgrade() {
-                ui.set_account_name("未登录".into());
-                ui.set_account_server("点此登录".into());
-                ui.set_page(0);
-            }
-        });
-    }
-
     // 互联监听：真正调用 sglink-interconnect（TCP 19222 + 帧通道）
     // 镜像窗口提前创建：ID 连接成功后的控制端会话要直接向它写帧。
     let mirror = MirrorWindow::new()?;
-    // 控制端输入通道：镜像窗口回调（UI 线程）→ 会话任务 → ControllerSession::send_input。
-    let flow_input = FlowInputChannel::new();
     // 自动化/无头验证用：SGLINK_AUTOSTART_LINK=1 启动即监听，SGLINK_OPEN_MIRROR=1 直接打开镜像窗口
     if std::env::var("SGLINK_AUTOSTART_LINK").as_deref() == Ok("1") {
         let port = std::env::var("SGLINK_LINK_PORT")
@@ -474,6 +908,7 @@ fn main() -> Result<(), slint::PlatformError> {
         local_device_id: local_device_id.clone(),
         devices: device_archive.clone(),
         network_settings: network_settings.clone(),
+        settings_path: network_settings_path.clone(),
     };
     {
         let window_weak = window.as_weak();
@@ -482,6 +917,93 @@ fn main() -> Result<(), slint::PlatformError> {
             if let Some(ui) = window_weak.upgrade() {
                 connect_from_input(&ui, &connect_context);
             }
+        });
+    }
+    // 近期连接（ID / IP）与账号设备：都复用同一个 `connect_from_input`，
+    // 先填入目标再走统一校验（缺 6 位连接码时提示补码，不伪造连接）。
+    {
+        let window_weak = window.as_weak();
+        let connect_context = connect_context.clone();
+        window.on_recent_device_connect(move |index| {
+            let Some(ui) = window_weak.upgrade() else {
+                return;
+            };
+            let Ok(row) = usize::try_from(index) else {
+                return;
+            };
+            let Some(card) = ui.get_recent_cards().row_data(row) else {
+                return;
+            };
+            let id = card.device_id.to_string();
+            let Some(device_id) = remote_flow::canonical_device_id(&id) else {
+                ui.set_remote_connect_result(format!("记录里的设备 ID 无法用于连接：{id}").into());
+                return;
+            };
+            ui.set_remote_id_input(device_id.as_str().into());
+            ui.set_remote_tab(0);
+            ui.set_page(0);
+            ui.set_remote_connect_result(
+                format!(
+                    "已填入近期设备 {device_id}（{}）；请输入对方当前连接码",
+                    card.title
+                )
+                .into(),
+            );
+            connect_from_input(&ui, &connect_context);
+        });
+    }
+    {
+        let window_weak = window.as_weak();
+        let connect_context = connect_context.clone();
+        window.on_recent_ip_connect(move |index| {
+            let Some(ui) = window_weak.upgrade() else {
+                return;
+            };
+            let Ok(row) = usize::try_from(index) else {
+                return;
+            };
+            let Some(card) = ui.get_ip_recent_cards().row_data(row) else {
+                return;
+            };
+            let address = card.address.to_string();
+            ui.set_remote_id_input(address.as_str().into());
+            ui.set_remote_tab(1);
+            ui.set_page(0);
+            ui.set_remote_connect_result(
+                format!("已填入近期地址 {address}；请输入对方当前连接码").into(),
+            );
+            connect_from_input(&ui, &connect_context);
+        });
+    }
+    {
+        let window_weak = window.as_weak();
+        let connect_context = connect_context.clone();
+        window.on_account_device_connect(move |index| {
+            let Some(ui) = window_weak.upgrade() else {
+                return;
+            };
+            let Ok(row) = usize::try_from(index) else {
+                return;
+            };
+            let Some(device) = ui.get_account_devices().row_data(row) else {
+                return;
+            };
+            let id = device.device_id.to_string();
+            let Some(device_id) = remote_flow::canonical_device_id(&id) else {
+                ui.set_account_devices_status(format!("账号设备 ID 无法用于连接：{id}").into());
+                return;
+            };
+            ui.set_remote_id_input(device_id.as_str().into());
+            ui.set_remote_tab(0);
+            ui.set_page(0);
+            ui.set_remote_connect_result(
+                format!(
+                    "已填入账号设备 {}（{}）；请输入该设备的 6 位连接码",
+                    device.name, device_id
+                )
+                .into(),
+            );
+            connect_from_input(&ui, &connect_context);
         });
     }
 
@@ -645,30 +1167,12 @@ fn main() -> Result<(), slint::PlatformError> {
         });
     }
 
-    // 启动即用新 `/ws` 信令 `register(device_id)` 保持设备在线（取代旧 HTTP 目录注册；
-    // 旧的 register_to_server / spawn_registration_keepalive 走 sglink-relay 协议，
-    // 与新 Rust 服务器不兼容，已不再调用）。断线后由后台线程自动重连。
-    let _presence = {
-        let log_service = service.clone();
-        log_info!("[信令] 启动在线保活与入站接入：{startup_server}（设备 ID {local_device_id}）");
-        remote_flow::spawn_presence(
-            startup_server.clone(),
-            local_device_id.clone(),
-            access_code.clone(),
-            remote_state.clone(),
-            move |text| {
-                // 观测：在线注册 / 入站接受 / 被控会话同时写文件日志（消息里没有连接码）。
-                log_info!("{text}");
-                log_service.log(text);
-            },
-        )
-    };
-
     // 聊天：纯文本，走互联链路（未连接时提示）
     {
         let window_weak = window.as_weak();
         let service = service.clone();
         let remote_state = remote_state.clone();
+        let archive_for_chat = device_archive.clone();
         window.on_chat_send(move |text| {
             let text = text.to_string();
             if text.trim().is_empty() {
@@ -680,7 +1184,7 @@ fn main() -> Result<(), slint::PlatformError> {
                 if !sent {
                     service.log("发送失败：请先在「远程」或「互联」页连接手机");
                 }
-                refresh(&ui, &service, &remote_state);
+                refresh(&ui, &service, &remote_state, &archive_for_chat);
             }
         });
     }
@@ -726,6 +1230,7 @@ fn main() -> Result<(), slint::PlatformError> {
         let window_weak = window.as_weak();
         let service = service.clone();
         let remote_state = remote_state.clone();
+        let archive_for_refresh = device_archive.clone();
         window.on_toggle_listen(move || {
             let Some(ui) = window_weak.upgrade() else {
                 return;
@@ -735,19 +1240,20 @@ fn main() -> Result<(), slint::PlatformError> {
             } else {
                 service.start(19222, device_id.clone());
             }
-            refresh(&ui, &service, &remote_state);
+            refresh(&ui, &service, &remote_state, &archive_for_refresh);
         });
     }
     {
         let window_weak = window.as_weak();
         let service = service.clone();
         let remote_state = remote_state.clone();
+        let archive_for_refresh = device_archive.clone();
         window.on_allow_firewall(move || {
             service.log(
                 "防火墙：客户端出站 TCP 9585（信令+中继）、UDP 9585/9586（STUN/TURN）；被控端入站 TCP+UDP 9587（局域网直连）",
             );
             if let Some(ui) = window_weak.upgrade() {
-                refresh(&ui, &service, &remote_state);
+                refresh(&ui, &service, &remote_state, &archive_for_refresh);
             }
         });
     }
@@ -768,7 +1274,7 @@ fn main() -> Result<(), slint::PlatformError> {
             std::time::Duration::from_millis(400),
             move || {
                 if let Some(ui) = window_weak.upgrade() {
-                    refresh(&ui, &service, &remote_state);
+                    refresh(&ui, &service, &remote_state, &archive_for_timer);
                     if ui.get_remote_tab() == 3 {
                         let mut last = last_device_refresh.borrow_mut();
                         if last.elapsed() >= std::time::Duration::from_secs(30) {
@@ -835,7 +1341,7 @@ fn main() -> Result<(), slint::PlatformError> {
             } else {
                 service.send_input_tap(x, y)
             };
-            if !sent {
+            if !sent && !flow_input.only_view() {
                 log_warn!("[远程] 点击未发送：当前没有可用的远程连接");
             }
         });
@@ -958,6 +1464,7 @@ fn main() -> Result<(), slint::PlatformError> {
         let window_weak = window.as_weak();
         let service = service.clone();
         let remote_state = remote_state.clone();
+        let archive_for_refresh = device_archive.clone();
         window.on_transport_changed(move |mode| {
             if let Some(ui) = window_weak.upgrade() {
                 ui.set_transport_mode(mode);
@@ -968,7 +1475,7 @@ fn main() -> Result<(), slint::PlatformError> {
                 };
                 service.log(format!("传输优先级切换为：{name}"));
                 ui.set_transport(name.into());
-                refresh(&ui, &service, &remote_state);
+                refresh(&ui, &service, &remote_state, &archive_for_refresh);
             }
         });
     }
@@ -1119,19 +1626,22 @@ fn connect_from_input(ui: &MainWindow, context: &ConnectContext) {
         context.local_device_id
     );
     ui.set_remote_connect_result(format!("正在通过局域网连接 {value} …").into());
-    spawn_lan_connect(
-        FlowUi {
+    spawn_lan_connect(LanConnectArgs {
+        ui: FlowUi {
             window: ui.as_weak(),
             mirror: context.mirror.clone(),
             input: context.flow_input.clone(),
         },
-        context.remote_state.clone(),
-        context.service.clone(),
+        state: context.remote_state.clone(),
+        service: context.service.clone(),
         token,
-        value,
+        target: value,
         code,
-        context.local_device_id.clone(),
-    );
+        local_device_id: context.local_device_id.clone(),
+        devices: context.devices.clone(),
+        network_settings: context.network_settings.clone(),
+        settings_path: context.settings_path.clone(),
+    });
 }
 
 /// 把远程连接的 UI 状态写回 Slint 事件循环线程（Slint 属性只能在 UI 线程写）。
@@ -1315,7 +1825,7 @@ fn spawn_flow_connect(
 /// 在后台线程里跑一次 IP 模式连接（L1 局域网直连 9587/TCP + 6 位连接码握手）：
 /// `sglink_flow::lan_connect(target, code, local_device_id, "SgLink 电脑")` →
 /// 成功复用 [`run_controller_session`]（与 ID 模式同一套收帧/镜像/输入循环）。
-fn spawn_lan_connect(
+struct LanConnectArgs {
     ui: FlowUi,
     state: RemoteFlowState,
     service: Arc<LinkService>,
@@ -1323,7 +1833,24 @@ fn spawn_lan_connect(
     target: String,
     code: String,
     local_device_id: String,
-) {
+    devices: DeviceArchive,
+    network_settings: Arc<Mutex<NetworkSettings>>,
+    settings_path: PathBuf,
+}
+
+fn spawn_lan_connect(args: LanConnectArgs) {
+    let LanConnectArgs {
+        ui,
+        state,
+        service,
+        token,
+        target,
+        code,
+        local_device_id,
+        devices,
+        network_settings,
+        settings_path,
+    } = args;
     let state_for_error = state.clone();
     let token_for_error = token.clone();
     let window_for_error = ui.window.clone();
@@ -1391,6 +1918,43 @@ fn spawn_lan_connect(
                     );
                     service.log(format!("[LAN] {message}"));
                     update_remote_ui(&window, &state, &token, true, transport, &message);
+                    // 记录真实历史：IP 连接地址（settings.json 的 recent_lan）+
+                    // 设备档案最近连接（LAN 握手 Hello 带对端 ID，可在「我的设备」看到）。
+                    let peer_id = connection
+                        .as_lan()
+                        .map(|lan| lan.peer_id().to_string())
+                        .filter(|peer| !peer.is_empty());
+                    let now = devices::current_unix();
+                    let mut history = network_settings
+                        .lock()
+                        .unwrap_or_else(std::sync::PoisonError::into_inner)
+                        .clone();
+                    settings::record_recent_lan(&mut history.recent_lan, &target, now);
+                    match history.save(&settings_path) {
+                        Ok(()) => {
+                            *network_settings
+                                .lock()
+                                .unwrap_or_else(std::sync::PoisonError::into_inner) =
+                                history.clone();
+                        }
+                        Err(error) => log_warn!("[LAN] 记录近期 IP 失败：{error}"),
+                    }
+                    if let Some(peer) = peer_id.as_deref()
+                        && let Err(error) = devices.record_connection(peer, now)
+                    {
+                        log_warn!("[LAN] {error}");
+                    }
+                    {
+                        let window_for_history = window.clone();
+                        let archive_for_history = devices.clone();
+                        let settings_for_history = history.clone();
+                        let _ = slint::invoke_from_event_loop(move || {
+                            if let Some(ui) = window_for_history.upgrade() {
+                                refresh_devices(&ui, &archive_for_history);
+                                refresh_lan_recent(&ui, &settings_for_history);
+                            }
+                        });
+                    }
                 } else {
                     // 建连成功但会话已被取消：立即关闭，避免泄漏。
                     log_info!("[LAN] 建连成功但会话已被取消，立即关闭（目标 {target}）");
@@ -1510,6 +2074,10 @@ async fn run_controller_session(
         // 先发送积压的输入；Connection 由 ControllerSession 串行使用。
         let mut input_failed = false;
         while let Ok(event) = input_rx.try_recv() {
+            // 「仅观看」：丢弃输入事件（画面照常接收）；可在会话中途打开/关闭。
+            if input.only_view() {
+                continue;
+            }
             if let Err(error) = session.send_input(&event).await {
                 disconnect_reason = Some(format!("发送输入失败：{error}"));
                 input_failed = true;
@@ -1636,7 +2204,357 @@ fn contain_to_unit(fx: f32, fy: f32, aw: f32, ah: f32, fw: f32, fh: f32) -> (f32
     }
 }
 
-fn refresh(ui: &MainWindow, service: &LinkService, remote: &RemoteFlowState) {
+/// 复制文本到系统剪贴板（arboard）。失败返回可展示的中文原因（不 panic）。
+fn copy_to_clipboard(text: &str) -> Result<(), String> {
+    let mut clipboard =
+        arboard::Clipboard::new().map_err(|error| format!("剪贴板不可用（{error}）"))?;
+    clipboard
+        .set_text(text.to_string())
+        .map_err(|error| format!("写入剪贴板失败（{error}）"))
+}
+
+/// 本机主机名（注册账号设备时上报；取不到时用默认名）。
+fn local_host_name() -> String {
+    std::env::var("HOSTNAME")
+        .ok()
+        .or_else(|| std::env::var("COMPUTERNAME").ok())
+        .map(|name| name.trim().to_string())
+        .filter(|name| !name.is_empty())
+        .unwrap_or_else(|| "SgLink 电脑".to_string())
+}
+
+/// 当前账号 API 基地址（跟随「设置 → 网络」的服务器地址；`SGLINK_API_BASE` 可覆盖）。
+fn account_api_base(network_settings: &Arc<Mutex<NetworkSettings>>) -> String {
+    let server = network_settings
+        .lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner)
+        .server_address
+        .clone();
+    account::effective_api_base(&server)
+}
+
+/// 把已登录会话写进 UI 属性。
+fn apply_account_to_ui(ui: &MainWindow, account: &account::StoredAccount) {
+    ui.set_account_logged_in(true);
+    ui.set_account_name(account.display_name().into());
+    ui.set_account_server(format!("已登录 · {}", account.api_base).into());
+    ui.set_account_email(account.email.as_str().into());
+    ui.set_account_user_id(account.user_id.to_string().into());
+    ui.set_account_auth_busy(false);
+    ui.set_account_auth_error("".into());
+    ui.set_account_password_input("".into());
+}
+
+/// 把「未登录」写进 UI 属性，并清空账号设备模型。
+fn apply_signed_out_to_ui(ui: &MainWindow, message: &str) {
+    ui.set_account_logged_in(false);
+    ui.set_account_name("未登录".into());
+    ui.set_account_server("点此登录".into());
+    ui.set_account_email("".into());
+    ui.set_account_user_id("".into());
+    ui.set_account_auth_busy(false);
+    ui.set_account_password_input("".into());
+    ui.set_account_devices(std::rc::Rc::new(slint::VecModel::from(Vec::new())).into());
+    ui.set_account_devices_status("未登录 · 登录后同步账号设备".into());
+    if !message.is_empty() {
+        ui.set_account_auth_error(message.into());
+    }
+}
+
+/// 把 `GET /api/devices` 的结果写入 Slint 模型（状态文案如实反映在线 / 失败）。
+fn apply_account_devices_to_ui(ui: &MainWindow, devices: &[account::AccountDevice]) {
+    let now = devices::current_unix();
+    let rows: Vec<AccountDevice> = devices
+        .iter()
+        .map(|device| {
+            let display_id = remote_flow::canonical_device_id(&device.device_id)
+                .map(|canonical| remote_flow::display_device_id(&canonical))
+                .unwrap_or_else(|| device.device_id.clone());
+            AccountDevice {
+                name: if device.name.trim().is_empty() {
+                    display_id.clone().into()
+                } else {
+                    device.name.clone().into()
+                },
+                device_id: display_id.into(),
+                platform: if device.platform.trim().is_empty() {
+                    "未知平台".into()
+                } else {
+                    device.platform.clone().into()
+                },
+                online: device.online,
+                last_seen: if device.last_seen_at == 0 {
+                    "从未上报".into()
+                } else {
+                    devices::format_last_seen(Some(device.last_seen_at), now).into()
+                },
+            }
+        })
+        .collect();
+    ui.set_account_devices_status(
+        format!(
+            "{} 台账号设备 · {} 台在线",
+            rows.len(),
+            rows.iter().filter(|row| row.online).count()
+        )
+        .into(),
+    );
+    ui.set_account_devices(std::rc::Rc::new(slint::VecModel::from(rows)).into());
+}
+
+/// 后台执行登录 / 注册（HTTP 可能阻塞 15 秒，不能放 UI 线程）；成功后上报本机并拉设备。
+fn spawn_account_auth(
+    context: &AccountContext,
+    mode: i32,
+    identifier: String,
+    email: String,
+    username: String,
+    password: String,
+) {
+    if context.busy.swap(true, Ordering::SeqCst) {
+        if let Some(ui) = context.window.upgrade() {
+            ui.set_account_auth_error("正在处理上一个账号请求，请稍候".into());
+        }
+        return;
+    }
+    if let Some(ui) = context.window.upgrade() {
+        ui.set_account_auth_busy(true);
+        ui.set_account_auth_error("".into());
+        ui.set_account_auth_notice("".into());
+    }
+    let ctx = context.clone();
+    let api_base = account_api_base(&ctx.network_settings);
+    let spawned = std::thread::Builder::new()
+        .name("sglink-account-auth".to_string())
+        .spawn(move || {
+            let result = if mode == 1 {
+                account::register(&api_base, &email, &username, &password)
+            } else {
+                account::login(&api_base, &identifier, &password)
+            };
+            let account = match result {
+                Ok(account) => account,
+                Err(error) => {
+                    ctx.busy.store(false, Ordering::SeqCst);
+                    log_warn!(
+                        "[账号] {}失败：{error}",
+                        if mode == 1 { "注册" } else { "登录" }
+                    );
+                    let window = ctx.window.clone();
+                    let _ = slint::invoke_from_event_loop(move || {
+                        if let Some(ui) = window.upgrade() {
+                            ui.set_account_auth_busy(false);
+                            ui.set_account_auth_error(format!("{error}").into());
+                        }
+                    });
+                    return;
+                }
+            };
+            if let Err(error) = account::save_account(&ctx.path, &account) {
+                log_warn!("[账号] {error}");
+            }
+            *ctx.state
+                .lock()
+                .unwrap_or_else(std::sync::PoisonError::into_inner) = Some(account.clone());
+            log_info!(
+                "[账号] 已登录：{}（API {}；token 已保存，值不写日志）",
+                account.display_name(),
+                account.api_base
+            );
+            // 服务端不会在信令注册时自动建行：登录成功后立即用本机 ID 上报设备。
+            if let Err(error) = account::upsert_device(
+                &account.api_base,
+                &account.token,
+                &ctx.local_device_id,
+                &ctx.local_device_name,
+                std::env::consts::OS,
+                env!("CARGO_PKG_VERSION"),
+            ) {
+                log_warn!("[账号] 上报本机设备失败：{error}");
+            }
+            let devices = account::fetch_devices(&account.api_base, &account.token);
+            ctx.busy.store(false, Ordering::SeqCst);
+            let window = ctx.window.clone();
+            let _ = slint::invoke_from_event_loop(move || {
+                if let Some(ui) = window.upgrade() {
+                    apply_account_to_ui(&ui, &account);
+                    ui.set_account_auth_notice(if mode == 1 {
+                        "注册成功，已自动登录".into()
+                    } else {
+                        "登录成功".into()
+                    });
+                    match devices {
+                        Ok(list) => apply_account_devices_to_ui(&ui, &list),
+                        Err(error) => ui.set_account_devices_status(
+                            format!("设备列表加载失败：{error}").into(),
+                        ),
+                    }
+                }
+            });
+        });
+    if spawned.is_err() {
+        context.busy.store(false, Ordering::SeqCst);
+        if let Some(ui) = context.window.upgrade() {
+            ui.set_account_auth_busy(false);
+            ui.set_account_auth_error("无法启动账号请求线程".into());
+        }
+    }
+}
+
+/// 后台校验 token（`/api/auth/me`）、上报本机设备（`POST /api/devices`）并刷新设备列表。
+fn spawn_account_sync(context: &AccountContext) {
+    if context.busy.swap(true, Ordering::SeqCst) {
+        return;
+    }
+    let ctx = context.clone();
+    let spawned = std::thread::Builder::new()
+        .name("sglink-account-sync".to_string())
+        .spawn(move || {
+            let current = ctx
+                .state
+                .lock()
+                .unwrap_or_else(std::sync::PoisonError::into_inner)
+                .clone();
+            let Some(mut account) = current else {
+                ctx.busy.store(false, Ordering::SeqCst);
+                return;
+            };
+            // 1) /me：校验 token 并刷新账号名；401 → 清会话。
+            let me = account::fetch_me(&account.api_base, &account.token);
+            let mut failure: Option<account::AccountError> = None;
+            match me {
+                Ok(user) => {
+                    account.username = user.username;
+                    account.email = user.email;
+                    account.user_id = user.id;
+                    *ctx.state
+                        .lock()
+                        .unwrap_or_else(std::sync::PoisonError::into_inner) = Some(account.clone());
+                    if let Err(error) = account::save_account(&ctx.path, &account) {
+                        log_warn!("[账号] {error}");
+                    }
+                }
+                Err(error) => failure = Some(error),
+            }
+            if let Some(error) = failure {
+                ctx.busy.store(false, Ordering::SeqCst);
+                let session_invalid = matches!(error, account::AccountError::Unauthorized(_));
+                if session_invalid {
+                    *ctx.state
+                        .lock()
+                        .unwrap_or_else(std::sync::PoisonError::into_inner) = None;
+                    let _ = account::clear_account(&ctx.path);
+                    log_warn!("[账号] 本地会话已失效，已清除：{error}");
+                } else {
+                    log_warn!("[账号] 校验登录态失败：{error}");
+                }
+                let window = ctx.window.clone();
+                let text = if session_invalid {
+                    "登录已失效，请重新登录".to_string()
+                } else {
+                    format!("账号校验失败：{error}")
+                };
+                let _ = slint::invoke_from_event_loop(move || {
+                    if let Some(ui) = window.upgrade() {
+                        if session_invalid {
+                            apply_signed_out_to_ui(&ui, &text);
+                        } else {
+                            ui.set_account_devices_status(text.into());
+                        }
+                    }
+                });
+                return;
+            }
+            // 2) 上报本机（刷新 last_seen / online；服务端不会自动创建设备行）。
+            if let Err(error) = account::upsert_device(
+                &account.api_base,
+                &account.token,
+                &ctx.local_device_id,
+                &ctx.local_device_name,
+                std::env::consts::OS,
+                env!("CARGO_PKG_VERSION"),
+            ) {
+                log_warn!("[账号] 上报本机设备失败：{error}");
+            }
+            // 3) 拉账号设备列表。
+            let devices_result = account::fetch_devices(&account.api_base, &account.token);
+            ctx.busy.store(false, Ordering::SeqCst);
+            let window = ctx.window.clone();
+            let _ = slint::invoke_from_event_loop(move || {
+                if let Some(ui) = window.upgrade() {
+                    match devices_result {
+                        Ok(list) => {
+                            apply_account_to_ui(&ui, &account);
+                            apply_account_devices_to_ui(&ui, &list);
+                        }
+                        Err(error) => {
+                            let session_invalid =
+                                matches!(error, account::AccountError::Unauthorized(_));
+                            if session_invalid {
+                                apply_signed_out_to_ui(&ui, "登录已失效，请重新登录");
+                            } else {
+                                ui.set_account_devices_status(
+                                    format!("设备列表加载失败：{error}").into(),
+                                );
+                            }
+                        }
+                    }
+                }
+            });
+        });
+    if spawned.is_err() {
+        context.busy.store(false, Ordering::SeqCst);
+    }
+}
+
+/// 后台退出登录：`POST /api/auth/logout`（尽力而为）→ 清本地 token / 会话状态。
+fn spawn_account_logout(context: &AccountContext) {
+    if context.busy.swap(true, Ordering::SeqCst) {
+        if let Some(ui) = context.window.upgrade() {
+            ui.set_account_auth_error("正在处理上一个账号请求，请稍候".into());
+        }
+        return;
+    }
+    let ctx = context.clone();
+    let spawned = std::thread::Builder::new()
+        .name("sglink-account-logout".to_string())
+        .spawn(move || {
+            let account = ctx
+                .state
+                .lock()
+                .unwrap_or_else(std::sync::PoisonError::into_inner)
+                .take();
+            if let Some(account) = account
+                && let Err(error) = account::logout(&account.api_base, &account.token)
+            {
+                log_warn!("[账号] 退出登录请求失败（仍清除本地会话）：{error}");
+            }
+            if let Err(error) = account::clear_account(&ctx.path) {
+                log_warn!("[账号] {error}");
+            }
+            ctx.busy.store(false, Ordering::SeqCst);
+            let window = ctx.window.clone();
+            let _ = slint::invoke_from_event_loop(move || {
+                if let Some(ui) = window.upgrade() {
+                    apply_signed_out_to_ui(&ui, "");
+                    ui.set_account_auth_notice("已退出登录".into());
+                }
+            });
+        });
+    if spawned.is_err() {
+        context.busy.store(false, Ordering::SeqCst);
+        if let Some(ui) = context.window.upgrade() {
+            ui.set_account_auth_error("无法启动退出登录线程".into());
+        }
+    }
+}
+
+fn refresh(
+    ui: &MainWindow,
+    service: &LinkService,
+    remote: &RemoteFlowState,
+    archive: &DeviceArchive,
+) {
     let snapshot = service.snapshot();
     ui.set_listening(snapshot.listening);
     let remote_snapshot = remote.snapshot();
@@ -1682,28 +2600,23 @@ fn refresh(ui: &MainWindow, service: &LinkService, remote: &RemoteFlowState) {
     let file_model = std::rc::Rc::new(slint::VecModel::from(file_lines));
     ui.set_files(file_model.into());
 
-    // 近期连接卡片：有缩略图就用真实画面，没有则占位
-    let mut cards: Vec<RecentCard> = snapshot
-        .thumbs
-        .iter()
-        .map(|thumb| RecentCard {
-            title: thumb.name.as_str().into(),
-            subtitle: thumb.at_label.as_str().into(),
-            status: "已保存".into(),
-            thumb: slint::Image::load_from_path(&thumb.path).unwrap_or_default(),
-            has_thumb: true,
-        })
-        .collect();
-    while cards.len() < 3 {
-        let slot = cards.len();
-        cards.push(RecentCard {
-            title: format!("未使用设备 {}", slot + 1).into(),
-            subtitle: "连接后会保存缩略图".into(),
-            status: "空闲".into(),
+    // 近期连接卡片：只来自真实设备档案（连接过的设备，按最近连接时间倒序，最多 3 张）。
+    // 没有连接记录 = 空模型（页面显示空态），不再注入「未使用设备 N」占位数据。
+    // 档案不记录在线状态，因此不做「在线/离线」的断言；status 只陈述「最近连接」。
+    let now = devices::current_unix();
+    let cards: Vec<RecentCard> = archive
+        .recent(now, 3)
+        .into_iter()
+        .map(|item| RecentCard {
+            title: item.name.as_str().into(),
+            subtitle: format!("{} · {}", item.display_id, item.last_seen).into(),
+            status: "最近连接".into(),
             thumb: slint::Image::default(),
             has_thumb: false,
-        });
-    }
+            device_id: item.id.as_str().into(),
+            online: false,
+        })
+        .collect();
     ui.set_recent_cards(std::rc::Rc::new(slint::VecModel::from(cards)).into());
 
     let chat_bubbles: Vec<ChatBubble> = snapshot
@@ -1716,6 +2629,20 @@ fn refresh(ui: &MainWindow, service: &LinkService, remote: &RemoteFlowState) {
         })
         .collect();
     ui.set_chat_bubbles(std::rc::Rc::new(slint::VecModel::from(chat_bubbles)).into());
+}
+
+/// 刷新「IP 连接」页的真实近期地址（来自 `settings.json` 的 `recent_lan`）。
+fn refresh_lan_recent(ui: &MainWindow, settings: &NetworkSettings) {
+    let now = devices::current_unix();
+    let cards: Vec<IpRecentCard> = settings
+        .recent_lan
+        .iter()
+        .map(|item| IpRecentCard {
+            address: item.address.as_str().into(),
+            time_label: devices::format_last_seen(Some(item.last_connected_at), now).into(),
+        })
+        .collect();
+    ui.set_ip_recent_cards(std::rc::Rc::new(slint::VecModel::from(cards)).into());
 }
 
 /// 用真实设备档案重算「我的设备」列表：过滤/搜索 → Slint `DeviceRecord` 模型，

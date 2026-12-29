@@ -17,7 +17,10 @@
 //!   （`connect_with` + 探针）：
 //!   - **L1 `LanDirect`**：`FlowConfig::with_lan_target(addr)` + `with_lan_code(code)`
 //!     时走 [`lan::lan_connect`]（9587/TCP + 6 位连接码握手 → [`Connection::Lan`]）；
-//!     未配置 `lan_target` 时返回 `UnimplementedLevel`；
+//!     未配置 `lan_target` 时经 `/ws` 信令交换 LAN 候选（控制端发
+//!     `lan_candidate_request`，对端 `accept_incoming` 回 `lan_candidate`：本机 LAN
+//!     IPv4 列表 + 监听端口），再对所有候选并行 `lan_connect`；被控端的数据连接由
+//!     独立 [`lan::LanListener`] 接受（flow 不监听 9587），超时/失败照常回落 L2；
 //!   - **L2 `P2p`**：`RtcConfig::l2(stun_host)` → offer/answer 经 `/ws` signal 交换 →
 //!     等 `ChannelOpen` → [`Connection::Rtc`]（`level() == Level::P2p`）；
 //!   - **L3 `TcpRelay`**：双方从信令 `relay_token` 得到同一随机 token → 房间键
@@ -51,10 +54,18 @@
 //! # 信令约定（`signal.data` JSON）
 //!
 //! ```json
+//! {"type":"lan_candidate_request"}
+//! {"type":"lan_candidate","device_id":"bob","ips":["192.168.1.20"],"port":9587}
 //! {"type":"rtc_offer","sdp":"..."}
 //! {"type":"rtc_answer","sdp":"..."}
 //! ```
 //!
+//! - **L1 局域网候选**（S9 候选交换）：控制端在 L1 探针里发 `lan_candidate_request`；
+//!   对端在 `accept_incoming` 的读取循环里后台回 `lan_candidate`（[`LanCandidate`]：
+//!   `ips` + `port`，`port` 来自 [`FlowConfig::lan_listen_port`] 默认
+//!   [`DEFAULT_LAN_PORT`] = 9587；`ips` 来自 [`lan::lan_local_ipv4_addresses`] 或
+//!   `FlowConfig::lan_candidate_ips` 覆盖）。`lan_candidate_request` 不会被当成入站
+//!   连接候选；旧版对端收到这两种信令会忽略并缓存（向后兼容，只是拿不到 L1 加速）。
 //! - **offerer 由 `device_id` 字典序决定**（较小者 offer，与 `pair_via_signal` 一致）；
 //!   两端同时 `connect_peer` 时角色自动互补。
 //! - L4 复用 `rtc_offer` / `rtc_answer`，但额外带 `"level":"turn"`；L2 不带 `level`。
@@ -139,7 +150,10 @@
 //!
 //! # 已知限制
 //!
-//! - **L1 未实现**（9587/mDNS）：探针直接失败，回落引擎会继续 L2。
+//! - **L1 候选只来自信令**：不做 mDNS / UDP 广播发现；两端都必须注册在同一信令服务器
+//!   才能交换候选（跨网段、不同服务器、对端旧版时 L1 失败回落 L2）。`getifaddrs` 枚举
+//!   可能包含 VPN/TUN 虚拟接口地址，控制端并行拨号、不可达候选由 TCP 失败 / 2s 预算兜底。
+//!   被控端改监听端口时须同步 `FlowConfig::with_lan_listen_port`。
 //! - **真实 STUN / coturn 未验证**：默认 L2 用 `RtcConfig::l2(host)`（`stun:<host>:9585`）、
 //!   L4 用 `/api/turn-credentials` + `RtcConfig::l4_url(...)`（`Relay` 策略）；测试用
 //!   `RtcConfig::loopback()`（L2）与仓库内 mock TURN（L4）验证编排与数据收发，
@@ -169,16 +183,17 @@ pub mod lan;
 pub mod mxpyrd;
 
 pub use config::{
-    DEFAULT_STUN_PORT, DEFAULT_TURN_HTTP_TIMEOUT, DEFAULT_TURN_PORT, Endpoint, FlowConfig,
-    RelayProto,
+    DEFAULT_LAN_PORT, DEFAULT_STUN_PORT, DEFAULT_TURN_HTTP_TIMEOUT, DEFAULT_TURN_PORT, Endpoint,
+    FlowConfig, RelayProto,
 };
 pub use connection::{Connection, Message, RELAY_BYTES_TAG, RELAY_TEXT_TAG, RtcConnection};
 pub use error::FlowError;
 pub use flow::{FlowClient, IncomingConnection, RTC_ANSWER_TYPE, RTC_OFFER_TYPE, RTC_TURN_LEVEL};
 pub use http::TurnCredentials;
 pub use lan::{
-    LAN_BYTES_TAG, LAN_HANDSHAKE_TIMEOUT, LAN_MAX_FRAME, LAN_TEXT_TAG, LanAccept, LanConnection,
-    LanListener, lan_connect,
+    LAN_BYTES_TAG, LAN_CANDIDATE_REQUEST_TYPE, LAN_CANDIDATE_TYPE, LAN_HANDSHAKE_TIMEOUT,
+    LAN_MAX_CANDIDATES, LAN_MAX_FRAME, LAN_TEXT_TAG, LanAccept, LanCandidate, LanConnection,
+    LanListener, is_lan_candidate_request, lan_connect, lan_local_ipv4_addresses,
 };
 pub use mxpyrd::{
     MXPYRD_BYTES_TAG, MXPYRD_MAX_MESSAGE, MXPYRD_ROOM, MXPYRD_TEXT_TAG, MXPYRD_VIEWER_MODE,

@@ -26,12 +26,17 @@
 //! - **超时**：等挑战 / 等响应都受 `FlowConfig::auth_timeout`（默认 5s）限制；
 //!   超时、错码、帧协议不符都返回 [`FlowError::Auth`]，该级按失败处理，回落引擎
 //!   继续尝试下一级。
+//! - **多个可接受连接码**：接收方可以配置「固定密码 + 临时密码」（
+//!   [`FlowConfig::with_connection_codes`](crate::FlowConfig::with_connection_codes)）。
+//!   这些码编码成 `A|B` 传入本模块；接收方按顺序逐个发挑战并等待响应，发起方
+//!   收到不是自己码的挑战时继续等下一个挑战。单码配置的行为与以前完全一致，
+//!   因此旧对端用「固定密码」仍可直接连接；「临时密码」需要两端都升级。
 //! - **兼容**：`FlowConfig::connection_code` 为 `None` 时完全跳过认证（旧对端 /
 //!   旧测试行为不变）。
 
 use std::time::Duration;
 
-use sglink_identity::{AuthError, ClientAuthState, ServerAuthState};
+use sglink_identity::{AuthError, AuthResponse, ClientAuthState, PROOF_LEN, ServerAuthState};
 use sglink_interconnect::channel::{AUTH_CONTEXT, LinkMessage};
 
 use crate::connection::{Connection, Message};
@@ -46,11 +51,24 @@ pub(crate) enum AuthRole {
     Responder,
 }
 
+/// 多个连接码在 `FlowConfig::connection_code` 里的分隔符。
+///
+/// `flow.rs` 只把归一化后的单个字符串传给认证，多个码由 `config.rs` 用 `|`
+/// 连接，本模块拆分后依次尝试。归一化后的连接码字符表不含 `|`，不会歧义。
+const CODE_SEPARATOR: char = '|';
+/// 单次认证最多接受的连接码个数（防止配置错误导致认证无限拖长）。
+const MAX_CONNECTION_CODES: usize = 4;
+/// 接收方为单个候选码等待响应的最短窗口（总预算仍是 `auth_timeout`）。
+const MIN_PER_CODE_WINDOW: Duration = Duration::from_millis(250);
+
 /// 在已建立的连接上完成一次 6 位连接码 challenge-response。
 ///
 /// `local_device_id` 是本机 id，`peer_id` 是连接对端的 id（L2/L4 来自
 /// `rtc_offer` 的 `from`，L3 来自 `relay_token` 的 `from`）；两者都会绑进
 /// challenge 的 transcript。
+///
+/// `code` 可以是单个连接码，也可以是 `config.rs` 编码后的 `A|B` 多码列表
+/// （接收方依次尝试；发起方从中挑出与挑战匹配的那个）。
 pub(crate) async fn authenticate_connection(
     connection: &mut Connection,
     role: AuthRole,
@@ -65,7 +83,29 @@ pub(crate) async fn authenticate_connection(
     }
 }
 
+/// 拆分 `A|B` 形式的连接码列表（保持顺序、去重、限制个数）。
+///
+/// 空项（例如结尾多打了一个 `|`）会被忽略；返回空列表时调用方报错而不是
+/// 静默跳过认证。
+fn split_codes(codes: &str) -> Vec<&str> {
+    let mut out: Vec<&str> = Vec::new();
+    for code in codes.split(CODE_SEPARATOR) {
+        let code = code.trim();
+        if code.is_empty() || out.contains(&code) {
+            continue;
+        }
+        out.push(code);
+        if out.len() == MAX_CONNECTION_CODES {
+            break;
+        }
+    }
+    out
+}
+
 /// 发起方（client）：等挑战、校验绑定与对端证明、回响应。
+///
+/// 被控端可能为「固定密码 / 临时密码」依次发多个挑战：本机只用自己知道的那个码
+/// 去匹配，不匹配的挑战直接跳过，继续等下一个（总时长受 `timeout` 限制）。
 async fn initiate(
     connection: &mut Connection,
     code: &str,
@@ -73,26 +113,70 @@ async fn initiate(
     peer_id: &str,
     timeout: Duration,
 ) -> Result<(), FlowError> {
-    let frame = recv_auth_frame(connection, timeout, "challenge").await?;
-    let challenge = match decode_frame(&frame)? {
-        LinkMessage::AuthChallenge(challenge) => challenge,
-        other => {
+    let codes = split_codes(code);
+    if codes.is_empty() {
+        return Err(FlowError::ConnectionCode(
+            "没有可用的 6 位连接码（认证无法进行）".to_string(),
+        ));
+    }
+    let deadline = tokio::time::Instant::now() + timeout;
+    let mut last_error: Option<FlowError> = None;
+    loop {
+        let remaining = deadline.saturating_duration_since(tokio::time::Instant::now());
+        if remaining.is_zero() {
+            break;
+        }
+        let frame = recv_auth_frame(connection, remaining, "challenge").await?;
+        let challenge = match decode_frame(&frame)? {
+            LinkMessage::AuthChallenge(challenge) => challenge,
+            other => {
+                return Err(FlowError::Auth(format!(
+                    "对端没有先发认证挑战，而是发送了 {other:?}"
+                )));
+            }
+        };
+        if !challenge.binds(local_device_id, peer_id, AUTH_CONTEXT) {
             return Err(FlowError::Auth(format!(
-                "对端没有先发认证挑战，而是发送了 {other:?}"
+                "认证挑战绑定的设备/上下文与本次连接不符（期望 {local_device_id}→{peer_id}）"
             )));
         }
-    };
-    if !challenge.binds(local_device_id, peer_id, AUTH_CONTEXT) {
-        return Err(FlowError::Auth(format!(
-            "认证挑战绑定的设备/上下文与本次连接不符（期望 {local_device_id}→{peer_id}）"
-        )));
+        let mut matched = None;
+        for candidate in &codes {
+            match ClientAuthState::new(candidate, challenge.clone()) {
+                Ok(client) => {
+                    matched = Some(client);
+                    break;
+                }
+                Err(error) => last_error = Some(map_auth_error(error)),
+            }
+        }
+        if let Some(client) = matched {
+            let response = client.respond();
+            return send_frame(connection, &LinkMessage::AuthResponse(response), remaining).await;
+        }
+        // 这个挑战不是给本机任一连接码的：可能是被控端的另一个候选码。
+        // 回一个「拒绝」响应（nonce 正确、proof 全零），让接收方立即知道该候选码
+        // 不匹配并继续下一个候选码 —— 否则单码错码时双方要干等满 auth_timeout。
+        // 接收方对无效 proof 的处理见 `respond`（仅在还有候选码时才继续）。
+        let reject = AuthResponse {
+            nonce: challenge.nonce,
+            proof: [0u8; PROOF_LEN],
+        };
+        send_frame(connection, &LinkMessage::AuthResponse(reject), remaining).await?;
+        // 继续等待下一个候选码的挑战（总时长受 timeout 限制）。
     }
-    let client = ClientAuthState::new(code, challenge).map_err(map_auth_error)?;
-    let response = client.respond();
-    send_frame(connection, &LinkMessage::AuthResponse(response), timeout).await
+    Err(last_error.unwrap_or_else(|| FlowError::Timeout {
+        operation: "connection-code auth challenge",
+        elapsed: timeout,
+    }))
 }
 
-/// 接收方（server）：发挑战、等响应、常数时间校验。
+/// 接收方（server）：逐个候选码发挑战、等响应、常数时间校验。
+///
+/// 单码配置 = 和旧实现完全一样（发一个挑战、等一个响应）。多码配置时：
+/// 发第一个码的挑战 → 在 `auth_timeout / 码数` 内等响应；超时说明发起方不知道
+/// 这个码 → 换下一个码的挑战（发起方会跳过不匹配的挑战继续等）；收到响应则按
+/// 响应的 nonce 找到对应挑战并校验。总时长不超过 `auth_timeout`。
 async fn respond(
     connection: &mut Connection,
     code: &str,
@@ -100,24 +184,109 @@ async fn respond(
     peer_id: &str,
     timeout: Duration,
 ) -> Result<(), FlowError> {
-    let mut server = ServerAuthState::new(code, peer_id, local_device_id, AUTH_CONTEXT)
-        .map_err(map_auth_error)?;
-    send_frame(
-        connection,
-        &LinkMessage::AuthChallenge(server.challenge().clone()),
-        timeout,
-    )
-    .await?;
-    let frame = recv_auth_frame(connection, timeout, "response").await?;
-    let response = match decode_frame(&frame)? {
-        LinkMessage::AuthResponse(response) => response,
-        other => {
-            return Err(FlowError::Auth(format!(
-                "对端没有回应认证响应，而是发送了 {other:?}"
-            )));
+    let codes = split_codes(code);
+    if codes.is_empty() {
+        return Err(FlowError::ConnectionCode(
+            "没有可用的 6 位连接码（认证无法进行）".to_string(),
+        ));
+    }
+    let deadline = tokio::time::Instant::now() + timeout;
+    // 每个候选码的等待窗口：总预算平均分配，避免多码时总耗时超过 auth_timeout。
+    let count = u32::try_from(codes.len()).unwrap_or(u32::MAX);
+    let per_code_window = (timeout / count).max(MIN_PER_CODE_WINDOW);
+    let mut states = Vec::with_capacity(codes.len());
+    for candidate in &codes {
+        states.push(
+            ServerAuthState::new(candidate, peer_id, local_device_id, AUTH_CONTEXT)
+                .map_err(map_auth_error)?,
+        );
+    }
+    for index in 0..states.len() {
+        let remaining = deadline.saturating_duration_since(tokio::time::Instant::now());
+        if remaining.is_zero() {
+            break;
         }
-    };
-    server.verify_response(&response).map_err(map_auth_error)
+        let is_last = index + 1 == states.len();
+        let challenge = {
+            let state = states
+                .get(index)
+                .ok_or_else(|| FlowError::Auth("认证状态缺失（内部错误）".to_string()))?;
+            state.challenge().clone()
+        };
+        send_frame(
+            connection,
+            &LinkMessage::AuthChallenge(challenge),
+            remaining,
+        )
+        .await?;
+        let wait = if is_last {
+            remaining
+        } else {
+            per_code_window.min(remaining)
+        };
+        let frame = match recv_auth_frame_or_timeout(connection, wait).await? {
+            Some(frame) => frame,
+            // 这个码没人认领：换下一个候选码（发起方会跳过不匹配的挑战）。
+            None if !is_last => continue,
+            None => {
+                return Err(FlowError::Timeout {
+                    operation: "connection-code auth response",
+                    elapsed: timeout,
+                });
+            }
+        };
+        let response = match decode_frame(&frame)? {
+            LinkMessage::AuthResponse(response) => response,
+            other => {
+                return Err(FlowError::Auth(format!(
+                    "对端没有回应认证响应，而是发送了 {other:?}"
+                )));
+            }
+        };
+        // 响应里的 nonce 指向它回应的是哪一个挑战（可能迟到、对应更早的候选码）。
+        let Some(position) = states
+            .iter()
+            .position(|state| state.challenge().nonce == response.nonce)
+        else {
+            return Err(FlowError::Auth(
+                "认证响应对应的挑战不存在（可能是重放或残留帧）".to_string(),
+            ));
+        };
+        let verified = states
+            .get_mut(position)
+            .ok_or_else(|| FlowError::Auth("认证状态缺失（内部错误）".to_string()))?
+            .verify_response(&response)
+            .map_err(map_auth_error);
+        match verified {
+            Ok(()) => return Ok(()),
+            // 发起方明确拒绝了本次候选码（proof 全零）：还有候选码就继续试下一个。
+            Err(_) if !is_last && position == index => continue,
+            Err(error) => return Err(error),
+        }
+    }
+    Err(FlowError::Timeout {
+        operation: "connection-code auth response",
+        elapsed: timeout,
+    })
+}
+
+/// 读一条认证帧；超时返回 `Ok(None)`（调用方决定换下一个候选码还是报超时）。
+async fn recv_auth_frame_or_timeout(
+    connection: &mut Connection,
+    timeout: Duration,
+) -> Result<Option<Vec<u8>>, FlowError> {
+    match tokio::time::timeout(timeout, connection.recv()).await {
+        Err(_) => Ok(None),
+        Ok(Err(error)) => Err(FlowError::Auth(format!("等待认证响应时连接出错：{error}"))),
+        Ok(Ok(Some(Message::Bytes(frame)))) => Ok(Some(frame)),
+        Ok(Ok(Some(Message::Text(text)))) => Err(FlowError::Auth(format!(
+            "期待二进制认证帧，收到文本（{} 字节）",
+            text.len()
+        ))),
+        Ok(Ok(None)) => Err(FlowError::Auth(
+            "对端在连接码认证完成前关闭了连接（等待response）".to_string(),
+        )),
+    }
 }
 
 /// 读取一条二进制认证帧（`Message::Bytes`）。
@@ -328,5 +497,63 @@ mod tests {
             assert_eq!(label, expected);
         }
         assert_eq!(crate::config::DEFAULT_AUTH_TIMEOUT, Duration::from_secs(5));
+    }
+
+    #[test]
+    fn connection_code_lists_split_dedupe_and_cap_at_four() {
+        assert_eq!(split_codes("ABC234"), vec!["ABC234"]);
+        assert_eq!(split_codes("ABC234|GHJKLM"), vec!["ABC234", "GHJKLM"]);
+        // 空项 / 重复项被忽略（配置顺序 = 尝试顺序）。
+        assert_eq!(
+            split_codes("ABC234|ABC234||GHJKLM|"),
+            vec!["ABC234", "GHJKLM"]
+        );
+        assert!(split_codes("").is_empty());
+        assert!(split_codes("|").is_empty());
+        assert_eq!(
+            split_codes("ABC234|GHJKLM|PQRS23|TUV234|WXYZ23"),
+            vec!["ABC234", "GHJKLM", "PQRS23", "TUV234"],
+            "超过上限的码被忽略（最多 {MAX_CONNECTION_CODES} 个）"
+        );
+    }
+
+    #[test]
+    fn a_responder_accepts_either_code_by_matching_the_response_nonce() {
+        // 被控端配置了固定码 + 临时码：为每个码各生成一个挑战。
+        let codes = [CODE, "GHJKLM"];
+        let mut states: Vec<ServerAuthState> = codes
+            .iter()
+            .map(|code| {
+                ServerAuthState::new(code, INITIATOR, RESPONDER, AUTH_CONTEXT).expect("state")
+            })
+            .collect();
+        let fixed_challenge = states[0].challenge().clone();
+        let temp_challenge = states[1].challenge().clone();
+
+        // 发起方只输入了「临时码」：它对临时码的挑战生成响应。
+        let client = ClientAuthState::new("GHJKLM", temp_challenge.clone())
+            .expect("temp code verifies the second challenge");
+        let response = client.respond();
+
+        // 响应里的 nonce 能定位到临时码的挑战。
+        assert_ne!(fixed_challenge.nonce, response.nonce);
+        assert_eq!(temp_challenge.nonce, response.nonce);
+        // 固定码的挑战无法验证这个响应，临时码的挑战可以。
+        assert!(states[0].verify_response(&response).is_err());
+        assert!(states[1].verify_response(&response).is_ok());
+
+        // 发起方只输入「固定码」：对固定码挑战的响应由固定码状态验证。
+        // （states[0] 的挑战已被上面的错误响应用掉，这里用新的状态重新发挑战。）
+        let mut fixed_state =
+            ServerAuthState::new(CODE, INITIATOR, RESPONDER, AUTH_CONTEXT).expect("state");
+        let client = ClientAuthState::new(CODE, fixed_state.challenge().clone())
+            .expect("fixed code verifies the fixed challenge");
+        let response = client.respond();
+        assert!(fixed_state.verify_response(&response).is_ok());
+
+        // 不知道任何一个码的发起方无法通过任一挑战的验证。
+        for challenge in [fixed_challenge, temp_challenge] {
+            assert!(ClientAuthState::new(OTHER, challenge).is_err());
+        }
     }
 }

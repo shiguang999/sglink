@@ -240,6 +240,21 @@ cargo run -p sglink-server -- --help
 - `online` 是**旁路推断**：`device_id` 当前是否出现在内存信令在线表（即是否有 WS 连接 `register` 了同一个 id）。它**不验证 WS 连接的身份**；任何人可以在 `/ws` 注册任意 `device_id`，因此 `online` 只表示“有人用这个 id 在线”，不等于“设备主人已认证在线”。
 - 当前没有 `DELETE /api/devices/{id}`、分组、信任标记等；后续可加。
 
+### 5.5 客户端接入流程（登录 → 「我的设备」→ ID 连接 → 退出）
+
+桌面 / Web 客户端接账号登录时的顺序（全部走 9585；除 register/login 外都要
+`Authorization: Bearer <token>`）：
+
+1. `POST /api/auth/login`（或 `register`）→ 保存响应里的 `token`（本地仅存 token，不存密码）；登录失败 `401 invalid_credentials`、重复注册 `409 email_taken` / `username_taken`。
+2. `GET /api/auth/me` → 校验 token 并显示 `user.username` / `user.email`；`401` 表示 token 缺失/过期/已 logout，客户端应清 token 回到登录页。
+3. `POST /api/devices` 以**本机 ID** 作为 `device_id` 注册/续期本机设备（可带 `name` / `platform` / `app_version`）。服务端**不会**在 WS `register` 时自动写库，客户端应在启动、登录后及定期（例如每 60 秒）upsert，否则「我的设备」为空且 `last_seen_at` 不会更新。
+4. `GET /api/devices` → 渲染「我的设备」：用 `device_id` 作为 ID 连接的目标（`/ws` 的 `register` / `signal` / 中继流程不变）；`online` 表示当前有 WS 连接注册了该 id（仅作在线提示，不保证是设备主人）；`last_seen_at` 为 Unix 秒。
+5. 点击设备 → 走现有 ID 连接；列表只含当前账号的设备，另一账号的 `device_id` 查询为 `404 device_not_found`。
+6. `POST /api/auth/logout` → 丢弃本地 token；该 token 立即失效（`/me`、`/api/devices*` 均 `401`），同账号其它会话不受影响。
+
+字段名以 §5.1 的 JSON 为准（是 `last_seen_at`，不是 `last_seen`；时间均为 Unix 秒，字符串字段缺省为 `""`）。集成测试
+`tests/v2.rs::account_login_devices_and_logout_end_to_end` 把上面整条链路跑了一遍。
+
 ## 6. TURN 临时凭据（coturn REST 风格，9585）
 
 ### 6.1 `POST /api/turn-credentials`（公开但限速）

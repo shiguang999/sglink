@@ -20,6 +20,9 @@ serde.workspace = true
 serde_json.workspace = true
 sha2.workspace = true
 thiserror.workspace = true
+# L1 局域网 IPv4 枚举（getifaddrs）；已在 Cargo.lock / 本地 registry 缓存中，
+# 不引入新的第三方 crate。仅 `lan::lan_local_ipv4_addresses` 内部使用 unsafe。
+libc = "0.2"
 tokio = { workspace = true, features = ["net", "rt", "macros", "time", "sync", "io-util"] }
 
 [dev-dependencies]

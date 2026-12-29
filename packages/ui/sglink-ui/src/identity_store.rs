@@ -17,6 +17,8 @@ use sglink_identity::auth::{is_valid_connection_code, random_connection_code};
 
 const KEY_FILE: &str = "identity.key";
 const CODE_FILE: &str = "access.code";
+/// 临时密码（每次启动 / 点刷新重新生成；不保证长期有效）。
+const TEMP_CODE_FILE: &str = "access.temp";
 /// 去掉 0/O/1/I 等易混字符的 32 字符表（与 sglink-identity 的握手鉴权共用一份定义）。
 pub use sglink_identity::auth::CONNECTION_CODE_ALPHABET as CODE_ALPHABET;
 /// 连接码长度。
@@ -74,6 +76,30 @@ pub fn regenerate_code(dir: &Path) -> io::Result<String> {
     fs::create_dir_all(dir)?;
     write_private(&dir.join(CODE_FILE), code.as_bytes())?;
     Ok(code)
+}
+
+/// 生成并持久化一个新的临时密码（`access.temp`），旧临时密码立即失效。
+///
+/// 临时密码与固定密码（`access.code`）相互独立：修改固定密码不会影响临时密码。
+/// 调用方在启动时调用一次（每次启动换新），「刷新」按钮再次调用。
+pub fn regenerate_temp_code(dir: &Path) -> io::Result<String> {
+    let code = random_code();
+    fs::create_dir_all(dir)?;
+    write_private(&dir.join(TEMP_CODE_FILE), code.as_bytes())?;
+    Ok(code)
+}
+
+/// 把固定密码设为用户自定义的 6 位连接码并持久化（`access.code`）。
+///
+/// 接受首尾空白与小写输入（规范化成大写）；不符合连接码字符表 / 长度时返回
+/// 可展示的中文错误，不写盘。
+pub fn set_fixed_code(dir: &Path, raw: &str) -> Result<String, String> {
+    let normalized = sglink_identity::auth::normalize_connection_code(raw)
+        .map_err(|_| "固定密码需为 6 位大写字母（不含 I/O）或数字 2-9".to_string())?;
+    fs::create_dir_all(dir)
+        .and_then(|()| write_private(&dir.join(CODE_FILE), normalized.as_bytes()))
+        .map_err(|error| format!("保存固定密码失败：{error}"))?;
+    Ok(normalized)
 }
 
 /// 随机 6 位连接码（复用 sglink-identity 的无偏随机实现）。
@@ -180,5 +206,49 @@ mod tests {
         assert!(!is_valid_code("abc"));
         assert!(!is_valid_code("ABCDE0"), "字符表不含 0");
         assert!(is_valid_code("ABCDEF"));
+    }
+
+    #[test]
+    fn temp_code_is_random_persisted_and_independent_of_fixed_code() {
+        let dir = temp_dir("temp-code");
+        let fixed = load_or_create_code(&dir).expect("fixed");
+        let first = regenerate_temp_code(&dir).expect("temp");
+        assert!(is_valid_code(&first));
+        assert_eq!(first.len(), CODE_LEN);
+        let second = regenerate_temp_code(&dir).expect("temp again");
+        assert_ne!(first, second, "刷新后临时密码应改变");
+        assert_eq!(
+            fs::read_to_string(dir.join(TEMP_CODE_FILE))
+                .expect("temp file")
+                .trim(),
+            second,
+            "临时密码应持久化在 access.temp"
+        );
+        assert_eq!(
+            load_or_create_code(&dir).expect("fixed again"),
+            fixed,
+            "临时密码不影响固定密码"
+        );
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn fixed_code_can_be_customized_and_invalid_input_is_rejected() {
+        let dir = temp_dir("set-fixed");
+        let before = load_or_create_code(&dir).expect("initial");
+        let saved = set_fixed_code(&dir, "  ghjklm ").expect("custom code");
+        assert_eq!(saved, "GHJKLM", "输入应规范化为大写");
+        assert_eq!(load_or_create_code(&dir).expect("reload"), "GHJKLM");
+        assert_ne!(before, saved);
+
+        for invalid in ["", "ABC", "ABCDE0", "ABCDE1", "ABCDEO", "ABCDEFG"] {
+            assert!(set_fixed_code(&dir, invalid).is_err(), "应拒绝 {invalid:?}");
+        }
+        assert_eq!(
+            load_or_create_code(&dir).expect("unchanged"),
+            "GHJKLM",
+            "非法输入不应写盘"
+        );
+        let _ = fs::remove_dir_all(&dir);
     }
 }

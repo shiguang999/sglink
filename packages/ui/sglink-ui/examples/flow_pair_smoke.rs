@@ -45,6 +45,8 @@ fn main() {
         address.clone(),
         HOST_ID.to_string(),
         "ABC234".to_string(),
+        "TMP234".to_string(),
+        9587,
         log_state,
         move |line| println!("{line}"),
     );

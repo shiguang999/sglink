@@ -6,6 +6,8 @@
 //!
 //! | 阶段 | 消息 | 方向 |
 //! |---|---|---|
+//! | L1 LAN 候选请求 | `{"type":"lan_candidate_request"}` | 控制端 → 对端 |
+//! | L1 LAN 候选回复 | `{"type":"lan_candidate","device_id":"<对端>","ips":["192.168.1.20"],"port":9587}` | 对端 → 控制端 |
 //! | L2 SDP offer | `{"type":"rtc_offer","sdp":"<SDP>"}` | offerer → answerer |
 //! | L2 SDP answer | `{"type":"rtc_answer","sdp":"<SDP>"}` | answerer → offerer |
 //! | L4 SDP offer | `{"type":"rtc_offer","sdp":"<SDP>","level":"turn"}` | offerer → answerer |
@@ -15,6 +17,15 @@
 //! - **offerer 由 `device_id` 字典序决定**（较小者 offer，与 `pair_via_signal` 一致），
 //!   两端同时调用 `connect_peer` 不会撞车；`connect_peer_as_offerer` 例外（强制 offerer，
 //!   用于控制端主动连被动等待的 `accept_incoming`）。
+//! - **L1（`LanDirect`）**：`FlowConfig::lan_target` 已设时直接 `lan_connect(target, …)`；
+//!   否则每次 `connect_peer*` 的 L1 探针用信令向对端发 `lan_candidate_request`，对端
+//!   （`accept_incoming` 或另一端的 `connect_peer` L1 等待）回 `lan_candidate`（本机 LAN
+//!   IPv4 列表 + 监听端口）；控制端对候选 `ip:port` 并行 `lan_connect`（6 位连接码握手，
+//!   被控端由独立 `LanListener` 接受），先成功者胜。整级受 `timeout_for(Level::LanDirect)`
+//!   （默认 2s）约束，失败/超时回落 L2。**flow 不监听 9587**；`accept_incoming` 只应答
+//!   候选请求，不把 L1 当作可应答的入站连接（L1 数据连接必须由 `LanListener` 接受）。
+//!   旧版对端收到这两种新信令会当作无关信令缓存（`accept_incoming` 不误接），控制端 L1
+//!   等到 2s 超时后照常回落 L2（向后兼容，只是拿不到 L1 加速）。
 //! - L2 的消息**不带 `level` 字段**（与约定完全一致）；L4 复用同一对 `type`，但带
 //!   `"level":"turn"`，避免 L2 失败后 L4 的 offer/answer 被仍在等 L2 信令的一端误收。
 //! - L2/L4 等待 SDP 期间收到的其它信令（例如 L3 的 `relay_token`）不会被丢弃：
@@ -37,6 +48,10 @@
 //! - 入站请求的层级必须在 [`FlowConfig::connect`] 的尝试计划（`plan()`）内，否则视为
 //!   「level 不匹配」被忽略并缓存；普通聊天、`rtc_answer`、未知 `level`、缺 `sdp` 的
 //!   offer 等无关信令同样被忽略并缓存（不误接，也不丢，之后可用 `recv_signal()` 取回）。
+//! - 收到 `lan_candidate_request` 时**不**作为入站连接返回，而是在后台回一条
+//!   `lan_candidate`（[`LanCandidate`]：本机 LAN IPv4 + `FlowConfig::lan_listen_port`）；
+//!   该控制信令被消费、不进 backlog。应答不阻塞读取循环（`tokio::spawn`），也不受
+//!   `plan` 是否包含 L1 影响（局域网监听是独立循环，是否接收 L1 由 `LanListener` 决定）。
 //! - 收到 offer 后强制作为 answerer（**不**按 `device_id` 字典序重新选举）：L2/L4 复用
 //!   `connect_peer` 的 SDP 交换与 DataChannel 等待逻辑；L4 answerer 同样先
 //!   `POST /api/turn-credentials` 取 TURN 凭据。L3 用 `relay_token` 作为 mxpyrd host
@@ -71,6 +86,7 @@ use crate::config::{Endpoint, FlowConfig, RelayProto, ResolvedFlowConfig};
 use crate::connection::{Connection, RtcConnection};
 use crate::error::FlowError;
 use crate::http::{TurnCredentials, fetch_turn_credentials};
+use crate::lan::{LAN_CANDIDATE_REQUEST_TYPE, LanCandidate, is_lan_candidate_request};
 use crate::mxpyrd as mx;
 
 /// L2/L4 SDP offer 的 `signal.data.type`。
@@ -79,6 +95,9 @@ pub const RTC_OFFER_TYPE: &str = "rtc_offer";
 pub const RTC_ANSWER_TYPE: &str = "rtc_answer";
 /// L4（TURN）SDP 信令的 `signal.data.level` 取值；L2 不带 `level` 字段。
 pub const RTC_TURN_LEVEL: &str = "turn";
+
+/// L1 `lan_connect` 握手 `Hello` 里声明的设备名（仅展示用；认证绑定 device_id）。
+const LAN_CLIENT_NAME: &str = "SgLink";
 
 /// `accept_incoming` 每轮读取信令时持锁等待的上限。
 ///
@@ -214,15 +233,19 @@ impl Shared {
     /// `Ok(None)`（到期时仍会先轮询一次已排队的信令）；信令连接关闭 →
     /// `Err(LinkError::SignalClosed)`。
     async fn wait_incoming_signal(
-        &self,
+        self: &Arc<Self>,
         deadline: Instant,
         plan: &[Level],
+        config: &ResolvedFlowConfig,
     ) -> Result<Option<Signal>, LinkError> {
         loop {
             let remaining = deadline.saturating_duration_since(Instant::now());
             let wait = remaining.min(SIGNAL_READ_SLICE);
             match self.recv_signal_slice(wait).await? {
                 SignalPoll::Signal(signal) => {
+                    if self.reply_lan_candidate_if_requested(&signal, config) {
+                        continue;
+                    }
                     if is_incoming_candidate(&signal, plan) {
                         return Ok(Some(signal));
                     }
@@ -244,10 +267,17 @@ impl Shared {
     /// 此时继续接收后续候选（例如发起方 L2 超时后发来的 L3 `relay_token`）不应再受
     /// `accept_incoming(timeout)` 截止时间限制——否则 `timeout` 只是轮询间隔时（桌面
     /// 被控端用 500ms），10s 后才到达的 `relay_token` 仍会被慢的 L2 尝试堵住。
-    async fn next_incoming_signal(&self, plan: &[Level]) -> Result<Signal, LinkError> {
+    async fn next_incoming_signal(
+        self: &Arc<Self>,
+        plan: &[Level],
+        config: &ResolvedFlowConfig,
+    ) -> Result<Signal, LinkError> {
         loop {
             match self.recv_signal_slice(SIGNAL_READ_SLICE).await? {
                 SignalPoll::Signal(signal) => {
+                    if self.reply_lan_candidate_if_requested(&signal, config) {
+                        continue;
+                    }
                     if is_incoming_candidate(&signal, plan) {
                         return Ok(signal);
                     }
@@ -255,6 +285,87 @@ impl Shared {
                 }
                 SignalPoll::Idle => {}
                 SignalPoll::Closed => return Err(LinkError::SignalClosed),
+            }
+        }
+    }
+
+    /// 若 `signal` 是 `lan_candidate_request`，后台回复本机 `lan_candidate`
+    /// （LAN IPv4 列表 + 监听端口）；返回 `true` 表示已消费该信令（不缓存）。
+    ///
+    /// 回复放在 `tokio::spawn` 里：发送要拿 `Shared::signal` 锁做一次请求/应答，
+    /// 不能堵住当前读取循环（`accept_incoming` 还要继续接候选，`connect_peer`
+    /// 还要继续等 SDP / relay token）。发送失败（对端离线 / 信令关闭）静默丢弃，
+    /// 由控制端 L1 超时兜底回落 L2。
+    fn reply_lan_candidate_if_requested(
+        self: &Arc<Self>,
+        signal: &Signal,
+        config: &ResolvedFlowConfig,
+    ) -> bool {
+        if !is_lan_candidate_request(&signal.data) {
+            return false;
+        }
+        let shared = Arc::clone(self);
+        let config = config.clone();
+        let requester = signal.from.clone();
+        tokio::spawn(async move {
+            let candidate = LanCandidate::new(
+                Some(shared.device_id.clone()),
+                config.lan_candidate_ips(),
+                config.flow.lan_listen_port,
+            );
+            let _ = shared
+                .signal
+                .lock()
+                .await
+                .send_signal(&requester, candidate.to_json())
+                .await;
+        });
+        true
+    }
+
+    /// 等待 `peer_id` 的 `lan_candidate`（L1 候选交换）。
+    ///
+    /// - 只认 `signal.from == peer_id` 的 `lan_candidate`（载荷见 [`LanCandidate`]）；
+    ///   `device_id` 字段若存在且与 `from` 不一致则忽略该条。
+    /// - 等待期间收到对端的 `lan_candidate_request` 会立即后台回复（双端同时
+    ///   `connect_peer` 时两边都会请求候选），不会互相等死。
+    /// - 其它信令进入 flow backlog；每次只持 `Shared::signal` 锁
+    ///   [`SIGNAL_READ_SLICE`]；`deadline` 到期返回 [`FlowError::Timeout`]。
+    async fn wait_lan_candidate(
+        self: &Arc<Self>,
+        config: &ResolvedFlowConfig,
+        peer_id: &str,
+        deadline: Instant,
+    ) -> Result<LanCandidate, FlowError> {
+        loop {
+            let remaining = deadline.saturating_duration_since(Instant::now());
+            if remaining.is_zero() {
+                return Err(FlowError::Timeout {
+                    operation: "LAN candidate exchange",
+                    elapsed: config.flow.connect.timeout_for(Level::LanDirect),
+                });
+            }
+            match self
+                .recv_signal_slice(remaining.min(SIGNAL_READ_SLICE))
+                .await?
+            {
+                SignalPoll::Signal(signal) => {
+                    if signal.from == peer_id
+                        && let Some(candidate) = LanCandidate::parse(&signal.data)
+                        && candidate
+                            .device_id
+                            .as_deref()
+                            .is_none_or(|device_id| device_id == peer_id)
+                    {
+                        return Ok(candidate);
+                    }
+                    if self.reply_lan_candidate_if_requested(&signal, config) {
+                        continue;
+                    }
+                    self.backlog.lock().await.push_back(signal);
+                }
+                SignalPoll::Idle => {}
+                SignalPoll::Closed => return Err(FlowError::Link(LinkError::SignalClosed)),
             }
         }
     }
@@ -421,7 +532,13 @@ impl FlowClient {
     }
 
     /// 与 `peer_id` 建立连接：按 [`FlowConfig::connect`] 的计划依次尝试
-    /// L1（未实现，直接失败）→ L2 WebRTC → L3 TCP 中继 → L4 TURN。
+    /// L1 局域网直连（`lan_target` 直连，或经信令交换 LAN 候选后 `lan_connect`）→
+    /// L2 WebRTC → L3 TCP 中继 → L4 TURN。
+    ///
+    /// L1 默认预算 2s：控制端发 `lan_candidate_request`，对端（`accept_incoming` 或
+    /// 并发 `connect_peer` 的另一端）回 `lan_candidate`（本机 LAN IPv4 + 监听端口），
+    /// 控制端对候选并行 `lan_connect`；被控端必须另有 `LanListener` 接受该连接。
+    /// 候选不可达 / 超时 / 对端离线未回 → 该级失败，照常回落 L2。
     ///
     /// 两端应**并发**调用（例如 `tokio::join!`）；角色（offerer / answerer）由
     /// `device_id` 字典序自动决定，与 `pair_via_signal` 一致。
@@ -453,6 +570,8 @@ impl FlowClient {
     /// - L2 / L4：总是 `create_offer` → 发 `rtc_offer` → 等 `rtc_answer` → 等通道；
     /// - L3：总是发 `relay_token` 的一方（取/生成本地 token → 发 `relay_token` →
     ///   作为 mxpyrd **viewer**；auto 失败回退旧 WS `/relay`，legacy 强制时直接旧 WS）。
+    /// - L1：总是发 `lan_candidate_request` 并拨号对端候选的一方（`lan_target` 已设时
+    ///   仍是直接连 `lan_target`）；`accept_incoming` 侧只回 `lan_candidate`。
     ///
     /// 其余语义（`peer_id` 校验、默认 `lookup` 预检、`last_report()`、失败报告）与
     /// `connect_peer` 完全一致。接收端收到 offer 后强制作为 answerer 应答
@@ -616,7 +735,11 @@ impl FlowClient {
                     };
                 }
                 // 没有在途尝试：等待下一条候选或截止时间。
-                match self.shared.wait_incoming_signal(deadline, &plan).await? {
+                match self
+                    .shared
+                    .wait_incoming_signal(deadline, &plan, &self.config)
+                    .await?
+                {
                     Some(signal) => {
                         let index = next_index;
                         next_index += 1;
@@ -640,7 +763,7 @@ impl FlowClient {
             let mut incoming_wake: Option<Result<Signal, LinkError>> = None;
             let joined = tokio::select! {
                 joined = attempts.join_next() => joined,
-                incoming = self.shared.next_incoming_signal(&plan) => {
+                incoming = self.shared.next_incoming_signal(&plan, &self.config) => {
                     incoming_wake = Some(incoming);
                     None
                 }
@@ -848,7 +971,7 @@ async fn probe_level(
     role: RoleMode,
 ) -> Result<(), ProbeError> {
     let result = match level {
-        Level::LanDirect => establish_lan(&shared, &config).await,
+        Level::LanDirect => establish_lan(&shared, &config, &peer_id).await,
         Level::P2p => establish_rtc(&shared, &config, &peer_id, Level::P2p, role, None).await,
         Level::TcpRelay => establish_relay(&shared, &relay, &config, &peer_id, role).await,
         Level::Turn => establish_rtc(&shared, &config, &peer_id, Level::Turn, role, None).await,
@@ -903,20 +1026,133 @@ async fn probe_level(
     }
 }
 
-/// L1：若 `FlowConfig::lan_target` 已设，用 `lan_connect` 直连；否则返回未实现。
+/// L1：局域网直连。
+///
+/// 两条路径：
+/// 1. `FlowConfig::lan_target` 已设 → 直接 `lan_connect(target, …)`（旧行为；跳过 lookup）。
+/// 2. 否则经 `/ws` 信令做候选交换：发 `lan_candidate_request` → 等对端 `lan_candidate`
+///    （本机 LAN IPv4 列表 + `LanListener` 监听端口）→ 对所有候选**并行** `lan_connect`
+///    （先成功者胜，其余取消）。被控端的数据连接由它自己的 `LanListener` 接受
+///    （例如 UI 的 `spawn_lan_listener`），flow 不另起 9587 监听。
+///
+/// 整级预算 = `ConnectConfig::timeout_for(Level::LanDirect)`（默认 2s）：函数内部用同一
+/// 预算设 deadline（外层回落引擎还会再包一层超时）；候选交换占满预算则 L1 失败，回落 L2。
+/// 连接码取 `lan_code`，否则 `connection_code`（单个码）；两者都没有则 L1 失败。
 async fn establish_lan(
-    shared: &Shared,
+    shared: &Arc<Shared>,
     config: &ResolvedFlowConfig,
+    peer_id: &str,
 ) -> Result<Connection, FlowError> {
-    let Some(target) = config.flow.lan_target.as_deref() else {
-        return Err(FlowError::UnimplementedLevel(Level::LanDirect));
-    };
-    let Some(code) = config.flow.lan_code.as_deref() else {
+    let Some(code) = config.lan_handshake_code()? else {
         return Err(FlowError::Protocol(
-            "lan_code is required when lan_target is configured".to_string(),
+            "LAN direct requires `lan_code` or `connection_code` for the 6-character handshake"
+                .to_string(),
         ));
     };
-    crate::lan::lan_connect(target, code, &shared.device_id, "SgLink").await
+    if let Some(target) = config.flow.lan_target.as_deref() {
+        return crate::lan::lan_connect(target, &code, &shared.device_id, LAN_CLIENT_NAME).await;
+    }
+
+    let total = config.flow.connect.timeout_for(Level::LanDirect);
+    let deadline = Instant::now() + total;
+    // 1) 请对端通告 LAN 候选。
+    let request = json!({ "type": LAN_CANDIDATE_REQUEST_TYPE });
+    let ack = shared
+        .signal
+        .lock()
+        .await
+        .send_signal(peer_id, request)
+        .await?;
+    if ack.delivered == 0 {
+        return Err(FlowError::Link(LinkError::Signal {
+            code: "device_offline".to_string(),
+            message: format!("lan candidate request to `{peer_id}` was not delivered"),
+        }));
+    }
+    // 2) 等候选（期间也回应对方发来的候选请求，支持双端同时 connect_peer）。
+    let candidate = shared.wait_lan_candidate(config, peer_id, deadline).await?;
+    // 3) 并行拨号所有候选，先成功者胜。
+    dial_lan_candidates(shared, peer_id, &code, &candidate, deadline, total).await
+}
+
+/// 对候选的 `ip:port` 列表并行 `lan_connect`（先成功者胜，其余取消）。
+///
+/// - 每个连接成功回来要核对握手 `Hello` 里的对端 device_id 等于目标 `peer_id`
+///   （防止同一端口上的其它设备误接）；不一致的关闭并当作失败。
+/// - 全部失败返回最后一次错误；`deadline` 到期取消其余尝试并返回
+///   [`FlowError::Timeout`]（`elapsed` = L1 整级预算）。
+async fn dial_lan_candidates(
+    shared: &Arc<Shared>,
+    peer_id: &str,
+    code: &str,
+    candidate: &LanCandidate,
+    deadline: Instant,
+    timeout: Duration,
+) -> Result<Connection, FlowError> {
+    let addresses = candidate.socket_addrs();
+    if addresses.is_empty() {
+        return Err(FlowError::ConnectionFailed(format!(
+            "peer `{peer_id}` advertised no usable LAN IPv4 candidates"
+        )));
+    }
+    let mut attempts: JoinSet<Result<Connection, FlowError>> = JoinSet::new();
+    for address in &addresses {
+        let target = address.to_string();
+        let code = code.to_string();
+        let local_id = shared.device_id.clone();
+        let expected_peer = peer_id.to_string();
+        attempts.spawn(async move {
+            let connection =
+                crate::lan::lan_connect(&target, &code, &local_id, LAN_CLIENT_NAME).await?;
+            let matches_peer = connection
+                .as_lan()
+                .is_some_and(|lan| lan.peer_id() == expected_peer);
+            if matches_peer {
+                return Ok(connection);
+            }
+            let mut connection = connection;
+            let _ = connection.close().await;
+            Err(FlowError::LanHandshake(format!(
+                "LAN peer at {target} is not `{expected_peer}`"
+            )))
+        });
+    }
+
+    let mut last_error: Option<FlowError> = None;
+    loop {
+        let remaining = deadline.saturating_duration_since(Instant::now());
+        let joined = match tokio::time::timeout(remaining, attempts.join_next()).await {
+            Ok(joined) => joined,
+            Err(_) => {
+                attempts.abort_all();
+                while attempts.join_next().await.is_some() {}
+                return Err(FlowError::Timeout {
+                    operation: "LAN dial",
+                    elapsed: timeout,
+                });
+            }
+        };
+        match joined {
+            Some(Ok(Ok(connection))) => {
+                attempts.abort_all();
+                while attempts.join_next().await.is_some() {}
+                return Ok(connection);
+            }
+            Some(Ok(Err(error))) => last_error = Some(error),
+            Some(Err(join_error)) => {
+                last_error = Some(FlowError::ConnectionFailed(format!(
+                    "LAN dial task failed: {join_error}"
+                )));
+            }
+            None => {
+                return Err(last_error.unwrap_or_else(|| {
+                    FlowError::ConnectionFailed(format!(
+                        "no reachable LAN candidate for `{peer_id}`"
+                    ))
+                }));
+            }
+        }
+    }
 }
 
 /// L2 / L4：建 `RtcPeer`、经信令交换 SDP、等 DataChannel 打开。
@@ -1601,5 +1837,23 @@ mod tests {
         assert!(!is_incoming_candidate(&l2, &l1_only));
         assert!(!is_incoming_candidate(&l4, &l1_only));
         assert!(!is_incoming_candidate(&relay, &l1_only));
+    }
+
+    #[test]
+    fn lan_candidate_control_signals_are_not_incoming_connection_candidates() {
+        let request = signal("alice", json!({"type": "lan_candidate_request"}));
+        let candidate = signal(
+            "alice",
+            json!({"type": "lan_candidate", "ips": ["192.168.1.20"], "port": 9587}),
+        );
+        let all = [Level::LanDirect, Level::P2p, Level::TcpRelay, Level::Turn];
+        for signal in [&request, &candidate] {
+            assert_eq!(classify_incoming(signal), None, "{signal:?}");
+            assert!(!is_incoming_candidate(signal, &all), "{signal:?}");
+        }
+        assert!(is_lan_candidate_request(&request.data));
+        assert!(!is_lan_candidate_request(&candidate.data));
+        assert!(LanCandidate::parse(&candidate.data).is_some());
+        assert!(LanCandidate::parse(&request.data).is_none());
     }
 }
