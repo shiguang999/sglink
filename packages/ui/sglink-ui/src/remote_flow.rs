@@ -471,6 +471,8 @@ struct RemoteFlowInner {
     connected: bool,
     transport: String,
     host_peer: Option<String>,
+    /// 当前被控会话的「停止」标志（UI 点「断开被控」时置位，run_presence 里 select 出）。
+    host_stop: Option<Arc<AtomicBool>>,
 }
 
 /// 远程 flow 连接状态（线程安全；`main.rs` 的连接线程写、UI 定时刷新读）。
@@ -571,9 +573,33 @@ impl RemoteFlowState {
         self.lock().host_peer = Some(peer.to_string());
     }
 
+    /// 开始一条被控会话：记录发起方并返回本会话的「停止」标志。
+    /// UI 调用 [`Self::request_host_disconnect`] 置位后，`run_presence` 结束本会话。
+    pub fn begin_host_session(&self, peer: &str) -> Arc<AtomicBool> {
+        let mut inner = self.lock();
+        let stop = Arc::new(AtomicBool::new(false));
+        inner.host_stop = Some(Arc::clone(&stop));
+        inner.host_peer = Some(peer.to_string());
+        stop
+    }
+
+    /// UI「断开被控」：置位当前被控会话的停止标志；没有在进行的被控会话时返回 `false`。
+    pub fn request_host_disconnect(&self) -> bool {
+        let inner = self.lock();
+        match inner.host_stop.as_ref() {
+            Some(stop) => {
+                stop.store(true, Ordering::SeqCst);
+                true
+            }
+            None => false,
+        }
+    }
+
     /// 被控端入站会话结束。
     pub fn mark_host_disconnected(&self) {
-        self.lock().host_peer = None;
+        let mut inner = self.lock();
+        inner.host_peer = None;
+        inner.host_stop = None;
     }
 }
 
@@ -652,8 +678,24 @@ async fn run_presence<F: Fn(String)>(
                 let peer = incoming.peer_id;
                 let transport = incoming.connection.transport_label();
                 log(format!("[被控] 接受来自 {peer} 的入站连接（{transport}）"));
-                state.mark_host_connected(&peer);
-                remote_session::run_host_session(incoming.connection, &peer, log).await;
+                let host_stop = state.begin_host_session(&peer);
+                {
+                    // 被控会话与「断开被控」按钮赛跑：UI 置位 host_stop 时丢掉
+                    // run_host_session future（它拥有 Connection → 随之关闭），对端会看到连接关闭。
+                    let session = remote_session::run_host_session(incoming.connection, &peer, log);
+                    tokio::pin!(session);
+                    let mut user_stopped = false;
+                    let cancel = wait_host_stop(&host_stop);
+                    tokio::select! {
+                        _ = &mut session => {}
+                        _ = cancel => { user_stopped = true; }
+                    }
+                    if user_stopped {
+                        log(format!(
+                            "[被控] 已断开来自 {peer} 的被控会话（用户点击「断开被控」）"
+                        ));
+                    }
+                }
                 state.mark_host_disconnected();
                 last_ping = Instant::now();
             }
@@ -672,6 +714,13 @@ async fn run_presence<F: Fn(String)>(
                 tokio::time::sleep(Duration::from_millis(500)).await;
             }
         }
+    }
+}
+
+/// 等当前被控会话的「停止」标志被 UI 置位（100ms 轮询；只在被控会话期间存活）。
+async fn wait_host_stop(flag: &Arc<AtomicBool>) {
+    while !flag.load(Ordering::SeqCst) {
+        tokio::time::sleep(Duration::from_millis(100)).await;
     }
 }
 
@@ -869,6 +918,19 @@ mod tests {
         assert!(!snapshot.connected);
         assert_eq!(snapshot.transport, "未连接");
         assert!(!state.mark_connected(&token, "P2P 直连"));
+    }
+
+    #[test]
+    fn begin_host_session_can_be_stopped_by_ui() {
+        let state = RemoteFlowState::new();
+        assert!(!state.request_host_disconnect(), "no session yet");
+        let stop = state.begin_host_session("BD93603B6");
+        assert!(!stop.load(Ordering::SeqCst));
+        assert!(state.request_host_disconnect());
+        assert!(stop.load(Ordering::SeqCst));
+        state.mark_host_disconnected();
+        assert!(!state.request_host_disconnect());
+        assert!(state.snapshot().host_peer.is_none());
     }
 
     #[test]

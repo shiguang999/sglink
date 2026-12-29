@@ -683,6 +683,9 @@ export component MainWindow inherits Window {
     callback allow-firewall();
     callback open-mirror();
     callback transport-changed(int);
+    // 被控端：正在被远程控制（由 Rust 侧 refresh 置位）；「断开被控」→ 结束当前入站会话。
+    in-out property <bool> host-controlled: false;
+    callback host-disconnect();
     in-out property <string> account-name: "未登录";
     in-out property <string> account-server: "点此登录";
     in-out property <string> account-id: "621 359 144";
@@ -900,6 +903,18 @@ export component MainWindow inherits Window {
                     Text {
                         text: root.connected ? root.transport : "";
                         font-size: 12px; color: Theme.muted;
+                    }
+                    if root.host-controlled: Rectangle {
+                        width: 92px; height: 30px; border-radius: 15px;
+                        background: #FEF2F2;
+                        border-width: 1px; border-color: #FCA5A5;
+                        Text {
+                            text: "断开被控"; font-size: 12px; color: #B91C1C;
+                            horizontal-alignment: center; vertical-alignment: center;
+                        }
+                        TouchArea {
+                            clicked => { root.host-disconnect(); }
+                        }
                     }
                 }
 

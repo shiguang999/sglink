@@ -992,6 +992,21 @@ fn main() -> Result<(), slint::PlatformError> {
         });
     }
 
+    // 被控端「断开被控」：置位当前被控会话的停止标志；run_presence 的 select 会结束
+    // 该 HostSession（drop 掉 Connection → 对端看到连接关闭），随后回到等待下一次入站。
+    {
+        let remote_state = remote_state.clone();
+        let window_weak = window.as_weak();
+        window.on_host_disconnect(move || {
+            if remote_state.request_host_disconnect() {
+                log_info!("[被控] 用户点击「断开被控」");
+                if let Some(ui) = window_weak.upgrade() {
+                    ui.set_remote_connect_result("正在断开被控会话…".into());
+                }
+            }
+        });
+    }
+
     if std::env::var("SGLINK_OPEN_CHAT").as_deref() == Ok("1") {
         window.set_page(1);
         window.set_ic_tab(6);
@@ -1621,6 +1636,7 @@ fn refresh(ui: &MainWindow, service: &LinkService, remote: &RemoteFlowState) {
     let snapshot = service.snapshot();
     ui.set_listening(snapshot.listening);
     let remote_snapshot = remote.snapshot();
+    ui.set_host_controlled(remote_snapshot.host_peer.is_some());
     if remote_snapshot.active {
         // flow 连接（连接中 / 已连接）优先于旧的 LinkService 状态。
         ui.set_transport(remote_snapshot.transport.as_str().into());
