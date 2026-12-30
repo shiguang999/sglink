@@ -1,3 +1,15 @@
+## [Unreleased] — 2026-12-30：v0.3.4 相对鼠标（P1-6）
+
+### Added
+- `InputEvent::MoveRel { dx, dy }`（归一化到远端屏幕宽高的相对增量）；`DesktopInput::MouseMoveRel { dx, dy }`（像素）；
+  `sglink-input` 映射（clamp ±1 × 屏幕宽高）→ `EnigoInjector` 用 `move_mouse(dx, dy, Coordinate::Rel)` 相对注入。
+- 远程画面窗口顶栏新增「相对鼠标」开关：开启后指针移动发相对位移（按画面区实际绘制宽高归一化），点击/右键/滚轮不变；
+  适合游戏/相对模式（Slint 无指针锁定，本地光标仍会到窗口边缘）。
+
+### Changed
+- **P0-2 拆分第三项**：`sglink-server/src/db.rs`（1114 行）→ `src/db/`（9 文件：mod/types/schema/store/users/devices/announcements/risk/admin）；
+  `cargo test -p sglink-server` 56 passed。
+
 ## [Unreleased] — 2026-12-30：v0.3.3 画质档位（P2-1 首版）+ 全屏（P1-3）
 
 ### Added

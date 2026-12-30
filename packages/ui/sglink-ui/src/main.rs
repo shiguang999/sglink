@@ -1510,6 +1510,37 @@ fn main() -> Result<(), slint::PlatformError> {
         );
     }
 
+    // 相对鼠标（P1-6）：画面窗口「相对鼠标」开关打开时，指针移动发相对位移 → InputEvent::MoveRel
+    // （归一化到远端屏幕宽高；被控端 enigo Coordinate::Rel 注入）。
+    {
+        let flow_input = flow_input.clone();
+        let mirror_weak = mirror.as_weak();
+        mirror.on_frame_pointer_rel(move |dx: f32, dy: f32, aw: f32, ah: f32| {
+            let (fw, fh) = mirror_weak
+                .upgrade()
+                .map(|m| {
+                    (
+                        m.get_frame_width().max(0) as f32,
+                        m.get_frame_height().max(0) as f32,
+                    )
+                })
+                .unwrap_or((0.0, 0.0));
+            // 与 contain_to_unit 相同的绘制区域换算：位移像素 / 实际绘制宽高 = 归一化增量。
+            let (drawn_w, drawn_h) = if fw > 0.0 && fh > 0.0 && aw > 0.0 && ah > 0.0 {
+                let scale = (aw / fw).min(ah / fh);
+                (fw * scale, fh * scale)
+            } else {
+                (aw, ah)
+            };
+            if drawn_w > 0.0 && drawn_h > 0.0 {
+                let _ = flow_input.send(sglink_interconnect::channel::InputEvent::MoveRel {
+                    dx: dx / drawn_w,
+                    dy: dy / drawn_h,
+                });
+            }
+        });
+    }
+
     // 画质档位（P2-1）：点「流畅/均衡/高清」→ InputEvent::VideoSettings（被控端运行时改编码器 fps/码率）。
     {
         let flow_input = flow_input.clone();

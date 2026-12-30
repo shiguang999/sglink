@@ -74,6 +74,8 @@ pub enum InputEvent {
     Clipboard { text: String },
     /// 画质设置（控制端 → 被控端）：`fps`/`bitrate_bps` 为 0 表示该项不变（P2-1）。
     VideoSettings { fps: u32, bitrate_bps: u32 },
+    /// 相对鼠标移动（P1-6）：`dx`/`dy` 为相对远端屏幕宽高的归一化增量（如 0.01 = 屏幕宽的 1%）。
+    MoveRel { dx: f32, dy: f32 },
 }
 
 impl InputEvent {

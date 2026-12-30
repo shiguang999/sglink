@@ -106,6 +106,21 @@ impl InputInjector for EnigoInjector {
                     .move_mouse(x, y, Coordinate::Abs)
                     .map_err(|error| backend_error(&error))
             }
+            DesktopInput::MouseMoveRel { dx, dy } => {
+                // 相对位移：四舍五入到 i32（enigo 的 Coordinate::Rel 是相对当前光标）。
+                let round = |value: f64| -> Result<i32, InputError> {
+                    if !value.is_finite() {
+                        return Err(InputError::Invalid("相对鼠标位移不是有限数".to_string()));
+                    }
+                    Ok(value
+                        .round()
+                        .clamp(f64::from(i32::MIN), f64::from(i32::MAX))
+                        as i32)
+                };
+                self.enigo
+                    .move_mouse(round(*dx)?, round(*dy)?, Coordinate::Rel)
+                    .map_err(|error| backend_error(&error))
+            }
             DesktopInput::MouseButton { button, down } => {
                 let direction = if *down {
                     Direction::Press

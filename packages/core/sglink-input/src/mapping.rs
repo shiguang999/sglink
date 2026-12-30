@@ -322,6 +322,22 @@ pub fn map_interconnect_event(
                 down: *down,
             }]
         }
+        InputEvent::MoveRel { dx, dy } => {
+            if screen_w == 0 || screen_h == 0 {
+                return Vec::new();
+            }
+            let clamp = |value: f32| {
+                if value.is_nan() {
+                    0.0
+                } else {
+                    value.clamp(-1.0, 1.0)
+                }
+            };
+            vec![DesktopInput::MouseMoveRel {
+                dx: f64::from(clamp(*dx)) * f64::from(screen_w),
+                dy: f64::from(clamp(*dy)) * f64::from(screen_h),
+            }]
+        }
         InputEvent::Wheel { delta_x, delta_y } => {
             if *delta_x == 0 && *delta_y == 0 {
                 return Vec::new();
@@ -481,6 +497,25 @@ mod tests {
             out,
             vec![mv(20, 20), left_down(), mv(50, 50), mv(79, 79), left_up(),]
         );
+    }
+
+    #[test]
+    fn relative_move_scales_to_screen_pixels_and_clamps() {
+        assert_eq!(
+            map_event(&InputEvent::MoveRel { dx: 0.25, dy: -0.5 }, 1000, 500),
+            vec![DesktopInput::MouseMoveRel {
+                dx: 250.0,
+                dy: -250.0
+            }]
+        );
+        assert_eq!(
+            map_event(&InputEvent::MoveRel { dx: 2.0, dy: -2.0 }, 1000, 500),
+            vec![DesktopInput::MouseMoveRel {
+                dx: 1000.0,
+                dy: -500.0
+            }]
+        );
+        assert!(map_event(&InputEvent::MoveRel { dx: 0.1, dy: 0.1 }, 0, 0).is_empty());
     }
 
     #[test]

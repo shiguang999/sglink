@@ -111,6 +111,13 @@ pub enum DesktopInput {
         /// 屏幕 y 像素。
         y: f64,
     },
+    /// 相对鼠标移动（P1-6 游戏/相对模式）：`dx`/`dy` 为相对位移像素（正右/正下）。
+    MouseMoveRel {
+        /// x 方向位移像素。
+        dx: f64,
+        /// y 方向位移像素。
+        dy: f64,
+    },
     /// 鼠标按键按下/抬起。
     MouseButton {
         /// 哪个键。
