@@ -1,3 +1,10 @@
+## [Unreleased] — 2026-12-30：v0.3.6 `sglink-ui/src/main.rs` 拆分（P0-2 收尾）
+
+### Changed
+- **P0-2 最后一项**：`packages/ui/sglink-ui/src/main.rs`（3081 行）→ `src/app/`（mod/identity/settings/interconnect/accounts/remote/session/mirror/devices，
+  13 个入口 `src/main.rs` + 3291 行模块）；纯重构、行为不变；`cargo test -p sglink-ui` 105 passed。
+  `docs/dev/计划-v10` 的 P0-2 全部完成（flow.rs / admin.rs / db.rs / main.rs）。
+
 ## [Unreleased] — 2026-12-30：v0.3.5 截图到剪贴板（P2-6 首版）
 
 ### Added

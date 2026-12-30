@@ -13,7 +13,7 @@ SgLink 桌面界面（Rust + Slint）：远程 / 互联 / 镜像 / 设置。
 - **输入校验**：ID 模式要求 canonical 9 位（错误提示「设备 ID 需要 9 位字母或数字」）；
   ID 模式连接码做 6 位格式校验（`connect_peer` 的 flow 握手暂不使用连接码）；IP 模式
   要求「IP:端口」且 6 位连接码必填（L1 局域网握手用）。
-- **连接流程**（`on_connect_remote` → `main.rs::spawn_flow_connect`）：
+- **连接流程**（`on_connect_remote` → `app/remote.rs::spawn_flow_connect`）：
   `Endpoint::new(server, local_id).connect().await` → `FlowClient` →
   `connect_peer_as_offerer(remote_id).await` → 回落（ID 模式未配置 LAN 目标 → L2 P2P →
   L3 TCP 中继 → L4 TURN；L1 局域网直连由 IP 模式单独走）。控制端**强制作为 offerer**，
@@ -29,7 +29,7 @@ SgLink 桌面界面（Rust + Slint）：远程 / 互联 / 镜像 / 设置。
   "SgLink 电脑")`（9587/TCP + 连接码握手；**不再走旧 `LinkService::connect_direct` /
   P2P / 中继回落**，失败即报错不回落）。成功 → `state.mark_connected(&token, "局域网直连")`
   → `connected=true`、`transport="局域网直连"`、结果 `已连接：局域网直连（<target>）` →
-  调用与 ID 模式**同一份** `main.rs::run_controller_session`（`ControllerSession` 收帧 +
+  调用与 ID 模式**同一份** `app/session.rs::run_controller_session`（`ControllerSession` 收帧 +
   镜像窗口 + 输入通道；LAN 的 `client=None`，无 `/ws` 保活）。失败 →
   `remote_flow::format_lan_failure`：错码 `局域网连接失败：连接码不对或对端未开启`、
   超时 `…连接超时（请检查 IP/端口与防火墙）`、连不上 `…无法连接（请检查 IP/端口与对端是否开启）`。
@@ -79,7 +79,7 @@ SgLink 桌面界面（Rust + Slint）：远程 / 互联 / 镜像 / 设置。
 - **启动注册**：`spawn_presence` 同时负责在线保活与被控接入（见上）。旧的
   `LinkService::register_to_server` / `spawn_registration_keepalive`（`sglink-relay` HTTP
   目录）与新 Rust 服务器不兼容，已不再调用（方法保留，旧测试仍可用）。
-- **IP 页本机地址**：`local-address` 在 `main.rs` 启动时写为 `local_lan_ip():9587`
+- **IP 页本机地址**：`local-address` 在 `app/mod.rs` 启动时写为 `local_lan_ip():9587`
   （`link_service::local_lan_ip` 已公开，UDP `connect` 取路由本地地址、不发包）；
   `ui/main.slint` 默认值与 IP 页示例/占位符同步为 9587。旧 `LinkService` 的 19222 仍服务
   「互联」页 / 聊天 / 旧测试，不再用于 IP 连接。
@@ -98,7 +98,7 @@ SgLink 桌面界面（Rust + Slint）：远程 / 互联 / 镜像 / 设置。
   `run_host_session`（Xcap + HostSession）、`tap_event`/`key_events` + 单测。
 - `src/frame.rs`：RGBA → Slint 图像、`FpsCounter`、**BT.601 limited-range I420 → RGBA**
   （`yuv420_to_rgba` / `i420_to_rgba`，纯色/尺寸/三原色单测）。
-- `src/main.rs`：`on_connect_remote` / `connect_from_input`（与设备「连接」共用）、
+- `src/app/remote.rs`（原 `src/main.rs` 已拆分）：`on_connect_remote` / `connect_from_input`（与设备「连接」共用）、
   `spawn_flow_connect`（ID 模式：建连 + 成功写最近连接）、`spawn_lan_connect`（IP 模式：
   `lan_connect` + 失败文案）、**公共** `run_controller_session`（`ControllerSession` 收帧 +
   镜像窗口渲染 + 输入通道 + 断开清理，ID 与 LAN 共用）、`refresh_devices` / 设备页回调、
