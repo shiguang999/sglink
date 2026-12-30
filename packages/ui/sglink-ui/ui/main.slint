@@ -3287,6 +3287,9 @@ export component MirrorWindow inherits Window {
     callback frame-scroll(length, length);
     // 键盘：text 为按键产生的字符（可打印字符 / 控制字符），shift/control/alt/meta 为修饰键状态，down=true 按下。
     callback frame-key(string, bool, bool, bool, bool, bool);
+    // 画质档位：0=流畅(15fps/1.5Mbps) 1=均衡(30fps/4Mbps) 2=高清(30fps/8Mbps)
+    in-out property <int> quality-level: 1;
+    callback frame-quality(int);
     title: "SgLink 远程画面";
     width: 1280px;
     height: 800px;
@@ -3331,6 +3334,30 @@ export component MirrorWindow inherits Window {
                     Text { text: root.stat; font-size: 11.5px; color: #94A3B8; }
                     Text { text: root.fps; font-size: 11.5px; color: #FCA5A5; }
                     Text { text: "渲染 " + root.latency; font-size: 11.5px; color: #A7F3D0; }
+                    Rectangle {
+                        width: 60px; height: 30px; border-radius: 8px; background: #1E293B;
+                        Text {
+                            text: root.quality-level == 0 ? "流畅" : root.quality-level == 2 ? "高清" : "均衡";
+                            font-size: 12px; color: #CBD5E1;
+                            horizontal-alignment: center; vertical-alignment: center;
+                        }
+                        TouchArea {
+                            mouse-cursor: pointer;
+                            clicked => {
+                                root.quality-level = root.quality-level == 2 ? 0 : root.quality-level + 1;
+                                root.frame-quality(root.quality-level);
+                            }
+                        }
+                    }
+                    Rectangle {
+                        width: 66px; height: 30px; border-radius: 8px; background: #1E293B;
+                        Text {
+                            text: root.full-screen ? "退出全屏" : "全屏";
+                            font-size: 12px; color: #CBD5E1;
+                            horizontal-alignment: center; vertical-alignment: center;
+                        }
+                        TouchArea { mouse-cursor: pointer; clicked => { root.full-screen = !root.full-screen; } }
+                    }
                     Rectangle {
                         width: 88px; height: 30px; border-radius: 8px;
                         background: Theme.accent;

@@ -1,3 +1,11 @@
+## [Unreleased] — 2026-12-30：v0.3.3 画质档位（P2-1 首版）+ 全屏（P1-3）
+
+### Added
+- **P2-1 画质调节（首版）**：`InputEvent::VideoSettings { fps, bitrate_bps }`（0=不变）；`HostSession::handle_input` 收到后
+  运行时改编码器 `set_fps` / `set_bitrate`（失败保留旧配置）；帧间隔改为每帧按当前编码器 fps 重算，改 fps 立即生效。
+  远程画面窗口顶栏新增画质按钮循环：**流畅 15fps/1.5Mbps → 均衡 30fps/4Mbps → 高清 30fps/8Mbps**。
+- **P1-3 全屏**：远程画面窗口顶栏「全屏 / 退出全屏」按钮（Slint Window `full-screen`）；全屏时 FocusScope 键盘捕获照常。
+
 ## [Unreleased] — 2026-12-30：v0.3.2 反向剪贴板 + flow.rs 拆分（P0-2 第一项）
 
 ### Added

@@ -1510,6 +1510,24 @@ fn main() -> Result<(), slint::PlatformError> {
         );
     }
 
+    // 画质档位（P2-1）：点「流畅/均衡/高清」→ InputEvent::VideoSettings（被控端运行时改编码器 fps/码率）。
+    {
+        let flow_input = flow_input.clone();
+        mirror.on_frame_quality(move |level: i32| {
+            let (fps, bitrate_bps) = match level {
+                0 => (15u32, 1_500_000u32),
+                2 => (30u32, 8_000_000u32),
+                _ => (30u32, 4_000_000u32),
+            };
+            if flow_input.is_active() {
+                let _ = flow_input.send(sglink_interconnect::channel::InputEvent::VideoSettings {
+                    fps,
+                    bitrate_bps,
+                });
+            }
+        });
+    }
+
     // 滚轮：Slint 像素增量 → 刻度 → InputEvent::Wheel（被控端 enigo 滚动）。
     {
         let flow_input = flow_input.clone();

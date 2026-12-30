@@ -233,7 +233,7 @@
 
 ### 4.1 服务端管理台（9588）
 
-现有实现：[pages.rs](../../packages/domain/sglink-server/src/pages.rs)（387 行，`ADMIN_HTML` 在 L29 起，**一整段内联 `const &str`**；`PAGE_CSP` L287；`admin_router` L297；`web_router` L311）＋ [admin.rs](../../packages/domain/sglink-server/src/admin.rs)（153 行）。
+现有实现：[pages.rs](../../packages/domain/sglink-server/src/pages.rs)（387 行，`ADMIN_HTML` 在 L29 起，**一整段内联 `const &str`**；`PAGE_CSP` L287；`admin_router` L297；`web_router` L311）＋ [admin.rs](../../packages/domain/sglink-server/src/admin/mod.rs)（153 行）。
 
 | 项 | 现状 |
 |---|---|
@@ -620,7 +620,7 @@
 | crossdesk Web（源码 = 线上） | `crossdesk-web-client/web_client.js` | 2,041 行 |
 | | 全部 JS（不含 vendor） | 7,074 行；单文件最大 `control.js` 1,953 行 |
 | | `index.html` / `styles.css` / `file_manager.css` | 445 / 1,125 / 144 行 |
-| 我们管理台 | [pages.rs](../../packages/domain/sglink-server/src/pages.rs) / [admin.rs](../../packages/domain/sglink-server/src/admin.rs) | 387 / 153 行 |
+| 我们管理台 | [pages.rs](../../packages/domain/sglink-server/src/pages.rs) / [admin.rs](../../packages/domain/sglink-server/src/admin/mod.rs) | 387 / 153 行 |
 | 我们 Web | [apps/web-v7/index.html](../../apps/web-v7/index.html) / [app.js](../../apps/web-v7/app.js) / [styles.css](../../apps/web-v7/styles.css) | 215 / 4,167 / 737 行 |
 
 **复现命令（只读）**

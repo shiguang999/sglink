@@ -6148,7 +6148,7 @@ dependencies = [
 
 [[package]]
 name = "sglink-android"
-version = "0.3.2"
+version = "0.3.3"
 dependencies = [
  "i-slint-core",
  "jni 0.22.4",
@@ -6164,7 +6164,7 @@ dependencies = [
 
 [[package]]
 name = "sglink-audio"
-version = "0.3.2"
+version = "0.3.3"
 dependencies = [
  "cpal",
  "opus",
@@ -6176,7 +6176,7 @@ dependencies = [
 
 [[package]]
 name = "sglink-authz"
-version = "0.3.2"
+version = "0.3.3"
 dependencies = [
  "ciborium",
  "serde",
@@ -6186,14 +6186,14 @@ dependencies = [
 
 [[package]]
 name = "sglink-ble"
-version = "0.3.2"
+version = "0.3.3"
 dependencies = [
  "thiserror 2.0.21",
 ]
 
 [[package]]
 name = "sglink-cli"
-version = "0.3.2"
+version = "0.3.3"
 dependencies = [
  "ciborium",
  "data-encoding",
@@ -6208,7 +6208,7 @@ dependencies = [
 
 [[package]]
 name = "sglink-connect"
-version = "0.3.2"
+version = "0.3.3"
 dependencies = [
  "serde",
  "serde_json",
@@ -6218,7 +6218,7 @@ dependencies = [
 
 [[package]]
 name = "sglink-control"
-version = "0.3.2"
+version = "0.3.3"
 dependencies = [
  "axum",
  "ciborium",
@@ -6235,7 +6235,7 @@ dependencies = [
 
 [[package]]
 name = "sglink-devices"
-version = "0.3.2"
+version = "0.3.3"
 dependencies = [
  "serde",
  "serde_json",
@@ -6244,7 +6244,7 @@ dependencies = [
 
 [[package]]
 name = "sglink-ffi"
-version = "0.3.2"
+version = "0.3.3"
 dependencies = [
  "ciborium",
  "data-encoding",
@@ -6262,7 +6262,7 @@ dependencies = [
 
 [[package]]
 name = "sglink-flow"
-version = "0.3.2"
+version = "0.3.3"
 dependencies = [
  "libc",
  "rand 0.9.5",
@@ -6290,7 +6290,7 @@ dependencies = [
 
 [[package]]
 name = "sglink-identity"
-version = "0.3.2"
+version = "0.3.3"
 dependencies = [
  "blake3",
  "data-encoding",
@@ -6303,7 +6303,7 @@ dependencies = [
 
 [[package]]
 name = "sglink-input"
-version = "0.3.2"
+version = "0.3.3"
 dependencies = [
  "enigo",
  "serde",
@@ -6314,7 +6314,7 @@ dependencies = [
 
 [[package]]
 name = "sglink-interconnect"
-version = "0.3.2"
+version = "0.3.3"
 dependencies = [
  "blake3",
  "ciborium",
@@ -6327,7 +6327,7 @@ dependencies = [
 
 [[package]]
 name = "sglink-link"
-version = "0.3.2"
+version = "0.3.3"
 dependencies = [
  "futures-util",
  "rcgen",
@@ -6349,7 +6349,7 @@ dependencies = [
 
 [[package]]
 name = "sglink-media"
-version = "0.3.2"
+version = "0.3.3"
 dependencies = [
  "apple-cf",
  "openh264",
@@ -6365,7 +6365,7 @@ dependencies = [
 
 [[package]]
 name = "sglink-napi"
-version = "0.3.2"
+version = "0.3.3"
 dependencies = [
  "ciborium",
  "data-encoding",
@@ -6381,7 +6381,7 @@ dependencies = [
 
 [[package]]
 name = "sglink-p2p"
-version = "0.3.2"
+version = "0.3.3"
 dependencies = [
  "quinn",
  "rcgen",
@@ -6395,7 +6395,7 @@ dependencies = [
 
 [[package]]
 name = "sglink-proto"
-version = "0.3.2"
+version = "0.3.3"
 dependencies = [
  "ciborium",
  "data-encoding",
@@ -6411,7 +6411,7 @@ dependencies = [
 
 [[package]]
 name = "sglink-relay"
-version = "0.3.2"
+version = "0.3.3"
 dependencies = [
  "ed25519-dalek",
  "hmac 0.12.1",
@@ -6424,7 +6424,7 @@ dependencies = [
 
 [[package]]
 name = "sglink-rtc"
-version = "0.3.2"
+version = "0.3.3"
 dependencies = [
  "async-trait",
  "bytes",
@@ -6436,7 +6436,7 @@ dependencies = [
 
 [[package]]
 name = "sglink-server"
-version = "0.3.2"
+version = "0.3.3"
 dependencies = [
  "argon2",
  "axum",
@@ -6461,7 +6461,7 @@ dependencies = [
 
 [[package]]
 name = "sglink-session"
-version = "0.3.2"
+version = "0.3.3"
 dependencies = [
  "ciborium",
  "serde",
@@ -6473,7 +6473,7 @@ dependencies = [
 
 [[package]]
 name = "sglink-stream"
-version = "0.3.2"
+version = "0.3.3"
 dependencies = [
  "serde",
  "serde_json",
@@ -6503,7 +6503,7 @@ dependencies = [
 
 [[package]]
 name = "sglink-ui"
-version = "0.3.2"
+version = "0.3.3"
 dependencies = [
  "arboard",
  "chrono",

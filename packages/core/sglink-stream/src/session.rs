@@ -473,8 +473,7 @@ impl<S: FrameSource, I: InputInjector> HostSession<S, I> {
     /// 未设置音频源 → [`StreamError::Source`]。
     pub async fn run(&mut self) -> Result<HostSummary, StreamError> {
         self.prepare_audio()?;
-        let fps = self.sender.encoder().config().fps.max(1);
-        let interval = Duration::from_millis(u64::from((1000 / fps).max(1)));
+        // 帧间隔按「当前编码器配置」每帧重算：`InputEvent::VideoSettings` 改 fps 后立即生效。
         let mut next_video_at = Instant::now();
         let mut next_audio_at = Instant::now();
         // `max_frames == 0`：不取视频；若配置了音频源，音频仍会发送到音频源耗尽。
@@ -561,6 +560,8 @@ impl<S: FrameSource, I: InputInjector> HostSession<S, I> {
                                 Err(error) => return Err(error),
                             }
                             // 不追帧：下一帧从本次发送完成后开始计时；慢编码/慢网络只会降低实际 fps。
+                            let fps = self.sender.encoder().config().fps.max(1);
+                            let interval = Duration::from_millis(u64::from((1000 / fps).max(1)));
                             next_video_at = Instant::now() + interval;
                         }
                         // 视频源耗尽只结束视频；若配置了音频源，音频继续发到音频源耗尽。
@@ -713,6 +714,18 @@ impl<S: FrameSource, I: InputInjector> HostSession<S, I> {
     ///
     /// `InputEvent::Clipboard` 不注入桌面输入，而是交给 [`ClipboardBridge`] 写本机剪贴板。
     fn handle_input(&mut self, event: &InputEvent) -> Result<(), StreamError> {
+        if let InputEvent::VideoSettings { fps, bitrate_bps } = event {
+            // P2-1 画质调节：运行时改编码器帧率 / 码率（0 = 该项不变）。失败忽略（保留旧配置）。
+            self.stats.input_events += 1;
+            let encoder = self.sender.encoder_mut();
+            if *fps > 0 {
+                let _ = encoder.set_fps(*fps);
+            }
+            if *bitrate_bps > 0 {
+                let _ = encoder.set_bitrate(*bitrate_bps);
+            }
+            return Ok(());
+        }
         if let InputEvent::Clipboard { text } = event {
             self.stats.input_events += 1;
             if let Some(bridge) = self.clipboard.as_mut() {

@@ -72,6 +72,8 @@ pub enum InputEvent {
     KeyName { name: String, down: bool },
     /// 剪贴板文本（控制端 → 被控端：被控端把它写入本机剪贴板；不参与 `to_pixels`）。
     Clipboard { text: String },
+    /// 画质设置（控制端 → 被控端）：`fps`/`bitrate_bps` 为 0 表示该项不变（P2-1）。
+    VideoSettings { fps: u32, bitrate_bps: u32 },
 }
 
 impl InputEvent {

@@ -335,8 +335,8 @@ pub fn map_interconnect_event(
             Some(key) => vec![DesktopInput::Key { key, down: *down }],
             None => Vec::new(),
         },
-        // 剪贴板不是桌面输入事件：由 HostSession 的 ClipboardBridge 处理，这里不映射。
-        InputEvent::Clipboard { .. } => Vec::new(),
+        // 剪贴板 / 画质设置不是桌面输入事件：由 HostSession 单独处理，这里不映射。
+        InputEvent::Clipboard { .. } | InputEvent::VideoSettings { .. } => Vec::new(),
         InputEvent::Text { text } => vec![DesktopInput::Text { text: text.clone() }],
         InputEvent::Key { code, down } => match android_keycode_to_named_key(*code) {
             Some(key) => vec![DesktopInput::Key { key, down: *down }],
@@ -543,6 +543,18 @@ mod tests {
                 &InputEvent::KeyName {
                     name: "Nope".into(),
                     down: true
+                },
+                100,
+                100
+            )
+            .is_empty()
+        );
+        // 画质设置不是桌面输入：不产生 DesktopInput
+        assert!(
+            map_event(
+                &InputEvent::VideoSettings {
+                    fps: 15,
+                    bitrate_bps: 1_500_000
                 },
                 100,
                 100
