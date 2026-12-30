@@ -171,6 +171,20 @@ pub(super) async fn run_controller_session(
                 });
             }
             Ok(Some(sglink_stream::Incoming::Other(
+                sglink_interconnect::channel::LinkMessage::Displays(displays),
+            ))) => {
+                // P2-2 多显示器：被控端发来的显示器列表 → 画面窗口「显示器 n/N」按钮。
+                let count = i32::try_from(displays.len()).unwrap_or(1).max(1);
+                log_info!("[远程] 对端显示器列表：{} 个", displays.len());
+                let mirror = mirror.clone();
+                let _ = slint::invoke_from_event_loop(move || {
+                    if let Some(m) = mirror.upgrade() {
+                        m.set_display_count(count);
+                        m.set_display_index(0);
+                    }
+                });
+            }
+            Ok(Some(sglink_stream::Incoming::Other(
                 sglink_interconnect::channel::LinkMessage::Event(
                     sglink_interconnect::InterconnectEvent::ClipboardText(text),
                 ),

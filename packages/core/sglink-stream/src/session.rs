@@ -473,6 +473,28 @@ impl<S: FrameSource, I: InputInjector> HostSession<S, I> {
     /// 未设置音频源 → [`StreamError::Source`]。
     pub async fn run(&mut self) -> Result<HostSummary, StreamError> {
         self.prepare_audio()?;
+        // P2-2 多显示器：会话开始时把被控端显示器列表发给控制端（仅支持切换的帧源；失败不影响会话）。
+        if self.source.supports_display_switch()
+            && let Ok(monitors) = sglink_media::capture::list_monitors()
+        {
+            let displays: Vec<sglink_interconnect::channel::DisplayInfo> = monitors
+                .iter()
+                .enumerate()
+                .map(
+                    |(index, monitor)| sglink_interconnect::channel::DisplayInfo {
+                        index: u32::try_from(index).unwrap_or(u32::MAX),
+                        name: monitor.name.clone(),
+                        width: monitor.width,
+                        height: monitor.height,
+                        is_primary: monitor.is_primary.unwrap_or(false),
+                    },
+                )
+                .collect();
+            if !displays.is_empty() {
+                let message = LinkMessage::Displays(displays);
+                let _ = send_link_message(&mut self.conn, &message).await;
+            }
+        }
         // 帧间隔按「当前编码器配置」每帧重算：`InputEvent::VideoSettings` 改 fps 后立即生效。
         let mut next_video_at = Instant::now();
         let mut next_audio_at = Instant::now();
@@ -714,6 +736,12 @@ impl<S: FrameSource, I: InputInjector> HostSession<S, I> {
     ///
     /// `InputEvent::Clipboard` 不注入桌面输入，而是交给 [`ClipboardBridge`] 写本机剪贴板。
     fn handle_input(&mut self, event: &InputEvent) -> Result<(), StreamError> {
+        if let InputEvent::SelectDisplay { index } = event {
+            // P2-2 多显示器：切换采集的显示器（帧源支持时）。
+            self.stats.input_events += 1;
+            let _ = self.source.select_display(*index as usize);
+            return Ok(());
+        }
         if let InputEvent::VideoSettings { fps, bitrate_bps } = event {
             // P2-1 画质调节：运行时改编码器帧率 / 码率（0 = 该项不变）。失败忽略（保留旧配置）。
             self.stats.input_events += 1;

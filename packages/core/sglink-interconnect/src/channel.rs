@@ -76,6 +76,8 @@ pub enum InputEvent {
     VideoSettings { fps: u32, bitrate_bps: u32 },
     /// 相对鼠标移动（P1-6）：`dx`/`dy` 为相对远端屏幕宽高的归一化增量（如 0.01 = 屏幕宽的 1%）。
     MoveRel { dx: f32, dy: f32 },
+    /// 切换被控端采集的显示器（P2-2）：`index` 为 `DisplayInfo.index`（`list_monitors()` 下标）。
+    SelectDisplay { index: u32 },
 }
 
 impl InputEvent {
@@ -156,6 +158,21 @@ impl MediaPacket {
     }
 }
 
+/// 被控端显示器条目（P2-2 多显示器）：`index` 是 `ScreenCapture::new` 用的下标。
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct DisplayInfo {
+    /// 显示器下标（0 起，顺序同 `list_monitors()`）。
+    pub index: u32,
+    /// 显示器名称。
+    pub name: String,
+    /// 宽度（像素）。
+    pub width: u32,
+    /// 高度（像素）。
+    pub height: u32,
+    /// 是否主显示器。
+    pub is_primary: bool,
+}
+
 /// interconnect 链路上的一条消息。
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(tag = "t", content = "b")]
@@ -180,6 +197,8 @@ pub enum LinkMessage {
     Chat(ChatMessage),
     /// 反向控制输入事件（PC → 手机）。
     Input(InputEvent),
+    /// 被控端显示器列表（P2-2；被控端 → 控制端，会话开始时发一次）。
+    Displays(Vec<DisplayInfo>),
 }
 
 impl LinkMessage {

@@ -1,3 +1,12 @@
+## [Unreleased] — 2026-12-30：v0.4.0 多显示器切换（P2-2）
+
+### Added
+- **P2-2 多显示器**：`DisplayInfo` + `LinkMessage::Displays(Vec<DisplayInfo>)`（被控端会话开始发显示器列表）；
+  `InputEvent::SelectDisplay { index }` → `HostSession::handle_input` → `FrameSource::select_display`（新默认方法，
+  `XcapFrameSource` 实现：按同目标尺寸新建 `ScreenCapture`、丢弃旧 worker、重启抓帧）；`Box<T>` 委托。
+- 远程画面窗口顶栏新增「显示器 n/N」按钮：收到列表后显示数量，点按循环 → `frame-display(index)` → `InputEvent::SelectDisplay`。
+- `sglink-input` 映射对 `SelectDisplay` 返回空（非桌面输入）。
+
 ## [Unreleased] — 2026-12-30：v0.3.6 `sglink-ui/src/main.rs` 拆分（P0-2 收尾）
 
 ### Changed

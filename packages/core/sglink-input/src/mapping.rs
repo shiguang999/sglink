@@ -352,7 +352,9 @@ pub fn map_interconnect_event(
             None => Vec::new(),
         },
         // 剪贴板 / 画质设置不是桌面输入事件：由 HostSession 单独处理，这里不映射。
-        InputEvent::Clipboard { .. } | InputEvent::VideoSettings { .. } => Vec::new(),
+        InputEvent::Clipboard { .. }
+        | InputEvent::VideoSettings { .. }
+        | InputEvent::SelectDisplay { .. } => Vec::new(),
         InputEvent::Text { text } => vec![DesktopInput::Text { text: text.clone() }],
         InputEvent::Key { code, down } => match android_keycode_to_named_key(*code) {
             Some(key) => vec![DesktopInput::Key { key, down: *down }],
@@ -584,6 +586,8 @@ mod tests {
             )
             .is_empty()
         );
+        // 切换显示器不是桌面输入：不产生 DesktopInput
+        assert!(map_event(&InputEvent::SelectDisplay { index: 1 }, 100, 100).is_empty());
         // 画质设置不是桌面输入：不产生 DesktopInput
         assert!(
             map_event(

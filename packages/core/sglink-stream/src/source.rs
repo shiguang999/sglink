@@ -56,6 +56,20 @@ pub trait FrameSource: Send {
     fn frame_ready(&mut self) -> bool {
         true
     }
+
+    /// 切换采集的显示器（P2-2；`index` 同 `sglink_media::capture::list_monitors` 下标）。
+    ///
+    /// 默认 `false` = 该帧源不支持切换；`XcapFrameSource` 返回是否切换成功。
+    fn select_display(&mut self, _index: usize) -> bool {
+        false
+    }
+
+    /// 该帧源是否支持多显示器切换（为 `true` 时 `HostSession::run` 会在会话开始发 `LinkMessage::Displays`）。
+    ///
+    /// 默认 `false`（测试帧源等不发显示器列表，避免干扰只关心音视频的调用方/测试）。
+    fn supports_display_switch(&self) -> bool {
+        false
+    }
 }
 
 /// 装箱的帧源同样是帧源（便于 UI 在运行时选择 `TestPatternSource` / `XcapFrameSource`）。
@@ -64,6 +78,14 @@ pub trait FrameSource: Send {
 impl<T: FrameSource + ?Sized> FrameSource for Box<T> {
     fn next_frame(&mut self) -> Result<Option<YuvFrame>, StreamError> {
         (**self).next_frame()
+    }
+
+    fn select_display(&mut self, index: usize) -> bool {
+        (**self).select_display(index)
+    }
+
+    fn supports_display_switch(&self) -> bool {
+        (**self).supports_display_switch()
     }
 }
 
@@ -375,6 +397,37 @@ impl XcapFrameSource {
 }
 
 impl FrameSource for XcapFrameSource {
+    fn supports_display_switch(&self) -> bool {
+        true
+    }
+
+    fn select_display(&mut self, index: usize) -> bool {
+        // 切换显示器：按同一目标尺寸新建 ScreenCapture，丢掉旧 worker（Drop 里会置 stop），
+        // 再启动新 worker。下标非法时 ScreenCapture 在 capture 时才报错——这里先尽量验证：
+        // 若 list_monitors() 能列出且 index 越界 → 返回 false。
+        if index == self.capture.monitor_index() {
+            return true;
+        }
+        if let Ok(monitors) = sglink_media::capture::list_monitors()
+            && index >= monitors.len()
+        {
+            return false;
+        }
+        let capture = match self.capture.target_size() {
+            Some((width, height)) => {
+                match ScreenCapture::new(index).with_target_size(width, height) {
+                    Ok(capture) => capture,
+                    Err(_) => return false,
+                }
+            }
+            None => ScreenCapture::new(index),
+        };
+        self.worker = None;
+        self.capture = capture;
+        self.start();
+        true
+    }
+
     fn frame_ready(&mut self) -> bool {
         self.start();
         let Some(worker) = self.worker.as_ref() else {

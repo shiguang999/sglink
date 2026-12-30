@@ -161,6 +161,18 @@ pub(super) fn register_callbacks(
         });
     }
 
+    // 多显示器（P2-2）：点「显示器 n/N」→ InputEvent::SelectDisplay（被控端切换采集显示器）。
+    {
+        let flow_input = flow_input.clone();
+        mirror.on_frame_display(move |index: i32| {
+            if flow_input.is_active() {
+                let _ = flow_input.send(sglink_interconnect::channel::InputEvent::SelectDisplay {
+                    index: u32::try_from(index).unwrap_or(0),
+                });
+            }
+        });
+    }
+
     // 滚轮：Slint 像素增量 → 刻度 → InputEvent::Wheel（被控端 enigo 滚动）。
     {
         let flow_input = flow_input.clone();
