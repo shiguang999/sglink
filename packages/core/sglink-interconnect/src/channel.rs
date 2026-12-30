@@ -1,10 +1,10 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
-//! Interconnect link establishment over a byte-stream transport.
+//! 基于字节流传输的 interconnect 链路建立。
 //!
-//! Wire layout matches the SgLink protocol: `uleb128(len) || CBOR payload`,
-//! where the payload is either an interconnect message (hello / capabilities)
-//! or an event frame. Kept transport-agnostic: any `Read + Write` works, so the
-//! same code runs over TCP today and QUIC/iroh streams later.
+//! 线路格式与 SgLink 协议一致：`uleb128(len) || CBOR payload`，
+//! 其中 payload 要么是 interconnect 消息（hello / capabilities），
+//! 要么是事件帧。保持传输无关：任何 `Read + Write` 都能用，因此
+//! 同一套代码今天跑在 TCP 上，以后也能跑在 QUIC/iroh 流上。
 
 use std::io::{Read, Write};
 
@@ -15,31 +15,31 @@ use crate::{
     CapabilityUpdate, DiscoveryAnnouncement, InterconnectEvent, InterconnectHello, LinkRole,
 };
 
-/// Maximum frame payload accepted on an interconnect link (256 KiB).
+/// interconnect 链路接受的单帧最大 payload（256 KiB）。
 pub const MAX_INTERCONNECT_FRAME: usize = 256 * 1024;
 
-/// Handshake context bound into connection-code proofs for interconnect links.
+/// interconnect 链路连接码证明中绑定的握手上下文。
 ///
-/// Bump the version suffix if the authenticated handshake transcript or message
-/// order changes incompatibly.
+/// 如果认证握手的 transcript 或消息顺序发生不兼容变化，
+/// 就提升版本后缀。
 pub const AUTH_CONTEXT: &str = "sglink.interconnect/1";
 
-/// Errors raised while establishing or using a link.
+/// 建立或使用链路时抛出的错误。
 #[derive(Debug, thiserror::Error)]
 pub enum ChannelError {
-    /// Underlying I/O failure.
+    /// 底层 I/O 失败。
     #[error("io error: {0}")]
     Io(#[from] std::io::Error),
-    /// Peer spoke an unsupported version or malformed frame.
+    /// 对端使用了不支持的版本，或发送了格式错误的帧。
     #[error("protocol error: {0}")]
     Protocol(String),
-    /// The peer's capabilities do not allow this event.
+    /// 对端的能力协商不允许此事件。
     #[error("event not permitted by negotiated capabilities")]
     NotPermitted,
-    /// Link closed by the peer.
+    /// 链路被对端关闭。
     #[error("peer closed the link")]
     Closed,
-    /// Connection-code challenge-response authentication failed.
+    /// 连接码挑战-响应认证失败。
     #[error("authentication failed: {0}")]
     Auth(#[from] sglink_identity::AuthError),
 }
@@ -146,23 +146,23 @@ impl MediaPacket {
     }
 }
 
-/// One message on an interconnect link.
+/// interconnect 链路上的一条消息。
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(tag = "t", content = "b")]
 pub enum LinkMessage {
-    /// Handshake with role/identity/capabilities.
+    /// 握手：携带角色/身份/能力。
     Hello(InterconnectHello),
-    /// Connection-code challenge from the responder (sent after both Hellos).
+    /// 来自应答方的连接码挑战（双方 Hello 之后发送）。
     AuthChallenge(AuthChallenge),
-    /// Connection-code proof from the initiator, answering [`AuthChallenge`].
+    /// 来自发起方的连接码证明，用于应答 [`AuthChallenge`]。
     AuthResponse(AuthResponse),
-    /// Capability change after pairing.
+    /// 配对后的能力变更。
     Capabilities(CapabilityUpdate),
-    /// An interconnect event (notification/clipboard/file/...).
+    /// 一条 interconnect 事件（通知/剪贴板/文件/……）。
     Event(InterconnectEvent),
-    /// LAN discovery announcement (usable on a discovery socket too).
+    /// 局域网发现公告（也可直接在发现 socket 上使用）。
     Discovery(DiscoveryAnnouncement),
-    /// Acknowledged keepalive.
+    /// 带应答的保活。
     Pong(String),
     /// 镜像媒体帧（视频码流）。
     Media(MediaPacket),
@@ -173,7 +173,7 @@ pub enum LinkMessage {
 }
 
 impl LinkMessage {
-    /// Encode as a LEB128-length-prefixed CBOR frame.
+    /// 编码为 LEB128 长度前缀的 CBOR 帧。
     pub fn to_frame(&self) -> Result<Vec<u8>, ChannelError> {
         let mut body = Vec::new();
         ciborium::into_writer(self, &mut body)
@@ -196,7 +196,7 @@ impl LinkMessage {
         Ok(out)
     }
 
-    /// Decode from a LEB128-length-prefixed CBOR frame (exact frame, no extra bytes).
+    /// 从 LEB128 长度前缀的 CBOR 帧解码（必须是精确的一帧，不允许多余字节）。
     pub fn from_frame(frame: &[u8]) -> Result<Self, ChannelError> {
         let mut cursor = 0usize;
         let mut len: usize = 0;
@@ -220,14 +220,14 @@ impl LinkMessage {
     }
 }
 
-/// Write one message to `writer`.
+/// 向 `writer` 写入一条消息。
 pub fn write_message<W: Write>(writer: &mut W, message: &LinkMessage) -> Result<(), ChannelError> {
     writer.write_all(&message.to_frame()?)?;
     writer.flush()?;
     Ok(())
 }
 
-/// Read one message from `reader`; `Ok(None)` on clean EOF.
+/// 从 `reader` 读取一条消息；正常 EOF 时返回 `Ok(None)`。
 pub fn read_message<R: Read>(reader: &mut R) -> Result<Option<LinkMessage>, ChannelError> {
     let mut len: usize = 0;
     let mut shift = 0u32;
@@ -259,20 +259,20 @@ pub fn read_message<R: Read>(reader: &mut R) -> Result<Option<LinkMessage>, Chan
     ciborium::from_reader(&body[..]).map_err(|e| ChannelError::Protocol(e.to_string()))
 }
 
-/// Negotiated interconnect link state.
+/// 协商完成的 interconnect 链路状态。
 #[derive(Debug, Clone)]
 pub struct Link {
-    /// Local role.
+    /// 本端角色。
     pub local: LinkRole,
-    /// Peer role.
+    /// 对端角色。
     pub peer_role: LinkRole,
-    /// Peer hello as received.
+    /// 收到的对端 hello。
     pub peer: InterconnectHello,
 }
 
 impl Link {
-    /// Complete the handshake over an already-connected stream: send our hello
-    /// first, then read the peer's hello.
+    /// 在已连接的流上完成握手：先发送我们的 hello，
+    /// 再读取对端的 hello。
     pub fn handshake<S: Read + Write>(
         stream: &mut S,
         local_hello: &InterconnectHello,
@@ -281,8 +281,8 @@ impl Link {
         Self::accept_hello(stream, local_hello)
     }
 
-    /// Placeholder link used by shells that store a link handle before the
-    /// handshake completes (replaced right after `handshake`).
+    /// 占位链路：供外壳在握手完成前保存链路句柄使用
+    /// （`handshake` 完成后随即替换）。
     pub fn handshake_view_for_registry() -> Self {
         let hello = InterconnectHello::new(LinkRole::Pc, "pending", "pending");
         Self {
@@ -292,7 +292,7 @@ impl Link {
         }
     }
 
-    /// Responder side: read the peer hello first, then send ours.
+    /// 应答方：先读取对端 hello，再发送我们的 hello。
     pub fn handshake_responder<S: Read + Write>(
         stream: &mut S,
         local_hello: &InterconnectHello,
@@ -302,16 +302,16 @@ impl Link {
         Ok(link)
     }
 
-    /// Initiator side of the connection-code-authenticated handshake.
+    /// 连接码认证握手的发起方一侧。
     ///
-    /// Sends our hello, reads the peer hello, waits for the responder's
-    /// [`AuthChallenge`], verifies that it binds this handshake's device ids and
-    /// [`AUTH_CONTEXT`] and proves knowledge of `connection_code`, then sends
-    /// our [`AuthResponse`].
+    /// 发送我们的 hello，读取对端 hello，等待应答方的 [`AuthChallenge`]，
+    /// 验证它绑定了本次握手的设备 ID 和 [`AUTH_CONTEXT`]，并证明了
+    /// 它知道 `connection_code`，然后发送
+    /// 我们的 [`AuthResponse`]。
     ///
-    /// A wrong code makes challenge verification fail (the responder cannot
-    /// prove knowledge of the code either), returning [`ChannelError::Auth`]
-    /// before any response is sent.
+    /// 连接码错误会导致挑战验证失败（应答方也无法证明自己
+    /// 知道连接码），此时在发送任何响应之前就返回
+    /// [`ChannelError::Auth`]。
     pub fn handshake_with_code<S: Read + Write>(
         stream: &mut S,
         local_hello: &InterconnectHello,
@@ -334,14 +334,14 @@ impl Link {
         Ok(link)
     }
 
-    /// Responder side of the connection-code-authenticated handshake.
+    /// 连接码认证握手的应答方一侧。
     ///
-    /// Reads the initiator's hello, sends ours, issues a fresh single-use
-    /// challenge bound to both hello device ids and [`AUTH_CONTEXT`], and
-    /// verifies the initiator's [`AuthResponse`] in constant time.
+    /// 读取发起方的 hello，发送我们的 hello，签发一个绑定双方 hello 设备 ID
+    /// 与 [`AUTH_CONTEXT`] 的、一次性使用的新挑战，并以常量时间
+    /// 校验发起方的 [`AuthResponse`]。
     ///
-    /// Each call creates a new [`ServerAuthState`] with a fresh nonce, so a
-    /// response replayed from an earlier handshake is rejected.
+    /// 每次调用都会创建带新 nonce 的 [`ServerAuthState`]，因此
+    /// 从早先握手重放来的响应会被拒绝。
     pub fn handshake_responder_with_code<S: Read + Write>(
         stream: &mut S,
         local_hello: &InterconnectHello,
@@ -386,7 +386,7 @@ impl Link {
         })
     }
 
-    /// Send an event when the negotiated peer capabilities allow it.
+    /// 在协商出的对端能力允许时发送一条事件。
     pub fn send_event<S: Write>(
         &self,
         stream: &mut S,
@@ -486,7 +486,7 @@ mod tests {
     fn bad_frames_are_rejected() {
         assert!(LinkMessage::from_frame(&[]).is_err());
         assert!(LinkMessage::from_frame(&[0x7f]).is_err());
-        // Declared length larger than the buffer.
+        // 声明的长度大于缓冲区。
         assert!(LinkMessage::from_frame(&[10, 1, 2]).is_err());
     }
 
@@ -497,8 +497,8 @@ mod tests {
         phone.phone.files = false;
         let pc = hello(LinkRole::Pc, PhoneCapabilities::safe_defaults());
 
-        // PC sends its hello, phone replies with its own; simulate by feeding the
-        // PC the phone hello bytes from a stream (write side is discarded).
+        // PC 发送自己的 hello，手机用自己的 hello 回复；测试时把手机 hello
+        // 的字节喂给 PC 来模拟（写入端被丢弃）。
         let mut wire = Vec::new();
         write_message(&mut wire, &LinkMessage::Hello(phone.clone())).unwrap();
         struct ReadOnly<'a>(&'a [u8]);
@@ -539,13 +539,13 @@ mod tests {
 }
 
 // ---------------------------------------------------------------------------
-// File transfer helpers over an established link
+// 已建立链路上的文件传输辅助函数
 // ---------------------------------------------------------------------------
 
-/// Chunk size used for FileChunk events (fits the 256 KiB frame limit).
+/// FileChunk 事件使用的分块大小（能放进 256 KiB 的帧上限）。
 pub const FILE_CHUNK_SIZE: usize = 64 * 1024;
 
-/// Send a file without capability checking (caller already negotiated access).
+/// 不做能力检查地发送文件（调用方已经协商过访问权限）。
 /// 发送一条反向控制输入事件。
 pub fn send_input<S: Write>(stream: &mut S, event: &InputEvent) -> Result<(), ChannelError> {
     write_message(stream, &LinkMessage::Input(event.clone()))
@@ -599,7 +599,7 @@ pub fn send_file_raw<S: Write>(
     Ok(data.len() as u64)
 }
 
-/// Send a file as FileStart + FileChunk* + FileEnd.
+/// 按 FileStart + FileChunk* + FileEnd 的顺序发送文件。
 pub fn send_file<S: Write>(
     link: &Link,
     stream: &mut S,
@@ -612,7 +612,7 @@ pub fn send_file<S: Write>(
     send_file_raw(stream, path, transfer_id)
 }
 
-/// Receive one file (until FileEnd) and write it into `save_dir`; returns the path and size.
+/// 接收一个文件（直到 FileEnd）并写入 `save_dir`；返回路径与大小。
 pub fn receive_file<S: Read>(
     stream: &mut S,
     save_dir: &std::path::Path,
@@ -701,10 +701,10 @@ mod file_tests {
     }
 }
 
-/// One decoded inbound item from a link.
+/// 从链路解码出的一条入站项。
 #[derive(Debug, Clone, PartialEq)]
 pub enum Inbound {
-    /// A ready-to-deliver interconnect event (notification/clipboard/battery/...).
+    /// 一条可直接交付的 interconnect 事件（通知/剪贴板/电量/……）。
     Event(crate::InterconnectEvent),
     /// 一帧媒体数据（镜像视频帧）。
     Media(MediaPacket),
@@ -712,21 +712,21 @@ pub enum Inbound {
     Chat(ChatMessage),
     /// 一条反向控制输入事件。
     Input(InputEvent),
-    /// A whole file that was received and persisted.
+    /// 一个已接收并落盘的文件。
     File {
-        /// Saved path on disk.
+        /// 磁盘上的保存路径。
         path: std::path::PathBuf,
-        /// File name as sent.
+        /// 发送时的文件名。
         name: String,
-        /// Size in bytes.
+        /// 文件大小（字节）。
         size: u64,
     },
 }
 
-/// Receive the next deliverable item, assembling file transfers internally.
+/// 接收下一条可交付项，文件传输会在内部自动拼装。
 ///
-/// Control messages (hello/pong/discovery) are skipped. Returns `Ok(None)` when
-/// the peer closed.
+/// 控制消息（hello/pong/discovery）会被跳过。对端关闭时
+/// 返回 `Ok(None)`。
 pub fn receive_inbound<S: Read>(
     stream: &mut S,
     save_dir: Option<&std::path::Path>,

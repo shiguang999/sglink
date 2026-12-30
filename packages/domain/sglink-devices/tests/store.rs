@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
-//! Integration tests for CRUD, search, grouping and ordering.
+//! CRUD、搜索、分组与排序的集成测试。
 
 use std::error::Error;
 
@@ -13,7 +13,7 @@ fn ids(records: Vec<&DeviceRecord>) -> Vec<String> {
 }
 
 // ---------------------------------------------------------------------------
-// CRUD, search, grouping and ordering
+// CRUD、搜索、分组与排序
 // ---------------------------------------------------------------------------
 
 #[test]
@@ -185,7 +185,7 @@ fn update_patch_renames_regroups_trusts_and_clears() -> Result<(), Box<dyn Error
     assert_eq!(updated.created_at, Some(10));
     assert_ne!(updated.updated_at, Some(10));
 
-    // Blank optional strings clear them; a blank name resets to the device ID.
+    // 空白的可选字符串表示清除；空白名称重置为设备 ID。
     let cleared = store.update(
         "621359144",
         DeviceUpdate::new()
@@ -200,7 +200,7 @@ fn update_patch_renames_regroups_trusts_and_clears() -> Result<(), Box<dyn Error
     assert_eq!(cleared.fingerprint, None);
     assert!(cleared.trusted, "unset patch fields keep their value");
 
-    // An empty patch is a no-op and does not bump updated_at.
+    // 空 patch 是空操作，不会递增 updated_at。
     let before = cleared.updated_at;
     let unchanged = store.update("621359144", DeviceUpdate::new())?;
     assert_eq!(unchanged.updated_at, before);
@@ -226,7 +226,7 @@ fn convenience_mutators_and_record_connection() -> Result<(), Box<dyn Error>> {
     );
     assert_eq!(store.set_fingerprint("621359144", None)?.fingerprint, None);
 
-    // Updating an existing record keeps its other fields.
+    // 更新已有记录会保留其它字段。
     let connected = store.record_connection("621 359 144", 1_700_000_000)?;
     assert_eq!(connected.name, "我的手机");
     assert_eq!(connected.group, "办公");
@@ -235,7 +235,7 @@ fn convenience_mutators_and_record_connection() -> Result<(), Box<dyn Error>> {
     assert!(connected.updated_at.is_some());
     assert_eq!(store.len(), 1);
 
-    // A device seen for the first time gets a minimal record.
+    // 首次见到的设备会得到一条最小记录。
     let fresh = store.record_connection("870 123 456", 1_700_000_100)?;
     assert_eq!(fresh.id, "870123456");
     assert_eq!(fresh.name, "870123456");
@@ -279,7 +279,7 @@ fn search_matches_name_and_id_with_normalization() -> Result<(), Box<dyn Error>>
     );
     assert_eq!(store.search("").len(), 3);
 
-    // Group and note text are not part of the name/ID search.
+    // 分组与备注文本不参与名称/ID 搜索。
     store.set_note("246813579", "家里备用机")?;
     assert!(store.search("备用机").is_empty());
     assert!(store.search("家里").is_empty());
@@ -332,7 +332,7 @@ fn filter_by_group_groups_and_counts() -> Result<(), Box<dyn Error>> {
         vec!["621359144", "870123456", "512908337"]
     );
 
-    // Combined filter: text + group + trust.
+    // 组合筛选：文本 + 分组 + 信任。
     assert_eq!(
         ids(store.filter("手机", Some("办公"), Some(true))),
         vec!["621359144"]
@@ -373,7 +373,7 @@ fn list_orders_by_last_connected_then_name() -> Result<(), Box<dyn Error>> {
         ]
     );
 
-    // A newer connection moves a record to the top.
+    // 更新的连接会把记录移到最前。
     store.record_connection("444444444", 400)?;
     assert_eq!(
         ids(store.list()),

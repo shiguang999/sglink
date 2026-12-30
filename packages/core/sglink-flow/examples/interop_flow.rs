@@ -1,15 +1,15 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
-//! `interop_flow` — end-to-end `FlowClient` + `RunningServer` interop against a
-//! **real coturn** (L2 STUN and L4 TURN), exercising the same path as
-//! production: `/ws` signaling → `POST /api/turn-credentials` (REST HMAC-SHA1
-//! credentials from `SGLINK_TURN_SECRET`) → `RtcConfig::l4_url` (`Relay`
-//! policy) → real TURN allocation/channel → DataChannel.
+//! `interop_flow` — 用 `FlowClient` + `RunningServer` 对接**真实 coturn**
+//! 的端到端互通示例（L2 STUN 与 L4 TURN），走与生产一致的路径：
+//! `/ws` 信令 → `POST /api/turn-credentials`（来自 `SGLINK_TURN_SECRET` 的
+//! REST HMAC-SHA1 凭据）→ `RtcConfig::l4_url`（`Relay` 策略）→ 真实 TURN
+//! allocation/channel → DataChannel。
 //!
-//! The in-process `RunningServer` binds an ephemeral 127.0.0.1 TCP port
-//! (`Role::Signal`, `:memory:` DB) and is configured with the same shared
-//! secret as coturn's `static-auth-secret`. Nothing is written to disk.
+//! 进程内的 `RunningServer` 绑定 127.0.0.1 上的临时 TCP 端口
+//! （`Role::Signal`、`:memory:` 数据库），并配置与 coturn 的
+//! `static-auth-secret` 相同的共享密钥。不向磁盘写入任何内容。
 //!
-//! Usage:
+//! 用法：
 //!
 //! ```text
 //! # L2: force P2P, real STUN on 19585/UDP
@@ -25,7 +25,7 @@
 //!        --turn-secret "$(cat /tmp/coturn-interop/turn-secret.txt)"
 //! ```
 //!
-//! `scripts/interop-stun-turn/run.sh` starts coturn and runs both examples.
+//! `scripts/interop-stun-turn/run.sh` 会启动 coturn 并运行这两个示例。
 
 use std::path::PathBuf;
 use std::time::Duration;
@@ -138,7 +138,7 @@ async fn run(args: &Args) -> Result<(), String> {
         args.timeout
     );
 
-    // In-process signaling server on an ephemeral loopback TCP port.
+    // 进程内信令服务，监听回环地址上的临时 TCP 端口。
     let config = ServerConfig {
         role: Role::Signal,
         bind_signal: "127.0.0.1:0".parse().expect("valid bind address"),
@@ -185,8 +185,8 @@ async fn run(args: &Args) -> Result<(), String> {
                         .with_timeout(Level::Turn, args.timeout),
                 )
                 .with_udp_addrs(["127.0.0.1:0"]);
-            // alice: no turn_url override -> uses urls from /api/turn-credentials
-            // (server configured with --turn-url-a).
+            // alice：未覆盖 turn_url → 使用 /api/turn-credentials 返回的 urls
+            // （服务端配置了 --turn-url-a）。
             let alice = base.clone();
             let bob = base.with_turn_url(args.turn_url_b.clone());
             (alice, bob)
@@ -293,7 +293,7 @@ async fn run(args: &Args) -> Result<(), String> {
         }
     }
 
-    // DataChannel over the negotiated path: text + binary both ways.
+    // 经协商出的路径建立 DataChannel：文本与二进制双向收发。
     a.send_text("hello-flow-A")
         .await
         .map_err(|e| format!("alice send_text: {e}"))?;

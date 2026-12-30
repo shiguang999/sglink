@@ -1,11 +1,11 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
-//! SgLink session layer.
+//! SgLink 会话层。
 //!
-//! A session is one authenticated, encrypted channel that multiplexes several
-//! logical streams (control, input, clipboard, files, notifications, media).
-//! Wire framing and the message envelope come from [`sglink_proto`]; the
-//! concrete transport (iroh/WebRTC/WS) is abstracted behind [`Transport`] so
-//! this crate stays platform-free and testable.
+//! 一次会话是一个经过认证与加密的通道，复用多条
+//! 逻辑流（控制、输入、剪贴板、文件、通知、媒体）。
+//! 线路分帧与消息信封来自 [`sglink_proto`]；
+//! 具体传输（iroh/WebRTC/WS）抽象在 [`Transport`] 之后，因此
+//! 本 crate 保持与平台无关、可测试。
 
 use std::collections::VecDeque;
 
@@ -15,44 +15,44 @@ use sglink_identity::DeviceId;
 use sglink_proto::{Envelope, PROTOCOL_VERSION, decode_frame, encode_frame, negotiate_version};
 use thiserror::Error;
 
-/// Logical stream inside one session.
+/// 会话内的一条逻辑流。
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
 #[repr(u8)]
 pub enum StreamKind {
-    /// Control plane: hello/auth/caps/session commands.
+    /// 控制面：hello/auth/caps/会话命令。
     Ctrl = 0,
-    /// Input events (low latency, reliable).
+    /// 输入事件（低延迟、可靠）。
     Input = 1,
-    /// Clipboard sync.
+    /// 剪贴板同步。
     Clipboard = 2,
-    /// File transfer.
+    /// 文件传输。
     Files = 3,
-    /// Notification forwarding.
+    /// 通知转发。
     Notify = 4,
-    /// Audio stream.
+    /// 音频流。
     Audio = 5,
-    /// Screen/video stream (datagrams in the real transport).
+    /// 屏幕/视频流（在真实传输中走数据报）。
     Screen = 6,
 }
 
-/// One multiplexed frame.
+/// 一个复用帧。
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct SessionFrame {
-    /// Target stream.
+    /// 目标流。
     pub stream: StreamKind,
-    /// Flags (bit 0: end of stream, bit 1: keyframe).
+    /// 标志位（bit 0：流结束，bit 1：关键帧）。
     pub flags: u8,
-    /// Payload bytes.
+    /// payload 字节。
     pub payload: Vec<u8>,
 }
 
 impl SessionFrame {
-    /// End-of-stream flag.
+    /// 流结束标志。
     pub const FLAG_END: u8 = 0x01;
-    /// Keyframe flag.
+    /// 关键帧标志。
     pub const FLAG_KEY: u8 = 0x02;
 
-    /// Build a frame.
+    /// 构造一个帧。
     pub fn new(stream: StreamKind, payload: impl Into<Vec<u8>>) -> Self {
         Self {
             stream,
@@ -61,32 +61,32 @@ impl SessionFrame {
         }
     }
 
-    /// Whether the end-of-stream flag is set.
+    /// 是否置位了流结束标志。
     pub fn is_end(&self) -> bool {
         self.flags & Self::FLAG_END != 0
     }
 }
 
-/// Handshake hello payload, carried in a proto envelope with `t = "hello"`.
+/// 握手 hello payload，放在 `t = "hello"` 的 proto 信封中。
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct HelloPayload {
-    /// Protocol version spoken by the sender.
+    /// 发送方使用的协议版本。
     pub protocol: u32,
-    /// Oldest protocol version the sender accepts.
+    /// 发送方接受的最旧协议版本。
     pub min_protocol: u32,
-    /// Sender Ed25519 public key.
+    /// 发送方的 Ed25519 公钥。
     pub device_key: [u8; 32],
-    /// Capability strings (host/controller/screen/files/...).
+    /// 能力字符串（host/controller/screen/files/...）。
     pub capabilities: Vec<String>,
-    /// Human-readable device name.
+    /// 人类可读的设备名称。
     pub device_name: String,
 }
 
 impl HelloPayload {
-    /// Envelope message type.
+    /// 信封消息类型。
     pub const TYPE: &'static str = "hello";
 
-    /// Hello for the running implementation.
+    /// 当前实现使用的 hello。
     pub fn local(
         device_key: [u8; 32],
         capabilities: Vec<String>,
@@ -101,17 +101,17 @@ impl HelloPayload {
         }
     }
 
-    /// Whether `capability` was advertised.
+    /// 是否声明了 `capability`。
     pub fn supports(&self, capability: &str) -> bool {
         self.capabilities.iter().any(|c| c == capability)
     }
 
-    /// Encode as a proto envelope.
+    /// 编码为 proto 信封。
     pub fn to_envelope(&self) -> Result<Envelope, SessionError> {
         Envelope::new(Self::TYPE, self).map_err(|_| SessionError::Protocol)
     }
 
-    /// Decode from a proto envelope.
+    /// 从 proto 信封解码。
     pub fn from_envelope(envelope: &Envelope) -> Result<Self, SessionError> {
         if envelope.t != Self::TYPE {
             return Err(SessionError::Protocol);
@@ -120,18 +120,18 @@ impl HelloPayload {
     }
 }
 
-/// Authentication envelope body (`t = "auth"`).
+/// 认证信封主体（`t = "auth"`）。
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct AuthMessage {
-    /// Host-signed ticket presented by the controller.
+    /// 控制端出示的宿主签名票据。
     pub ticket: Ticket,
 }
 
 impl AuthMessage {
-    /// Envelope message type.
+    /// 信封消息类型。
     pub const TYPE: &'static str = "auth";
 
-    /// Decode from a proto envelope.
+    /// 从 proto 信封解码。
     pub fn from_envelope(envelope: &Envelope) -> Result<Self, SessionError> {
         if envelope.t != Self::TYPE {
             return Err(SessionError::Protocol);
@@ -140,59 +140,59 @@ impl AuthMessage {
     }
 }
 
-/// Transport abstraction (implemented by iroh / WebRTC / WS adapters).
+/// 传输抽象（由 iroh / WebRTC / WS 适配器实现）。
 pub trait Transport {
-    /// Send one encoded wire frame.
+    /// 发送一个编码后的线路帧。
     fn send(&mut self, frame: &[u8]) -> Result<(), TransportError>;
-    /// Receive the next encoded wire frame, or `None` when the peer closed.
+    /// 接收下一个编码后的线路帧；对端关闭时返回 `None`。
     fn recv(&mut self) -> Result<Option<Vec<u8>>, TransportError>;
 }
 
-/// Transport-level failures.
+/// 传输层失败。
 #[derive(Debug, Error)]
 pub enum TransportError {
-    /// The connection is gone.
+    /// 连接已不存在。
     #[error("transport closed")]
     Closed,
-    /// Encoding/decoding failed.
+    /// 编码/解码失败。
     #[error("transport framing error")]
     Framing,
-    /// Any backend-specific failure.
+    /// 任意后端特有的失败。
     #[error("transport error: {0}")]
     Other(String),
 }
 
-/// Session lifecycle state.
+/// 会话生命周期状态。
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum SessionState {
-    /// Created, handshake not started.
+    /// 已创建，尚未开始握手。
     Init,
-    /// Handshake in progress.
+    /// 握手进行中。
     Handshaking,
-    /// Ready to exchange streams.
+    /// 可以交换流了。
     Active,
-    /// Closing/closed.
+    /// 正在关闭/已关闭。
     Closed,
 }
 
-/// Session errors.
+/// 会话错误。
 #[derive(Debug, Error)]
 pub enum SessionError {
-    /// Frames were used in an invalid state.
+    /// 在无效状态下使用了帧。
     #[error("invalid state transition: {0:?} -> {1:?}")]
     InvalidTransition(SessionState, SessionState),
-    /// The peer sent something unparseable or unexpected.
+    /// 对端发送了无法解析或意外的东西。
     #[error("protocol error")]
     Protocol,
-    /// The peer does not speak a compatible protocol version.
+    /// 对端说的协议版本不兼容。
     #[error("incompatible protocol version")]
     IncompatibleVersion,
-    /// Underlying transport failed.
+    /// 底层传输失败。
     #[error(transparent)]
     Transport(#[from] TransportError),
 }
 
-/// A multiplexed session over a transport.
+/// 基于某个传输的多路复用会话。
 #[derive(Debug)]
 pub struct Session<T: Transport> {
     transport: T,
@@ -203,7 +203,7 @@ pub struct Session<T: Transport> {
 }
 
 impl<T: Transport> Session<T> {
-    /// Create a session in `Init` state.
+    /// 创建处于 `Init` 状态的会话。
     pub fn new(transport: T) -> Self {
         Self {
             transport,
@@ -214,17 +214,17 @@ impl<T: Transport> Session<T> {
         }
     }
 
-    /// Current state.
+    /// 当前状态。
     pub fn state(&self) -> SessionState {
         self.state
     }
 
-    /// Protocol version agreed during the handshake, if any.
+    /// 握手中商定的协议版本（若有）。
     pub fn negotiated_version(&self) -> Option<u32> {
         self.negotiated_version
     }
 
-    /// Send our hello and move to `Handshaking`.
+    /// 发送我们的 hello 并进入 `Handshaking`。
     pub fn send_hello(&mut self, hello: &HelloPayload) -> Result<(), SessionError> {
         if self.state != SessionState::Init {
             return Err(SessionError::InvalidTransition(
@@ -238,7 +238,7 @@ impl<T: Transport> Session<T> {
         Ok(())
     }
 
-    /// Accept the peer hello, negotiate the protocol version and go `Active`.
+    /// 接受对端 hello，协商协议版本并进入 `Active`。
     pub fn accept_hello(&mut self, hello: &HelloPayload) -> Result<u32, SessionError> {
         if self.state != SessionState::Handshaking && self.state != SessionState::Init {
             return Err(SessionError::InvalidTransition(
@@ -250,12 +250,12 @@ impl<T: Transport> Session<T> {
             negotiate_version((PROTOCOL_VERSION, 0), (hello.protocol, hello.min_protocol))
                 .ok_or(SessionError::IncompatibleVersion)?;
         self.negotiated_version = Some(version);
-        // Authentication (ticket or interactive approval) must still happen.
+        // 认证（票据或交互批准）仍需进行。
         self.state = SessionState::Handshaking;
         Ok(version)
     }
 
-    /// Present a host-signed ticket (controller side).
+    /// 出示宿主签名的票据（控制端一侧）。
     pub fn send_ticket(&mut self, ticket: &sglink_authz::Ticket) -> Result<(), SessionError> {
         if self.state != SessionState::Handshaking {
             return Err(SessionError::InvalidTransition(
@@ -273,8 +273,8 @@ impl<T: Transport> Session<T> {
         self.send_envelope(&envelope)
     }
 
-    /// Verify a ticket received from the controller and activate the session
-    /// (host side). `now` is unix seconds.
+    /// 校验来自控制端的票据并激活会话
+    /// （宿主一侧）。`now` 为 Unix 秒。
     pub fn accept_ticket(
         &mut self,
         ticket: &sglink_authz::Ticket,
@@ -298,8 +298,8 @@ impl<T: Transport> Session<T> {
         Ok(grant)
     }
 
-    /// Controller side: mark the session active after presenting credentials
-    /// (ticket sent or password accepted). The host still verifies on its side.
+    /// 控制端一侧：出示凭据（已发送票据或密码已接受）后把会话标记为
+    /// 活跃。宿主仍会在自己一侧校验。
     pub fn finish_auth(&mut self) -> Result<(), SessionError> {
         if self.state != SessionState::Handshaking {
             return Err(SessionError::InvalidTransition(
@@ -311,8 +311,8 @@ impl<T: Transport> Session<T> {
         Ok(())
     }
 
-    /// Activate the session after the host user approved the controller
-    /// interactively (host side).
+    /// 宿主用户交互批准控制端之后激活会话
+    /// （宿主一侧）。
     pub fn accept_interactive(
         &mut self,
         peer: DeviceId,
@@ -332,7 +332,7 @@ impl<T: Transport> Session<T> {
         })
     }
 
-    /// Close the session.
+    /// 关闭会话。
     pub fn close(&mut self) -> Result<(), SessionError> {
         if self.state == SessionState::Closed {
             return Ok(());
@@ -341,7 +341,7 @@ impl<T: Transport> Session<T> {
         Ok(())
     }
 
-    /// Send one envelope (control plane).
+    /// 发送一个信封（控制面）。
     pub fn send_envelope(&mut self, envelope: &Envelope) -> Result<(), SessionError> {
         if self.state == SessionState::Closed {
             return Err(SessionError::InvalidTransition(
@@ -356,7 +356,7 @@ impl<T: Transport> Session<T> {
         Ok(())
     }
 
-    /// Receive one envelope (control plane).
+    /// 接收一个信封（控制面）。
     pub fn recv_envelope(&mut self) -> Result<Option<Envelope>, SessionError> {
         let Some(wire) = self.transport.recv()? else {
             return Ok(None);
@@ -368,7 +368,7 @@ impl<T: Transport> Session<T> {
         Ok(Some(envelope))
     }
 
-    /// Send one multiplexed frame. Only allowed in `Active`.
+    /// 发送一个复用帧。仅允许在 `Active` 状态。
     pub fn send(&mut self, frame: SessionFrame) -> Result<(), SessionError> {
         if self.state != SessionState::Active {
             return Err(SessionError::InvalidTransition(
@@ -383,7 +383,7 @@ impl<T: Transport> Session<T> {
         Ok(())
     }
 
-    /// Receive one multiplexed frame (buffered frames are returned first).
+    /// 接收一个复用帧（缓冲帧会优先返回）。
     pub fn recv(&mut self) -> Result<Option<SessionFrame>, SessionError> {
         if let Some(frame) = self.pending.pop_front() {
             return Ok(Some(frame));
@@ -398,7 +398,7 @@ impl<T: Transport> Session<T> {
         Ok(Some(frame))
     }
 
-    /// Next request id for request/response messages.
+    /// 请求/响应类消息的下一个请求 ID。
     pub fn next_request_id(&mut self) -> u64 {
         let id = self.next_request_id;
         self.next_request_id = self.next_request_id.wrapping_add(1).max(1);

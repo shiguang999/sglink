@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: MPL-2.0
-//! The message envelope carried in every frame (protocol §3.1).
+//! 每个帧中携带的消息信封（协议 §3.1）。
 
 use ciborium::Value;
 use serde::{Deserialize, Deserializer, Serialize, Serializer, de::DeserializeOwned};
@@ -11,11 +11,11 @@ use crate::{
 
 /// `{ t: type, id?: request id, re?: reply-to id, b?: body }`
 ///
-/// A body built here is kept as the CBOR it goes out as, so sending a message
-/// doesn't build a `ciborium::Value` tree and then walk it again to write it.
-/// The bytes are the ones every release up to 0.1.6 sends for the same
-/// message. An envelope read from a peer is decoded exactly as those releases
-/// decode it.
+/// 在这里构造的 body 会以它发送时的 CBOR 保存，因此发送一条消息
+/// 不需要先构造 `ciborium::Value` 树、再遍历它写出去。
+/// 这些字节就是至 0.1.6 为止每个版本发送同一消息所用的字节。
+/// 从对端读到的信封，会按那些版本
+/// 解码它的方式精确解码。
 #[derive(Clone)]
 pub struct Envelope {
     pub t: String,
@@ -26,15 +26,15 @@ pub struct Envelope {
 
 #[derive(Clone)]
 enum Body {
-    /// Built here: the CBOR that goes out.
+    /// 在这里构造：发送出去的 CBOR。
     Encoded(Vec<u8>),
-    /// Read from a peer.
+    /// 从对端读取。
     Decoded(Value),
 }
 
-/// The envelope as serde sees it, unchanged since the first release: every
-/// envelope from a peer is read through this, so what older and newer peers
-/// send is accepted or refused exactly as before.
+/// serde 所见的信封，自第一个版本以来未变：来自对端的
+/// 每个信封都经它读取，因此旧版与新版对端发送的内容
+/// 仍按以前的方式被接受或拒绝。
 #[derive(Serialize, Deserialize)]
 #[serde(rename = "Envelope")]
 struct Wire {
@@ -91,8 +91,8 @@ impl std::fmt::Debug for Envelope {
     }
 }
 
-/// Envelopes are equal when their headers and bodies are, however each body
-/// is held.
+/// 两个信封的头部与 body 相同时即相等，不论各自的 body
+/// 如何保存。
 impl PartialEq for Envelope {
     fn eq(&self, other: &Self) -> bool {
         (&self.t, self.id, self.re) == (&other.t, other.id, other.re)
@@ -101,7 +101,7 @@ impl PartialEq for Envelope {
 }
 
 impl Envelope {
-    /// A message with a typed body.
+    /// 带类型 body 的消息。
     pub fn new<T: Serialize>(t: &str, body: &T) -> Result<Self, ProtocolError> {
         Ok(Envelope {
             t: t.to_owned(),
@@ -111,7 +111,7 @@ impl Envelope {
         })
     }
 
-    /// A message without a body.
+    /// 不带 body 的消息。
     pub fn empty(t: &str) -> Self {
         Envelope {
             t: t.to_owned(),
@@ -121,7 +121,7 @@ impl Envelope {
         }
     }
 
-    /// An `error` reply.
+    /// 一条 `error` 回复。
     pub fn error(code: ErrorCode, msg: impl Into<String>) -> Self {
         let body = ErrorBody {
             code,
@@ -145,13 +145,13 @@ impl Envelope {
         self
     }
 
-    /// Whether there is a body. A `null` body from a peer counts as none, as
-    /// it always has.
+    /// 是否有 body。对端发来的 `null` body 当作没有，
+    /// 一直如此。
     pub fn has_body(&self) -> bool {
         self.b.is_some()
     }
 
-    /// The body as a [`ciborium::Value`], for looking at it without a type.
+    /// 以 [`ciborium::Value`] 形式给出 body，便于不带类型地查看。
     pub fn body_value(&self) -> Result<Option<Value>, ProtocolError> {
         match &self.b {
             None => Ok(None),
@@ -160,9 +160,9 @@ impl Envelope {
         }
     }
 
-    /// Decodes the body. A missing body decodes as an empty map, so messages
-    /// whose fields are all optional work without one.
-    /// Read in place: a large body isn't copied first.
+    /// 解码 body。缺少 body 时解码为空 map，因此所有字段都可选的
+    /// 消息无需 body 也能工作。
+    /// 原地读取：较大的 body 不会先复制。
     pub fn body<T: DeserializeOwned>(&self) -> Result<T, ProtocolError> {
         let parsed;
         let value = match &self.b {
@@ -181,14 +181,14 @@ impl Envelope {
             .map_err(|e| ProtocolError::BadMessage(format!("{}: {e}", self.t)))
     }
 
-    /// A body built here, read back the way a peer reads it.
+    /// 在这里构造的 body，按对端读取它的方式读回。
     fn parse(&self, raw: &[u8]) -> Result<Value, ProtocolError> {
         ciborium::from_reader(raw)
             .map_err(|e| ProtocolError::BadMessage(format!("{}: {e}", self.t)))
     }
 
-    /// Adds `key: value` to a map body, as pushing onto its `Value::Map` did
-    /// before. A body that isn't a map is left alone.
+    /// 向 map body 中添加 `key: value`，如同以前向它的 `Value::Map`
+    /// 推送那样。不是 map 的 body 保持不变。
     pub(crate) fn push_map_entry(&mut self, key: &str, value: u32) {
         match &mut self.b {
             Some(Body::Encoded(raw)) => push_encoded_map_entry(raw, key, value),
@@ -199,8 +199,8 @@ impl Envelope {
         }
     }
 
-    /// Checks the message type, turning a peer `error` into
-    /// [`ProtocolError::Remote`].
+    /// 检查消息类型，把对端的 `error` 转成
+    /// [`ProtocolError::Remote`]。
     pub fn expect(&self, expected: &'static str) -> Result<(), ProtocolError> {
         if self.t == expected {
             return Ok(());
@@ -218,7 +218,7 @@ impl Envelope {
         })
     }
 
-    /// Like [`expect`](Self::expect), then decodes the body.
+    /// 同 [`expect`](Self::expect)，然后解码 body。
     pub fn expect_body<T: DeserializeOwned>(
         &self,
         expected: &'static str,
@@ -227,8 +227,8 @@ impl Envelope {
         self.body()
     }
 
-    /// Appends the envelope's CBOR to `out`: what serde writes for `Wire`,
-    /// a map of the fields that are there, in this order.
+    /// 把信封的 CBOR 追加到 `out`：serde 为 `Wire` 写出的内容，
+    /// 即一个只含存在字段的 map，按此顺序。
     pub fn write_cbor(&self, out: &mut Vec<u8>) {
         let fields = 1
             + u64::from(self.id.is_some())
@@ -252,7 +252,7 @@ impl Envelope {
             }
             Some(Body::Decoded(value)) => {
                 put_text(out, "b");
-                // Writing a `Value` into a `Vec` can't fail.
+                // 向 `Vec` 写 `Value` 不会失败。
                 let _ = ciborium::into_writer(value, &mut *out);
             }
             None => {}
@@ -280,7 +280,7 @@ const UNSIGNED: u8 = 0;
 const TEXT: u8 = 3;
 const MAP: u8 = 5;
 
-/// A CBOR head with the shortest argument, as ciborium writes it.
+/// CBOR 头使用最短参数，正如 ciborium 所写。
 fn put_head(out: &mut Vec<u8>, major: u8, arg: u64) {
     let major = major << 5;
     if arg < 24 {
@@ -304,11 +304,11 @@ fn put_text(out: &mut Vec<u8>, text: &str) {
     out.extend_from_slice(text.as_bytes());
 }
 
-/// The body older releases send for `body`. ciborium writes it straight from
-/// the type unless the type has a sequence or map serde couldn't size up
-/// front: ciborium writes that with an indefinite length, where the `Value`
-/// older releases went through always wrote one. Such a body (none of ours
-/// today) still goes through a `Value`, so the bytes stay the same.
+/// 旧版本为 `body` 发送的 body。ciborium 直接从类型写它，
+/// 除非该类型有 serde 无法预先确定长度的序列或 map：
+/// ciborium 会用不定长写它，而旧版本经由 `Value` 时
+/// 总是写定长。这样的 body（我们今天没有）仍会走
+/// `Value`，因此字节保持不变。
 fn encode_body<T: Serialize>(body: &T) -> Result<Vec<u8>, ProtocolError> {
     let mut raw = Vec::new();
     if ciborium::into_writer(body, &mut raw).is_ok() && has_definite_lengths(&raw) {
@@ -316,17 +316,17 @@ fn encode_body<T: Serialize>(body: &T) -> Result<Vec<u8>, ProtocolError> {
     }
     let value = Value::serialized(body).map_err(|e| ProtocolError::BadMessage(e.to_string()))?;
     raw.clear();
-    // Writing a `Value` into a `Vec` can't fail.
+    // 向 `Vec` 写 `Value` 不会失败。
     let _ = ciborium::into_writer(&value, &mut raw);
     Ok(raw)
 }
 
-/// Whether `raw`, CBOR that ciborium wrote here, is exactly one item with no
-/// indefinite-length string, array or map in it. Anything unexpected counts
-/// as no, which only means taking the `Value` path.
+/// `raw`（这里由 ciborium 写的 CBOR）是否恰为一个条目，
+/// 且其中不含不定长字符串、数组或 map。任何意外都算
+/// 否，这只意味着走 `Value` 路径。
 fn has_definite_lengths(raw: &[u8]) -> bool {
     let mut pos = 0usize;
-    // Items still to read: the body, then the contents of each container.
+    // 仍需读取的条目：body，然后是各容器的内容。
     let mut items = 1usize;
     while items > 0 {
         items -= 1;
@@ -345,11 +345,11 @@ fn has_definite_lengths(raw: &[u8]) -> bool {
                 pos += width;
                 bytes.iter().fold(0u64, |acc, &b| (acc << 8) | u64::from(b))
             }
-            // Indefinite lengths, breaks and reserved values.
+            // 不定长、break 与保留值。
             _ => return false,
         };
         let more = match first >> 5 {
-            // Strings: skip their bytes.
+            // 字符串：跳过其字节。
             2 | 3 => {
                 match usize::try_from(arg)
                     .ok()
@@ -368,13 +368,13 @@ fn has_definite_lengths(raw: &[u8]) -> bool {
                 Some(n) => n,
                 None => return false,
             },
-            // A tag, then the item it tags.
+            // 一个标签，然后是它标记的条目。
             6 => 1,
-            // Integers, simple values and floats: the head is all of it.
+            // 整数、简单值与浮点数：头就是全部。
             _ => 0,
         };
         items = match items.checked_add(more) {
-            // Every item takes at least a byte.
+            // 每个条目至少占一个字节。
             Some(n) if n <= raw.len() - pos => n,
             _ => return false,
         };
@@ -382,12 +382,12 @@ fn has_definite_lengths(raw: &[u8]) -> bool {
     pos == raw.len()
 }
 
-/// Adds `key: value` to the CBOR map in `raw`, writing the map's new length
-/// as ciborium would.
+/// 向 `raw` 中的 CBOR map 添加 `key: value`，按 ciborium 的方式
+/// 写入 map 的新长度。
 fn push_encoded_map_entry(raw: &mut Vec<u8>, key: &str, value: u32) {
     let Some((count, head_len)) = definite_map_head(raw) else {
-        // Bodies built here always have definite lengths; anything else takes
-        // the slow path, with the same result.
+        // 在这里构造的 body 总是定长；其它情况走
+        // 慢路径，结果相同。
         if let Ok(Value::Map(mut fields)) = ciborium::from_reader::<Value, _>(raw.as_slice()) {
             fields.push((Value::Text(key.into()), Value::Integer(value.into())));
             raw.clear();
@@ -409,7 +409,7 @@ fn push_encoded_map_entry(raw: &mut Vec<u8>, key: &str, value: u32) {
     put_head(raw, UNSIGNED, u64::from(value));
 }
 
-/// The entry count and head length of a definite-length CBOR map.
+/// 定长 CBOR map 的条目数和头部长度。
 fn definite_map_head(raw: &[u8]) -> Option<(u64, usize)> {
     let (&first, rest) = raw.split_first()?;
     if first >> 5 != MAP {
@@ -423,7 +423,7 @@ fn definite_map_head(raw: &[u8]) -> Option<(u64, usize)> {
     };
     let bytes = rest.get(..width)?;
     let count = bytes.iter().fold(0u64, |acc, &b| (acc << 8) | u64::from(b));
-    // A map can't hold more entries than there are bytes.
+    // map 的条目数不可能多于字节数。
     (count < raw.len() as u64).then_some((count, 1 + width))
 }
 
@@ -445,7 +445,7 @@ mod tests {
 
     #[test]
     fn ignores_unknown_fields() {
-        // A future peer adds an envelope key and a body field.
+        // 未来的对端新增一个信封键和一个 body 字段。
         let raw = Value::Map(vec![
             (Value::Text("t".into()), Value::Text("ping".into())),
             (Value::Text("future".into()), Value::Bool(true)),
@@ -499,7 +499,7 @@ mod tests {
 
     #[test]
     fn bodies_serde_cant_size_still_get_lengths() {
-        /// A sequence of unknown length, like an iterator without a size.
+        /// 未知长度的序列，像一个没有 size 的迭代器。
         struct List;
         impl Serialize for List {
             fn serialize<S: Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
@@ -510,7 +510,7 @@ mod tests {
                 seq.end()
             }
         }
-        /// A map of unknown length, like `#[serde(flatten)]` writes.
+        /// 未知长度的 map，像 `#[serde(flatten)]` 写的那样。
         struct Unsized;
         impl Serialize for Unsized {
             fn serialize<S: Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
@@ -551,7 +551,7 @@ mod tests {
         ] {
             assert!(!has_definite_lengths(indefinite), "{indefinite:02x?}");
         }
-        // Not exactly one item, or cut short.
+        // 不是恰好一个条目，或被截短。
         for odd in [
             &[][..],
             &[0x01, 0x02],
@@ -578,7 +578,7 @@ mod tests {
 
     #[test]
     fn map_entries_land_where_the_old_value_push_put_them() {
-        // Counts on both sides of each head-size change.
+        // 每次头大小变化两侧的计数。
         for count in [0usize, 1, 22, 23, 24, 255, 256] {
             let fields: Vec<(String, u32)> =
                 (0..count).map(|i| (format!("k{i}"), i as u32)).collect();
@@ -602,14 +602,14 @@ mod tests {
                 );
             }
         }
-        // A body that isn't a map is left alone.
+        // 不是 map 的 body 保持不变。
         let mut not_a_map = Envelope::new("x", &5u8).unwrap();
         not_a_map.push_map_entry("session", 1);
         assert_eq!(
             not_a_map.body_value().unwrap(),
             Some(Value::Integer(5.into()))
         );
-        // A decoded body gets the same entry.
+        // 解码后的 body 得到同一个条目。
         let mut decoded =
             Envelope::from_cbor(&Envelope::new("x", &Ping { ts: 1 }).unwrap().to_cbor()).unwrap();
         decoded.push_map_entry("session", 2);

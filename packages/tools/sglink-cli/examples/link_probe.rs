@@ -1,11 +1,11 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
-//! Link probe: connect to a SgLink peer over TCP, handshake, exchange events/files.
+//! 链路探针：通过 TCP 连接 SgLink 对端、握手、交换事件/文件。
 //!
-//! Usage:
+//! 用法：
 //!   link_probe connect <host:port> [clipboard-text] [file-to-send]
 //!   link_probe listen  <port> [save-dir]
 //!
-//! Both roles print every inbound event and assemble incoming files on disk.
+//! 两种角色都会打印每个入站事件，并在磁盘上拼装收到的文件。
 
 use std::net::{TcpListener, TcpStream};
 use std::path::PathBuf;
@@ -143,7 +143,7 @@ fn listen(port: u16, save: PathBuf) {
             posted_at_ms: 1,
         }),
     );
-    // Send a small deterministic file so the PC side can verify assembly.
+    // 发送一个小型确定性文件，供 PC 端验证拼装。
     let payload: Vec<u8> = (0..100_000u32).map(|i| (i % 253) as u8).collect();
     let path = save.join("probe_from_phone.bin");
     std::fs::create_dir_all(&save).ok();

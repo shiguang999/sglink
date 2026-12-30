@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: MPL-2.0
-//! Generate deterministic wire vectors for cross-implementation tests.
+//! 为跨实现测试生成确定性的线格式向量。
 //!
-//! Run: `cargo run -p sglink-proto --example golden > docs/dev/protocol/golden/v0.json`
+//! 运行：`cargo run -p sglink-proto --example golden > docs/dev/protocol/golden/v0.json`
 
 use sglink_proto::{Envelope, ProtocolError, encode_frame, video_packet_header};
 

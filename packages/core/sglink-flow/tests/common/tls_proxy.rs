@@ -4,7 +4,7 @@
 //!
 //! 用于验证 `Endpoint::new("wss://...")` 的信令、中继与 `https://` TURN 凭据。
 
-#![allow(dead_code)] // shared fixture: not every integration-test binary uses it
+#![allow(dead_code)] // 共享夹具：并非每个集成测试二进制都会用到它
 
 use std::net::SocketAddr;
 use std::path::PathBuf;

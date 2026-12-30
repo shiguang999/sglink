@@ -1,80 +1,80 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
-//! Error type shared by the device archive.
+//! 设备档案共用的错误类型。
 
 use std::path::PathBuf;
 
 use thiserror::Error;
 
-/// Errors returned by [`crate::DeviceStore`] and record normalization.
+/// 由 [`crate::DeviceStore`] 和记录归一化返回的错误。
 #[derive(Debug, Error)]
 #[non_exhaustive]
 pub enum DeviceError {
-    /// A filesystem operation failed.
+    /// 文件系统操作失败。
     #[error("failed to {action} `{path}`: {source}")]
     Io {
-        /// Short description of the failed operation (for example `read`).
+        /// 失败操作的简短描述（例如 `read`）。
         action: &'static str,
-        /// Path the operation targeted.
+        /// 操作针对的路径。
         path: PathBuf,
-        /// Underlying operating-system error.
+        /// 底层操作系统错误。
         #[source]
         source: std::io::Error,
     },
 
-    /// The file is not valid JSON or does not have the expected top-level shape.
+    /// 文件不是有效 JSON，或顶层结构不符合预期。
     #[error("corrupt device store `{path}`: {message}")]
     Corrupt {
-        /// Path of the unreadable store.
+        /// 无法读取的存储路径。
         path: PathBuf,
-        /// Parser or schema message.
+        /// 解析器或 schema 的消息。
         message: String,
     },
 
-    /// The file was written by a newer version than this build understands.
+    /// 文件由比本构建所能理解的更新版本写入。
     #[error(
         "unsupported device store version {found} in `{path}` (this build supports version {supported})"
     )]
     UnsupportedVersion {
-        /// Version found in the file.
+        /// 文件中发现的版本。
         found: u32,
-        /// Version supported by this build.
+        /// 本构建支持的版本。
         supported: u32,
-        /// Path of the store.
+        /// 存储路径。
         path: PathBuf,
     },
 
-    /// A record in the file failed validation.
+    /// 文件中的一条记录未通过校验。
     #[error("invalid device record #{index} in `{path}`: {message}")]
     InvalidRecord {
-        /// 1-based position of the record in the `devices` array.
+        /// 记录在 `devices` 数组中的位置（从 1 开始）。
         index: usize,
-        /// Path of the store.
+        /// 存储路径。
         path: PathBuf,
-        /// Why the record was rejected.
+        /// 记录被拒绝的原因。
         message: String,
     },
 
-    /// The same canonical device ID appeared more than once in a file.
+    /// 同一规范设备 ID 在文件中出现多次。
     #[error("duplicate device id `{0}` in device store")]
     DuplicateId(String),
 
-    /// The supplied device ID is empty after removing whitespace.
+    /// 移除空白后，提供的设备 ID 为空。
     #[error("device id must not be empty")]
     InvalidId,
 
-    /// `add` was called with an ID that already exists.
+    /// 调用 `add` 时使用的 ID 已存在。
     #[error("device `{0}` already exists")]
     AlreadyExists(String),
 
-    /// The requested device ID is not in the store.
+    /// 请求的设备 ID 不在存储中。
     #[error("device `{0}` not found")]
     NotFound(String),
 
-    /// A save operation required a bound path but the store has none.
+    /// 保存操作需要绑定的路径，但存储没有绑定。
     #[error("device store has no bound path; call `save_to`, `set_path`, or load from a path")]
     NoPath,
 
-    /// The store could not be serialized to JSON.
+    /// 存储无法序列化为 JSON。
     #[error("failed to serialize device store: {0}")]
     Serialize(String),
 }

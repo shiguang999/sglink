@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
-//! End-to-end integration tests: real TCP listeners bound on `127.0.0.1:0`,
-//! raw HTTP/1.1 requests, and tokio-tungstenite WebSocket clients.
+//! 端到端集成测试：绑定在 `127.0.0.1:0` 的真实 TCP 监听、
+//! 原始 HTTP/1.1 请求，以及 tokio-tungstenite WebSocket 客户端。
 
 use std::net::SocketAddr;
 use std::time::Duration;
@@ -31,7 +31,7 @@ fn test_config(role: Role) -> ServerConfig {
 }
 
 // ---------------------------------------------------------------------------
-// Tiny HTTP/1.1 client (Connection: close) — no extra HTTP client dependency.
+// 小型 HTTP/1.1 客户端（Connection: close）—— 不引入额外 HTTP 客户端依赖。
 // ---------------------------------------------------------------------------
 
 struct HttpReply {
@@ -46,7 +46,7 @@ impl HttpReply {
             .unwrap_or_else(|error| panic!("expected a JSON body ({error}), got: {:?}", self.body))
     }
 
-    /// Value of a response header; `name` is matched case-insensitively.
+    /// 响应头的值；`name` 大小写不敏感匹配。
     fn header(&self, name: &str) -> Option<&str> {
         let prefix = format!("{}:", name.to_ascii_lowercase());
         self.headers
@@ -107,7 +107,7 @@ fn parse_http_response(raw: &str) -> HttpReply {
 }
 
 // ---------------------------------------------------------------------------
-// Tiny WebSocket helpers on top of tokio-tungstenite.
+// 基于 tokio-tungstenite 的小型 WebSocket 辅助函数。
 // ---------------------------------------------------------------------------
 
 async fn connect_ws(addr: SocketAddr, path: &str) -> WsClient {
@@ -154,8 +154,8 @@ async fn recv_binary(ws: &mut WsClient) -> Vec<u8> {
     }
 }
 
-/// Poll `lookup` until the server reports the device as offline (disconnect
-/// cleanup happens asynchronously after the peer's close frame).
+/// 轮询 `lookup` 直到服务端报告设备离线（对端的 close 帧之后
+/// 清理是异步发生的）。
 async fn wait_until_offline(ws: &mut WsClient, device_id: &str) {
     let deadline = tokio::time::Instant::now() + RECV_TIMEOUT;
     loop {
@@ -187,13 +187,13 @@ async fn free_ports(count: usize) -> Vec<u16> {
         ports.push(listener.local_addr().expect("ephemeral address").port());
         listeners.push(listener);
     }
-    // Hold every listener until all ports are chosen so they are distinct; the
-    // ports are released when `listeners` drops here.
+    // 持有所有监听直到选完所有端口，保证它们互不相同；
+    // 这里 `listeners` 释放时端口会被归还。
     ports
 }
 
 // ---------------------------------------------------------------------------
-// Tests
+// 测试
 // ---------------------------------------------------------------------------
 
 #[tokio::test]
@@ -209,7 +209,7 @@ async fn all_role_serves_health_and_pages() {
     assert_ne!(admin.port(), 0);
     assert_ne!(web.port(), 0);
 
-    // 9585: GET /health → 200 JSON { ok, service, version, time, ... }.
+    // 9585：GET /health → 200 JSON { ok, service, version, time, ... }。
     let reply = http_get(signal, "/health").await;
     assert_eq!(reply.status, 200);
     assert!(
@@ -227,13 +227,13 @@ async fn all_role_serves_health_and_pages() {
     assert_eq!(body["role"], json!("all"));
     assert_eq!(body["online_devices"], json!(0));
 
-    // 9585: GET / advertises the route table.
+    // 9585：GET / 公布路由表。
     let root = http_get(signal, "/").await;
     assert_eq!(root.status, 200);
     assert_eq!(root.json()["signal"], json!("/ws"));
     assert_eq!(root.json()["health"], json!("/health"));
 
-    // 9588: admin console HTML on / and /admin, JSON /health.
+    // 9588：/ 与 /admin 提供管理控制台 HTML，/health 返回 JSON。
     for path in ["/", "/admin"] {
         let reply = http_get(admin, path).await;
         assert_eq!(reply.status, 200, "GET admin {path}");
@@ -244,9 +244,9 @@ async fn all_role_serves_health_and_pages() {
             "admin {path} content-type: {:?}",
             reply.header("content-type")
         );
-        // The placeholder was replaced by the v2 console: an HTML shell whose
-        // same-origin static assets drive the admin API (asset calls are
-        // asserted below and in v2.rs).
+        // 占位页面已被 v2 控制台取代：一个 HTML 外壳，其
+        // 同源静态资源驱动管理 API（资源调用在下面和
+        // v2.rs 中都有断言）。
         assert!(
             reply.body.contains("SgLink 管理台"),
             "admin console title missing at {path}"
@@ -272,7 +272,7 @@ async fn all_role_serves_health_and_pages() {
     assert_eq!(body["role"], json!("all"));
     assert!(body["time"].as_u64().is_some());
 
-    // 9589: the real SgLink web client HTML on / and /app, JSON /health.
+    // 9589：/ 与 /app 提供真正的 SgLink Web 客户端 HTML，/health 返回 JSON。
     for path in ["/", "/app"] {
         let reply = http_get(web, path).await;
         assert_eq!(reply.status, 200, "GET web {path}");
@@ -299,7 +299,7 @@ async fn all_role_serves_health_and_pages() {
     assert_eq!(body["service"], json!("sglink-web"));
     assert_eq!(body["role"], json!("all"));
 
-    // Unknown paths are 404s.
+    // 未知路径返回 404。
     assert_eq!(http_get(web, "/does-not-exist").await.status, 404);
     assert_eq!(http_get(admin, "/does-not-exist").await.status, 404);
     assert_eq!(http_get(signal, "/does-not-exist").await.status, 404);
@@ -437,14 +437,14 @@ async fn signal_register_lookup_forward_and_cleanup() {
     send_json(&mut bob, json!({"type": "register", "device_id": "bob"})).await;
     assert_eq!(recv_json(&mut bob).await["op"], json!("register"));
 
-    // lookup an online device
+    // 查询在线设备
     send_json(&mut alice, json!({"type": "lookup", "device_id": "bob"})).await;
     assert_eq!(
         recv_json(&mut alice).await,
         json!({"type": "lookup_result", "device_id": "bob", "online": true, "connections": 1})
     );
 
-    // lookup an unknown device → error message
+    // 查询未知设备 → 错误消息
     send_json(&mut alice, json!({"type": "lookup", "device_id": "ghost"})).await;
     let error = recv_json(&mut alice).await;
     assert_eq!(error["type"], json!("error"));
@@ -452,7 +452,7 @@ async fn signal_register_lookup_forward_and_cleanup() {
     assert_eq!(error["op"], json!("lookup"));
     assert_eq!(error["device_id"], json!("ghost"));
 
-    // signal {to, data}: forwarded to bob with `from` set to alice's device id
+    // signal {to, data}：转发给 bob，`from` 设为 alice 的 device id
     let offer = json!({"kind": "offer", "sdp": "v=0\r\n", "nested": {"seq": 7}});
     send_json(
         &mut alice,
@@ -468,7 +468,7 @@ async fn signal_register_lookup_forward_and_cleanup() {
         json!({"type": "signal", "from": "alice", "to": "bob", "data": offer})
     );
 
-    // signal to an offline device → error message on the sender
+    // 给离线设备发 signal → 发送方收到错误消息
     send_json(
         &mut alice,
         json!({"type": "signal", "to": "ghost", "data": {}}),
@@ -480,7 +480,7 @@ async fn signal_register_lookup_forward_and_cleanup() {
     assert_eq!(error["op"], json!("signal"));
     assert_eq!(error["to"], json!("ghost"));
 
-    // unregister → ack, then the device is gone
+    // unregister → ack，然后设备消失
     send_json(&mut alice, json!({"type": "unregister"})).await;
     assert_eq!(
         recv_json(&mut alice).await,
@@ -489,12 +489,12 @@ async fn signal_register_lookup_forward_and_cleanup() {
     send_json(&mut bob, json!({"type": "lookup", "device_id": "alice"})).await;
     assert_eq!(recv_json(&mut bob).await["code"], json!("device_not_found"));
 
-    // disconnect cleanup: closing bob's socket removes it from the directory
+    // 断连清理：关闭 bob 的 socket 会把它从目录中移除
     bob.close(None).await.expect("close bob");
     let mut carol = connect_ws(addr, "/ws").await;
     wait_until_offline(&mut carol, "bob").await;
 
-    // the same connection can register again after unregistering
+    // 同一个连接在注销后可以再次注册
     send_json(
         &mut alice,
         json!({"type": "register", "device_id": "alice"}),
@@ -541,8 +541,8 @@ async fn signal_fans_out_to_every_connection_of_a_device() {
         json!({"type": "lookup_result", "device_id": "alice", "online": true, "connections": 2})
     );
 
-    // signal goes to both connections of the target, and the sender's ack
-    // reports how many connections accepted it.
+    // signal 会发往目标的所有连接，发送方的 ack
+    // 报告有多少个连接接收了它。
     let payload = json!({"n": 1});
     send_json(
         &mut bob,
@@ -559,7 +559,7 @@ async fn signal_fans_out_to_every_connection_of_a_device() {
         json!({"type": "signal", "from": "bob", "to": "alice", "data": {"n": 1}})
     );
 
-    // unregistering one connection leaves the device online with one connection
+    // 注销其中一个连接后，设备仍在线且保留一个连接
     send_json(&mut alice_one, json!({"type": "unregister"})).await;
     assert_eq!(
         recv_json(&mut alice_one).await,
@@ -579,7 +579,7 @@ async fn signal_fans_out_to_every_connection_of_a_device() {
     assert_eq!(recv_json(&mut bob).await["delivered"], json!(1));
     assert_eq!(recv_json(&mut alice_two).await["data"], json!({"n": 2}));
 
-    // the last connection unregisters → offline
+    // 最后一个连接注销 → 离线
     send_json(&mut alice_two, json!({"type": "unregister"})).await;
     assert_eq!(recv_json(&mut alice_two).await["op"], json!("unregister"));
     send_json(&mut bob, json!({"type": "lookup", "device_id": "alice"})).await;
@@ -599,13 +599,13 @@ async fn signal_rejects_malformed_messages_with_error_frames() {
     let addr = server.signal_addr().expect("signal listener");
     let mut ws = connect_ws(addr, "/ws").await;
 
-    // malformed JSON
+    // 格式错误的 JSON
     ws.send(WsMessage::text("{not json")).await.unwrap();
     let error = recv_json(&mut ws).await;
     assert_eq!(error["type"], json!("error"));
     assert_eq!(error["code"], json!("invalid_json"));
 
-    // missing / unknown type
+    // 缺失 / 未知的 type
     send_json(&mut ws, json!({"hello": "world"})).await;
     assert_eq!(recv_json(&mut ws).await["code"], json!("invalid_request"));
     send_json(&mut ws, json!({"type": "bogus"})).await;
@@ -613,7 +613,7 @@ async fn signal_rejects_malformed_messages_with_error_frames() {
     assert_eq!(error["type"], json!("error"));
     assert_eq!(error["code"], json!("unknown_type"));
 
-    // invalid register / lookup payloads
+    // 无效的 register / lookup payload
     send_json(&mut ws, json!({"type": "register", "device_id": ""})).await;
     let error = recv_json(&mut ws).await;
     assert_eq!(error["code"], json!("invalid_request"));
@@ -633,7 +633,7 @@ async fn signal_rejects_malformed_messages_with_error_frames() {
     assert_eq!(error["code"], json!("invalid_request"));
     assert_eq!(error["op"], json!("lookup"));
 
-    // signaling before registering the connection
+    // 在注册连接之前发信令
     send_json(&mut ws, json!({"type": "signal", "to": "bob", "data": {}})).await;
     let error = recv_json(&mut ws).await;
     assert_eq!(error["code"], json!("not_registered"));
@@ -643,12 +643,12 @@ async fn signal_rejects_malformed_messages_with_error_frames() {
     assert_eq!(error["code"], json!("not_registered"));
     assert_eq!(error["op"], json!("unregister"));
 
-    // binary frames are not part of the signaling protocol
+    // 二进制帧不属于信令协议
     ws.send(WsMessage::binary(vec![1, 2, 3])).await.unwrap();
     let error = recv_json(&mut ws).await;
     assert_eq!(error["code"], json!("unsupported_binary"));
 
-    // a connection can only unregister the device it registered
+    // 一个连接只能注销它自己注册的设备
     let mut observer = connect_ws(addr, "/ws").await;
     send_json(&mut ws, json!({"type": "register", "device_id": "d1"})).await;
     assert_eq!(recv_json(&mut ws).await["device_id"], json!("d1"));
@@ -657,7 +657,7 @@ async fn signal_rejects_malformed_messages_with_error_frames() {
     assert_eq!(error["code"], json!("not_registered"));
     assert_eq!(error["op"], json!("unregister"));
 
-    // re-registering under another device_id releases the previous one
+    // 用另一个 device_id 重新注册会释放之前那个
     send_json(&mut ws, json!({"type": "register", "device_id": "d2"})).await;
     assert_eq!(recv_json(&mut ws).await["device_id"], json!("d2"));
     send_json(&mut observer, json!({"type": "lookup", "device_id": "d1"})).await;
@@ -668,7 +668,7 @@ async fn signal_rejects_malformed_messages_with_error_frames() {
     send_json(&mut observer, json!({"type": "lookup", "device_id": "d2"})).await;
     assert_eq!(recv_json(&mut observer).await["online"], json!(true));
 
-    // explicit device_id on unregister works for the registered id
+    // unregister 时显式带上 device_id，对已注册的 id 生效
     send_json(&mut ws, json!({"type": "unregister", "device_id": "d2"})).await;
     assert_eq!(
         recv_json(&mut ws).await,
@@ -689,7 +689,7 @@ async fn relay_pairs_two_clients_and_forwards_frames_both_ways() {
         .expect("start server");
     let addr = server.signal_addr().expect("signal listener");
 
-    // POST /api/relay-token → short-lived token (+ metadata).
+    // POST /api/relay-token → 短期 token（+ 元数据）。
     let reply = http_request(addr, "POST", "/api/relay-token", Some("{}")).await;
     assert_eq!(reply.status, 200);
     assert!(
@@ -710,7 +710,7 @@ async fn relay_pairs_two_clients_and_forwards_frames_both_ways() {
     assert!(token.chars().all(|character| character.is_ascii_hexdigit()));
     assert_eq!(issued["relay_path"], json!(format!("/relay?token={token}")));
 
-    // Every issued token is unique; an optional device_id is validated/echoed.
+    // 每个签发的 token 都唯一；可选的 device_id 会被校验/回显。
     let other = http_request(
         addr,
         "POST",
@@ -726,7 +726,7 @@ async fn relay_pairs_two_clients_and_forwards_frames_both_ways() {
     let mut first = connect_ws(addr, &path).await;
     let mut second = connect_ws(addr, &path).await;
 
-    // first → second: every byte value survives verbatim
+    // 第一个 → 第二个：每个字节值都原样保留
     let upstream: Vec<u8> = (0..=255).collect();
     first
         .send(WsMessage::binary(upstream.clone()))
@@ -734,7 +734,7 @@ async fn relay_pairs_two_clients_and_forwards_frames_both_ways() {
         .expect("send upstream frame");
     assert_eq!(recv_binary(&mut second).await, upstream);
 
-    // second → first: a larger 128 KiB frame
+    // 第二个 → 第一个：一帧更大的 128 KiB 数据
     let downstream = vec![0xA5u8; 128 * 1024];
     second
         .send(WsMessage::binary(downstream.clone()))
@@ -742,7 +742,7 @@ async fn relay_pairs_two_clients_and_forwards_frames_both_ways() {
         .expect("send downstream frame");
     assert_eq!(recv_binary(&mut first).await, downstream);
 
-    // text frames are forwarded verbatim after pairing too
+    // 配对后文本帧也会原样转发
     first
         .send(WsMessage::text("hello relay"))
         .await
@@ -754,7 +754,7 @@ async fn relay_pairs_two_clients_and_forwards_frames_both_ways() {
         .expect("second WebSocket error");
     assert_eq!(frame, WsMessage::text("hello relay"));
 
-    // one side closes → the other side is closed too
+    // 一侧关闭 → 另一侧也被关闭
     first.close(None).await.expect("close first relay client");
     let closing = tokio::time::timeout(RECV_TIMEOUT, second.next())
         .await
@@ -764,7 +764,7 @@ async fn relay_pairs_two_clients_and_forwards_frames_both_ways() {
         Some(Ok(other)) => panic!("unexpected frame after the first client closed: {other:?}"),
     }
 
-    // the token is single-use: a later connect gets an error frame, then close
+    // token 是一次性的：之后的连接会收到错误帧，然后关闭
     let mut late = connect_ws(addr, &path).await;
     let error = recv_json(&mut late).await;
     assert_eq!(error["type"], json!("error"));
@@ -782,23 +782,23 @@ async fn relay_enforces_token_ttl_pair_timeout_and_invalid_tokens() {
     let server = RunningServer::start(config).await.expect("start server");
     let addr = server.signal_addr().expect("signal listener");
 
-    // a WS handshake on /relay without `?token` is rejected before the upgrade
+    // /relay 上不带 `?token` 的 WS 握手会在升级前被拒绝
     let missing = connect_async(format!("ws://{addr}/relay")).await;
     assert!(
         missing.is_err(),
         "WS /relay without a token must not upgrade"
     );
-    // a plain GET without upgrade headers is a 400 as well
+    // 不带升级头的普通 GET 同样返回 400
     assert_eq!(http_request(addr, "GET", "/relay", None).await.status, 400);
 
-    // unknown token: error text frame then close
+    // 未知 token：先错误文本帧，再关闭
     let mut unknown = connect_ws(addr, "/relay?token=not-a-real-token").await;
     let error = recv_json(&mut unknown).await;
     assert_eq!(error["type"], json!("error"));
     assert_eq!(error["code"], json!("relay_token_invalid"));
     let _ = unknown.close(None).await;
 
-    // expired token: issue → wait past the TTL → first connect is rejected
+    // 过期 token：签发 → 等到超过 TTL → 第一个连接被拒绝
     let issued = http_request(addr, "POST", "/api/relay-token", None)
         .await
         .json();
@@ -810,8 +810,8 @@ async fn relay_enforces_token_ttl_pair_timeout_and_invalid_tokens() {
     assert_eq!(error["code"], json!("relay_token_expired"));
     let _ = expired.close(None).await;
 
-    // first client waits alone: after pair_timeout it gets an error and the
-    // token is dropped, so a later second connect is invalid.
+    // 第一个客户端独自等待：超过 pair_timeout 后它收到错误，
+    // token 被丢弃，因此之后第二个连接无效。
     let issued = http_request(addr, "POST", "/api/relay-token", Some(""))
         .await
         .json();
@@ -844,14 +844,14 @@ async fn relay_token_api_validates_requests() {
         .expect("start server");
     let addr = server.signal_addr().expect("signal listener");
 
-    // malformed JSON body → 400
+    // 格式错误的 JSON 请求体 → 400
     let reply = http_request(addr, "POST", "/api/relay-token", Some("{oops")).await;
     assert_eq!(reply.status, 400);
     let body = reply.json();
     assert_eq!(body["ok"], json!(false));
     assert_eq!(body["error"], json!("invalid_json"));
 
-    // invalid device_id → 400
+    // 无效 device_id → 400
     let reply = http_request(
         addr,
         "POST",
@@ -862,7 +862,7 @@ async fn relay_token_api_validates_requests() {
     assert_eq!(reply.status, 400);
     assert_eq!(reply.json()["error"], json!("invalid_request"));
 
-    // GET is not allowed on the token endpoint
+    // token 端点不允许 GET
     assert_eq!(
         http_request(addr, "GET", "/api/relay-token", None)
             .await
@@ -870,7 +870,7 @@ async fn relay_token_api_validates_requests() {
         405
     );
 
-    // empty body is fine and yields a 32-hex-char token; device_id is echoed
+    // 空请求体可以接受，得到 32 位十六进制 token；device_id 会被回显
     let accepted = http_request(addr, "POST", "/api/relay-token", Some("")).await;
     assert_eq!(accepted.status, 200);
     let body = accepted.json();

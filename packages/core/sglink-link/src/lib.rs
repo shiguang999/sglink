@@ -1,46 +1,46 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
-//! SgLink client-side link helpers: the **`/ws` signaling client** and the
-//! **L3 self-hosted TCP relay client** for sglink-server's 9585/TCP listener.
+//! SgLink 客户端侧链路辅助：**`/ws` 信令客户端** 与
+//! **L3 自研 TCP 中继客户端**，面向 sglink-server 的 9585/TCP 监听。
 //!
-//! The crate implements the client half of the v7 L3 path
+//! 本 crate 实现 v7 L3 路径的客户端一半
 //! (`docs/deploy/连接与端口方案-v7-四级回落.md`):
 //!
-//! 0. [`SignalClient`] connects to `ws://<host>:9585/ws` and speaks
-//!    sglink-server's JSON signaling protocol: `register` (own device id),
-//!    `lookup` (is the peer online?), `signal` (send / receive arbitrary JSON
-//!    `data`), `unregister`, `ping` and `close`. Requests are awaited with a
-//!    timeout and replies are matched by a background dispatcher; incoming
-//!    signals arrive through [`SignalClient::recv_signal`].
-//! 1. [`RelayClient::request_token`] calls `POST /api/relay-token` and returns
-//!    a short-lived, single-use [`RelayToken`] (the token/`relay_path` are
-//!    normally shared with the peer over the `/ws` signaling channel). The
-//!    high-level helpers [`SignalClient::offer_relay_token`] /
-//!    [`SignalClient::accept_relay_token`] (or the symmetric
-//!    [`pair_via_signal`]) do this exchange for you and return a paired
-//!    [`RelayConnection`].
-//! 2. Both peers open `ws://<host>:9585/relay?token=<token>` through
-//!    [`RelayClient::connect_with_token`] (or [`RelayClient::connect`] for the
-//!    side that also requests a fresh token).
-//! 3. Once paired, [`RelayConnection::send_message`] /
-//!    [`RelayConnection::recv_message`] exchange
-//!    [`sglink_interconnect::channel::LinkMessage`] values (Media, Input,
-//!    Chat, ...) as binary WebSocket frames encoded with `to_frame` /
-//!    `from_frame`. Raw binary frames are available through
-//!    [`RelayConnection::send_raw`] / [`RelayConnection::recv_raw`].
-//! 4. Optional extras: [`TcpRelayProbe`] plugs the relay into the
-//!    `sglink-connect` four-level fallback engine, and
+//! 0. [`SignalClient`] 连接 `ws://<host>:9585/ws`，并用
+//!    sglink-server 的 JSON 信令协议通信：`register`（自己的设备 ID）、
+//!    `lookup`（对端是否在线？）、`signal`（收发任意 JSON
+//!    `data`）、`unregister`、`ping` 与 `close`。请求带超时等待，
+//!    回复由后台分发器匹配；入站信令通过
+//!    [`SignalClient::recv_signal`] 到达。
+//! 1. [`RelayClient::request_token`] 调用 `POST /api/relay-token` 并返回
+//!    一个短时、一次性的 [`RelayToken`]（token/`relay_path` 通常
+//!    通过 `/ws` 信令通道与对端共享）。高层辅助函数
+//!    [`SignalClient::offer_relay_token`] /
+//!    [`SignalClient::accept_relay_token`]（或对称的
+//!    [`pair_via_signal`]）会替你完成这次交换，并返回一对已配对的
+//!    [`RelayConnection`]。
+//! 2. 双方通过 [`RelayClient::connect_with_token`] 打开
+//!    `ws://<host>:9585/relay?token=<token>`（也自己请求新 token 的
+//!    一侧用 [`RelayClient::connect`]）。
+//! 3. 配对之后，[`RelayConnection::send_message`] /
+//!    [`RelayConnection::recv_message`] 交换
+//!    [`sglink_interconnect::channel::LinkMessage`] 值（Media、Input、
+//!    Chat、……），编码为二进制 WebSocket 帧（`to_frame` /
+//!    `from_frame`）。原始二进制帧可通过
+//!    [`RelayConnection::send_raw`] / [`RelayConnection::recv_raw`] 使用。
+//! 4. 可选项：[`TcpRelayProbe`] 把中继接入
+//!    `sglink-connect` 四级回落引擎，而
 //!    [`RelayConnection::handshake_initiator_with_code`] /
-//!    [`RelayConnection::handshake_responder_with_code`] run the
-//!    connection-code `Hello` / `AuthChallenge` / `AuthResponse` handshake
-//!    inside the relay connection.
+//!    [`RelayConnection::handshake_responder_with_code`] 在
+//!    中继连接内运行连接码 `Hello` / `AuthChallenge` / `AuthResponse`
+//!    握手。
 //!
-//! Endpoints may also use TLS: `wss://host:port` / `https://host:port` (both
-//! select TLS for WebSocket and HTTP; see [`tls`]). `ws://` / `http://` and
-//! plain `host:port` remain plaintext. Root certificates come from the system
-//! store, plus an optional PEM file named by `SGLINK_TLS_EXTRA_CA` (or an
-//! explicit `with_tls_extra_ca` path) for private / self-signed CAs.
+//! 端点也可以使用 TLS：`wss://host:port` / `https://host:port`（两者都会
+//! 为 WebSocket 与 HTTP 选择 TLS；见 [`tls`]）。`ws://` / `http://` 与
+//! 纯 `host:port` 仍是明文。根证书来自系统
+//! 证书库，另外可选一个由 `SGLINK_TLS_EXTRA_CA` 指定的 PEM 文件（或显式
+//! `with_tls_extra_ca` 路径），用于私有/自签名 CA。
 //!
-//! # Example
+//! # 示例
 //!
 //! ```no_run
 //! use sglink_link::{LinkMessage, MediaPacket, RelayClient};
@@ -67,7 +67,7 @@
 //! # }
 //! ```
 //!
-//! # Signaling and relay-token exchange
+//! # 信令与 relay token 交换
 //!
 //! ```no_run
 //! use sglink_link::{RelayClient, SignalClient, pair_via_signal};

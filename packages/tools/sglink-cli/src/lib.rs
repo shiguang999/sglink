@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
-//! SgLink CLI core: identity files, invite ticket issue/verify helpers.
+//! SgLink CLI 核心：身份文件、邀请票据签发/校验辅助函数。
 
 use std::fs;
 use std::path::Path;
@@ -8,26 +8,26 @@ use sglink_authz::{Scope, SessionGrant, Ticket, TicketSigner, TicketVerifier};
 use sglink_identity::{DeviceId, DeviceKey};
 use thiserror::Error;
 
-/// CLI errors.
+/// CLI 错误。
 #[derive(Debug, Error)]
 pub enum CliError {
-    /// I/O failure.
+    /// I/O 失败。
     #[error("io error: {0}")]
     Io(#[from] std::io::Error),
-    /// Bad hex/base64/argument.
+    /// 无效的 hex/base64/参数。
     #[error("invalid input: {0}")]
     Input(String),
-    /// Identity file has the wrong length.
+    /// 身份文件长度不正确。
     #[error("identity file must contain 32 raw bytes or 64 hex characters")]
     BadSeed,
-    /// Ticket operations failed.
+    /// 票据操作失败。
     #[error("ticket error: {0}")]
     Ticket(String),
 }
 
-/// Load a device key from `path`, creating and persisting a new one if missing.
+/// 从 `path` 加载设备密钥；不存在时创建并持久化新密钥。
 ///
-/// File format: 64 hex characters (portable) or 32 raw bytes.
+/// 文件格式：64 个十六进制字符（可移植）或 32 个原始字节。
 pub fn load_or_create_key(path: &Path) -> Result<DeviceKey, CliError> {
     if path.exists() {
         let bytes = fs::read(path)?;
@@ -43,7 +43,7 @@ pub fn load_or_create_key(path: &Path) -> Result<DeviceKey, CliError> {
     Ok(key)
 }
 
-/// Parse a seed from either 64 hex chars or 32 raw bytes.
+/// 从 64 个十六进制字符或 32 个原始字节解析种子。
 pub fn parse_seed(bytes: &[u8]) -> Result<[u8; 32], CliError> {
     if bytes.len() == 32 {
         let mut seed = [0u8; 32];
@@ -59,7 +59,7 @@ pub fn parse_seed(bytes: &[u8]) -> Result<[u8; 32], CliError> {
     decoded.try_into().map_err(|_| CliError::BadSeed)
 }
 
-/// Scope parsed from a comma list like `view,control,files`.
+/// 从 `view,control,files` 这样的逗号列表解析出的范围。
 pub fn parse_scope(text: &str) -> Scope {
     let mut scope = Scope::default();
     for part in text.split(',').map(str::trim).filter(|s| !s.is_empty()) {
@@ -76,7 +76,7 @@ pub fn parse_scope(text: &str) -> Scope {
     scope
 }
 
-/// Human readable scope list.
+/// 人类可读的范围列表。
 pub fn scope_names(scope: &Scope) -> String {
     let mut names = Vec::new();
     if scope.view {
@@ -97,7 +97,7 @@ pub fn scope_names(scope: &Scope) -> String {
     names.join(",")
 }
 
-/// Issue a ticket for `peer` valid for `ttl_seconds`, returning its CBOR bytes.
+/// 为 `peer` 签发有效期为 `ttl_seconds` 的票据，返回其 CBOR 字节。
 pub fn issue_ticket(
     key: &DeviceKey,
     peer: DeviceId,
@@ -126,7 +126,7 @@ pub fn issue_ticket(
         .map_err(|e| CliError::Ticket(e.to_string()))
 }
 
-/// Verify a ticket for `peer` at `now`.
+/// 在 `now` 时校验面向 `peer` 的票据。
 pub fn verify_ticket(
     host_public_key: [u8; 32],
     peer: DeviceId,
@@ -138,14 +138,14 @@ pub fn verify_ticket(
         .map_err(|e| CliError::Ticket(e.to_string()))
 }
 
-/// Encode a ticket as CBOR bytes.
+/// 把票据编码为 CBOR 字节。
 pub fn encode_ticket(ticket: &Ticket) -> Result<Vec<u8>, CliError> {
     let mut out = Vec::new();
     ciborium::into_writer(ticket, &mut out).map_err(|e| CliError::Ticket(e.to_string()))?;
     Ok(out)
 }
 
-/// Decode a ticket from CBOR bytes.
+/// 从 CBOR 字节解码票据。
 pub fn decode_ticket(bytes: &[u8]) -> Result<Ticket, CliError> {
     ciborium::from_reader(bytes).map_err(|e| CliError::Ticket(e.to_string()))
 }
@@ -188,10 +188,10 @@ mod tests {
 }
 
 // ---------------------------------------------------------------------------
-// Control plane client (M1: connect CLI to sglink-control over HTTP/JSON)
+// 控制面客户端（M1：CLI 通过 HTTP/JSON 连接 sglink-control）
 // ---------------------------------------------------------------------------
 
-/// Register this device with a control plane; returns the JSON response body.
+/// 向控制面注册本设备；返回 JSON 响应体。
 pub fn register_device(
     control_url: &str,
     key: &DeviceKey,
@@ -212,7 +212,7 @@ pub fn register_device(
         .map_err(|e| CliError::Input(format!("bad control plane response: {e}")))
 }
 
-/// Submit a CBOR ticket (base64 over JSON) to the control plane.
+/// 向控制面提交 CBOR 票据（JSON 中以 base64 编码）。
 pub fn submit_ticket_to_control(
     control_url: &str,
     cbor: &[u8],
@@ -227,7 +227,7 @@ pub fn submit_ticket_to_control(
         .map_err(|e| CliError::Input(format!("bad control plane response: {e}")))
 }
 
-/// Revoke a ticket on the control plane.
+/// 在控制面撤销一张票据。
 pub fn revoke_ticket_on_control(
     control_url: &str,
     ticket_id: &str,
@@ -245,7 +245,7 @@ pub fn revoke_ticket_on_control(
         .map_err(|e| CliError::Input(format!("bad control plane response: {e}")))
 }
 
-/// Fetch recent audit entries.
+/// 获取最近的审计记录。
 pub fn fetch_audit(control_url: &str, limit: usize) -> Result<serde_json::Value, CliError> {
     let url = format!(
         "{}/v1/audit?limit={}",
@@ -260,7 +260,7 @@ pub fn fetch_audit(control_url: &str, limit: usize) -> Result<serde_json::Value,
         .map_err(|e| CliError::Input(format!("bad control plane response: {e}")))
 }
 
-/// Fetch one ticket record from the control plane.
+/// 从控制面获取单条票据记录。
 pub fn fetch_ticket(control_url: &str, ticket_id: &str) -> Result<serde_json::Value, CliError> {
     let url = format!(
         "{}/v1/tickets/{}",

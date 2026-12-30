@@ -1,12 +1,12 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
-//! SQLite persistence for accounts, sessions and devices.
+//! 账号、会话与设备的 SQLite 持久化。
 //!
-//! One [`Store`] wraps a single `rusqlite::Connection` behind a `Mutex`; the
-//! server is a single process with modest write volume, so this is simpler
-//! than a pool and keeps transactions trivially serialized. All timestamps
-//! are Unix seconds. Schema changes are applied with `CREATE TABLE IF NOT
-//! EXISTS` on open, which is enough for a fresh v2 database; a real migration
-//! mechanism is still a follow-up (see README).
+//! 一个 [`Store`] 用 `Mutex` 包住单个 `rusqlite::Connection`；
+//! 服务端是单进程且写入量不大，因此这比连接池更简单，
+//! 也让事务天然串行化。所有时间戳
+//! 均为 Unix 秒。打开数据库时用 `CREATE TABLE IF NOT
+//! EXISTS` 应用 schema 变更，这对全新的 v2 数据库已经足够；真正的迁移
+//! 机制仍是后续工作（见 README）。
 
 use std::fmt;
 use std::path::{Path, PathBuf};
@@ -16,19 +16,19 @@ use rusqlite::{Connection, OptionalExtension, params};
 use serde::Serialize;
 use thiserror::Error;
 
-/// Failure to open, migrate or query the SQLite database.
+/// 打开、迁移或查询 SQLite 数据库失败。
 #[derive(Debug, Error)]
 pub enum StoreError {
-    /// The parent directory of the database file could not be created.
+    /// 无法创建数据库文件的父目录。
     #[error("failed to create the database directory {path}: {source}")]
     Directory {
-        /// Directory that could not be created.
+        /// 无法创建的目录。
         path: PathBuf,
-        /// Underlying filesystem error.
+        /// 底层文件系统错误。
         #[source]
         source: std::io::Error,
     },
-    /// Any other SQLite failure.
+    /// 其它 SQLite 失败。
     #[error("SQLite error: {0}")]
     Sqlite(#[from] rusqlite::Error),
 }
@@ -99,44 +99,44 @@ CREATE TABLE IF NOT EXISTS admin_audit (
 CREATE INDEX IF NOT EXISTS admin_audit_ts ON admin_audit(ts);
 ";
 
-/// Persistent account row without credentials (safe to serialize/log).
+/// 不含凭据的持久化账号行（可安全序列化/记录日志）。
 #[derive(Debug, Clone, Serialize)]
 pub(crate) struct UserRecord {
-    /// Stable numeric user id.
+    /// 稳定的数字用户 id。
     pub id: i64,
-    /// Normalized (lower-case) email address; unique, case-insensitive.
+    /// 归一化（小写）的邮箱地址；唯一且大小写不敏感。
     pub email: String,
-    /// Display username as registered; unique, case-insensitive.
+    /// 注册时的显示用户名；唯一且大小写不敏感。
     pub username: String,
-    /// Unix seconds when the account was created.
+    /// 账号创建时的 Unix 秒时间戳。
     pub created_at: u64,
 }
 
-/// Account row plus the password hash, only used by the login handler.
+/// 账号行加上密码哈希，仅供登录处理器使用。
 pub(crate) struct LoginUser {
-    /// Public account fields.
+    /// 公开的账号字段。
     pub user: UserRecord,
-    /// Argon2 PHC string; never serialize or log this.
+    /// Argon2 PHC 字符串；切勿序列化或记录到日志。
     pub password_hash: String,
 }
 
-/// Which unique name collided with an existing account.
+/// 与现有账号冲突的唯一名称类型。
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) enum NameConflict {
-    /// Email already registered (case-insensitive).
+    /// 邮箱已被注册（大小写不敏感）。
     Email,
-    /// Username already registered (case-insensitive).
+    /// 用户名已被注册（大小写不敏感）。
     Username,
 }
 
-/// Error returned by [`Store::create_user`].
+/// [`Store::create_user`] 返回的错误。
 #[derive(Debug)]
 pub(crate) enum CreateUserError {
-    /// Email already registered.
+    /// 邮箱已被注册。
     EmailTaken,
-    /// Username already registered.
+    /// 用户名已被注册。
     UsernameTaken,
-    /// Any other storage failure.
+    /// 其它存储失败。
     Store(StoreError),
 }
 
@@ -152,123 +152,123 @@ impl From<rusqlite::Error> for CreateUserError {
     }
 }
 
-/// Persistent device row. `online` is not stored: it reflects the in-memory
-/// WebSocket directory and is attached by the API layer.
+/// 持久化的设备行。`online` 不存储：它反映内存中的
+/// WebSocket 目录，由 API 层附加。
 #[derive(Debug, Clone, Serialize)]
 pub(crate) struct DeviceRecord {
-    /// Owner account id.
+    /// 所属账号 id。
     pub user_id: i64,
-    /// Client-chosen device identifier (unique per user).
+    /// 客户端选择的设备标识符（每个用户内唯一）。
     pub device_id: String,
-    /// Human-readable device name.
+    /// 人类可读的设备名称。
     pub name: String,
-    /// Operating system / platform label.
+    /// 操作系统 / 平台标签。
     pub platform: String,
-    /// Client application version, if supplied.
+    /// 客户端应用版本（如有提供）。
     pub app_version: String,
-    /// Unix seconds of the first registration.
+    /// 首次注册的 Unix 秒时间戳。
     pub created_at: u64,
-    /// Unix seconds of the last upsert.
+    /// 最近一次 upsert 的 Unix 秒时间戳。
     pub updated_at: u64,
-    /// Unix seconds of the last registration/update (the device's `last_seen`).
+    /// 最近一次注册/更新的 Unix 秒时间戳（设备的 `last_seen`）。
     pub last_seen_at: u64,
 }
 
-/// Fields supplied to [`Store::upsert_device`]; absent optional fields keep
-/// their previous value on update and default on create.
+/// 传给 [`Store::upsert_device`] 的字段；缺省的可选字段在更新时
+/// 保持原值，在创建时使用默认值。
 #[derive(Debug, Clone)]
 pub(crate) struct DeviceUpsert {
-    /// Client-chosen device identifier.
+    /// 客户端选择的设备标识符。
     pub device_id: String,
-    /// New name (`None` keeps the old one; defaults to `device_id` on create).
+    /// 新名称（`None` 保留旧值；创建时默认为 `device_id`）。
     pub name: Option<String>,
-    /// New platform (`None` keeps the old one; defaults to empty on create).
+    /// 新平台（`None` 保留旧值；创建时默认为空）。
     pub platform: Option<String>,
-    /// New app version (`None` keeps the old one; defaults to empty on create).
+    /// 新应用版本（`None` 保留旧值；创建时默认为空）。
     pub app_version: Option<String>,
 }
 
-/// Admin view of a user, including how many devices it owns.
+/// 管理台视角的用户，包含其拥有的设备数量。
 #[derive(Debug, Clone, Serialize)]
 pub(crate) struct AdminUserRecord {
-    /// Stable numeric user id.
+    /// 稳定的数字用户 id。
     pub id: i64,
-    /// Normalized email address.
+    /// 归一化的邮箱地址。
     pub email: String,
-    /// Username as registered.
+    /// 注册时的用户名。
     pub username: String,
-    /// Unix seconds when the account was created.
+    /// 账号创建时的 Unix 秒时间戳。
     pub created_at: u64,
-    /// Number of devices registered by this user.
+    /// 该用户注册的设备数量。
     pub device_count: u64,
-    /// Number of unexpired sessions for this user.
+    /// 该用户未过期会话的数量。
     pub active_sessions: u64,
 }
 
-/// Admin view of a device, including its owner's public account fields.
+/// 管理台视角的设备，包含其所有者的公开账号字段。
 #[derive(Debug, Clone, Serialize)]
 pub(crate) struct AdminDeviceRecord {
-    /// Device row.
+    /// 设备行。
     #[serde(flatten)]
     pub device: DeviceRecord,
-    /// Owner email.
+    /// 所有者邮箱。
     pub email: String,
-    /// Owner username.
+    /// 所有者用户名。
     pub username: String,
 }
 
-/// Aggregate row counts for the admin dashboard.
+/// 管理台仪表盘的汇总行计数。
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) struct StoreCounts {
-    /// Total accounts.
+    /// 账号总数。
     pub users: u64,
-    /// Total registered devices (all users).
+    /// 已注册设备总数（所有用户）。
     pub devices: u64,
-    /// Sessions whose `expires_at` is still in the future.
+    /// `expires_at` 仍在未来的会话数量。
     pub active_sessions: u64,
 }
 
-/// Rows created since a given instant (used for "今日新增" on the overview).
+/// 给定时刻之后创建的行（用于概览页的「今日新增」）。
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) struct StoreNewCounts {
-    /// Accounts created at or after the cutoff.
+    /// 截止时间及之后创建的账号。
     pub users: u64,
-    /// Devices first registered at or after the cutoff.
+    /// 截止时间及之后首次注册的设备。
     pub devices: u64,
 }
 
-/// Admin console announcement row.
+/// 管理台公告行。
 #[derive(Debug, Clone, Serialize)]
 pub(crate) struct AnnouncementRecord {
-    /// Stable numeric id.
+    /// 稳定的数字 id。
     pub id: i64,
-    /// Short title (plain text).
+    /// 短标题（纯文本）。
     pub title: String,
-    /// Body (plain text).
+    /// 正文（纯文本）。
     pub body: String,
-    /// `draft` or `published`.
+    /// `draft` 或 `published`。
     pub status: String,
-    /// Optimistic-lock revision, incremented on every successful write.
+    /// 乐观锁版本号，每次成功写入时递增。
     pub revision: u64,
-    /// Unix seconds when the row was created.
+    /// 该行创建时的 Unix 秒时间戳。
     pub created_at: u64,
-    /// Unix seconds of the last write.
+    /// 最近一次写入的 Unix 秒时间戳。
     pub updated_at: u64,
-    /// Unix seconds when it was (last) published; `None` while it is a draft.
+    /// （最近一次）发布时的 Unix 秒时间戳；草稿状态下为 `None`。
     pub published_at: Option<u64>,
 }
 
-/// Why an announcement write was rejected.
+/// 公告写入被拒绝的原因。
 #[derive(Debug)]
 pub(crate) enum AnnouncementWriteError {
-    /// The announcement does not exist (anymore).
+    /// 公告（已）不存在。
     NotFound,
-    /// Another admin wrote it first; the caller's revision is stale.
+    /// 另一位管理员先写入了；调用方的版本号已过期。
     RevisionConflict {
-        /// The revision currently stored.
+        /// 当前存储的版本号。
         current_revision: u64,
     },
-    /// Any other storage failure.
+    /// 其它存储失败。
     Store(StoreError),
 }
 
@@ -284,62 +284,62 @@ impl From<rusqlite::Error> for AnnouncementWriteError {
     }
 }
 
-/// One manual risk rule (currently only the `device` scope is enforced).
+/// 一条手动风控规则（目前只执行 `device` 范围）。
 #[derive(Debug, Clone, Serialize)]
 pub(crate) struct RiskRuleRecord {
-    /// Stable numeric id.
+    /// 稳定的数字 id。
     pub id: i64,
-    /// Rule scope (`device`).
+    /// 规则范围（`device`）。
     pub scope: String,
-    /// Target device id.
+    /// 目标设备 id。
     pub target: String,
-    /// Operator-supplied reason.
+    /// 操作员提供的原因。
     pub reason: String,
-    /// Unix seconds when the rule stops applying; `None` means no expiry.
+    /// 规则失效的 Unix 秒时间戳；`None` 表示不过期。
     pub expires_at: Option<u64>,
-    /// Who created the rule (admin username or `bearer`).
+    /// 规则的创建者（管理员用户名或 `bearer`）。
     pub created_by: String,
-    /// Unix seconds when the rule was last written.
+    /// 规则最近一次写入的 Unix 秒时间戳。
     pub created_at: u64,
 }
 
-/// One admin audit row. Never contains passwords, tokens or request bodies.
+/// 一条管理审计记录。绝不包含密码、token 或请求体。
 #[derive(Debug, Clone, Serialize)]
 pub(crate) struct AuditRecord {
-    /// Stable numeric id.
+    /// 稳定的数字 id。
     pub id: i64,
-    /// Unix seconds of the action.
+    /// 操作发生的 Unix 秒时间戳。
     pub ts: u64,
-    /// Admin identity (`username` or `bearer`).
+    /// 管理员身份（`username` 或 `bearer`）。
     pub admin: String,
-    /// Action key such as `announcement.create`.
+    /// 操作键，例如 `announcement.create`。
     pub action: String,
-    /// Affected object (device id, announcement id, ...).
+    /// 受影响对象（设备 id、公告 id 等）。
     pub target: String,
-    /// Free-form details (never secrets).
+    /// 自由格式的详情（绝不含机密）。
     pub detail: String,
-    /// Optional caller-supplied request reference.
+    /// 可选的、由调用方提供的请求引用。
     pub request_ref: Option<String>,
 }
 
-/// Admin view of a login session. The token hash is intentionally not exposed.
+/// 管理台视角的登录会话。刻意不暴露 token 哈希。
 #[derive(Debug, Clone, Serialize)]
 pub(crate) struct AdminSessionRecord {
-    /// Account the session belongs to.
+    /// 会话所属的账号。
     pub user_id: i64,
-    /// Owner email.
+    /// 所有者邮箱。
     pub email: String,
-    /// Owner username.
+    /// 所有者用户名。
     pub username: String,
-    /// Unix seconds when the session was created.
+    /// 会话创建时的 Unix 秒时间戳。
     pub created_at: u64,
-    /// Unix seconds when the session expires.
+    /// 会话过期的 Unix 秒时间戳。
     pub expires_at: u64,
-    /// Unix seconds of the last use.
+    /// 最近一次使用的 Unix 秒时间戳。
     pub last_used_at: u64,
 }
 
-/// SQLite-backed store shared by the signaling and admin listeners.
+/// 由信令监听与管理监听共享的 SQLite 存储。
 pub(crate) struct Store {
     conn: Mutex<Connection>,
     path: PathBuf,
@@ -355,8 +355,8 @@ impl fmt::Debug for Store {
 }
 
 impl Store {
-    /// Open (creating if necessary) the SQLite database at `path` and apply
-    /// the v2 schema. `:memory:` creates an ephemeral database.
+    /// 打开（必要时创建）位于 `path` 的 SQLite 数据库并应用
+    /// v2 schema。`:memory:` 会创建临时数据库。
     pub(crate) fn open(path: &Path) -> Result<Self, StoreError> {
         if let Some(parent) = path.parent()
             && !parent.as_os_str().is_empty()
@@ -380,9 +380,9 @@ impl Store {
         })
     }
 
-    /// Look up whether `email` or `username` is already used by an account.
-    /// This is an early, friendly check; the unique constraints still guard
-    /// against races in [`Store::create_user`].
+    /// 查询 `email` 或 `username` 是否已被账号使用。
+    /// 这只是提前的友好检查；[`Store::create_user`] 中的唯一约束
+    /// 仍会防范竞态。
     pub(crate) fn user_conflict(
         &self,
         email: &str,
@@ -406,9 +406,9 @@ impl Store {
         Ok(None)
     }
 
-    /// Insert a new account. Returns [`CreateUserError::EmailTaken`] /
-    /// [`CreateUserError::UsernameTaken`] when a unique name is already used,
-    /// including on a race with a concurrent registration.
+    /// 插入新账号。当某个唯一名称已被使用时，返回 [`CreateUserError::EmailTaken`] /
+    /// [`CreateUserError::UsernameTaken`]，包括与并发注册
+    /// 发生竞态的情况。
     pub(crate) fn create_user(
         &self,
         email: &str,
@@ -438,7 +438,7 @@ impl Store {
         );
         if let Err(error) = inserted {
             if is_constraint_violation(&error) {
-                // A concurrent insert won the race: re-read to name the loser.
+                // 并发插入赢得了竞态：重新读取以判断是哪一项冲突。
                 if exists(
                     &conn,
                     "SELECT EXISTS(SELECT 1 FROM users WHERE email = ?1)",
@@ -458,7 +458,7 @@ impl Store {
         })
     }
 
-    /// Find an account by email or username (both case-insensitive).
+    /// 按邮箱或用户名查找账号（均大小写不敏感）。
     pub(crate) fn find_login_user(
         &self,
         identifier: &str,
@@ -484,8 +484,8 @@ impl Store {
             .map_err(Into::into)
     }
 
-    /// Store a new session row. Expired sessions are pruned opportunistically
-    /// at the same time.
+    /// 存储一条新的会话行。同时会顺带清理
+    /// 已过期的会话。
     pub(crate) fn create_session(
         &self,
         token_hash: &str,
@@ -503,8 +503,8 @@ impl Store {
         Ok(())
     }
 
-    /// Resolve a session token hash to its account when the session exists and
-    /// has not expired. Updates `last_used_at` on success.
+    /// 当会话存在且未过期时，将会话 token 哈希解析为其账号。
+    /// 成功时更新 `last_used_at`。
     pub(crate) fn session_user(
         &self,
         token_hash: &str,
@@ -536,7 +536,7 @@ impl Store {
         Ok(record)
     }
 
-    /// Delete one session (logout). Returns whether a row was removed.
+    /// 删除一个会话（登出）。返回是否删除了行。
     pub(crate) fn delete_session(&self, token_hash: &str) -> Result<bool, StoreError> {
         let removed = self
             .lock()
@@ -544,9 +544,9 @@ impl Store {
         Ok(removed > 0)
     }
 
-    /// Insert or update a device owned by `user_id`. `created_at` is preserved
-    /// on update; `updated_at`/`last_seen_at` become `now`. Returns the stored
-    /// row and whether it was newly created.
+    /// 插入或更新属于 `user_id` 的设备。更新时保留 `created_at`；
+    /// `updated_at`/`last_seen_at` 设为 `now`。返回存储后的
+    /// 行以及是否为新创建。
     pub(crate) fn upsert_device(
         &self,
         user_id: i64,
@@ -631,7 +631,7 @@ impl Store {
         Ok((record, created))
     }
 
-    /// All devices owned by `user_id`, most recently seen first.
+    /// `user_id` 拥有的所有设备，按最近出现时间排序。
     pub(crate) fn list_devices(&self, user_id: i64) -> Result<Vec<DeviceRecord>, StoreError> {
         let conn = self.lock();
         let mut statement = conn.prepare(
@@ -644,8 +644,8 @@ impl Store {
         rows.collect::<Result<Vec<_>, _>>().map_err(Into::into)
     }
 
-    /// One device owned by `user_id`, or `None` when it does not exist or
-    /// belongs to a different account.
+    /// `user_id` 拥有的单个设备；不存在或属于
+    /// 其它账号时返回 `None`。
     pub(crate) fn get_device(
         &self,
         user_id: i64,
@@ -663,7 +663,7 @@ impl Store {
             .map_err(Into::into)
     }
 
-    /// Aggregate counts for the admin dashboard.
+    /// 管理台仪表盘的汇总计数。
     pub(crate) fn counts(&self, now: u64) -> Result<StoreCounts, StoreError> {
         let conn = self.lock();
         let users = count(&conn, "SELECT COUNT(*) FROM users")?;
@@ -680,7 +680,7 @@ impl Store {
         })
     }
 
-    /// All accounts with device and active-session counts, oldest first.
+    /// 所有账号及其设备数、活跃会话数，按创建时间从旧到新。
     pub(crate) fn admin_list_users(&self, now: u64) -> Result<Vec<AdminUserRecord>, StoreError> {
         let conn = self.lock();
         let mut statement = conn.prepare(
@@ -703,8 +703,8 @@ impl Store {
         rows.collect::<Result<Vec<_>, _>>().map_err(Into::into)
     }
 
-    /// All devices across all users, most recently seen first, joined with the
-    /// owner's email and username.
+    /// 所有用户的全部设备，按最近出现时间排序，并连接所有者的
+    /// 邮箱和用户名。
     pub(crate) fn admin_list_devices(&self) -> Result<Vec<AdminDeviceRecord>, StoreError> {
         let conn = self.lock();
         let mut statement = conn.prepare(
@@ -723,7 +723,7 @@ impl Store {
         rows.collect::<Result<Vec<_>, _>>().map_err(Into::into)
     }
 
-    /// Rows created at or after `since` (UTC day cutoff for "今日新增").
+    /// 在 `since` 及之后创建的行（「今日新增」的 UTC 日截止点）。
     pub(crate) fn counts_since(&self, since: u64) -> Result<StoreNewCounts, StoreError> {
         let conn = self.lock();
         let users = conn.query_row(
@@ -742,9 +742,9 @@ impl Store {
         })
     }
 
-    /// All login sessions (active and expired), most recently used first. Only
-    /// public account fields and timestamps are returned; the token hash stays
-    /// inside the database.
+    /// 所有登录会话（活跃与过期），按最近使用时间排序。只返回
+    /// 公开的账号字段与时间戳；token 哈希仍留在
+    /// 数据库内。
     pub(crate) fn admin_list_sessions(&self) -> Result<Vec<AdminSessionRecord>, StoreError> {
         let conn = self.lock();
         let mut statement = conn.prepare(
@@ -765,7 +765,7 @@ impl Store {
         rows.collect::<Result<Vec<_>, _>>().map_err(Into::into)
     }
 
-    /// All announcements, newest first.
+    /// 所有公告，最新在前。
     pub(crate) fn admin_list_announcements(&self) -> Result<Vec<AnnouncementRecord>, StoreError> {
         let conn = self.lock();
         let mut statement = conn.prepare(
@@ -776,7 +776,7 @@ impl Store {
         rows.collect::<Result<Vec<_>, _>>().map_err(Into::into)
     }
 
-    /// One announcement by id.
+    /// 按 id 取一条公告。
     pub(crate) fn admin_get_announcement(
         &self,
         id: i64,
@@ -792,7 +792,7 @@ impl Store {
             .map_err(Into::into)
     }
 
-    /// Insert a new announcement (`status` must be `draft` or `published`).
+    /// 插入一条新公告（`status` 必须是 `draft` 或 `published`）。
     pub(crate) fn admin_create_announcement(
         &self,
         title: &str,
@@ -823,8 +823,8 @@ impl Store {
         .map_err(Into::into)
     }
 
-    /// Update an announcement when `expected_revision` still matches. Bumps
-    /// the revision on success; returns [`AnnouncementWriteError`] otherwise.
+    /// 当 `expected_revision` 仍匹配时更新公告。成功时
+    /// 递增版本号；否则返回 [`AnnouncementWriteError`]。
     #[allow(clippy::too_many_arguments)]
     pub(crate) fn admin_update_announcement(
         &self,
@@ -872,7 +872,7 @@ impl Store {
             ],
         )?;
         if changed == 0 {
-            // The lock is held for the whole function, so this is defensive.
+            // 整个函数期间都持有锁，因此这只是防御性检查。
             return Err(AnnouncementWriteError::RevisionConflict { current_revision });
         }
         conn.query_row(
@@ -884,7 +884,7 @@ impl Store {
         .map_err(Into::into)
     }
 
-    /// Delete an announcement when `expected_revision` still matches.
+    /// 当 `expected_revision` 仍匹配时删除公告。
     pub(crate) fn admin_delete_announcement(
         &self,
         id: i64,
@@ -909,7 +909,7 @@ impl Store {
         Ok(())
     }
 
-    /// All manual risk rules, newest first.
+    /// 所有手动风控规则，最新在前。
     pub(crate) fn admin_list_risk_rules(&self) -> Result<Vec<RiskRuleRecord>, StoreError> {
         let conn = self.lock();
         let mut statement = conn.prepare(
@@ -920,7 +920,7 @@ impl Store {
         rows.collect::<Result<Vec<_>, _>>().map_err(Into::into)
     }
 
-    /// Insert or replace the rule for `(scope, target)`.
+    /// 为 `(scope, target)` 插入或替换规则。
     pub(crate) fn admin_upsert_risk_rule(
         &self,
         scope: &str,
@@ -957,7 +957,7 @@ impl Store {
         .map_err(Into::into)
     }
 
-    /// Remove the rule for `(scope, target)`; returns whether one existed.
+    /// 删除 `(scope, target)` 的规则；返回此前是否存在。
     pub(crate) fn admin_delete_risk_rule(
         &self,
         scope: &str,
@@ -970,7 +970,7 @@ impl Store {
         Ok(removed > 0)
     }
 
-    /// Whether a device rule currently blocks `device_id`.
+    /// 设备规则当前是否阻止 `device_id`。
     pub(crate) fn device_is_restricted(
         &self,
         device_id: &str,
@@ -987,7 +987,7 @@ impl Store {
         )?)
     }
 
-    /// Append an audit row. `detail`/`request_ref` must never contain secrets.
+    /// 追加一条审计记录。`detail`/`request_ref` 绝不能包含机密。
     pub(crate) fn admin_audit(
         &self,
         now: u64,
@@ -1012,7 +1012,7 @@ impl Store {
         Ok(())
     }
 
-    /// Most recent audit rows, newest first.
+    /// 最近的审计记录，最新在前。
     pub(crate) fn admin_list_audit(&self, limit: usize) -> Result<Vec<AuditRecord>, StoreError> {
         let conn = self.lock();
         let mut statement = conn.prepare(
@@ -1033,9 +1033,9 @@ impl Store {
         rows.collect::<Result<Vec<_>, _>>().map_err(Into::into)
     }
 
-    /// Delete every device registration row whose `device_id` matches, across
-    /// all owners. Used by the device-data cleanup action after the caller has
-    /// checked that the device is offline. Returns the number of rows removed.
+    /// 删除所有所有者下 `device_id` 匹配的每个设备注册行。
+    /// 供设备数据清理操作在调用方确认设备离线后使用。
+    /// 返回删除的行数。
     pub(crate) fn admin_delete_devices_by_device_id(
         &self,
         device_id: &str,
@@ -1100,7 +1100,7 @@ fn risk_rule_from_row(row: &rusqlite::Row<'_>) -> rusqlite::Result<RiskRuleRecor
     })
 }
 
-/// Convert a SQLite `INTEGER` timestamp into `u64` (negative values clamp to 0).
+/// 把 SQLite 的 `INTEGER` 时间戳转成 `u64`（负值钳制为 0）。
 fn timestamp(value: i64) -> u64 {
     value.max(0) as u64
 }

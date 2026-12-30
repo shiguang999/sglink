@@ -10,7 +10,7 @@
 //! - [`codec`]：OpenH264 0.9 封装（[`codec::VideoEncoder`] / [`codec::VideoDecoder`]，
 //!   YUV420 → Annex-B，可配置码率/帧率/分辨率；运行时改参数通过重建编码器实现）。
 //! - [`capture`]：xcap 0.11 屏幕采集（[`capture::list_monitors`] /
-//!   [`capture::ScreenCapture`] / [`capture::CapturedFrame`]），RGBA → BT.601 limited-range
+//!   [`capture::ScreenCapture`] / [`capture::CapturedFrame`]），RGBA → BT.601 有限范围
 //!   I420，可直接喂 [`codec::VideoEncoder`]；需要系统屏幕录制/共享权限（macOS 见模块文档）。
 //!
 //! 对应文档：

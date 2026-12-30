@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
-//! HTTP-layer tests: routes, status codes and JSON shape of the control plane.
+//! 控制面 HTTP 层测试：路由、状态码与 JSON 结构。
 
 use axum::body::Body;
 use axum::http::{Request, StatusCode};
@@ -74,7 +74,7 @@ async fn health_and_device_registration() {
     assert_eq!(status, StatusCode::OK);
     assert_eq!(online.as_array().unwrap().len(), 1);
 
-    // Wrong device id for the key is rejected.
+    // 设备 id 与密钥不匹配会被拒绝。
     let bad = json!({
         "device_id": "deadbeefdeadbeefdeadbeefdeadbeef",
         "public_key": data_encoding::HEXLOWER.encode(&key.public_key_bytes()),

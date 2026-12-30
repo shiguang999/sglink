@@ -37,7 +37,7 @@
 //!   `None`，不会让整个 `list_monitors()` 失败。`id` / `name` / `width` / `height`
 //!   是必需字段，失败则返回错误。
 //!
-//! # RGBA → I420（BT.601 limited range）
+//! # RGBA → I420（BT.601 有限范围）
 //!
 //! 采用 ITU-R BT.601 的 **limited / TV range**（与编码器默认 `VuiConfig::bt709()`
 //! 的 `video_full_range_flag=false` 一致；注意矩阵是 BT.601 而非 BT.709，后续若接入
@@ -184,7 +184,7 @@ pub struct MonitorInfo {
 /// `height` 取不到时返回 [`CaptureError::Xcap`]；其余可选元数据失败则对应字段为
 /// `None`。枚举本身在 macOS 上不需要屏幕录制权限。
 ///
-/// # Errors
+/// # 错误
 ///
 /// xcap 枚举失败（无图形会话、显示服务不可用、Wayland portal 拒绝等）时返回
 /// [`CaptureError::Xcap`]。
@@ -254,7 +254,7 @@ impl ScreenCapture {
 
     /// 设置目标分辨率（RGBA 双线性缩放；宽高必须为正偶数）。
     ///
-    /// # Errors
+    /// # 错误
     ///
     /// 宽或高为 0 / 奇数时返回 [`CaptureError::InvalidTargetSize`]。
     pub fn with_target_size(mut self, width: u32, height: u32) -> Result<Self, CaptureError> {
@@ -277,7 +277,7 @@ impl ScreenCapture {
 
     /// 抓取一帧 RGBA 屏幕画面；若配置了目标尺寸则缩放到目标尺寸。
     ///
-    /// # Errors
+    /// # 错误
     ///
     /// - [`CaptureError::Xcap`]：显示器枚举或抓取失败（含 macOS 未授权录屏）；
     /// - [`CaptureError::MonitorNotFound`]：下标越界；
@@ -309,7 +309,7 @@ impl ScreenCapture {
     ///
     /// 奇数尺寸的屏幕会按 [`CapturedFrame::to_yuv420`] 的规则补成偶数尺寸。
     ///
-    /// # Errors
+    /// # 错误
     ///
     /// 同 [`ScreenCapture::capture`]。
     pub fn capture_yuv(&self) -> Result<YuvFrame, CaptureError> {
@@ -331,7 +331,7 @@ pub struct CapturedFrame {
 impl CapturedFrame {
     /// 从 RGBA 数据构造并校验（xcap 返回值、测试图案、UI 截图都可走这里）。
     ///
-    /// # Errors
+    /// # 错误
     ///
     /// 宽高为 0、长度不是 `width × height × 4`（或乘法溢出）时返回
     /// [`CaptureError::InvalidFrame`]。
@@ -347,7 +347,7 @@ impl CapturedFrame {
 
     /// 校验宽高与 RGBA 长度。
     ///
-    /// # Errors
+    /// # 错误
     ///
     /// 宽高为 0、长度不符或乘法溢出时返回 [`CaptureError::InvalidFrame`]。
     pub fn validate(&self) -> Result<(), CaptureError> {
@@ -384,7 +384,7 @@ impl CapturedFrame {
     ///
     /// 用途：无录屏权限/无桌面时联调编码与渲染链路；**不要**用它冒充真实采集结果。
     ///
-    /// # Errors
+    /// # 错误
     ///
     /// 宽高为 0 或像素长度溢出时返回 [`CaptureError::InvalidFrame`]。
     pub fn test_pattern(width: u32, height: u32) -> Result<Self, CaptureError> {
@@ -426,7 +426,7 @@ impl CapturedFrame {
     ///
     /// 目标宽高必须为正偶数；与当前尺寸相同时直接克隆（不重采样）。
     ///
-    /// # Errors
+    /// # 错误
     ///
     /// 当前帧非法返回 [`CaptureError::InvalidFrame`]；目标尺寸非法返回
     /// [`CaptureError::InvalidTargetSize`]。
@@ -463,7 +463,7 @@ impl CapturedFrame {
     /// 不依赖 intrinsics，便于 LLVM 自动向量化。奇数宽高走通用补边路径。
     /// 数值与旧实现逐字节一致（见单测 `bt601_arithmetic_matches_reference_over_full_rgb_cube`）。
     ///
-    /// # Panics
+    /// # 恐慌
     ///
     /// 仅当通过结构体字面量绕过 [`CapturedFrame::from_rgba`] 构造出非法帧（0 尺寸或
     /// `rgba` 长度不符）时 panic；`capture()` / `from_rgba()` / `test_pattern()` 构造的
@@ -633,7 +633,7 @@ fn checked_rgba_len(width: u32, height: u32) -> Option<usize> {
         .and_then(|pixels| pixels.checked_mul(4))
 }
 
-/// BT.601 limited-range Y：`16 + (66R + 129G + 25B + 128) >> 8`。
+/// BT.601 有限范围 Y：`16 + (66R + 129G + 25B + 128) >> 8`。
 ///
 /// 用 `u16`：`66·255 + 129·255 + 25·255 + 128 = 56_228 < u16::MAX`，不溢出；
 /// 结果天然落在 16..=235（任意 R/G/B ∈ 0..=255），旧实现的 `clamp` 恒不触发。
@@ -643,7 +643,7 @@ fn rgb_to_y(r: u8, g: u8, b: u8) -> u8 {
     (((66 * r + 129 * g + 25 * b + 128) >> 8) + 16) as u8
 }
 
-/// BT.601 limited-range Cb：`128 + (-38R - 74G + 112B + 128) >> 8`。
+/// BT.601 有限范围 Cb：`128 + (-38R - 74G + 112B + 128) >> 8`。
 ///
 /// 用 `i16`：中间值 ∈ [-28_432, 28_688]，不溢出；结果天然落在 16..=240。
 #[inline]
@@ -652,7 +652,7 @@ fn rgb_to_u(r: u8, g: u8, b: u8) -> u8 {
     (((-38 * r - 74 * g + 112 * b + 128) >> 8) + 128) as u8
 }
 
-/// BT.601 limited-range Cr：`128 + (112R - 94G - 18B + 128) >> 8`。
+/// BT.601 有限范围 Cr：`128 + (112R - 94G - 18B + 128) >> 8`。
 ///
 /// 用 `i16`：中间值 ∈ [-28_432, 28_688]，不溢出；结果天然落在 16..=240。
 #[inline]

@@ -231,7 +231,7 @@ impl AecConfig {
 
     /// 校验配置：48 kHz、1 / 2 声道、10 / 20 ms 帧、AGC 取值范围。
     ///
-    /// # Errors
+    /// # 错误
     ///
     /// - 非 48 kHz → [`AudioError::UnsupportedSampleRate`]；
     /// - 声道数不是 1 / 2 → [`AudioError::UnsupportedChannels`]；
@@ -343,7 +343,7 @@ pub struct AecProcessor {
 impl AecProcessor {
     /// 按配置创建处理器（会校验配置并初始化 APM）。
     ///
-    /// # Errors
+    /// # 错误
     ///
     /// 配置非法 → [`AudioError::UnsupportedSampleRate`] / [`AudioError::UnsupportedChannels`] /
     /// [`AudioError::UnsupportedAecFrameDuration`] / [`AudioError::UnsupportedAudioProcessingConfig`]；
@@ -396,7 +396,7 @@ impl AecProcessor {
     /// 处理一帧：`near_end`（麦克风）→ 返回新分配的 `Vec<i16>`；`far_end` 为扬声器正在
     /// 播放的远端 PCM（没有远端播放时传 `None`）。
     ///
-    /// # Errors
+    /// # 错误
     ///
     /// `near_end` / `far_end` 长度不等于一帧（[`AudioError::InvalidFrameSize`]）；
     /// WebRTC 处理失败（[`AudioError::AudioProcessing`]）。
@@ -414,7 +414,7 @@ impl AecProcessor {
     ///
     /// 内部顺序：**先**把 `far_end` 作为 render 参考送进 AEC，**再**处理 `near_end`。
     ///
-    /// # Errors
+    /// # 错误
     ///
     /// `near_end` / `far_end` / `out` 长度不是一帧 → [`AudioError::InvalidFrameSize`]；
     /// WebRTC 处理失败 → [`AudioError::AudioProcessing`]。
@@ -452,7 +452,7 @@ impl AecProcessor {
     /// 只处理采集（近端）一帧 → 新分配的 `Vec<i16>`。远端参考需先前用
     /// [`AecProcessor::feed_far_end`] 喂入；没有远端时 AEC 只做 NS / AGC / HPF。
     ///
-    /// # Errors
+    /// # 错误
     ///
     /// 同 [`AecProcessor::process_capture_into`]。
     pub fn process_capture(&mut self, near_end: &[i16]) -> Result<Vec<i16>, AudioError> {
@@ -463,7 +463,7 @@ impl AecProcessor {
 
     /// 只处理采集（近端）一帧到调用方缓冲区。
     ///
-    /// # Errors
+    /// # 错误
     ///
     /// `near_end` / `out` 长度不是一帧 → [`AudioError::InvalidFrameSize`]；
     /// WebRTC 处理失败 → [`AudioError::AudioProcessing`]。
@@ -519,7 +519,7 @@ impl AecProcessor {
     /// 与 [`AecProcessor::process`] 二选一：`process(near, Some(far))` 已包含本调用；
     /// 远端与采集不在同一节奏时（解码线程 / 播放队列）单独调用本方法。
     ///
-    /// # Errors
+    /// # 错误
     ///
     /// `far_end` 长度不是一帧 → [`AudioError::InvalidFrameSize`]；
     /// WebRTC 处理失败 → [`AudioError::AudioProcessing`]。
@@ -560,7 +560,7 @@ impl AecProcessor {
     /// 典型接线：`near` 来自 `MicCapture::recv_frame`，`far` 是即将
     /// `SpeakerPlayback::enqueue_frame` 的远端帧；返回的帧再交给 `AudioPipe::encode_frame`。
     ///
-    /// # Errors
+    /// # 错误
     ///
     /// 帧格式与配置不一致 → [`AudioError::ConfigMismatch`]；其余同
     /// [`AecProcessor::process`]。
@@ -601,7 +601,7 @@ impl AecProcessor {
 
     /// 运行时改「扬声器 → 麦克风」延迟（毫秒）；`None` = 让 AEC3 重新自动估计。
     ///
-    /// # Errors
+    /// # 错误
     ///
     /// 重配 APM 失败（当前实现不返回错误，保留 `Result` 以便将来扩展）。
     pub fn set_stream_delay_ms(&mut self, delay_ms: Option<u16>) -> Result<(), AudioError> {
@@ -614,7 +614,7 @@ impl AecProcessor {
 
     /// 运行时开 / 关回声消除（已估计的滤波器在重新打开时会重置）。
     ///
-    /// # Errors
+    /// # 错误
     ///
     /// 重配 APM 失败（当前实现不返回错误，保留 `Result` 以便将来扩展）。
     pub fn set_echo_cancellation(&mut self, enabled: bool) -> Result<(), AudioError> {
@@ -627,7 +627,7 @@ impl AecProcessor {
 
     /// 运行时设置降噪强度；`None` = 关闭降噪。
     ///
-    /// # Errors
+    /// # 错误
     ///
     /// 重配 APM 失败（当前实现不返回错误，保留 `Result` 以便将来扩展）。
     pub fn set_noise_suppression(
@@ -643,7 +643,7 @@ impl AecProcessor {
 
     /// 运行时设置 AGC；`None` = 关闭 AGC。
     ///
-    /// # Errors
+    /// # 错误
     ///
     /// AGC 参数越界 → [`AudioError::UnsupportedAudioProcessingConfig`]；
     /// 重配 APM 失败 → [`AudioError::AudioProcessing`]。
@@ -660,7 +660,7 @@ impl AecProcessor {
 
     /// 运行时开 / 关高通滤波。
     ///
-    /// # Errors
+    /// # 错误
     ///
     /// 重配 APM 失败（当前实现不返回错误，保留 `Result` 以便将来扩展）。
     pub fn set_high_pass_filter(&mut self, enabled: bool) -> Result<(), AudioError> {

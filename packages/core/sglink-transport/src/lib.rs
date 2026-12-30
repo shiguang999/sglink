@@ -1,12 +1,12 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
-//! QuicLink: QUIC transport for the SgLink interconnect channel.
+//! QuicLink：SgLink interconnect 通道的 QUIC 传输。
 //!
-//! The interconnect channel only needs `Read + Write`, so a QUIC bidirectional
-//! stream carries exactly the same frames as TCP (`uleb128(len) || CBOR`).
-//! This crate provides:
-//! - `server_endpoint` / `client_endpoint` (self-signed certs for LAN use)
-//! - `QuicStream` adapting a QUIC bidi stream to `std::io::Read + Write`
-//! - `handshake_over_quic` helper using the same `InterconnectHello` as TCP
+//! interconnect 通道只需要 `Read + Write`，因此一条 QUIC 双向
+//! 流承载的帧与 TCP 完全相同（`uleb128(len) || CBOR`）。
+//! 本 crate 提供：
+//! - `server_endpoint` / `client_endpoint`（局域网用的自签名证书）
+//! - `QuicStream`：把 QUIC 双向流适配为 `std::io::Read + Write`
+//! - `handshake_over_quic`：使用与 TCP 相同的 `InterconnectHello` 的辅助函数
 
 use std::io::{Read, Write};
 use std::net::SocketAddr;
@@ -21,25 +21,25 @@ use rustls::pki_types::{CertificateDer, PrivateKeyDer, PrivatePkcs8KeyDer};
 use sglink_interconnect::InterconnectHello;
 use sglink_interconnect::channel::{ChannelError, Link, LinkMessage, read_message, write_message};
 
-/// ALPN protocol identifier for SgLink interconnect over QUIC.
+/// QUIC 上 SgLink interconnect 的 ALPN 协议标识符。
 pub const ALPN: &[u8] = b"sglink-interconnect/1";
 
-/// Errors of the QUIC transport.
+/// QUIC 传输的错误。
 #[derive(Debug, thiserror::Error)]
 pub enum TransportError {
-    /// QUIC/TLS setup or connection failure.
+    /// QUIC/TLS 建立或连接失败。
     #[error("quic error: {0}")]
     Quic(#[from] quinn::ConnectionError),
-    /// Read/write failure on a stream.
+    /// 流上读写失败。
     #[error("io error: {0}")]
     Io(#[from] std::io::Error),
-    /// Certificate generation failed.
+    /// 证书生成失败。
     #[error("certificate error: {0}")]
     Cert(String),
-    /// Connecting to the peer failed (bad address/config).
+    /// 连接对端失败（地址/配置有误）。
     #[error("connect error: {0}")]
     Connect(String),
-    /// Channel-level failure (framing/handshake/capability).
+    /// 通道层失败（分帧/握手/能力）。
     #[error("channel error: {0}")]
     Channel(#[from] ChannelError),
 }
@@ -52,7 +52,7 @@ fn self_signed() -> Result<(CertificateDer<'static>, PrivateKeyDer<'static>), Tr
     Ok((cert_der, PrivateKeyDer::Pkcs8(key_der)))
 }
 
-/// Transport tuning: keep connections alive and allow large stream windows.
+/// 传输调优：保持连接存活，并允许较大的流窗口。
 fn transport_config() -> TransportConfig {
     let mut config = TransportConfig::default();
     config.max_idle_timeout(Some(VarInt::from_u32(30_000).into()));
@@ -75,12 +75,12 @@ fn runtime() -> &'static tokio::runtime::Runtime {
     })
 }
 
-/// Block on a future using the shared multithread runtime (used by the sync API).
+/// 使用共享的多线程 runtime 阻塞等待 future（供同步 API 使用）。
 pub fn run<F: std::future::Future>(future: F) -> F::Output {
     runtime().block_on(future)
 }
 
-/// Server endpoint listening on `addr` with a self-signed certificate.
+/// 监听 `addr` 的服务端端点，使用自签名证书。
 pub fn server_endpoint(addr: SocketAddr) -> Result<Endpoint, TransportError> {
     let _guard = runtime().enter();
     server_endpoint_inner(addr)
@@ -101,10 +101,10 @@ fn server_endpoint_inner(addr: SocketAddr) -> Result<Endpoint, TransportError> {
     Endpoint::server(config, addr).map_err(TransportError::Io)
 }
 
-/// Client endpoint that trusts any SgLink certificate (LAN pairing model).
+/// 信任任意 SgLink 证书的客户端端点（局域网配对模型）。
 ///
-/// Production builds must pin the peer's certificate fingerprint obtained during
-/// pairing; this helper exists for the local/LAN validation flow.
+/// 生产构建必须固定（pin）在配对期间获得的对端证书指纹；
+/// 此辅助函数仅用于本地/局域网验证流程。
 pub fn client_endpoint() -> Result<Endpoint, TransportError> {
     let _guard = runtime().enter();
     let mut roots = rustls::RootCertStore::empty();
@@ -125,7 +125,7 @@ pub fn client_endpoint() -> Result<Endpoint, TransportError> {
     Ok(endpoint)
 }
 
-/// Connect to a QUIC peer and open the interconnect bidi stream.
+/// 连接一个 QUIC 对端并打开 interconnect 双向流。
 pub fn connect(
     endpoint: &Endpoint,
     remote: SocketAddr,
@@ -141,7 +141,7 @@ pub fn connect(
     })
 }
 
-/// Accept one QUIC connection and its first bidi stream.
+/// 接受一条 QUIC 连接及其第一条双向流。
 pub fn accept(endpoint: &Endpoint) -> Result<(Connection, QuicStream), TransportError> {
     run(async {
         let incoming = endpoint
@@ -155,10 +155,10 @@ pub fn accept(endpoint: &Endpoint) -> Result<(Connection, QuicStream), Transport
     })
 }
 
-/// Minimal certificate verifier used for the LAN pairing flow.
+/// 局域网配对流程使用的最小证书校验器。
 ///
-/// TODO(security): replace with certificate pinning against the fingerprint
-/// obtained during pairing (`sglink-authz` ticket carries the device key).
+/// TODO(security): 应改为针对配对时获得的指纹做证书固定
+/// （`sglink-authz` 票据携带设备密钥）。
 #[derive(Debug)]
 struct SkipVerify {
     provider: Arc<rustls::crypto::CryptoProvider>,
@@ -222,20 +222,20 @@ impl rustls::client::danger::ServerCertVerifier for SkipVerify {
     }
 }
 
-/// Run a future to completion on a dedicated current-thread runtime.
+/// 在专用的当前线程 runtime 上把 future 运行到完成。
 ///
-/// The interconnect channel API is synchronous (`Read + Write`); quinn is async.
-/// Each call builds a small runtime, which is fine for LAN event volumes.
+/// interconnect 通道 API 是同步的（`Read + Write`），而 quinn 是异步的。
+/// 每次调用都会建一个小 runtime，对局域网的事件量来说足够。
 fn block_on<F: std::future::Future>(future: F) -> F::Output {
     run(future)
 }
 
-/// Adapts a QUIC bidirectional stream to `std::io::Read + Write` so the same
-/// interconnect framing/handshake code runs unchanged.
+/// 把 QUIC 双向流适配为 `std::io::Read + Write`，这样同一套
+/// interconnect 分帧/握手代码可以原样运行。
 #[derive(Debug)]
 pub struct QuicStream {
-    // Holding a handle on the connection keeps the QUIC state alive for the
-    // lifetime of the adapted stream (dropping the owner must not kill it).
+    // 持有连接句柄可以在适配流的整个生命周期内保持 QUIC 状态存活
+    // （丢弃拥有者不能把它杀掉）。
     _connection: Connection,
     send: SendStream,
     recv: RecvStream,
@@ -266,8 +266,8 @@ impl Read for QuicStream {
         if self.eof {
             return Ok(0);
         }
-        // quinn's stream API is async; the interconnect channel is sync. Bridge
-        // by driving the future to completion on a current-thread runtime.
+        // quinn 的流 API 是异步的，而 interconnect 通道是同步的。桥接方式
+        // 是在当前线程 runtime 上把 future 驱动到完成。
         let chunk = block_on(self.recv.read_chunk(usize::MAX, true))
             .map_err(|e| std::io::Error::other(e.to_string()))?;
         match chunk {
@@ -297,7 +297,7 @@ impl Write for QuicStream {
     }
 }
 
-/// Initiator handshake over QUIC using the shared interconnect hello.
+/// 使用共享的 interconnect hello 在 QUIC 上发起握手。
 pub fn handshake_initiator(
     stream: &mut QuicStream,
     hello: &InterconnectHello,
@@ -305,7 +305,7 @@ pub fn handshake_initiator(
     Ok(Link::handshake(stream, hello)?)
 }
 
-/// Responder handshake over QUIC using the shared interconnect hello.
+/// 使用共享的 interconnect hello 在 QUIC 上应答握手。
 pub fn handshake_responder(
     stream: &mut QuicStream,
     hello: &InterconnectHello,
@@ -313,7 +313,7 @@ pub fn handshake_responder(
     Ok(Link::handshake_responder(stream, hello)?)
 }
 
-/// Write a plain link message (used by tests and shells).
+/// 写一条普通链路消息（供测试与外壳使用）。
 pub fn write_link_message(
     stream: &mut QuicStream,
     message: &LinkMessage,
@@ -322,7 +322,7 @@ pub fn write_link_message(
     Ok(())
 }
 
-/// Read a plain link message.
+/// 读一条普通链路消息。
 pub fn read_link_message(stream: &mut QuicStream) -> Result<Option<LinkMessage>, TransportError> {
     Ok(read_message(stream)?)
 }

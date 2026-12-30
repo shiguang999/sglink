@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
-//! Device record model, normalization, and search helpers.
+//! 设备记录模型、归一化与搜索辅助函数。
 
 use std::time::{SystemTime, UNIX_EPOCH};
 
@@ -7,76 +7,76 @@ use serde::{Deserialize, Serialize};
 
 use crate::error::DeviceError;
 
-/// Current Unix time in seconds (0 if the clock is before the epoch).
+/// 当前 Unix 秒时间戳（时钟早于纪元时为 0）。
 pub fn now_unix() -> u64 {
     SystemTime::now()
         .duration_since(UNIX_EPOCH)
         .map_or(0, |elapsed| elapsed.as_secs())
 }
 
-/// A device saved in the local "我的设备" archive.
+/// 保存在本地「我的设备」档案中的设备。
 ///
-/// The canonical form of a record is produced by [`DeviceRecord::new`] and
-/// by the [`crate::DeviceStore`] mutators: `id` is lowercase with all
-/// whitespace removed, `name`, `group`, `note` and `fingerprint` are trimmed,
-/// a blank `name` falls back to the device ID and a blank `group` means
-/// "ungrouped".
+/// 记录的规范形式由 [`DeviceRecord::new`] 与
+/// [`crate::DeviceStore`] 的修改方法产生：`id` 为小写并移除
+/// 所有空白，`name`、`group`、`note` 与 `fingerprint` 会 trim，
+/// 空白 `name` 回退为设备 ID，空白 `group` 表示
+/// 「未分组」。
 ///
-/// Deserialization is deliberately lenient for backward compatibility:
-/// missing fields take their default values, `device_id` is accepted as an
-/// alias for `id`, `alias` for `name`, and `last_seen` for `last_connected`.
-/// Unknown fields are ignored.
+/// 为向后兼容，反序列化刻意宽松：
+/// 缺失字段取默认值，`device_id` 可作为
+/// `id` 的别名，`alias` 作为 `name`，`last_seen` 作为 `last_connected`。
+/// 未知字段会被忽略。
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(default)]
 pub struct DeviceRecord {
-    /// Canonical device ID: lowercase with all whitespace removed.
+    /// 规范设备 ID：小写并移除所有空白。
     ///
-    /// `621 359 144` and `621359144` are the same device. IDs are arbitrary
-    /// strings (the 9-character display form is the common case); an empty ID
-    /// is rejected by the store.
+    /// `621 359 144` 与 `621359144` 是同一台设备。ID 可以是任意
+    /// 字符串（常见的 9 位展示形式只是其中一种）；空 ID
+    /// 会被存储拒绝。
     #[serde(alias = "device_id")]
     pub id: String,
 
-    /// Display name or alias. A blank name falls back to the device ID.
+    /// 显示名称或别名。空白名称回退为设备 ID。
     #[serde(alias = "alias")]
     pub name: String,
 
-    /// Group label. An empty string means "ungrouped".
+    /// 分组标签。空字符串表示「未分组」。
     #[serde(skip_serializing_if = "String::is_empty")]
     pub group: String,
 
-    /// Whether the device is trusted (for example, skips first-connection
-    /// confirmation).
+    /// 设备是否受信任（例如跳过首次连接
+    /// 确认）。
     pub trusted: bool,
 
-    /// Unix timestamp in seconds of the last successful connection.
+    /// 最近一次成功连接的 Unix 秒时间戳。
     #[serde(alias = "last_seen", skip_serializing_if = "Option::is_none")]
     pub last_connected: Option<u64>,
 
-    /// Public-key fingerprint, if known (opaque string, e.g. `sha256:...`).
+    /// 公钥指纹（如已知；不透明字符串，例如 `sha256:...`）。
     #[serde(skip_serializing_if = "Option::is_none")]
     pub fingerprint: Option<String>,
 
-    /// Free-form note.
+    /// 自由格式备注。
     #[serde(skip_serializing_if = "String::is_empty")]
     pub note: String,
 
-    /// Unix timestamp in seconds when the record was first added.
+    /// 记录首次添加时的 Unix 秒时间戳。
     #[serde(skip_serializing_if = "Option::is_none")]
     pub created_at: Option<u64>,
 
-    /// Unix timestamp in seconds when the record was last modified.
+    /// 记录最近一次修改时的 Unix 秒时间戳。
     #[serde(skip_serializing_if = "Option::is_none")]
     pub updated_at: Option<u64>,
 }
 
 impl DeviceRecord {
-    /// Create a record with defaults.
+    /// 用默认值创建记录。
     ///
-    /// The ID is canonicalized and a blank name falls back to the canonical
-    /// ID. The store fills `created_at` / `updated_at` when the record is
-    /// added; pass them explicitly with [`DeviceRecord::with_created_at`] and
-    /// [`DeviceRecord::with_updated_at`] if the caller already knows them.
+    /// ID 会被规范化，空白名称回退为规范 ID。
+    /// 记录添加时存储会填入 `created_at` / `updated_at`；
+    /// 若调用方已有这些值，可用 [`DeviceRecord::with_created_at`] 与
+    /// [`DeviceRecord::with_updated_at`] 显式传入。
     pub fn new(id: impl AsRef<str>, name: impl AsRef<str>) -> Self {
         let id = normalize_id(id.as_ref());
         let name = normalize_name(name.as_ref(), &id);
@@ -87,53 +87,53 @@ impl DeviceRecord {
         }
     }
 
-    /// Set the group label (trimmed; blank means "ungrouped").
+    /// 设置分组标签（会 trim；空白表示「未分组」）。
     pub fn with_group(mut self, group: impl AsRef<str>) -> Self {
         self.group = normalize_group(group.as_ref());
         self
     }
 
-    /// Set the trust flag.
+    /// 设置信任标志。
     pub fn with_trusted(mut self, trusted: bool) -> Self {
         self.trusted = trusted;
         self
     }
 
-    /// Set the last-connected timestamp (Unix seconds).
+    /// 设置最近连接时间戳（Unix 秒）。
     pub fn with_last_connected(mut self, at: u64) -> Self {
         self.last_connected = Some(at);
         self
     }
 
-    /// Set the public-key fingerprint (trimmed; blank clears it).
+    /// 设置公钥指纹（会 trim；空白表示清除）。
     pub fn with_fingerprint(mut self, fingerprint: impl AsRef<str>) -> Self {
         self.fingerprint = normalize_fingerprint(fingerprint.as_ref());
         self
     }
 
-    /// Set the free-form note (trimmed; blank clears it).
+    /// 设置自由格式备注（会 trim；空白表示清除）。
     pub fn with_note(mut self, note: impl AsRef<str>) -> Self {
         self.note = note.as_ref().trim().to_owned();
         self
     }
 
-    /// Set the creation timestamp (Unix seconds).
+    /// 设置创建时间戳（Unix 秒）。
     pub fn with_created_at(mut self, at: u64) -> Self {
         self.created_at = Some(at);
         self
     }
 
-    /// Set the last-modified timestamp (Unix seconds).
+    /// 设置最近修改时间戳（Unix 秒）。
     pub fn with_updated_at(mut self, at: u64) -> Self {
         self.updated_at = Some(at);
         self
     }
 
-    /// Whether this record matches a search query.
+    /// 本条记录是否匹配搜索查询。
     ///
-    /// Matching is a case-insensitive substring test over the display name
-    /// and the canonical device ID, with all whitespace removed from both
-    /// sides. An empty or whitespace-only query matches every record.
+    /// 匹配是对显示名称和规范设备 ID 的大小写不敏感子串测试，
+    /// 两侧都移除所有空白。空查询或仅含空白的查询
+    /// 匹配所有记录。
     pub fn matches(&self, query: &str) -> bool {
         let needle = normalize_search(query);
         if needle.is_empty() {
@@ -143,20 +143,20 @@ impl DeviceRecord {
             || normalize_search(&self.id).contains(&needle)
     }
 
-    /// Device ID formatted for display.
+    /// 用于展示的设备 ID 格式。
     ///
-    /// Nine-character alphanumeric IDs are grouped as `621 359 144` /
-    /// `BD9 360 3B6` (uppercase); any other ID is returned unchanged.
+    /// 9 位字母数字 ID 会分组为 `621 359 144` /
+    /// `BD9 360 3B6`（大写）；其它 ID 原样返回。
     pub fn display_id(&self) -> String {
         format_device_id(&self.id)
     }
 }
 
-/// Format a device ID for display.
+/// 把设备 ID 格式化为展示形式。
 ///
-/// Nine-character alphanumeric IDs are grouped as `621 359 144` or
-/// `BD9 360 3B6` (uppercase); any other ID is returned unchanged. This is
-/// presentation only: the stored ID stays canonical and unformatted.
+/// 9 位字母数字 ID 会分组为 `621 359 144` 或
+/// `BD9 360 3B6`（大写）；其它 ID 原样返回。这仅是
+/// 展示：存储的 ID 保持规范且不格式化。
 pub fn format_device_id(id: &str) -> String {
     let compact: String = id.chars().filter(|ch| !ch.is_whitespace()).collect();
     if compact.len() == 9 && compact.chars().all(|ch| ch.is_ascii_alphanumeric()) {
@@ -167,11 +167,11 @@ pub fn format_device_id(id: &str) -> String {
     }
 }
 
-/// A partial update applied with [`crate::DeviceStore::update`].
+/// 使用 [`crate::DeviceStore::update`] 应用的部分更新。
 ///
-/// Every field is optional: `None` leaves the stored value untouched. For
-/// string fields an empty value clears it (`group`, `note`, `fingerprint`)
-/// or resets the name to the device ID (`name`).
+/// 每个字段都是可选的：`None` 保持存储值不变。对于
+/// 字符串字段，空值会清除它（`group`、`note`、`fingerprint`）
+/// 或把名称重置为设备 ID（`name`）。
 ///
 /// ```
 /// use sglink_devices::DeviceUpdate;
@@ -181,63 +181,63 @@ pub fn format_device_id(id: &str) -> String {
 /// ```
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct DeviceUpdate {
-    /// New display name / alias; blank resets it to the device ID.
+    /// 新的显示名称 / 别名；空白会重置为设备 ID。
     pub name: Option<String>,
-    /// New group; blank removes the record from any group.
+    /// 新的分组；空白会把记录移出所有分组。
     pub group: Option<String>,
-    /// New trust flag.
+    /// 新的信任标志。
     pub trusted: Option<bool>,
-    /// New free-form note; blank clears it.
+    /// 新的自由格式备注；空白表示清除。
     pub note: Option<String>,
-    /// New public-key fingerprint; blank clears it.
+    /// 新的公钥指纹；空白表示清除。
     pub fingerprint: Option<String>,
-    /// New last-connected timestamp (Unix seconds).
+    /// 新的最近连接时间戳（Unix 秒）。
     pub last_connected: Option<u64>,
 }
 
 impl DeviceUpdate {
-    /// Create an empty update (all fields `None`).
+    /// 创建空更新（所有字段均为 `None`）。
     pub fn new() -> Self {
         Self::default()
     }
 
-    /// Set the display name / alias.
+    /// 设置显示名称 / 别名。
     pub fn name(mut self, name: impl Into<String>) -> Self {
         self.name = Some(name.into());
         self
     }
 
-    /// Set the group (blank means "ungrouped").
+    /// 设置分组（空白表示「未分组」）。
     pub fn group(mut self, group: impl Into<String>) -> Self {
         self.group = Some(group.into());
         self
     }
 
-    /// Set the trust flag.
+    /// 设置信任标志。
     pub fn trusted(mut self, trusted: bool) -> Self {
         self.trusted = Some(trusted);
         self
     }
 
-    /// Set the note (blank clears it).
+    /// 设置备注（空白表示清除）。
     pub fn note(mut self, note: impl Into<String>) -> Self {
         self.note = Some(note.into());
         self
     }
 
-    /// Set the fingerprint (blank clears it).
+    /// 设置指纹（空白表示清除）。
     pub fn fingerprint(mut self, fingerprint: impl Into<String>) -> Self {
         self.fingerprint = Some(fingerprint.into());
         self
     }
 
-    /// Set the last-connected timestamp (Unix seconds).
+    /// 设置最近连接时间戳（Unix 秒）。
     pub fn last_connected(mut self, at: u64) -> Self {
         self.last_connected = Some(at);
         self
     }
 
-    /// Whether no field is set.
+    /// 是否没有设置任何字段。
     pub fn is_empty(&self) -> bool {
         self.name.is_none()
             && self.group.is_none()
@@ -248,7 +248,7 @@ impl DeviceUpdate {
     }
 }
 
-/// Canonicalize a device ID: drop all whitespace and lowercase.
+/// 规范化设备 ID：移除所有空白并转为小写。
 pub(crate) fn normalize_id(raw: &str) -> String {
     raw.chars()
         .filter(|ch| !ch.is_whitespace())
@@ -256,7 +256,7 @@ pub(crate) fn normalize_id(raw: &str) -> String {
         .to_lowercase()
 }
 
-/// Trim a display name; a blank name falls back to the canonical ID.
+/// trim 显示名称；空白名称回退为规范 ID。
 pub(crate) fn normalize_name(raw: &str, id: &str) -> String {
     let trimmed = raw.trim();
     if trimmed.is_empty() {
@@ -266,12 +266,12 @@ pub(crate) fn normalize_name(raw: &str, id: &str) -> String {
     }
 }
 
-/// Trim a group label; an empty label means "ungrouped".
+/// trim 分组标签；空标签表示「未分组」。
 pub(crate) fn normalize_group(raw: &str) -> String {
     raw.trim().to_owned()
 }
 
-/// Trim a fingerprint; a blank value is no fingerprint at all.
+/// trim 指纹；空白值表示没有指纹。
 pub(crate) fn normalize_fingerprint(raw: &str) -> Option<String> {
     let trimmed = raw.trim();
     if trimmed.is_empty() {
@@ -281,7 +281,7 @@ pub(crate) fn normalize_fingerprint(raw: &str) -> Option<String> {
     }
 }
 
-/// Normalize a record before it enters the store.
+/// 在记录进入存储之前对其进行规范化。
 pub(crate) fn normalize_record(mut record: DeviceRecord) -> Result<DeviceRecord, DeviceError> {
     record.id = normalize_id(&record.id);
     if record.id.is_empty() {
@@ -297,7 +297,7 @@ pub(crate) fn normalize_record(mut record: DeviceRecord) -> Result<DeviceRecord,
     Ok(record)
 }
 
-/// Normalize text for search: drop all whitespace and lowercase.
+/// 为搜索规范化文本：移除所有空白并转为小写。
 fn normalize_search(raw: &str) -> String {
     raw.chars()
         .filter(|ch| !ch.is_whitespace())

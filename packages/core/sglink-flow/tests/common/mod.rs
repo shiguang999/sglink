@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
-//! Shared test fixtures for the `sglink-flow` integration tests.
+//! `sglink-flow` 集成测试共用的测试夹具。
 
 pub mod mock_turn;
 pub mod tls_proxy;

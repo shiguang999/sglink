@@ -1,14 +1,14 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
-//! SgLink control plane (M1 skeleton).
+//! SgLink 控制面（M1 骨架）。
 //!
-//! Responsibilities:
-//! - device registration: a device proves its short id derives from its public key
-//! - ticket records: hosts submit signed invite tickets; the control plane verifies
-//!   them against the host public key, records them and can revoke them
-//! - audit log: append-only session/authorization events (bounded, in memory)
+//! 职责：
+//! - 设备注册：设备证明其短 id 由其公钥派生
+//! - 票据记录：主机提交已签名的邀请票据；控制面用主机公钥
+//!   校验它们，记录下来并可以撤销
+//! - 审计日志：只追加的会话/授权事件（有界，保存在内存）
 //!
-//! Persistence: a single JSON snapshot written atomically after mutations.
-//! This crate stays transport-agnostic; `main.rs` exposes it over HTTP.
+//! 持久化：每次修改后原子写入单个 JSON 快照。
+//! 本 crate 保持传输无关；`main.rs` 通过 HTTP 暴露它。
 
 use std::collections::{BTreeMap, VecDeque};
 use std::path::{Path, PathBuf};
@@ -24,112 +24,112 @@ use sglink_identity::{DeviceId, verify};
 use thiserror::Error;
 use tokio::sync::RwLock;
 
-/// (ticket_id, revoked_at) and (device_id, revoked_at) pairs.
+/// (ticket_id, revoked_at) 与 (device_id, revoked_at) 对。
 pub type RevocationList = (Vec<(String, u64)>, Vec<(String, u64)>);
 
-/// Embedded admin console (single page, no external assets).
+/// 内嵌管理控制台（单页，无外部资源）。
 const ADMIN_HTML: &str = include_str!("admin.html");
 
-/// Maximum audit entries kept in memory/snapshot.
+/// 内存/快照中保留的最多审计条目数。
 pub const MAX_AUDIT_ENTRIES: usize = 4096;
 
-/// Control plane errors.
+/// 控制面错误。
 #[derive(Debug, Error)]
 pub enum ControlError {
-    /// Invalid hex/base64 input.
+    /// 无效的 hex/base64 输入。
     #[error("invalid input: {0}")]
     Input(String),
-    /// Device id does not derive from the supplied public key.
+    /// 设备 id 不是由提供的公钥派生的。
     #[error("device id does not match public key")]
     DeviceIdMismatch,
-    /// Device unknown.
+    /// 设备未知。
     #[error("unknown device")]
     UnknownDevice,
-    /// Device revoked.
+    /// 设备已撤销。
     #[error("device revoked")]
     DeviceRevoked,
-    /// Ticket signature invalid or ticket expired.
+    /// 票据签名无效或票据已过期。
     #[error("invalid ticket: {0}")]
     BadTicket(String),
-    /// Ticket already recorded.
+    /// 票据已被记录。
     #[error("ticket already recorded")]
     DuplicateTicket,
-    /// Persistence failure.
+    /// 持久化失败。
     #[error("persistence error: {0}")]
     Persistence(String),
 }
 
-/// One registered device.
+/// 一台已注册设备。
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct DeviceRecord {
-    /// Short device id (hex).
+    /// 短设备 id（十六进制）。
     pub device_id: String,
-    /// Long-term Ed25519 public key (hex).
+    /// 长期 Ed25519 公钥（十六进制）。
     pub public_key: String,
-    /// Display name.
+    /// 显示名称。
     pub name: String,
-    /// Device kind: host / controller / both.
+    /// 设备类型：host / controller / both。
     pub kind: String,
-    /// Unix seconds when registered.
+    /// 注册时的 Unix 秒时间戳。
     pub registered_at: u64,
-    /// Unix seconds of the last heartbeat/registration.
+    /// 最近一次心跳/注册的 Unix 秒时间戳。
     #[serde(default)]
     pub last_seen_at: u64,
-    /// Whether the device is revoked.
+    /// 设备是否已撤销。
     pub revoked: bool,
-    /// Unix seconds when revoked (None while active).
+    /// 撤销时的 Unix 秒时间戳（有效时为 None）。
     #[serde(default)]
     pub revoked_at: Option<u64>,
 }
 
-/// One recorded invite ticket.
+/// 一张已记录的邀请票据。
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct TicketRecord {
-    /// Ticket id (hex).
+    /// 票据 id（十六进制）。
     pub ticket_id: String,
-    /// Issuing host device id (hex).
+    /// 签发主机的设备 id（十六进制）。
     pub host: String,
-    /// Target peer device id (hex).
+    /// 目标对端设备 id（十六进制）。
     pub peer: String,
-    /// Scope rendered as "view,control,...".
+    /// 范围为 "view,control,..." 形式的字符串。
     pub scope: String,
-    /// Unix seconds.
+    /// Unix 秒时间戳。
     pub expires_at: u64,
-    /// Host key signature (hex) over the CBOR body, retained for audit.
+    /// 对 CBOR 主体的主机密钥签名（十六进制），保留用于审计。
     pub signature: String,
-    /// Whether the ticket was revoked.
+    /// 票据是否已撤销。
     pub revoked: bool,
-    /// Unix seconds when revoked (None while active).
+    /// 撤销时的 Unix 秒时间戳（有效时为 None）。
     #[serde(default)]
     pub revoked_at: Option<u64>,
 }
 
-/// One audit entry.
+/// 一条审计记录。
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct AuditEntry {
-    /// Unix seconds.
+    /// Unix 秒时间戳。
     pub at: u64,
-    /// Event kind (register/ticket/revoke/...).
+    /// 事件类型（register/ticket/revoke/...）。
     pub kind: String,
-    /// Subject device or ticket id.
+    /// 主体设备或票据 id。
     pub subject: String,
-    /// Free-form detail (no secrets).
+    /// 自由格式详情（不含机密）。
     pub detail: String,
 }
 
-/// In-memory store with an optional snapshot file.
+/// 带可选快照文件的内存存储。
 #[derive(Debug, Default, Serialize, Deserialize)]
 pub struct Store {
-    /// Devices by device id hex.
+    /// 以设备 id 十六进制为键的设备表。
     pub devices: BTreeMap<String, DeviceRecord>,
-    /// Tickets by ticket id hex.
+    /// 以票据 id 十六进制为键的票据表。
     pub tickets: BTreeMap<String, TicketRecord>,
-    /// Newest-last audit log.
+    /// 新记录在后的审计日志。
     pub audit: VecDeque<AuditEntry>,
 }
 
 impl Store {
-    /// Persist the store to `path` atomically.
+    /// 将存储原子地持久化到 `path`。
     pub fn save(&self, path: &Path) -> Result<(), ControlError> {
         let json = serde_json::to_vec_pretty(self)
             .map_err(|e| ControlError::Persistence(e.to_string()))?;
@@ -139,7 +139,7 @@ impl Store {
         Ok(())
     }
 
-    /// Load a store from `path`, or an empty store when the file is absent.
+    /// 从 `path` 加载存储；文件不存在时返回空存储。
     pub fn load(path: &Path) -> Result<Self, ControlError> {
         match std::fs::read(path) {
             Ok(bytes) => {
@@ -162,7 +162,7 @@ impl Store {
         }
     }
 
-    /// Register (or update) a device. The device id must derive from the key.
+    /// 注册（或更新）设备。设备 id 必须由该密钥派生。
     pub fn register(
         &mut self,
         device_id_hex: &str,
@@ -187,7 +187,7 @@ impl Store {
             revoked_at: None,
         };
         if let Some(existing) = self.devices.get_mut(&record.device_id) {
-            // Re-registration doubles as a heartbeat: refresh mutable fields.
+            // 重新注册同时也是心跳：刷新可变字段。
             existing.last_seen_at = record.last_seen_at;
             existing.name = record.name.clone();
             existing.kind = record.kind.clone();
@@ -210,7 +210,7 @@ impl Store {
         Ok(record)
     }
 
-    /// Revoke a device (and its tickets).
+    /// 撤销设备（及其票据）。
     pub fn revoke_device(&mut self, device_id_hex: &str) -> Result<(), ControlError> {
         let Some(device) = self.devices.get_mut(&device_id_hex.to_lowercase()) else {
             return Err(ControlError::UnknownDevice);
@@ -228,7 +228,7 @@ impl Store {
         Ok(())
     }
 
-    /// Verify and record a host-signed ticket submitted as CBOR bytes.
+    /// 校验并记录以 CBOR 字节提交的、由主机签名的票据。
     pub fn submit_ticket(&mut self, cbor: &[u8]) -> Result<TicketRecord, ControlError> {
         let ticket: Ticket = ciborium_from_cbor(cbor)?;
         let id = hex(&ticket.body.ticket_id);
@@ -267,7 +267,7 @@ impl Store {
         Ok(record)
     }
 
-    /// Revoke a recorded ticket.
+    /// 撤销一张已记录的票据。
     pub fn revoke_ticket(&mut self, ticket_id_hex: &str) -> Result<(), ControlError> {
         let Some(ticket) = self.tickets.get_mut(&ticket_id_hex.to_lowercase()) else {
             return Err(ControlError::Input("unknown ticket".into()));
@@ -279,7 +279,7 @@ impl Store {
         Ok(())
     }
 
-    /// Devices seen within `window_seconds` and not revoked.
+    /// 在 `window_seconds` 内出现且未撤销的设备。
     pub fn online_devices(&self, window_seconds: u64) -> Vec<DeviceRecord> {
         let now = now_unix();
         self.devices
@@ -289,7 +289,7 @@ impl Store {
             .collect()
     }
 
-    /// Revoked tickets/devices since `since` (inclusive), with revoke timestamps.
+    /// 自 `since`（含）起被撤销的票据/设备，附带撤销时间戳。
     pub fn revocations(&self, since: u64) -> RevocationList {
         let tickets = self
             .tickets
@@ -306,17 +306,17 @@ impl Store {
         (tickets, devices)
     }
 
-    /// Look up a ticket record by id.
+    /// 按 id 查找票据记录。
     pub fn ticket(&self, ticket_id_hex: &str) -> Option<&TicketRecord> {
         self.tickets.get(&ticket_id_hex.to_lowercase())
     }
 
-    /// Append an external audit event (session start/end reports).
+    /// 追加一条外部审计事件（会话开始/结束报告）。
     pub fn append_audit(&mut self, kind: &str, subject: &str, detail: &str) {
         self.push_audit(kind, subject, detail.to_string());
     }
 
-    /// Audit entries, newest first.
+    /// 审计记录，最新在前。
     pub fn recent_audit(&self, limit: usize) -> Vec<AuditEntry> {
         self.audit
             .iter()
@@ -368,13 +368,13 @@ fn scope_names(scope: &Scope) -> String {
 }
 
 fn ciborium_from_cbor<T: for<'de> Deserialize<'de>>(bytes: &[u8]) -> Result<T, ControlError> {
-    // Local helper so the crate keeps ciborium out of its public API surface.
+    // 本地辅助函数，避免 ciborium 出现在本 crate 的公共 API 中。
     let mut reader = std::io::Cursor::new(bytes);
     ciborium::from_reader(&mut reader).map_err(|e| ControlError::BadTicket(e.to_string()))
 }
 
-// Public helper for the CLI test path: allow verifying a signature directly.
-/// Verify `signature_hex` over `message` with `public_key_hex`.
+// 供 CLI 测试路径使用的公共辅助函数：可直接校验签名。
+/// 用 `public_key_hex` 校验 `message` 上的 `signature_hex`。
 pub fn verify_signature(
     public_key_hex: &str,
     message: &[u8],
@@ -391,20 +391,20 @@ pub fn verify_signature(
 }
 
 // ---------------------------------------------------------------------------
-// HTTP layer
+// HTTP 层
 // ---------------------------------------------------------------------------
 
-/// Shared application state.
+/// 共享的应用状态。
 #[derive(Debug, Clone)]
 pub struct AppState {
-    /// Store guarded by a read/write lock.
+    /// 受读写锁保护的存储。
     pub store: Arc<RwLock<Store>>,
-    /// Optional snapshot path (persist after mutations when set).
+    /// 可选的快照路径（设置后每次修改后持久化）。
     pub data_file: Option<PathBuf>,
 }
 
 impl AppState {
-    /// Create state, loading an existing snapshot when `data_file` exists.
+    /// 创建状态；`data_file` 存在时加载已有快照。
     pub fn new(data_file: Option<PathBuf>) -> Result<Self, ControlError> {
         let store = match &data_file {
             Some(path) => Store::load(path)?,
@@ -454,7 +454,7 @@ fn error(status: StatusCode, err: ControlError) -> (StatusCode, Json<ErrorBody>)
     )
 }
 
-/// `GET /` — minimal admin console (devices, tickets, audit).
+/// `GET /` —— 最小管理控制台（设备、票据、审计）。
 pub async fn admin_console() -> axum::response::Html<&'static str> {
     axum::response::Html(ADMIN_HTML)
 }
@@ -507,7 +507,7 @@ pub async fn revoke_device(
 
 #[derive(Debug, Deserialize)]
 pub struct TicketRequest {
-    /// Base64 ticket CBOR bytes.
+    /// Base64 编码的票据 CBOR 字节。
     ticket: String,
 }
 
@@ -555,7 +555,7 @@ pub async fn revoke_ticket(
     }
 }
 
-/// `GET /v1/devices/online` — devices seen in the last 120 seconds.
+/// `GET /v1/devices/online` —— 最近 120 秒内出现过的设备。
 pub async fn list_online_devices(State(state): State<AppState>) -> Json<Vec<DeviceRecord>> {
     let store = state.store.read().await;
     Json(store.online_devices(120))
@@ -563,12 +563,12 @@ pub async fn list_online_devices(State(state): State<AppState>) -> Json<Vec<Devi
 
 #[derive(Debug, Deserialize)]
 pub struct RevocationQuery {
-    /// Only entries revoked at/after this unix second (default 0 = all).
+    /// 仅返回在此 Unix 秒及之后被撤销的条目（默认 0 = 全部）。
     #[serde(default)]
     pub since: u64,
 }
 
-/// `GET /v1/revocations?since=...` — revocation downlink for clients.
+/// `GET /v1/revocations?since=...` —— 面向客户端的撤销下行。
 pub async fn revocations(
     State(state): State<AppState>,
     axum::extract::Query(query): axum::extract::Query<RevocationQuery>,
@@ -582,13 +582,13 @@ pub async fn revocations(
     }))
 }
 
-/// `GET /v1/tickets` — all recorded tickets.
+/// `GET /v1/tickets` —— 所有已记录的票据。
 pub async fn list_tickets(State(state): State<AppState>) -> Json<Vec<TicketRecord>> {
     let store = state.store.read().await;
     Json(store.tickets.values().cloned().collect())
 }
 
-/// `GET /v1/tickets/{id}` — one ticket record (for revocation checks).
+/// `GET /v1/tickets/{id}` —— 单条票据记录（用于撤销检查）。
 pub async fn get_ticket(
     State(state): State<AppState>,
     UrlPath(id): UrlPath<String>,
@@ -612,7 +612,7 @@ pub struct AuditRequest {
     detail: String,
 }
 
-/// `POST /v1/audit` — append a client-reported event (session start/end).
+/// `POST /v1/audit` —— 追加客户端上报的事件（会话开始/结束）。
 pub async fn append_audit(
     State(state): State<AppState>,
     Json(req): Json<AuditRequest>,
@@ -630,7 +630,7 @@ pub async fn append_audit(
     Ok(Json(serde_json::json!({"recorded": req.kind})))
 }
 
-/// `GET /v1/interconnect` — summary of PC <-> phone interconnect activity.
+/// `GET /v1/interconnect` —— PC <-> 手机互联活动摘要。
 pub async fn interconnect_nodes(State(state): State<AppState>) -> Json<serde_json::Value> {
     let store = state.store.read().await;
     let mut notifications = 0u64;
@@ -665,7 +665,7 @@ pub struct AuditQuery {
     limit: Option<usize>,
 }
 
-/// Build the HTTP router.
+/// 构建 HTTP 路由。
 pub fn router(state: AppState) -> Router {
     Router::new()
         .route("/", get(admin_console))
@@ -743,17 +743,17 @@ mod tests {
         let record = store.submit_ticket(&encode_ticket(&ticket)).unwrap();
         assert_eq!(record.scope, "view");
         assert!(!record.revoked);
-        // Duplicate rejected.
+        // 重复项被拒绝。
         assert!(matches!(
             store.submit_ticket(&encode_ticket(&ticket)),
             Err(ControlError::DuplicateTicket)
         ));
-        // Lookup by id.
+        // 按 id 查找。
         assert_eq!(store.ticket(&record.ticket_id).unwrap().scope, "view");
-        // Revoke and verify state.
+        // 撤销并校验状态。
         store.revoke_ticket(&record.ticket_id).unwrap();
         assert!(store.tickets.get(&record.ticket_id).unwrap().revoked);
-        // Revoking the host revokes its tickets.
+        // 撤销主机会撤销其票据。
         store.revoke_device(&host.device_id().to_hex()).unwrap();
         assert!(
             store
@@ -773,8 +773,8 @@ mod tests {
             .register(&id, &hex(&key.public_key_bytes()), "pc", "both")
             .unwrap();
         assert_eq!(store.online_devices(120).len(), 1);
-        assert_eq!(store.online_devices(0).len(), 1); // same-second heartbeat still counts
-        // Re-register is an upsert (heartbeat) and keeps one record.
+        assert_eq!(store.online_devices(0).len(), 1); // 同一秒内的心跳仍然计数
+        // 重新注册是 upsert（心跳），只保留一条记录。
         store
             .register(&id, &hex(&key.public_key_bytes()), "pc-renamed", "both")
             .unwrap();
@@ -817,7 +817,7 @@ mod tests {
         assert_eq!(tickets.len(), 1);
         assert_eq!(tickets[0].0, record.ticket_id);
         assert!(devices.is_empty());
-        // Revoking the host also appears in the device downlink.
+        // 撤销主机也会出现在设备下行中。
         store.revoke_device(&host.device_id().to_hex()).unwrap();
         let (_, devices) = store.revocations(0);
         assert_eq!(devices.len(), 1);
@@ -856,7 +856,7 @@ mod tests {
             store.submit_ticket(&encode_ticket(&ticket)),
             Err(ControlError::UnknownDevice)
         ));
-        // Sanity: the verifier accepts the ticket directly.
+        // 基本检查：校验器直接接受该票据。
         TicketVerifier::new(host.public_key_bytes())
             .verify(&ticket, peer.device_id(), now)
             .unwrap();

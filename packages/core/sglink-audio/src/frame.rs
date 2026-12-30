@@ -19,7 +19,7 @@ pub struct PcmFrame {
 impl PcmFrame {
     /// 用交错 PCM 构造一帧；会校验 `config` 与样本数。
     ///
-    /// # Errors
+    /// # 错误
     ///
     /// - `config` 非法（见 [`AudioConfig::validate`]）；
     /// - `samples.len()` 不等于 `config.samples_per_frame_interleaved()`。

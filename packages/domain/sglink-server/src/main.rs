@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
-//! `sglink-server` binary: 9585/TCP signaling + relay + account/device/TURN
-//! APIs, 9588 admin API + console, 9589 web client. TLS is terminated by
-//! a reverse proxy (nginx); this process listens plaintext HTTP/WS.
+//! `sglink-server` 二进制：9585/TCP 信令 + 中继 + 账号/设备/TURN
+//! API，9588 管理 API + 控制台，9589 Web 客户端。TLS 由
+//! 反向代理（nginx）终止；本进程监听明文 HTTP/WS。
 
 use std::process::ExitCode;
 

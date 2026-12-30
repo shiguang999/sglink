@@ -1,11 +1,11 @@
 // SPDX-License-Identifier: MPL-2.0
-//! Message bodies for protocol v0 (protocol §5, §7, §9).
+//! 协议 v0 的消息体（协议 §5、§7、§9）。
 
 use serde::{Deserialize, Serialize};
 
 use crate::{DeviceId, ErrorCode};
 
-/// Message type names (the envelope's `t` field).
+/// 消息类型名（信封的 `t` 字段）。
 pub mod types {
     pub const HELLO: &str = "hello";
     pub const HELLO_UPDATE: &str = "hello.update";
@@ -19,8 +19,8 @@ pub mod types {
     pub const EVENT_UPDATE: &str = "event.update";
     pub const DEVICE_RING: &str = "device.ring";
     pub const DEVICE_RING_STOPPED: &str = "device.ring_stopped";
-    /// Asks the other device to show where the user allows something there
-    /// (docs/dev/protocol/v0.md §7.5). Sent only to a device offering `perm.ask`.
+    /// 请对端在用户允许的位置展示相应界面
+    /// （docs/dev/protocol/v0.md §7.5）。仅发给声明了 `perm.ask` 能力的设备。
     pub const PERM_ASK: &str = "perm.ask";
     pub const UNLOCK_ENROLL: &str = "unlock.enroll";
     pub const UNLOCK_WRAPPED: &str = "unlock.wrapped";
@@ -48,16 +48,16 @@ pub mod types {
     pub const NOTIFY_POSTED: &str = "notify.posted";
     pub const NOTIFY_REMOVED: &str = "notify.removed";
     pub const NOTIFY_SYNC: &str = "notify.sync";
-    /// PC to phone: send nothing until told otherwise, or carry on.
+    /// PC → 手机：在收到新指令前不要再发任何内容，或继续发。
     pub const NOTIFY_HOLD: &str = "notify.hold";
-    /// PC to phone: the apps hidden on the PC, whose notifications stay on the phone.
+    /// PC → 手机：PC 上隐藏的应用，它们的通知留在手机上。
     pub const NOTIFY_HIDE: &str = "notify.hide";
 
-    /// A note typed in the chat between two paired devices (#698).
+    /// 两台已配对设备之间聊天里输入的一条消息（#698）。
     pub const CHAT_MESSAGE: &str = "chat.message";
-    /// A note in that chat, changed by the device that wrote it.
+    /// 该聊天中的一条消息，由写它的设备修改。
     pub const CHAT_EDIT: &str = "chat.edit";
-    /// A note in that chat, deleted by either device.
+    /// 该聊天中的一条消息，由任一设备删除。
     pub const CHAT_DELETE: &str = "chat.delete";
 
     pub const CLIP_SET: &str = "clip.set";
@@ -112,20 +112,20 @@ pub mod types {
     pub const MIRROR_ROTATE: &str = "mirror.rotate";
     pub const MIRROR_SOUND: &str = "mirror.sound";
     pub const MIRROR_VOLUME: &str = "mirror.volume";
-    /// Phone → PC: play my sound (#398). The PC starts its phone sound as
-    /// if its user had turned it on; answered `ok`.
+    /// 手机 → PC：播放我的声音（#398）。PC 启动它的手机声音，
+    /// 就像用户自己打开了一样；以 `ok` 应答。
     pub const MIRROR_LISTEN_ASK: &str = "mirror.listen.ask";
     pub const MIRROR_KEYFRAME: &str = "mirror.keyframe";
     pub const MIRROR_RESIZE: &str = "mirror.resize";
     pub const MIRROR_INPUT: &str = "mirror.input";
     pub const MIRROR_APPS: &str = "mirror.apps";
-    /// PC → phone: uninstall this app (`AppUninstall`); answered `ok` once it's gone.
+    /// PC → 手机：卸载这个应用（`AppUninstall`）；卸载完成后以 `ok` 应答。
     pub const MIRROR_APP_UNINSTALL: &str = "mirror.apps.uninstall";
-    /// PC → phone: do one thing to one of its apps (`AppManage`, #762);
-    /// answered `ok` once the phone checked it's done.
+    /// PC → 手机：对它的某个应用做一件事（`AppManage`，#762）；
+    /// 手机确认完成后以 `ok` 应答。
     pub const MIRROR_APP_MANAGE: &str = "mirror.apps.manage";
     pub const MIRROR_NOTICE: &str = "mirror.notice";
-    /// Phone → PC: its screens (an empty `MirrorDisplays` asks; answered with one).
+    /// 手机 → PC：它的屏幕（发空的 `MirrorDisplays` 表示请求；用一条结果应答）。
     pub const MIRROR_DISPLAYS: &str = "mirror.displays";
     pub const MIRROR_WINDOWS: &str = "mirror.windows";
     pub const POINTER_ENTER: &str = "pointer.enter";
@@ -139,7 +139,7 @@ pub mod types {
     pub const DECK_LAYOUT: &str = "deck.layout";
     pub const DECK_STATE: &str = "deck.state";
     pub const DECK_PRESS: &str = "deck.press";
-    /// Asks a PC for a Deck tile's image (#490); answered with [`DECK_IMAGE_DATA`].
+    /// 向 PC 请求 Deck 磁贴的图片（#490）；以 [`DECK_IMAGE_DATA`] 应答。
     pub const DECK_IMAGE: &str = "deck.image";
     pub const DECK_IMAGE_DATA: &str = "deck.image.data";
     pub const PC_AUDIO_SET: &str = "pc.audio.set";
@@ -177,7 +177,7 @@ pub mod types {
     pub const AUDIO_PCM: &str = "audio.pcm";
 }
 
-/// What kind of device this is.
+/// 这是什么类型的设备。
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "lowercase")]
 pub enum DeviceKind {
@@ -189,7 +189,7 @@ pub enum DeviceKind {
     Unknown,
 }
 
-/// A device's power level (see PLAN.md §4.6). Desktops report `NotApplicable`.
+/// 设备的电源等级（见 PLAN.md §4.6）。台式机报 `NotApplicable`。
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize)]
 #[serde(rename_all = "lowercase")]
 pub enum PowerLevel {
@@ -198,13 +198,13 @@ pub enum PowerLevel {
     Elevated,
     #[serde(rename = "n/a")]
     NotApplicable,
-    /// Unknown values (e.g. from a newer peer) are treated as Basic.
+    /// 未知值（例如来自更新的对端）按 Basic 处理。
     #[serde(other)]
     Unknown,
 }
 
 impl PowerLevel {
-    /// The level to use for capability decisions.
+    /// 用于能力决策的等级。
     pub fn effective(self) -> PowerLevel {
         match self {
             PowerLevel::Unknown => PowerLevel::Basic,
@@ -213,7 +213,7 @@ impl PowerLevel {
     }
 }
 
-/// Limits for measured display geometry (`DeviceInfo.screen`, protocol §5.1).
+/// 实测显示几何的限值（`DeviceInfo.screen`，协议 §5.1）。
 pub mod screen_limits {
     pub const VERSION: u32 = 1;
     pub const MIN_ASPECT: f32 = 0.2;
@@ -231,7 +231,7 @@ fn round_norm(v: f32) -> f32 {
     (v * 10000.0).round() / 10000.0
 }
 
-/// Normalized `[0.0, 1.0]` bounding rectangle on the upright portrait display.
+/// 直立竖屏显示上的规范化 `[0.0, 1.0]` 包围矩形。
 #[derive(Debug, Clone, Copy, Serialize, Deserialize)]
 pub struct ScreenRect {
     pub x: f32,
@@ -268,7 +268,7 @@ impl ScreenRect {
     }
 }
 
-/// Normalized rounded-corner radii `[tl, tr, br, bl]` as fractions of upright screen width (`0.0..=0.5`).
+/// 规范化的圆角半径 `[tl, tr, br, bl]`，以直立屏幕宽度为基准的比例（`0.0..=0.5`）。
 #[derive(Debug, Clone, Copy, Serialize, Deserialize)]
 pub struct ScreenCorners {
     pub tl: f32,
@@ -304,20 +304,20 @@ impl ScreenCorners {
     }
 }
 
-/// Measured front-display geometry of a phone or tablet (`DeviceInfo.screen`, protocol §5.1).
+/// 手机或平板的实测正面显示几何（`DeviceInfo.screen`，协议 §5.1）。
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct ScreenShape {
-    /// Schema version (currently `1`).
+    /// schema 版本（当前为 `1`）。
     pub v: u32,
-    /// Upright display aspect ratio (`width / height`, e.g. `0.45` for 9:20).
+    /// 直立显示的宽高比（`width / height`，如 9:20 为 `0.45`）。
     pub aspect: f32,
-    /// Measured corner radii as fractions of screen width (`Display.getRoundedCorner()` on API 31+).
+    /// 实测圆角半径，以屏幕宽度为基准的比例（API 31+ 的 `Display.getRoundedCorner()`）。
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub corners: Option<ScreenCorners>,
-    /// Measured cutout bounding boxes (`DisplayCutout.getBoundingRects()`, normalized `0.0..=1.0`).
+    /// 实测的刘海/挖孔包围框（`DisplayCutout.getBoundingRects()`，规范化 `0.0..=1.0`）。
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub cutouts: Vec<ScreenRect>,
-    /// Measured cutout vector path (`DisplayCutout.getCutoutPath()` on API 31+, normalized SVG path in `0.0..=1.0`).
+    /// 实测的刘海/挖孔矢量路径（API 31+ 的 `DisplayCutout.getCutoutPath()`，`0.0..=1.0` 的规范化 SVG 路径）。
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub cutout_path: Option<String>,
 }
@@ -401,27 +401,27 @@ pub struct DeviceInfo {
     pub os_ver: String,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub model: Option<String>,
-    /// Optional ARGB seed color for Material You sync.
+    /// 可选的 ARGB 种子色，用于 Material You 同步。
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub accent: Option<u32>,
-    /// Optional measured front-display geometry for phones/tablets.
+    /// 可选的手机/平板实测正面显示几何。
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub screen: Option<ScreenShape>,
-    /// Identifies the physical device across app reinstalls (a new identity key each
-    /// time), so a re-paired device replaces its old entry instead of appearing twice.
-    /// A salted hash, never the raw platform ID; see `install_id_from`.
+    /// 在应用重装后仍能识别同一台物理设备（每次重装会生成新的身份密钥），
+    /// 这样重新配对的设备会替换旧条目，而不会重复出现。
+    /// 是加盐哈希，绝不是原始平台 ID；见 `install_id_from`。
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub install_id: Option<String>,
 }
 
-/// A device's name or model, at most, in characters.
+/// 设备名称或型号的最大字符数。
 pub const MAX_DEVICE_NAME_CHARS: usize = 64;
-/// A device's OS name or version, at most, in characters.
+/// 设备操作系统名称或版本的最大字符数。
 pub const MAX_DEVICE_OS_CHARS: usize = 32;
 
-/// `text` without control characters or the invisible marks that reorder
-/// text (a name could otherwise show reversed or disguised), cut to
-/// `max_chars` and trimmed.
+/// 对 `text` 去掉控制字符和会打乱文字顺序的不可见字符
+/// （否则名字可能显示成反向或伪装的样子），再截断到
+/// `max_chars` 并去除首尾空白。
 fn clean_device_text(text: &str, max_chars: usize) -> String {
     let is_direction_mark = |c: char| matches!(c, '\u{061C}' | '\u{200E}' | '\u{200F}' | '\u{202A}'..='\u{202E}' | '\u{2066}'..='\u{2069}');
     let clean: String = text
@@ -433,7 +433,7 @@ fn clean_device_text(text: &str, max_chars: usize) -> String {
 }
 
 impl DeviceInfo {
-    /// What another device says about itself, made safe to store and show.
+    /// 另一台设备对自己的描述，已处理为可安全存储与展示。
     pub fn sanitized(mut self) -> Self {
         self.name = clean_device_text(&self.name, MAX_DEVICE_NAME_CHARS);
         self.os = clean_device_text(&self.os, MAX_DEVICE_OS_CHARS);
@@ -448,10 +448,10 @@ impl DeviceInfo {
     }
 }
 
-/// Length of an install ID in hex characters (128 bits).
+/// 十六进制形式的安装 ID 长度（128 位）。
 pub const INSTALL_ID_LEN: usize = 32;
 
-/// Whether `id` is a well-formed install ID: lowercase hex, [`INSTALL_ID_LEN`] long.
+/// `id` 是否为格式正确的安装 ID：小写十六进制，长度 [`INSTALL_ID_LEN`]。
 pub fn is_valid_install_id(id: &str) -> bool {
     id.len() == INSTALL_ID_LEN
         && id
@@ -468,16 +468,16 @@ pub struct Hello {
     #[serde(default)]
     pub caps: Vec<String>,
     pub power: PowerLevel,
-    /// The sender's LocalSend certificate fingerprint, when it answers
-    /// LocalSend, so the receiver can leave it out of its LocalSend nearby
-    /// list: it's reached as a paired device already.
+    /// 发送方的 LocalSend 证书指纹（当它能应答 LocalSend 时），
+    /// 以便接收方把它排除在 LocalSend 附近列表之外：
+    /// 它已经作为已配对设备可达。
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub localsend: Option<String>,
 }
 
 impl Hello {
-    /// [`Hello::localsend`] when it looks like a certificate fingerprint
-    /// (hex, as LocalSend writes a SHA-256), else nothing.
+    /// 当 [`Hello::localsend`] 看起来像证书指纹（十六进制，LocalSend 写
+    /// SHA-256 的方式）时返回它，否则返回空。
     pub fn localsend_fingerprint(&self) -> Option<&str> {
         self.localsend
             .as_deref()
@@ -493,39 +493,39 @@ pub struct HelloUpdate {
     pub power: Option<PowerLevel>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub device: Option<DeviceInfo>,
-    /// The per-device switches the sender has on for the receiver (the names
-    /// in `DEVICE_TOGGLES`), so the receiver can show what's waiting on the
-    /// sender. Absent from apps before 0.1.7: the receiver then can't tell.
+    /// 发送方对接收方开启的每设备开关（名称见
+    /// `DEVICE_TOGGLES`），以便接收方显示发送方那边
+    /// 有什么在等待。0.1.7 之前版本的应用没有这个字段：此时接收方无从得知。
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub allows: Option<Vec<String>>,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Ping {
-    /// Sender's monotonic clock in milliseconds.
+    /// 发送方的单调时钟，毫秒。
     pub ts: u64,
 }
 
-/// Echoes the `ts` of the matching ping.
+/// 回显对应 ping 的 `ts`。
 pub type Pong = Ping;
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Battery {
     pub level: u8,
     pub charging: bool,
-    /// "ac", "usb" or "wireless".
+    /// "ac"、"usb" 或 "wireless"。
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub plugged: Option<String>,
-    /// Estimated minutes until full when charging (`BatteryManager.computeChargeTimeRemaining()`), if known.
+    /// 充电时预计充满的分钟数（`BatteryManager.computeChargeTimeRemaining()`），已知时给出。
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub full_in: Option<u16>,
-    /// Cellular signal strength in bars (`0..=4`), if known.
+    /// 蜂窝信号强度（`0..=4` 格），已知时给出。
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub cell_bars: Option<u8>,
-    /// Cellular network generation/type (`"5G"`, `"LTE"`, `"4G"`, `"3G"`, `"2G"`), if known.
+    /// 蜂窝网络代际/类型（`"5G"`、`"LTE"`、`"4G"`、`"3G"`、`"2G"`），已知时给出。
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub cell_type: Option<String>,
-    /// Wi-Fi signal strength in bars (`0..=4`), if connected to Wi-Fi and known.
+    /// Wi-Fi 信号强度（`0..=4` 格），连接 Wi-Fi 且已知时给出。
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub wifi_bars: Option<u8>,
 }
@@ -557,7 +557,7 @@ impl Battery {
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Ring {
     pub on: bool,
-    /// Identifies a request across reconnects. Older peers only read `on`.
+    /// 在重连之间标识同一个请求。较旧的对端只读取 `on`。
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub token: Option<u64>,
 }
@@ -567,23 +567,23 @@ pub struct RingStopped {
     pub token: u64,
 }
 
-/// `perm.ask`: open the place on the receiving device where the user allows
-/// `what` (docs/dev/protocol/v0.md §7.5).
+/// `perm.ask`：在接收设备上打开用户为 `what` 配置允许的
+/// 位置（docs/dev/protocol/v0.md §7.5）。
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct PermAsk {
-    /// `"power"`, `"permission:<id>"` (an Android permission, e.g.
-    /// `permission:contacts`) or `"allow:<toggle>"` (a per-device switch the
-    /// receiver has off for the sender, e.g. `allow:storage`).
+    /// `"power"`、`"permission:<id>"`（Android 权限，如
+    /// `permission:contacts`）或 `"allow:<toggle>"`（接收方对发送方
+    /// 关闭的每设备开关，如 `allow:storage`）。
     pub what: String,
 }
 
 impl PermAsk {
-    /// The capability a device offers when it handles `perm.ask`.
+    /// 设备处理 `perm.ask` 时所需的能力。
     pub const CAP: &'static str = "perm.ask";
     const MAX_LEN: usize = 64;
 
-    /// Whether `what` is well formed: one of the three shapes, with a
-    /// lowercase `[a-z0-9_]` name. Receivers ignore anything else.
+    /// `what` 是否格式正确：必须是三种形式之一，且名为
+    /// 小写 `[a-z0-9_]`。接收方忽略其它任何值。
     pub fn is_valid(&self) -> bool {
         let name = |n: &str| {
             !n.is_empty()
@@ -604,7 +604,7 @@ pub struct ErrorBody {
     pub msg: Option<String>,
 }
 
-/// First frame of every non-control stream.
+/// 每条非控制流的第一帧。
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct StreamHeader {
     pub svc: String,
@@ -612,11 +612,11 @@ pub struct StreamHeader {
     pub v: u32,
 }
 
-/// An empty body (`{}`).
+/// 空的消息体（`{}`）。
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Empty {}
 
-// ---- Pairing (protocol §9) ----
+// ---- 配对（协议 §9） ----
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct PairRequest {
@@ -650,10 +650,10 @@ pub struct PairReveal {
     pub n_a: Vec<u8>,
 }
 
-// ---- Notifications (docs/dev/protocol/notifications.md) ----
+// ---- 通知（docs/dev/protocol/notifications.md） ----
 
-/// Size limits from the notifications spec (§2); senders and receivers both
-/// enforce them with [`Notification::sanitized`].
+/// 通知规范（§2）中的大小限制；发送方与接收方
+/// 都通过 [`Notification::sanitized`] 强制执行。
 pub mod notify_limits {
     pub const KEY_BYTES: usize = 256;
     pub const ACTION_ID_BYTES: usize = 64;
@@ -672,7 +672,7 @@ pub mod notify_limits {
     pub const CONVERSATION_MESSAGES: usize = 25;
     pub const SENDER_CHARS: usize = 128;
     pub const AVATAR_BYTES: usize = 16 * 1024;
-    /// Apps in a `notify.hide` list.
+    /// `notify.hide` 列表中的应用数上限。
     pub const HIDDEN_APPS: usize = 1024;
 }
 
@@ -684,55 +684,55 @@ fn default_conversation_v() -> u32 {
     notify_limits::CONVERSATION_VERSION
 }
 
-/// One segment of a segmented progress bar (`Notification.ProgressStyle.Segment` on Android 16+).
+/// 分段进度条的一个分段（Android 16+ 的 `Notification.ProgressStyle.Segment`）。
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 pub struct LiveSegment {
-    /// Relative length of this segment (`> 0`).
+    /// 本分段的相对长度（`> 0`）。
     pub length: u32,
-    /// Optional RGB/ARGB color; `None` when using the default theme color.
+    /// 可选的 RGB/ARGB 颜色；使用默认主题色时为 `None`。
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub color: Option<u32>,
 }
 
-/// One milestone point along a progress bar (`Notification.ProgressStyle.Point` on Android 16+).
+/// 进度条上的一个里程碑点（Android 16+ 的 `Notification.ProgressStyle.Point`）。
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 pub struct LivePoint {
-    /// Position along `0..=max`.
+    /// 在 `0..=max` 中的位置。
     pub position: u32,
-    /// Optional RGB/ARGB color; `None` when using the default theme color.
+    /// 可选的 RGB/ARGB 颜色；使用默认主题色时为 `None`。
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub color: Option<u32>,
 }
 
-/// Live Update metadata on a mirrored notification (`docs/dev/protocol/notifications.md` §2.2).
+/// 镜像通知上的 Live Update 元数据（`docs/dev/protocol/notifications.md` §2.2）。
 #[derive(Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct NotificationLive {
-    /// Schema version (currently `1`).
+    /// schema 版本（当前为 `1`）。
     #[serde(default = "default_live_v")]
     pub v: u32,
-    /// Current progress (`0..=max`).
+    /// 当前进度（`0..=max`）。
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub progress: Option<u32>,
-    /// Maximum progress (`> 0` when determinate progress is present).
+    /// 最大进度（有确定进度时 `> 0`）。
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub max: Option<u32>,
-    /// True when progress is indeterminate.
+    /// 进度不确定时为 true。
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub indeterminate: bool,
-    /// Short critical status pill text (`Notification.getShortCriticalText()`, e.g. `"5 min"`).
+    /// 简短的关键状态标签文本（`Notification.getShortCriticalText()`，如 `"5 min"`）。
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub chip: Option<String>,
-    /// Optional segments of an Android 16 `ProgressStyle` bar.
+    /// Android 16 `ProgressStyle` 进度条的可选分段。
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub segments: Vec<LiveSegment>,
-    /// Optional milestone points along an Android 16 `ProgressStyle` bar.
+    /// Android 16 `ProgressStyle` 进度条的可选里程碑点。
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub points: Vec<LivePoint>,
-    /// True when the notification shows a live elapsed/countdown timer (`EXTRA_SHOW_CHRONOMETER`)
-    /// relative to `Notification.when` (Unix milliseconds).
+    /// 当通知相对 `Notification.when`（Unix 毫秒）显示实时计时/倒计时
+    /// （`EXTRA_SHOW_CHRONOMETER`）时为 true。
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub chronometer: bool,
-    /// True when the chronometer counts down toward `Notification.when` (`EXTRA_CHRONOMETER_COUNT_DOWN`).
+    /// 计时器朝向 `Notification.when` 倒计时（`EXTRA_CHRONOMETER_COUNT_DOWN`）时为 true。
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub countdown: bool,
 }
@@ -753,7 +753,7 @@ impl Default for NotificationLive {
     }
 }
 
-/// Never prints `chip` text in logs (protocol v0 §11).
+/// 绝不把 `chip` 文本打印到日志（协议 v0 §11）。
 impl std::fmt::Debug for NotificationLive {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         f.debug_struct("NotificationLive")
@@ -771,7 +771,7 @@ impl std::fmt::Debug for NotificationLive {
 }
 
 impl NotificationLive {
-    /// Applies limits and drops unknown schema versions (`v != 1`) or empty metadata.
+    /// 应用限制，并丢弃未知 schema 版本（`v != 1`）或空元数据。
     pub fn sanitized(mut self) -> Option<Self> {
         use notify_limits::*;
         if self.v != LIVE_VERSION {
@@ -830,25 +830,25 @@ impl NotificationLive {
     }
 }
 
-/// One message in a `Notification.MessagingStyle` conversation (`docs/dev/protocol/notifications.md` §2.3).
+/// `Notification.MessagingStyle` 会话中的一条消息（`docs/dev/protocol/notifications.md` §2.3）。
 #[derive(Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct NotificationChatMessage {
-    /// Sender display name (`None` when sent by the phone's user).
+    /// 发送方显示名（手机用户自己发送时为 `None`）。
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub sender: Option<String>,
-    /// Message text.
+    /// 消息文本。
     pub text: String,
-    /// Message timestamp, Unix milliseconds.
+    /// 消息时间戳，Unix 毫秒。
     pub time: i64,
-    /// True when sent by the phone's user (`MessagingStyle.user` or `Person == null`).
+    /// 当消息由手机用户发送时为 true（`MessagingStyle.user` 或 `Person == null`）。
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub self_sent: bool,
-    /// Optional sender avatar (JPEG/PNG, at most [`notify_limits::AVATAR_BYTES`]).
+    /// 可选的发送方头像（JPEG/PNG，至多 [`notify_limits::AVATAR_BYTES`]）。
     #[serde(default, skip_serializing_if = "Option::is_none", with = "serde_bytes")]
     pub avatar: Option<Vec<u8>>,
 }
 
-/// Never prints sender names or message text (protocol v0 §11).
+/// 绝不打印发送方姓名或消息文本（协议 v0 §11）。
 impl std::fmt::Debug for NotificationChatMessage {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         f.debug_struct("NotificationChatMessage")
@@ -859,26 +859,26 @@ impl std::fmt::Debug for NotificationChatMessage {
     }
 }
 
-/// `Notification.MessagingStyle` conversation metadata on a mirrored notification (`docs/dev/protocol/notifications.md` §2.3).
+/// 镜像通知上的 `Notification.MessagingStyle` 会话元数据（`docs/dev/protocol/notifications.md` §2.3）。
 #[derive(Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct NotificationConversation {
-    /// Schema version (currently `1`).
+    /// schema 版本（当前为 `1`）。
     #[serde(default = "default_conversation_v")]
     pub v: u32,
-    /// Conversation title (group name or 1:1 contact name).
+    /// 会话标题（群名或 1:1 联系人名）。
     pub title: String,
-    /// True when `MessagingStyle.isGroupConversation` is true.
+    /// `MessagingStyle.isGroupConversation` 为 true 时为 true。
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub group: bool,
-    /// Conversation or contact avatar (JPEG/PNG, at most [`notify_limits::AVATAR_BYTES`]).
+    /// 会话或联系人头像（JPEG/PNG，至多 [`notify_limits::AVATAR_BYTES`]）。
     #[serde(default, skip_serializing_if = "Option::is_none", with = "serde_bytes")]
     pub avatar: Option<Vec<u8>>,
-    /// Messages in chronological order (oldest first, at most [`notify_limits::CONVERSATION_MESSAGES`]).
+    /// 按时间顺序排列的消息（最早的在前，至多 [`notify_limits::CONVERSATION_MESSAGES`]）。
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub messages: Vec<NotificationChatMessage>,
 }
 
-/// Never prints conversation title or messages (protocol v0 §11).
+/// 绝不打印会话标题或消息（协议 v0 §11）。
 impl std::fmt::Debug for NotificationConversation {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         f.debug_struct("NotificationConversation")
@@ -891,7 +891,7 @@ impl std::fmt::Debug for NotificationConversation {
 }
 
 impl NotificationConversation {
-    /// Applies limits and drops unknown schema versions (`v != 1`) or empty conversations.
+    /// 应用限制，并丢弃未知 schema 版本（`v != 1`）或空会话。
     pub fn sanitized(mut self) -> Option<Self> {
         use notify_limits::*;
         if self.v != CONVERSATION_VERSION {
@@ -933,61 +933,61 @@ impl NotificationConversation {
     }
 }
 
-/// A button on a notification.
+/// 通知上的一个按钮。
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct NotificationAction {
-    /// Opaque to the PC.
+    /// 对 PC 不透明的 ID。
     pub id: String,
     pub title: String,
-    /// Takes text: shown as an inline reply field.
+    /// 支持输入文本：显示为内联回复框。
     #[serde(default)]
     pub reply: bool,
 }
 
-/// A phone notification, as mirrored to a PC.
+/// 一条手机通知，镜像到 PC 的样子。
 #[derive(Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Notification {
-    /// The phone's ID for it.
+    /// 手机为它分配的 ID。
     pub key: String,
-    /// Package name, e.g. "com.whatsapp".
+    /// 包名，如 "com.whatsapp"。
     pub app: String,
-    /// User-visible app name.
+    /// 用户可见的应用名。
     pub app_name: String,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub title: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub text: Option<String>,
-    /// Secondary line, e.g. a conversation or account name.
+    /// 第二行，例如会话或账号名。
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub sub: Option<String>,
-    /// When it was posted, Unix milliseconds.
+    /// 发布时间，Unix 毫秒。
     pub when: i64,
     #[serde(default)]
     pub actions: Vec<NotificationAction>,
-    /// Arrived without sound or pop-up on the phone.
+    /// 在手机上没有声音、没有弹窗地到达。
     #[serde(default)]
     pub silent: bool,
-    /// The phone won't let it be dismissed (ongoing, or marked no-clear):
-    /// Clear all leaves it, and it has no dismiss of its own. Phones before
-    /// this field say nothing, which reads as dismissable.
+    /// 手机不允许忽略它（常驻，或标记为不可清除）：
+    /// “全部清除”不会移除它，它本身也没有关闭按钮。旧版手机
+    /// 没有这个字段，按可关闭处理。
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub ongoing: bool,
-    /// The app's icon (PNG), sent with an app's first notification per
-    /// session.
+    /// 应用的图标（PNG），每个会话中在应用的第一条
+    /// 通知里发送。
     #[serde(default, skip_serializing_if = "Option::is_none", with = "serde_bytes")]
     pub icon: Option<Vec<u8>>,
-    /// A picture it shows (a photo in a message, a big picture), JPEG.
+    /// 它展示的图片（消息里的照片、大图），JPEG。
     #[serde(default, skip_serializing_if = "Option::is_none", with = "serde_bytes")]
     pub image: Option<Vec<u8>>,
-    /// Live Update metadata (ongoing progress, timer, or Android 16 Live Update).
+    /// Live Update 元数据（持续进度、计时器，或 Android 16 Live Update）。
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub live: Option<NotificationLive>,
-    /// `Notification.MessagingStyle` conversation metadata (RCS, WhatsApp, Telegram, Signal, etc.).
+    /// `Notification.MessagingStyle` 会话元数据（RCS、WhatsApp、Telegram、Signal 等）。
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub conversation: Option<NotificationConversation>,
 }
 
-/// Never prints content: notification text must not reach logs (protocol
+/// 绝不打印内容：通知文本不得进入日志（协议
 /// v0 §11).
 impl std::fmt::Debug for Notification {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
@@ -1014,9 +1014,9 @@ fn clean_text(s: Option<String>, max: usize) -> Option<String> {
 }
 
 impl Notification {
-    /// Applies the spec's limits: truncates text, drops extra actions,
-    /// oversized icons and malformed actions. `None` if the notification
-    /// can't be shown at all (no key, or neither a title nor a text).
+    /// 应用规范的限制：截断文本，丢弃多余的动作、
+    /// 过大的图标和格式错误的动作。如果通知根本无法展示
+    /// （没有 key，或既没有标题也没有文本），返回 `None`。
     pub fn sanitized(mut self) -> Option<Notification> {
         use notify_limits::*;
         if self.key.is_empty() || self.key.len() > KEY_BYTES {
@@ -1073,13 +1073,13 @@ pub struct NotifySnapshot {
     pub items: Vec<Notification>,
 }
 
-/// The chat between two paired devices (#698, docs/dev/protocol/chat.md).
+/// 两台已配对设备之间的聊天（#698，docs/dev/protocol/chat.md）。
 pub mod chat {
-    /// Takes `chat.message`, `chat.edit` and `chat.delete`.
+    /// 接收 `chat.message`、`chat.edit` 和 `chat.delete`。
     pub const CAP: &str = "chat.messages";
-    /// A note's ID: up to 64 ASCII letters, digits and `-`.
+    /// 一条消息的 ID：至多 64 个 ASCII 字母、数字和 `-`。
     pub const ID_BYTES: usize = 64;
-    /// A note's text.
+    /// 一条消息的文本。
     pub const TEXT_CHARS: usize = 8192;
 
     pub(crate) fn valid_id(id: &str) -> bool {
@@ -1093,7 +1093,7 @@ pub mod chat {
     }
 }
 
-/// Body of `chat.message`: a note, by the ID its writer gave it.
+/// `chat.message` 的消息体：一条消息，由写它的作者指定 ID。
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct ChatMessage {
     pub id: String,
@@ -1106,7 +1106,7 @@ impl ChatMessage {
     }
 }
 
-/// Body of `chat.edit`: a note's new text.
+/// `chat.edit` 的消息体：一条消息的新文本。
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct ChatEdit {
     pub id: String,
@@ -1119,7 +1119,7 @@ impl ChatEdit {
     }
 }
 
-/// Body of `chat.delete`.
+/// `chat.delete` 的消息体。
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct ChatDelete {
     pub id: String,
@@ -1131,18 +1131,18 @@ impl ChatDelete {
     }
 }
 
-/// Body of `notify.hide`: the apps (package names) hidden on the PC, whose
-/// notifications the phone keeps to itself. The whole list each time; an
-/// empty one sends everything again.
+/// `notify.hide` 的消息体：PC 上隐藏的应用（包名），
+/// 它们的通知由手机自己保留。每次都发完整列表；
+/// 发空列表则全部恢复发送。
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct NotifyHide {
     pub apps: Vec<String>,
 }
 
 impl NotifyHide {
-    /// The list within the spec's limits: names as a notification's `app`
-    /// can be (1 to 256 characters, no control characters), at most
-    /// [`notify_limits::HIDDEN_APPS`] of them, each once.
+    /// 符合规范限制的列表：名称与通知的 `app` 一样
+    /// （1 到 256 个字符，不含控制字符），至多
+    /// [`notify_limits::HIDDEN_APPS`] 个，且不重复。
     pub fn sanitized(self) -> std::collections::BTreeSet<String> {
         use notify_limits::*;
         self.apps
@@ -1157,19 +1157,19 @@ impl NotifyHide {
     }
 }
 
-/// Body of `notify.hold`.
+/// `notify.hold` 的消息体。
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 pub struct NotifyHold {
     pub held: bool,
 }
 
-/// Body of `notify.removed` and `notify.dismiss`.
+/// `notify.removed` 与 `notify.dismiss` 的消息体。
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct NotifyKey {
     pub key: String,
 }
 
-/// Body of `notify.action`.
+/// `notify.action` 的消息体。
 #[derive(Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct NotifyAction {
     pub key: String,
@@ -1186,9 +1186,9 @@ impl std::fmt::Debug for NotifyAction {
     }
 }
 
-// ---- Media (docs/dev/protocol/media.md) ----
+// ---- 媒体（docs/dev/protocol/media.md） ----
 
-/// Limits from docs/dev/protocol/media.md.
+/// docs/dev/protocol/media.md 中的限制。
 pub mod media_limits {
     pub const PLAYERS: usize = 8;
     pub const ID_BYTES: usize = 256;
@@ -1197,8 +1197,8 @@ pub mod media_limits {
     pub const ART_BYTES: usize = 256 * 1024;
 }
 
-/// What a player can be asked to do (`MediaPlayer::actions`,
-/// `MediaCommand::action`).
+/// 播放器可以被要求执行的动作（`MediaPlayer::actions`、
+/// `MediaCommand::action`）。
 pub mod media_actions {
     pub const PLAY: &str = "play";
     pub const PAUSE: &str = "pause";
@@ -1208,13 +1208,13 @@ pub mod media_actions {
     pub const ALL: &[&str] = &[PLAY, PAUSE, NEXT, PREVIOUS, SEEK];
 }
 
-/// Something playing (or paused) on a device.
+/// 某台设备上正在播放（或暂停）的媒体。
 #[derive(Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct MediaPlayer {
-    /// The device's ID for the player, stable while it exists (e.g. the
-    /// app's package name).
+    /// 该设备为播放器分配的 ID，在它存在期间保持稳定（例如
+    /// 应用的包名）。
     pub id: String,
-    /// User-visible app name.
+    /// 用户可见的应用名。
     pub app: String,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub title: Option<String>,
@@ -1224,25 +1224,25 @@ pub struct MediaPlayer {
     pub album: Option<String>,
     #[serde(default)]
     pub playing: bool,
-    /// Length, milliseconds.
+    /// 时长，毫秒。
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub duration: Option<u64>,
-    /// Position when this was sent, milliseconds; it moves on in real time
-    /// while `playing`.
+    /// 发送时的播放位置，毫秒；在 `playing` 期间
+    /// 它会随真实时间前进。
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub position: Option<u64>,
-    /// Commands it takes, from [`media_actions`].
+    /// 它支持的命令，取自 [`media_actions`]。
     #[serde(default)]
     pub actions: Vec<String>,
-    /// Identifies the artwork; the same key means the same picture.
+    /// 标识封面图；相同的 key 表示同一张图。
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub art_key: Option<String>,
-    /// The artwork (JPEG or PNG), sent once per key and session.
+    /// 封面图（JPEG 或 PNG），每个 key 每个会话只发送一次。
     #[serde(default, skip_serializing_if = "Option::is_none", with = "serde_bytes")]
     pub art: Option<Vec<u8>>,
 }
 
-/// Never prints what's playing (protocol v0 §11).
+/// 绝不打印正在播放的内容（协议 v0 §11）。
 impl std::fmt::Debug for MediaPlayer {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         f.debug_struct("MediaPlayer")
@@ -1254,8 +1254,8 @@ impl std::fmt::Debug for MediaPlayer {
 }
 
 impl MediaPlayer {
-    /// Applies the spec's limits. `None` if it can't be shown (no ID, or
-    /// nothing to show it by).
+    /// 应用规范的限制。如果无法展示（没有 ID，或
+    /// 没有可展示的信息），返回 `None`。
     pub fn sanitized(mut self) -> Option<MediaPlayer> {
         use media_limits::*;
         if self.id.is_empty() || self.id.len() > ID_BYTES {
@@ -1293,45 +1293,45 @@ impl MediaPlayer {
     }
 }
 
-/// Body of `media.state`: every player, most relevant first.
+/// `media.state` 的消息体：所有播放器，最相关的在前。
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct MediaState {
     pub players: Vec<MediaPlayer>,
 }
 
-/// Body of `media.command`.
+/// `media.command` 的消息体。
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct MediaCommand {
     pub player: String,
     pub action: String,
-    /// For `seek`: where to, milliseconds.
+    /// 用于 `seek`：跳到哪，毫秒。
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub position: Option<u64>,
 }
 
-/// Play on phone (`docs/dev/protocol/media.md` §4).
+/// 在手机上播放（`docs/dev/protocol/media.md` §4）。
 pub mod media_watch {
-    /// Offered by phones that show a PC's playback streamed to them.
+    /// 由把 PC 的播放流展示到手机的设备提供。
     pub const WATCH: &str = "media.watch";
-    /// Offered by PCs that stream a player's picture and sound on request.
+    /// 由可按请求流式发送播放器画面与声音的 PC 提供。
     pub const STREAM: &str = "media.stream";
-    /// Stream service and operation for reading an offered file.
+    /// 读取所提供文件的流服务与操作。
     pub const SERVICE: &str = "media";
     pub const OP_FILE: &str = "file";
     pub const VERSION: u32 = 1;
-    /// The most one `media.file` read returns.
+    /// 一次 `media.file` 读取最多返回的字节数。
     pub const MAX_READ: u64 = 4 * 1024 * 1024;
 }
 
-/// A video file a PC player plays, offered with `media.watch` for the phone
-/// to play itself (`docs/dev/protocol/media.md` §4).
+/// PC 播放器播放的视频文件，随 `media.watch` 提供给手机
+/// 自行播放（`docs/dev/protocol/media.md` §4）。
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct WatchFile {
-    /// Its file name, for the phone's player to tell the format by.
+    /// 文件名，供手机播放器判断格式。
     pub name: String,
-    /// Its size in bytes.
+    /// 大小（字节）。
     pub size: u64,
-    /// Where the PC had got to, milliseconds.
+    /// PC 播放到的位置，毫秒。
     #[serde(default)]
     pub position: u64,
 }
@@ -1344,32 +1344,32 @@ impl WatchFile {
     }
 }
 
-/// Body of `media.file` on a `media/file` stream: read `length` bytes of
-/// the offered file from `offset`.
+/// `media/file` 流上 `media.file` 的消息体：从 `offset` 开始读取所提供
+/// 文件的 `length` 字节。
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 pub struct MediaFileRead {
     pub offset: u64,
     pub length: u64,
 }
 
-/// Body of `media.file.meta`: the file's size and how many bytes follow.
+/// `media.file.meta` 的消息体：文件大小以及随后跟随多少字节。
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 pub struct MediaFileMeta {
     pub size: u64,
     pub length: u64,
 }
 
-/// Body of `media.watch`: a PC offers to stream what a player of its own
-/// plays to the phone.
+/// `media.watch` 的消息体：PC 提议把其播放器播放的内容
+/// 流式发送给手机。
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct MediaWatch {
-    /// The PC's ID for the player, as in `media.state`.
+    /// PC 为该播放器分配的 ID，与 `media.state` 中一致。
     pub player: String,
-    /// What it plays, to show with the offer.
+    /// 它播放什么，用于与提议一起展示。
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub title: Option<String>,
-    /// A video file the phone plays itself, read from the PC, instead of
-    /// watching the PC's stream.
+    /// 手机自行播放的视频文件，从 PC 读取，
+    /// 而不是观看 PC 的流。
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub file: Option<WatchFile>,
 }
@@ -1385,46 +1385,46 @@ impl MediaWatch {
     }
 }
 
-// ---- Actions (docs/dev/protocol/actions.md) ----
+// ---- 动作（docs/dev/protocol/actions.md） ----
 
-/// Body of `pc.power`: `lock`, `sleep`, `hibernate` (only to a PC that
-/// offers [`pc_power::HIBERNATE`]) or `shutdown` (only to one offering
-/// [`pc_power::SHUTDOWN`]) or `restart` (only to one offering [`pc_power::RESTART`]).
+/// `pc.power` 的消息体：`lock`、`sleep`、`hibernate`（仅发给声明
+/// [`pc_power::HIBERNATE`] 的 PC）或 `shutdown`（仅发给声明
+/// [`pc_power::SHUTDOWN`] 的 PC）或 `restart`（仅发给声明 [`pc_power::RESTART`] 的 PC）。
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct PcPower {
     pub action: String,
 }
 
 pub mod pc_power {
-    /// Offered by PCs that can hibernate right now (it can be turned off, or
-    /// have nowhere to save to).
+    /// 由当前可以休眠的 PC 提供（休眠可能被关掉，
+    /// 或没有可保存的位置）。
     pub const HIBERNATE: &str = "pc.power.hibernate";
-    /// Offered by PCs a phone may shut down (D372).
+    /// 由允许手机休眠的 PC 提供（D372）。
     pub const SHUTDOWN: &str = "pc.power.shutdown";
-    /// Offered by PCs a phone may restart.
+    /// 由允许手机重启的 PC 提供。
     pub const RESTART: &str = "pc.power.restart";
 }
 
-/// The longest link sent, in bytes.
+/// 发送的最长链接长度（字节）。
 pub const LINK_MAX_BYTES: usize = 4096;
 
-/// Constants and limits for Wake-on-LAN (`docs/dev/protocol/actions.md` §2.3).
+/// Wake-on-LAN 的常量与限制（`docs/dev/protocol/actions.md` §2.3）。
 pub mod wake {
-    /// Offered by PCs that share their adapter addresses (`pc.wake_info`).
+    /// 由共享网卡地址的 PC 提供（`pc.wake_info`）。
     pub const CAP: &str = "pc.wake";
-    /// Maximum hardware addresses in a `pc.wake_info` message.
+    /// 一条 `pc.wake_info` 消息中硬件地址的最大数量。
     pub const MAX_ADAPTERS: usize = 8;
-    /// Maximum directed subnet broadcast addresses in a `pc.wake_info` message.
+    /// 一条 `pc.wake_info` 消息中定向子网广播地址的最大数量。
     pub const MAX_BROADCASTS: usize = 16;
-    /// Size of a standard Wake-on-LAN magic packet (`6 + 16 * 6`).
+    /// 标准 Wake-on-LAN 魔术包的大小（`6 + 16 * 6`）。
     pub const MAGIC_PACKET_BYTES: usize = 102;
-    /// Standard UDP ports for Wake-on-LAN magic packets.
+    /// Wake-on-LAN 魔术包的标准 UDP 端口。
     pub const DEFAULT_PORTS: &[u16] = &[9, 7];
 }
 
-/// Parses a 6-byte hardware (MAC) address written as `"aa:bb:cc:dd:ee:ff"` or
-/// `"AA-BB-CC-DD-EE-FF"`. Rejects all-zero (`00:00:00:00:00:00`) and broadcast
-/// (`ff:ff:ff:ff:ff:ff`) addresses.
+/// 解析写成 `"aa:bb:cc:dd:ee:ff"` 或 `"AA-BB-CC-DD-EE-FF"` 的
+/// 6 字节硬件（MAC）地址。拒绝全零（`00:00:00:00:00:00`）和
+/// 广播（`ff:ff:ff:ff:ff:ff`）地址。
 pub fn parse_mac(s: &str) -> Option<[u8; 6]> {
     let s = s.trim();
     let sep = if s.contains(':') { ':' } else { '-' };
@@ -1437,14 +1437,14 @@ pub fn parse_mac(s: &str) -> Option<[u8; 6]> {
         }
         *slot = u8::from_str_radix(part, 16).ok()?;
     }
-    // A multicast address (first octet's low bit set) is no adapter's own.
+    // 组播地址（首字节最低位为 1）不会属于任何网卡。
     if parts.next().is_some() || bytes == [0; 6] || bytes[0] & 1 == 1 {
         return None;
     }
     Some(bytes)
 }
 
-/// Formats a 6-byte hardware (MAC) address as lowercase `"aa:bb:cc:dd:ee:ff"`.
+/// 把 6 字节硬件（MAC）地址格式化为小写 `"aa:bb:cc:dd:ee:ff"`。
 pub fn format_mac(mac: &[u8; 6]) -> String {
     format!(
         "{:02x}:{:02x}:{:02x}:{:02x}:{:02x}:{:02x}",
@@ -1452,8 +1452,8 @@ pub fn format_mac(mac: &[u8; 6]) -> String {
     )
 }
 
-/// Builds the standard 102-byte Wake-on-LAN magic packet: 6 bytes of `0xFF`
-/// followed by `mac` repeated 16 times.
+/// 构造标准的 102 字节 Wake-on-LAN 魔术包：6 字节 `0xFF`，
+/// 后跟重复 16 次的 `mac`。
 pub fn magic_packet(mac: &[u8; 6]) -> [u8; wake::MAGIC_PACKET_BYTES] {
     let mut pkt = [0xffu8; wake::MAGIC_PACKET_BYTES];
     for i in 0..16 {
@@ -1463,10 +1463,10 @@ pub fn magic_packet(mac: &[u8; 6]) -> [u8; wake::MAGIC_PACKET_BYTES] {
     pkt
 }
 
-/// Computes the directed IPv4 subnet broadcast address (`ip | !mask`) from an
-/// adapter's IPv4 address and on-link prefix length (`1..=30`). Rejects
-/// unspecified, loopback, link-local (`169.254.0.0/16`), multicast and
-/// broadcast addresses.
+/// 由网卡的 IPv4 地址与链路上前缀长度（`1..=30`）计算定向 IPv4 子网
+/// 广播地址（`ip | !mask`）。拒绝未指定、回环、
+/// 链路本地（`169.254.0.0/16`）、组播和
+/// 广播地址。
 pub fn ipv4_broadcast(ip: std::net::Ipv4Addr, prefix_len: u8) -> Option<std::net::Ipv4Addr> {
     if !(1..=30).contains(&prefix_len)
         || ip.is_unspecified()
@@ -1490,20 +1490,20 @@ fn parse_wake_broadcast(s: &str) -> Option<std::net::Ipv4Addr> {
     Some(ip)
 }
 
-/// Body of `pc.wake_info` (`docs/dev/protocol/actions.md` §2.3): the PC's
-/// wake-capable adapter MAC addresses and directed subnet broadcast addresses.
+/// `pc.wake_info` 的消息体（`docs/dev/protocol/actions.md` §2.3）：PC 的
+/// 支持唤醒的网卡 MAC 地址与定向子网广播地址。
 #[derive(Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub struct PcWakeInfo {
-    /// Hardware addresses (`"aa:bb:cc:dd:ee:ff"`), preferred adapter first.
-    /// Empty when the user turned `pc_actions` off for this phone.
+    /// 硬件地址（`"aa:bb:cc:dd:ee:ff"`），首选网卡在前。
+    /// 用户为此手机关闭 `pc_actions` 时为空。
     #[serde(default)]
     pub macs: Vec<String>,
-    /// Directed IPv4 subnet broadcast addresses (e.g. `"192.168.1.255"`).
+    /// 定向 IPv4 子网广播地址（如 `"192.168.1.255"`）。
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub broadcasts: Vec<String>,
 }
 
-/// Never prints hardware or IP addresses in logs (protocol v0 §11).
+/// 绝不把硬件地址或 IP 地址打印到日志（协议 v0 §11）。
 impl std::fmt::Debug for PcWakeInfo {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         f.debug_struct("PcWakeInfo")
@@ -1524,9 +1524,9 @@ impl PcWakeInfo {
                 .all(|b| parse_wake_broadcast(b).is_some())
     }
 
-    /// Normalizes MAC addresses to lowercase `"aa:bb:cc:dd:ee:ff"`, filters out
-    /// invalid entries, deduplicates preserving order, and enforces protocol
-    /// bounds.
+    /// 把 MAC 地址规范化为小写 `"aa:bb:cc:dd:ee:ff"`，过滤掉
+    /// 无效条目，保持顺序去重，并强制执行协议
+    /// 边界。
     pub fn sanitized(self) -> Self {
         let mut macs = Vec::new();
         for m in self.macs {
@@ -1558,7 +1558,7 @@ impl PcWakeInfo {
         Self { macs, broadcasts }
     }
 
-    /// Encodes as `"mac1,mac2|bcast1,bcast2"` for the `peers.wake_info` column.
+    /// 编码为 `"mac1,mac2|bcast1,bcast2"`，供 `peers.wake_info` 列使用。
     pub fn to_storage_string(&self) -> String {
         let clean = self.clone().sanitized();
         if clean.macs.is_empty() {
@@ -1568,7 +1568,7 @@ impl PcWakeInfo {
         }
     }
 
-    /// Decodes from the `peers.wake_info` column (`None` when empty or invalid).
+    /// 从 `peers.wake_info` 列解码（为空或无效时返回 `None`）。
     pub fn from_storage_str(s: &str) -> Option<Self> {
         let s = s.trim();
         if s.is_empty() {
@@ -1592,8 +1592,8 @@ impl PcWakeInfo {
     }
 }
 
-/// Relayed Wake-on-LAN request (`wake.relay`): sent to an online paired peer on
-/// the target LAN asking it to broadcast a UDP magic packet for `mac`.
+/// 中继的 Wake-on-LAN 请求（`wake.relay`）：发给目标局域网中
+/// 在线的已配对对端，请它为 `mac` 广播一个 UDP 魔术包。
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct WakeRelay {
     pub mac: [u8; 6],
@@ -1601,7 +1601,7 @@ pub struct WakeRelay {
     pub broadcast: Option<String>,
 }
 
-/// Low-latency PCM audio frame (`audio.pcm`) streamed from a PC to a phone.
+/// 从 PC 流式发送到手机的低延迟 PCM 音频帧（`audio.pcm`）。
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct AudioPcmFrame {
     pub sample_rate: u32,
@@ -1610,159 +1610,159 @@ pub struct AudioPcmFrame {
     pub pcm: Vec<u8>,
 }
 
-// ---- Screen mirroring (docs/dev/protocol/mirror.md) ----
+// ---- 屏幕镜像（docs/dev/protocol/mirror.md） ----
 
 pub mod mirror {
-    /// Offered by phones that share their screen (with the user's consent).
+    /// 由共享其屏幕的手机提供（需用户同意）。
     pub const CAPTURE: &str = "mirror.capture";
-    /// Offered by PCs that show a phone's screen.
+    /// 由展示手机屏幕的 PC 提供。
     pub const VIEW: &str = "mirror.view";
     pub const SERVICE: &str = "mirror";
     pub const OP_VIDEO: &str = "video";
     pub const VERSION: u32 = 1;
-    /// Stream reset code: mirroring stopped.
+    /// 流重置码：镜像已停止。
     pub const STOPPED: u32 = 11;
-    /// Offered by phones that take input from the PC while mirrored.
+    /// 由镜像时接收 PC 输入的手机提供。
     pub const INPUT: &str = "mirror.input";
-    /// Typed text in one message: at most this many bytes.
+    /// 单条消息中键入的文本，至多这么多字节。
     pub const MAX_TEXT_BYTES: usize = 4096;
     pub const H264: &str = "h264";
     pub const H265: &str = "h265";
     pub const AV1: &str = "av1";
-    /// Offered by a device that can decode HEVC video streams.
+    /// 由能解码 HEVC 视频流的设备提供。
     pub const HEVC: &str = "mirror.decode.hevc";
-    /// Offered by phones that stream all their sound while mirrored.
+    /// 由镜像时流式发送全部声音的手机提供。
     pub const AUDIO: &str = "mirror.audio";
-    /// Offered by phones that stream the sound of apps that allow it.
+    /// 由流式发送允许出声的应用声音的手机提供。
     pub const AUDIO_PLAYBACK: &str = "mirror.audio.playback";
-    /// Offered by PCs that play a mirrored phone's sound.
+    /// 由播放镜像手机声音的 PC 提供。
     pub const LISTEN: &str = "mirror.listen";
-    /// Offered by PCs a phone may ask to play its sound (`mirror.listen.ask`, #398).
+    /// 由可被手机请求播放其声音的 PC 提供（`mirror.listen.ask`，#398）。
     pub const LISTEN_ASK: &str = "mirror.listen.ask";
-    /// Offered by devices that report each video packet as it arrives, and
-    /// use those reports to keep what they send from getting ahead of the link.
+    /// 由逐包上报到达情况、并利用这些报告避免发送超前于
+    /// 链路的设备提供。
     pub const PACE: &str = "mirror.pace";
-    /// Offered by phones that share their sound on its own, without the
-    /// screen (`MirrorStart::sound_only`).
+    /// 由独立分享其声音（不带画面）的手机提供
+    /// （`MirrorStart::sound_only`）。
     pub const SOUND: &str = "mirror.sound";
-    /// Offered by devices that keep the phone's sound on the PC at its own
-    /// volume and share it both ways (`mirror.volume`, #577): the PC's slider,
-    /// and the phone's volume keys while its sound plays on the PC.
+    /// 由把手机声音以自身音量保留在 PC 上、并双向共享的设备提供
+    /// （`mirror.volume`，#577）：包括 PC 上的滑块，
+    /// 以及在手机声音于 PC 上播放时使用手机音量键。
     pub const VOLUME: &str = "mirror.volume";
     pub const OP_AUDIO: &str = "audio";
-    /// 16-bit little-endian PCM, channels interleaved.
+    /// 16 位小端 PCM，声道交错。
     pub const PCM: &str = "pcm_s16le";
-    /// Offered by phones that run an app on a display of its own, shown in
-    /// a window of its own (Elevated).
+    /// 由在独立显示器上运行应用、并在独立窗口中显示它
+    /// （Elevated）的手机提供。
     pub const VIRTUAL_DISPLAY: &str = "mirror.virtual_display";
-    /// Offered by both devices that distinguish secondary Android app profiles
-    /// (`user_id` and `profile_kind` on `mirror.apps`, `app_user` on `mirror.start`).
+    /// 由能区分次级 Android 应用配置（`mirror.apps` 上的 `user_id` 和
+    /// `profile_kind`，`mirror.start` 上的 `app_user`）的两端设备提供。
     pub const APP_PROFILES: &str = "mirror.app_profiles";
-    /// Android work profile (`profile_kind` on `PhoneApp`).
+    /// Android 工作配置（`PhoneApp` 上的 `profile_kind`）。
     pub const PROFILE_WORK: &str = "work";
-    /// Cloned or OEM twin profile (`profile_kind` on `PhoneApp`).
+    /// 克隆或 OEM 双开配置（`PhoneApp` 上的 `profile_kind`）。
     pub const PROFILE_CLONE: &str = "clone";
 
-    /// Whether `kind` is a known secondary app profile kind.
+    /// `kind` 是否为已知的次级应用配置类型。
     pub fn is_profile_kind(kind: &str) -> bool {
         matches!(kind, PROFILE_WORK | PROFILE_CLONE)
     }
-    /// Offered by phones that uninstall an app a PC asks for (Elevated, D349).
+    /// 由按 PC 要求卸载应用的手机提供（Elevated，D349）。
     pub const APP_UNINSTALL: &str = "mirror.apps.uninstall";
-    /// Offered with [`APP_UNINSTALL`] by phones that ask the user first, in
-    /// Android's own dialog (the Google Play build): the PC says to confirm
-    /// on the phone, and the answer may come only after the user did.
+    /// 与 [`APP_UNINSTALL`] 一起声明，表示手机会先在 Android 自己的
+    /// 对话框里询问用户（Google Play 版本）：PC 提示在手机上确认，
+    /// 回答可能要等用户操作之后才来。
     pub const APP_UNINSTALL_ASKS: &str = "mirror.apps.uninstall.ask";
-    /// Offered by phones that look after their apps for a PC (Elevated,
-    /// #762): `mirror.apps.manage`, and turned-off apps in `mirror.apps`
-    /// when a PC asks for them (`AppsQuery::off`).
+    /// 由替 PC 管理应用的手机提供（Elevated，
+    /// #762）：`mirror.apps.manage`，以及 PC 请求时
+    /// `mirror.apps` 中的已停用应用（`AppsQuery::off`）。
     pub const APP_MANAGE: &str = "mirror.apps.manage";
-    /// Offered by phones that hold several of the PC's fingers down at once
-    /// (`pointer` on a `mirror.input` touch, #739): only with the Elevated
-    /// shell helper, which injects them as one multi-touch gesture.
+    /// 由能同时按住 PC 多个手指的手机提供
+    /// （`mirror.input` 触摸上的 `pointer`，#739）：仅在启用
+    /// Elevated 外壳辅助程序时可用，它把这些注入为一次多点触控手势。
     pub const TOUCH_MULTI: &str = "mirror.touch.multi";
-    /// The highest finger a `mirror.input` touch may name (ten in all).
+    /// `mirror.input` 触摸可以指定的最大手指编号（共十个）。
     pub const MAX_POINTER: u8 = 9;
-    /// The session of the phone's own screen; app windows have others.
+    /// 手机自身屏幕的会话；应用窗口使用其它值。
     pub const SCREEN: u32 = 0;
-    /// Apps in a `mirror.apps` answer, at most.
+    /// 一条 `mirror.apps` 应答中的应用数上限。
     pub const MAX_APPS: usize = 500;
-    /// An app's icon (PNG), at most.
+    /// 一个应用的图标（PNG）大小上限。
     pub const MAX_ICON_BYTES: usize = 8 * 1024;
-    /// Offered by phones that take the PC's mouse over the edge of its screen,
-    /// with a pointer of their own (`pointer.*`, docs/dev/protocol/mirror.md).
+    /// 由把 PC 鼠标移过屏幕边缘、并用自己指针的手机提供
+    /// （`pointer.*`，docs/dev/protocol/mirror.md）。
     pub const POINTER: &str = "mirror.pointer";
-    /// `mirror.notice`: the phone refuses the PC's taps and keys (on Xiaomi,
-    /// until USB debugging (Security settings) is on).
+    /// `mirror.notice`：手机拒绝 PC 的点击和按键（在小米上，
+    /// 直到打开 USB 调试（安全设置）为止）。
     pub const NOTICE_INPUT_BLOCKED: &str = "input_blocked";
-    /// `mirror.notice`: the PC could not start or continue sharing its screen.
+    /// `mirror.notice`：PC 无法开始或继续共享它的屏幕。
     pub const NOTICE_PC_CAPTURE_FAILED: &str = "pc_capture_failed";
-    /// Offered by PCs that list their screens (`mirror.displays`) and share
-    /// the one a phone picks (`MirrorStart::display`).
+    /// 由列出屏幕（`mirror.displays`）并共享手机所选的
+    /// 那一个（`MirrorStart::display`）的 PC 提供。
     pub const DISPLAYS: &str = "mirror.displays";
-    /// Offered by PCs that send their sound with their screen to a phone that
-    /// asks for it (`MirrorStart::audio` on a view of the PC's screen), as
-    /// Play on phone and Phone speaker send it.
+    /// 由把声音随屏幕一起发送给请求它的手机（对 PC 屏幕的视图，
+    /// `MirrorStart::audio`）的 PC 提供，
+    /// 与 Play on phone 和 Phone speaker 的发送方式相同。
     pub const CAPTURE_SOUND: &str = "mirror.capture.sound";
-    /// Screens in a `mirror.displays` answer, at most.
+    /// 一条 `mirror.displays` 应答中的屏幕数上限。
     pub const MAX_DISPLAYS: usize = 16;
-    /// Highest secondary Android user profile id (`user_id` / `app_user`).
+    /// 次级 Android 用户配置 ID 的最大值（`user_id` / `app_user`）。
     pub const MAX_APP_USER: u32 = 100_000;
     pub const WINDOWS: &str = "mirror.windows";
     pub const MAX_WINDOWS: usize = 64;
     pub const MAX_PREVIEW_BYTES: usize = 48 * 1024;
 }
 
-/// What a phone says about the system it runs on, as capabilities
-/// (docs/dev/protocol/capabilities.md). Older peers ignore them.
+/// 手机以能力形式声明自己运行的系统
+/// （docs/dev/protocol/capabilities.md）。旧版对端会忽略它们。
 pub mod platform {
-    /// Offered by phones that run on Huawei's HarmonyOS (#541): the
-    /// Android-based versions (4 and older) and the Android app layer of
-    /// HarmonyOS 5 and later.
+    /// 由运行华为 HarmonyOS 的手机提供（#541）：
+    /// 基于 Android 的版本（4 及更早）以及
+    /// HarmonyOS 5 及之后的 Android 应用层。
     pub const HARMONY: &str = "os.harmony";
-    /// Offered by phones where the system doesn't let SgLink's
-    /// accessibility service (Assist) run, so `mirror.input` can't come
-    /// from Assist: HarmonyOS 5 and later (#541).
+    /// 由系统不允许 SgLink 的辅助功能服务（Assist）运行的
+    /// 手机提供，因此 `mirror.input` 无法来自 Assist：
+    /// HarmonyOS 5 及之后（#541）。
     pub const ASSIST_BLOCKED: &str = "input.assist_blocked";
 }
 
-/// What a PC may ask a phone to do to one of its apps (`mirror.apps.manage`,
-/// #762), and the phone's reasons for saying no.
+/// PC 可以要求手机对其应用执行什么操作（`mirror.apps.manage`，
+/// #762），以及手机拒绝的理由。
 pub mod app_manage {
-    /// Opens the app's App info screen on the phone.
+    /// 在手机上打开该应用的“应用信息”界面。
     pub const INFO: &str = "info";
-    /// Stops the app, as App info's Force stop does.
+    /// 停止应用，如同应用信息里的“强制停止”。
     pub const FORCE_STOP: &str = "force_stop";
-    /// Clears all the app's data on the phone, as Clear storage does.
+    /// 清除手机上该应用的全部数据，如同“清除存储”。
     pub const CLEAR_DATA: &str = "clear_data";
-    /// Turns the app off (Android's Disable): it stays on the phone, but
-    /// doesn't run or show up.
+    /// 停用该应用（Android 的“停用”）：它仍留在手机上，但
+    /// 不会运行，也不会显示。
     pub const OFF: &str = "off";
-    /// Turns a turned-off app on again.
+    /// 重新启用已停用的应用。
     pub const ON: &str = "on";
-    /// Every action this version knows. A phone answers others `UNSUPPORTED`.
+    /// 本版本知道的全部动作。手机对其它动作回答 `UNSUPPORTED`。
     pub const ACTIONS: [&str; 5] = [INFO, FORCE_STOP, CLEAR_DATA, OFF, ON];
 
-    /// Error code: the phone's "Manage apps from this PC" switch is off for
-    /// that PC (it's needed for every action but [`INFO`] and [`FORCE_STOP`]).
+    /// 错误码：该手机的“从此 PC 管理应用”开关对此 PC
+    /// 是关闭的（除 [`INFO`] 和 [`FORCE_STOP`] 外，每个动作都需要它）。
     pub const SWITCH_OFF: &str = "APP_MANAGE_OFF";
-    /// Error code: the phone never does that to this app (SgLink, the
-    /// home screen, the keyboard, parts of Android itself).
+    /// 错误码：手机绝不对此应用执行该操作（SgLink、
+    /// 主屏幕、键盘，以及 Android 自身的一部分）。
     pub const PROTECTED: &str = "APP_PROTECTED";
 
-    /// Whether this version knows `action`.
+    /// 本版本是否知道 `action`。
     pub fn is_action(action: &str) -> bool {
         ACTIONS.contains(&action)
     }
 
-    /// Whether `action` needs the phone's "Manage apps from this PC" switch:
-    /// all but opening App info and stopping the app, which lose nothing.
+    /// `action` 是否需要手机的“从此 PC 管理应用”开关：
+    /// 除打开应用信息和停止应用之外都需要，后者不会造成损失。
     pub fn needs_switch(action: &str) -> bool {
         !matches!(action, INFO | FORCE_STOP)
     }
 }
 
-/// Whether `name` looks like an Android package name.
+/// `name` 是否像 Android 包名。
 pub fn is_package_name(name: &str) -> bool {
     !name.is_empty()
         && name.len() <= 255
@@ -1773,10 +1773,10 @@ pub fn is_package_name(name: &str) -> bool {
         })
 }
 
-/// Canonical identifier for a phone app on this PC: `"pkg"` for the main
-/// user (`0`), or `"pkg.<user_id>"` for a cloned/secondary Android profile
-/// (`1..=mirror::MAX_APP_USER`). Disjoint from [`is_package_name`] because Java
-/// package segments cannot start with a digit.
+/// PC 上手机应用的规范标识：主用户（`0`）用 `"pkg"`，
+/// 克隆/次级 Android 配置（`1..=mirror::MAX_APP_USER`）用
+/// `"pkg.<user_id>"`。与 [`is_package_name`] 不相交，因为 Java
+/// 包名段不能以数字开头。
 pub fn app_key(pkg: &str, user_id: Option<u32>) -> String {
     match user_id.filter(|&u| (1..=mirror::MAX_APP_USER).contains(&u)) {
         Some(u) => format!("{pkg}.{u}"),
@@ -1784,7 +1784,7 @@ pub fn app_key(pkg: &str, user_id: Option<u32>) -> String {
     }
 }
 
-/// Splits an app key (`"pkg"` or `"pkg.<user_id>"`) into `(pkg, user_id)`.
+/// 把应用 key（`"pkg"` 或 `"pkg.<user_id>"`）拆成 `(pkg, user_id)`。
 pub fn parse_app_key(key: &str) -> Option<(&str, Option<u32>)> {
     if is_package_name(key) {
         return Some((key, None));
@@ -1803,70 +1803,70 @@ pub fn parse_app_key(key: &str) -> Option<(&str, Option<u32>)> {
         .then_some((pkg, Some(uid)))
 }
 
-/// Whether `key` is a valid phone app key (`"pkg"` or `"pkg.<user_id>"`).
+/// `key` 是否是有效的手机应用 key（`"pkg"` 或 `"pkg.<user_id>"`）。
 pub fn is_app_key(key: &str) -> bool {
     parse_app_key(key).is_some()
 }
 
-/// Body of `mirror.start`: show me your screen.
+/// `mirror.start` 的消息体：把你的屏幕给我看。
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct MirrorStart {
-    /// The longer side, in pixels, at most (the phone scales down).
+    /// 较长边的最大像素数（手机会等比缩小）。
     pub max_size: u32,
-    /// Frames per second, at most.
+    /// 每秒帧数上限。
     pub fps: u32,
-    /// Bits per second to aim for.
+    /// 目标比特率（每秒比特）。
     pub bitrate: u32,
-    /// Also stream the phone's sound, when it can. From a phone viewing a
-    /// PC's screen: the PC's sound too, sent only to a PC that offers
-    /// [`mirror::CAPTURE_SOUND`].
+    /// 也可以流式发送手机声音（当它能时）。从查看 PC 屏幕的手机发出时：
+    /// 也发送 PC 的声音，且只发给声明了
+    /// [`mirror::CAPTURE_SOUND`] 的 PC。
     #[serde(default)]
     pub audio: bool,
-    /// The PC's number for this mirroring: [`mirror::SCREEN`] for the
-    /// phone's screen, any other for an app window.
+    /// PC 为本次镜像分配的编号：手机屏幕为 [`mirror::SCREEN`]，
+    /// 应用窗口为其它值。
     #[serde(default)]
     pub session: u32,
-    /// An app (package name) to run on a display of its own and show,
-    /// instead of the phone's screen (with a session other than SCREEN).
+    /// 要在独立显示器上运行并显示的应用（包名），
+    /// 而不是手机屏幕（会话不为 SCREEN）。
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub app: Option<String>,
-    /// Keep the phone awake while mirroring its screen (`session == SCREEN`).
+    /// 镜像手机屏幕期间保持手机不休眠（`session == SCREEN`）。
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub stay_awake: bool,
-    /// Turn the phone's physical screen off while mirroring (`session == SCREEN`, Elevated).
+    /// 镜像期间关闭手机物理屏幕（`session == SCREEN`，Elevated）。
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub screen_off: bool,
-    /// Play on phone: show what this PC player (its ID, as in `media.state`)
-    /// plays instead of the PC's screen (`session == SCREEN`, sent to a PC
-    /// that offered it with `media.watch`).
+    /// Play on phone：展示该 PC 播放器（其 ID，与 `media.state` 中一致）
+    /// 正在播放的内容，而不是 PC 屏幕（`session == SCREEN`，发给
+    /// 用 `media.watch` 声明了该项的 PC）。
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub watch: Option<String>,
-    /// Only the phone's sound, no picture (`session == SCREEN`, sent to a
-    /// phone that offers [`mirror::SOUND`]). The PC plays it without a window.
+    /// 只要手机声音，不要画面（`session == SCREEN`，发给声明了
+    /// [`mirror::SOUND`] 的手机）。PC 无窗口地播放它。
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub sound_only: bool,
-    /// Which of the PC's screens to share (an id from `mirror.displays`), sent
-    /// to a PC that offers [`mirror::DISPLAYS`]; its main one when `None`.
+    /// 要共享哪块 PC 屏幕（取自 `mirror.displays` 的 id），发给声明了
+    /// [`mirror::DISPLAYS`] 的 PC；为 `None` 时用它的主屏幕。
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub display: Option<u32>,
-    /// Secondary Android user profile that runs [`MirrorStart::app`]
-    /// (`1..=mirror::MAX_APP_USER` for cloned/twin/work profiles; main user `0`
-    /// when `None`).
+    /// 运行 [`MirrorStart::app`] 的次级 Android 用户配置
+    /// （克隆/双开/工作配置为 `1..=mirror::MAX_APP_USER`；为 `None` 时
+    /// 是主用户 `0`）。
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub app_user: Option<u32>,
-    /// An opaque PC window id from `mirror.windows`.
+    /// 来自 `mirror.windows` 的不透明 PC 窗口 id。
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub window: Option<String>,
-    /// With [`MirrorStart::sound_only`]: the sound is only nice to have (the
-    /// PC's app windows work without it), so a phone that can't share it
-    /// without asking (Android's screen-capture prompt) goes without it
-    /// instead (#1061). Phones from before it ignore it and may still ask.
+    /// 与 [`MirrorStart::sound_only`] 配合：声音只是锦上添花（PC 的
+    /// 应用窗口没有它也能工作），因此无法在不询问的情况下共享声音
+    /// （Android 的屏幕捕获提示）的手机会干脆不要声音
+    /// （#1061）。此版本之前的手机忽略该字段，仍可能询问。
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub no_prompt: bool,
 }
 
 impl MirrorStart {
-    /// The screen without an app, or an app with a session of its own.
+    /// 要么没有应用（纯屏幕），要么带独立会话的应用。
     pub fn is_valid(&self) -> bool {
         if let Some(window) = &self.window {
             return valid_mirror_window_id(window)
@@ -1881,7 +1881,7 @@ impl MirrorStart {
                 && !self.screen_off;
         }
         if self.sound_only {
-            // The phone's own sound: no app, no player, nothing about the screen.
+            // 手机自身的声音：没有应用、没有播放器，也与屏幕无关。
             return self.session == mirror::SCREEN
                 && self.audio
                 && self.app.is_none()
@@ -1910,8 +1910,8 @@ impl MirrorStart {
     }
 }
 
-/// Body of `mirror.power`: change `stay_awake` or `screen_off` while mirroring
-/// the phone's screen (`session == SCREEN`).
+/// `mirror.power` 的消息体：在镜像手机屏幕（`session == SCREEN`）
+/// 期间修改 `stay_awake` 或 `screen_off`。
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub struct MirrorPower {
     #[serde(default)]
@@ -1920,26 +1920,26 @@ pub struct MirrorPower {
     pub screen_off: bool,
 }
 
-/// Body of `mirror.rotate`: turn the mirrored phone's screen (`session ==
-/// SCREEN`) to landscape or back to portrait (#473). The phone keeps it there
-/// while it's mirrored, then lets its own rotation take over again. Phones
-/// from before this ignore it.
+/// `mirror.rotate` 的消息体：把被镜像的手机屏幕（`session ==`
+/// `SCREEN`）旋到横屏或转回竖屏（#473）。手机在镜像期间
+/// 会保持这个方向，然后恢复自己的旋转。此前版本的手机
+/// 会忽略它。
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub struct MirrorRotate {
     #[serde(default)]
     pub landscape: bool,
 }
 
-/// Body of `mirror.sound`: send the phone's sound to the PC, or leave it on the
-/// phone, while mirroring its screen. Phones from before this ignore it.
+/// `mirror.sound` 的消息体：镜像手机屏幕期间，把手机声音送往 PC，
+/// 还是留在手机上。此前版本的手机忽略它。
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 pub struct MirrorSound {
     pub on: bool,
 }
 
-/// Body of `mirror.volume`: how loud the phone's sound plays on the PC,
-/// `0..=100`, set on either side (the PC's slider, the phone's volume keys).
-/// Not answered.
+/// `mirror.volume` 的消息体：手机声音在 PC 上播放的音量，
+/// `0..=100`，两端都可设置（PC 的滑块、手机的音量键）。
+/// 不应答。
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 pub struct MirrorVolume {
     pub level: u8,
@@ -1951,17 +1951,17 @@ impl MirrorVolume {
     }
 }
 
-/// Which mirroring a `mirror.stop`, `mirror.keyframe` or `mirror.input` is
-/// about (its body, or part of it; missing means the screen).
+/// `mirror.stop`、`mirror.keyframe` 或 `mirror.input` 针对的是哪一路镜像
+/// （其消息体，或消息体的一部分；缺省表示屏幕）。
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub struct MirrorSession {
     #[serde(default)]
     pub session: u32,
 }
 
-/// Body of `mirror.stop`: which mirroring, and from the phone, why it ended
-/// when that's worth telling the viewer's user (an app window's app
-/// couldn't start). Older devices ignore `reason`.
+/// `mirror.stop` 的消息体：哪一路镜像，以及（来自手机）当结束原因
+/// 值得告知观看者时说明原因（某个应用窗口的应用
+/// 无法启动）。旧设备忽略 `reason`。
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub struct MirrorStop {
     #[serde(default)]
@@ -1971,7 +1971,7 @@ pub struct MirrorStop {
 }
 
 impl MirrorStop {
-    /// The longest `reason`, in bytes.
+    /// `reason` 的最大字节数。
     pub const MAX_REASON: usize = 300;
 
     pub fn is_valid(&self) -> bool {
@@ -1981,8 +1981,8 @@ impl MirrorStop {
     }
 }
 
-/// Body of `mirror.notice`: something the viewer should tell its user
-/// about a mirroring, by a code it knows (`mirror::NOTICE_*`).
+/// `mirror.notice` 的消息体：观看者应告知其用户的
+/// 关于某路镜像的消息，用约定的码表示（`mirror::NOTICE_*`）。
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct MirrorNotice {
     #[serde(default)]
@@ -2000,24 +2000,24 @@ impl MirrorNotice {
     }
 }
 
-/// One of a PC's screens (`mirror.displays`).
+/// PC 的一块屏幕（`mirror.displays`）。
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct MirrorDisplay {
-    /// What `MirrorStart::display` names it by; stable while the PC's screens stay as they are.
+    /// `MirrorStart::display` 用它来命名；在 PC 屏幕不变期间保持稳定。
     pub id: u32,
-    /// Its size in pixels.
+    /// 像素尺寸。
     pub width: u32,
     pub height: u32,
-    /// The PC's main screen.
+    /// PC 的主屏幕。
     #[serde(default)]
     pub primary: bool,
-    /// A small monitor snapshot when the requester asks for previews.
+    /// 请求方要求预览时附带的小尺寸监视器快照。
     #[serde(default, with = "serde_bytes", skip_serializing_if = "Vec::is_empty")]
     pub preview: Vec<u8>,
 }
 
-/// Answer to `mirror.displays` (an empty body asks): the PC's screens, the
-/// main one first.
+/// 对 `mirror.displays` 的应答（空消息体表示请求）：PC 的屏幕，
+/// 主屏幕在前。
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub struct MirrorDisplays {
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
@@ -2039,7 +2039,7 @@ impl MirrorDisplays {
     }
 }
 
-/// A selectable window on a paired PC.
+/// 已配对 PC 上可选择的一个窗口。
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct MirrorWindow {
     pub id: String,
@@ -2071,14 +2071,14 @@ impl MirrorWindows {
     }
 }
 
-/// Body of `mirror.resize`: resize an app window's display (`session != 0`).
+/// `mirror.resize` 的消息体：调整应用窗口显示器的大小（`session != 0`）。
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 pub struct MirrorResize {
     pub session: u32,
     pub width: u32,
     pub height: u32,
-    /// How big the app draws, in percent of the display's usual density
-    /// (100 from PCs that don't say; phones from before this ignore it).
+    /// 应用绘制的尺寸，为显示器常规密度的百分比
+    /// （不提供时为 100；此前版本的手机忽略它）。
     #[serde(default = "MirrorResize::usual_zoom")]
     pub zoom: u32,
 }
@@ -2098,25 +2098,25 @@ impl MirrorResize {
     }
 }
 
-/// An app a PC can open in a window (in a `mirror.apps` answer).
+/// 可在窗口中打开的 PC 应用（位于 `mirror.apps` 应答中）。
 #[derive(Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct PhoneApp {
-    /// Package name.
+    /// 包名。
     pub pkg: String,
     pub label: String,
-    /// A small icon (PNG), at most [`mirror::MAX_ICON_BYTES`].
+    /// 小图标（PNG），至多 [`mirror::MAX_ICON_BYTES`]。
     #[serde(default, skip_serializing_if = "Option::is_none", with = "serde_bytes")]
     pub icon: Option<Vec<u8>>,
-    /// Android user profile owning this app (`None` for the main user `0`;
-    /// `Some(u)` with `1..=mirror::MAX_APP_USER` for cloned/twin/work profiles).
+    /// 拥有此应用的 Android 用户配置（主用户 `0` 为 `None`；
+    /// 克隆/双开/工作配置为 `1..=mirror::MAX_APP_USER` 的 `Some(u)`）。
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub user_id: Option<u32>,
-    /// Kind of secondary Android profile owning this app (`"work"` or `"clone"`),
-    /// or `None` for main-user apps.
+    /// 拥有此应用的次级 Android 配置类型（`"work"` 或 `"clone"`），
+    /// 主用户应用为 `None`。
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub profile_kind: Option<String>,
-    /// Turned off on the phone: it can't open, only be turned on again. Only
-    /// in answers to a PC that asked for them (`AppsQuery::off`, #762).
+    /// 在手机上已停用：它无法打开，只能被重新启用。仅出现在
+    /// 向请求方（`AppsQuery::off`，#762）提供的应答中。
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub off: bool,
 }
@@ -2133,7 +2133,7 @@ impl std::fmt::Debug for PhoneApp {
     }
 }
 
-/// Body of `mirror.apps.uninstall`: the app to remove from the phone.
+/// `mirror.apps.uninstall` 的消息体：要从手机上移除的应用。
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct AppUninstall {
     pub pkg: String,
@@ -2145,8 +2145,8 @@ impl AppUninstall {
     }
 }
 
-/// Body of `mirror.apps.manage`: one action (one of [`app_manage::ACTIONS`])
-/// on one of the phone's apps, for its main user.
+/// `mirror.apps.manage` 的消息体：对手机某个应用（主用户）
+/// 执行一个动作（[`app_manage::ACTIONS`] 之一）。
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct AppManage {
     pub pkg: String,
@@ -2154,9 +2154,9 @@ pub struct AppManage {
 }
 
 impl AppManage {
-    /// A real package name. An action this version doesn't know is still a
-    /// valid message: the phone answers it `UNSUPPORTED`, so newer PCs can
-    /// ask older phones.
+    /// 真实的包名。本版本不认识的动作仍是合法消息：
+    /// 手机回答 `UNSUPPORTED`，这样较新的 PC 也能
+    /// 向较旧的手机发起请求。
     pub fn is_valid(&self) -> bool {
         is_package_name(&self.pkg)
             && !self.action.is_empty()
@@ -2168,33 +2168,33 @@ impl AppManage {
     }
 }
 
-/// Body of a `mirror.apps` request. PCs before 0.1.7 send none, which reads
-/// as all defaults; phones before it ignore it.
+/// `mirror.apps` 请求的消息体。0.1.7 之前的 PC 不发它，按全部
+/// 使用默认值处理；此前版本的手机忽略它。
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
 pub struct AppsQuery {
-    /// Also list the apps turned off on the phone (`PhoneApp::off`), for a
-    /// PC that can turn them on again. Only phones offering
-    /// [`mirror::APP_MANAGE`] do.
+    /// 同时列出手机上已停用的应用（`PhoneApp::off`），供
+    /// 能重新启用它们的 PC 使用。只有声明了
+    /// [`mirror::APP_MANAGE`] 的手机才会这样做。
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub off: bool,
 }
 
-/// Body of a `mirror.apps` answer: the phone's apps, by name.
+/// `mirror.apps` 应答的消息体：手机的应用，按名称排序。
 #[derive(Debug, Clone, PartialEq, Eq, Default, Serialize, Deserialize)]
 pub struct PhoneApps {
     pub apps: Vec<PhoneApp>,
 }
 
-/// Body of `mirror.input`: the PC's mouse, keyboard, and gamepad on the mirrored
-/// screen. Positions are fractions of the screen (0 at the left or top, 1
-/// at the right or bottom), so they hold at any size.
+/// `mirror.input` 的消息体：PC 在镜像屏幕上的鼠标、键盘和手柄。
+/// 位置是屏幕的分数（0 在左或上，1
+/// 在右或下），因此在任何尺寸下都成立。
 #[derive(Clone, PartialEq, Serialize, Deserialize)]
 #[serde(tag = "type", rename_all = "lowercase")]
 pub enum MirrorInput {
-    /// A finger: down, moved, up (the phone turns these into taps, long
-    /// presses and swipes). `pointer` says which finger, for several at once
-    /// (#739): 0, the one there always was, unless the phone offers
-    /// [`mirror::TOUCH_MULTI`]. Phones before it read every touch as finger 0.
+    /// 一根手指：按下、移动、抬起（手机会把它们变成点击、长按
+    /// 和滑动）。`pointer` 表示是哪根手指，用于多指同时操作
+    /// （#739）：除非手机声明了
+    /// [`mirror::TOUCH_MULTI`]，否则默认是 0。此前版本的手机把每次触摸都当作手指 0。
     Touch {
         action: TouchAction,
         x: f32,
@@ -2202,13 +2202,13 @@ pub enum MirrorInput {
         #[serde(default, skip_serializing_if = "is_first_finger")]
         pointer: u8,
     },
-    /// The mouse wheel at a point, in notches (positive: down / right).
+    /// 某点处的鼠标滚轮，单位是格（正数：向下/向右）。
     Scroll { x: f32, y: f32, dx: f32, dy: f32 },
-    /// A key with no text: one of [`mirror_keys`].
+    /// 没有文本的按键：取自 [`mirror_keys`]。
     Key { key: String },
-    /// Typed text, into what has the focus.
+    /// 键入的文本，输入到当前焦点处。
     Text { text: String },
-    /// Gamepad controller state (XInput-style buttons bitmask, stick axes, and triggers).
+    /// 手柄控制器状态（XInput 风格按键位掩码、摇杆轴和扳机）。
     Gamepad {
         buttons: u16,
         lx: i16,
@@ -2232,7 +2232,7 @@ pub enum TouchAction {
     Up,
 }
 
-/// Keys `mirror.input` can send.
+/// `mirror.input` 可以发送的按键。
 pub mod mirror_keys {
     pub const BACK: &str = "back";
     pub const HOME: &str = "home";
@@ -2248,15 +2248,15 @@ pub mod mirror_keys {
     pub const NOTIFICATIONS: &str = "notifications";
     pub const KEYBOARD_ON: &str = "keyboard_on";
     pub const KEYBOARD_OFF: &str = "keyboard_off";
-    /// Copy, cut and select all in the focused text field (the PC's Ctrl+C,
-    /// Ctrl+X and Ctrl+A). Phones from before these drop them.
+    /// 在焦点文本框中复制、剪切和全选（PC 的 Ctrl+C、
+    /// Ctrl+X 和 Ctrl+A）。此前版本的手机丢弃这些。
     pub const COPY: &str = "copy";
     pub const CUT: &str = "cut";
     pub const SELECT_ALL: &str = "select_all";
-    /// Locks the phone. Phones from before this drop it.
+    /// 锁定手机。此前版本的手机丢弃它。
     pub const LOCK: &str = "lock";
-    /// Presses the focused chat box's Send (the PC's Enter, with "Enter sends
-    /// messages" on). Phones from before this drop it.
+    /// 按下焦点聊天框的“发送”（PC 的 Enter，需开启 "Enter 发送
+    /// 消息"）。此前版本的手机丢弃它。
     pub const SEND: &str = "send";
     pub const ALL: &[&str] = &[
         BACK,
@@ -2281,8 +2281,8 @@ pub mod mirror_keys {
     ];
 }
 
-/// `mirror.input`: the input's fields, and the session when it isn't the
-/// screen (phones that predate sessions ignore it).
+/// `mirror.input`：输入的字段，以及不属于屏幕时的会话
+/// （早于会话机制的手机忽略它）。
 pub fn mirror_input_envelope(
     input: &MirrorInput,
     session: u32,
@@ -2294,7 +2294,7 @@ pub fn mirror_input_envelope(
     Ok(env)
 }
 
-/// Never prints typed text (protocol v0 §11).
+/// 绝不打印键入的文本（协议 v0 §11）。
 impl std::fmt::Debug for MirrorInput {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         match self {
@@ -2334,10 +2334,10 @@ impl MirrorInput {
     }
 }
 
-// ---- The PC's mouse on the phone (`pointer.*`) ----
+// ---- PC 鼠标在手机上（`pointer.*`） ----
 
-/// Which edge of the phone's screen the PC's mouse comes in at, or goes out
-/// of: the one facing the PC.
+/// PC 的鼠标从手机屏幕的哪条边进入，或
+/// 离开哪条边：朝向 PC 的那条边。
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "lowercase")]
 pub enum PointerEdge {
@@ -2345,8 +2345,8 @@ pub enum PointerEdge {
     Right,
 }
 
-/// Body of `pointer.enter` (PC → phone, a request): the PC's mouse went over
-/// the edge of its screen towards the phone, `y` of the way down (0 to 1).
+/// `pointer.enter` 的消息体（PC → 手机，请求）：PC 的鼠标越过
+/// 自己屏幕的边缘朝手机移动，`y` 为沿纵向下移的比例（0 到 1）。
 #[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize)]
 pub struct PointerEnter {
     pub edge: PointerEdge,
@@ -2359,15 +2359,15 @@ impl PointerEnter {
     }
 }
 
-/// The answer to `pointer.enter` (and to `pointer.where`'s size): the screen
-/// as the phone's pointer sees it, in pixels, and how far one count of
-/// `pointer.move` moves it. The PC follows the pointer from these and asks
-/// `pointer.where` only near the edge it leaves by.
+/// 对 `pointer.enter`（以及 `pointer.where` 的尺寸查询）的应答：
+/// 手机指针所见的屏幕，单位为像素，以及
+/// `pointer.move` 每次计数移动多远。PC 据此跟随指针，只在
+/// 它要离开的那条边附近才查询 `pointer.where`。
 #[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize)]
 pub struct PointerScreen {
     pub width: u32,
     pub height: u32,
-    /// Pixels per count.
+    /// 每次计数的像素数。
     pub scale: f32,
 }
 
@@ -2380,9 +2380,9 @@ impl PointerScreen {
     }
 }
 
-/// Body of `pointer.move` (PC → phone): the mouse moved by `dx`, `dy` counts,
-/// with `buttons` held (bits: 1 left, 2 right, 4 middle), and the wheel turned
-/// `wheel` notches (positive: up, as a mouse reports it).
+/// `pointer.move` 的消息体（PC → 手机）：鼠标移动了 `dx`、`dy` 计数，
+/// 同时按住了 `buttons`（位：1 左，2 右，4 中），滚轮转了
+/// `wheel` 格（正数：向上，与鼠标上报一致）。
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 pub struct PointerMove {
     pub dx: i32,
@@ -2394,19 +2394,19 @@ pub struct PointerMove {
 }
 
 impl PointerMove {
-    /// Counts in one move, at most (a fast flick between two sends).
+    /// 单次移动的计数上限（两次发送之间的一次快速滑动）。
     pub const MAX_COUNTS: i32 = 4096;
 
     pub fn is_valid(&self) -> bool {
-        // `unsigned_abs`: `i32::MIN.abs()` overflows (and wraps to itself in release).
+        // `unsigned_abs`：`i32::MIN.abs()` 会溢出（release 下回绕为自身）。
         self.dx.unsigned_abs() <= Self::MAX_COUNTS.unsigned_abs()
             && self.dy.unsigned_abs() <= Self::MAX_COUNTS.unsigned_abs()
             && self.buttons <= 7
     }
 }
 
-/// The answer to `pointer.where` (PC → phone, a request): where the phone's
-/// pointer is, in pixels of [`PointerScreen`].
+/// 对 `pointer.where` 的应答（PC → 手机，请求）：手机的
+/// 指针在哪里，单位为 [`PointerScreen`] 的像素。
 #[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize)]
 pub struct PointerAt {
     pub x: f32,
@@ -2419,20 +2419,20 @@ impl PointerAt {
     }
 }
 
-/// The format of a mirroring stream (a config packet's data, in CBOR).
+/// 镜像流的格式（配置包的数据，CBOR 编码）。
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct MirrorConfig {
-    /// `h264`, `h265`, or `av1`.
+    /// `h264`、`h265` 或 `av1`。
     pub codec: String,
     pub width: u32,
     pub height: u32,
-    /// Which mirroring this stream is (see [`MirrorStart::session`]).
+    /// 这是哪一路镜像流（见 [`MirrorStart::session`]）。
     #[serde(default)]
     pub session: u32,
-    /// A PC sharing its screen: which of its screens this stream shows
-    /// (`MirrorDisplay::id`), so a phone that swiped on past it can tell its
-    /// frames from the next one's. Older PCs leave it out; older phones
-    /// ignore it.
+    /// PC 共享其屏幕时：本流显示的是它的哪块屏幕
+    /// （`MirrorDisplay::id`），这样滑过多个屏幕的手机能区分
+    /// 各流之间的帧。旧版 PC 不发送它；旧版手机
+    /// 忽略它。
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub display: Option<u32>,
 }
@@ -2448,7 +2448,7 @@ impl MirrorConfig {
         ciborium::from_reader(bytes).map_err(|e| crate::ProtocolError::BadMessage(e.to_string()))
     }
 
-    /// A format this version can show: H.264, H.265, or AV1, 1-8192 pixels a side.
+    /// 本版本可展示的格式：H.264、H.265 或 AV1，单边 1-8192 像素。
     pub fn is_valid(&self) -> bool {
         matches!(
             self.codec.as_str(),
@@ -2458,13 +2458,13 @@ impl MirrorConfig {
     }
 }
 
-/// The format of a mirrored phone's sound (an audio stream's config
-/// packet, in CBOR).
+/// 被镜像手机的声音的格式（音频流的配置包，
+/// CBOR 编码）。
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct MirrorAudioConfig {
-    /// `pcm_s16le`.
+    /// `pcm_s16le`。
     pub codec: String,
-    /// Samples per second.
+    /// 每秒采样数。
     pub rate: u32,
     pub channels: u8,
 }
@@ -2480,38 +2480,38 @@ impl MirrorAudioConfig {
         ciborium::from_reader(bytes).map_err(|e| crate::ProtocolError::BadMessage(e.to_string()))
     }
 
-    /// A format this version can play: PCM, 8-96 kHz, mono or stereo.
+    /// 本版本可播放的格式：PCM，8-96 kHz，单声道或立体声。
     pub fn is_valid(&self) -> bool {
         self.codec == mirror::PCM
             && (8_000..=96_000).contains(&self.rate)
             && (1..=2).contains(&self.channels)
     }
 
-    /// Bytes in one sample frame (a sample for each channel).
+    /// 一个采样帧（每个声道一个采样）的字节数。
     pub fn frame_bytes(&self) -> usize {
         2 * usize::from(self.channels)
     }
 }
 
-// ---- Phone as webcam (docs/dev/protocol/webcam.md) ----
+// ---- 手机当摄像头（docs/dev/protocol/webcam.md） ----
 
-/// Phone as microphone (`docs/dev/protocol/mic.md`).
-/// Elevated over USB (`docs/dev/protocol/elevated-usb.md`): a phone without
-/// wireless debugging asks the PC it's plugged into to start its Elevated
-/// helper over USB debugging.
+/// 手机当麦克风（`docs/dev/protocol/mic.md`）。
+/// 经 USB 的 Elevated（`docs/dev/protocol/elevated-usb.md`）：没有
+/// 无线调试的手机请它所插的 PC 经 USB 调试
+/// 启动它的 Elevated 辅助程序。
 pub mod elevated {
-    /// Offered by PCs that can start a USB-connected phone's helper.
+    /// 由能启动 USB 连接手机的辅助程序的 PC 提供。
     pub const USB: &str = "elevated.usb";
-    /// The only package the PC runs anything for.
+    /// PC 只为此包运行任何东西。
     pub const PACKAGE: &str = "app.sglink";
-    /// The helper the PC starts, with `app_process`.
+    /// PC 启动的辅助程序类，用 `app_process` 运行。
     pub const HELPER_CLASS: &str = "app.sglink.android.elevated.InputServer";
-    /// Grants a request may carry, at most.
+    /// 一个请求最多可携带的授权数。
     pub const MAX_GRANTS: usize = 8;
 }
 
-/// Body of `elevated.usb.start`: start the helper from `apk` with `token`,
-/// after running `grants` (each one of the phone's own, see [`is_valid_grant`]).
+/// `elevated.usb.start` 的消息体：用 `token` 从 `apk` 启动辅助程序，
+/// 先执行 `grants`（每一项都是手机自身的，见 [`is_valid_grant`]）。
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct ElevatedUsbStart {
     pub apk: String,
@@ -2530,28 +2530,28 @@ impl ElevatedUsbStart {
     }
 }
 
-/// Body of `elevated.usb.ready`: the helper listens on this loopback port.
+/// `elevated.usb.ready` 的消息体：辅助程序在这个回环端口上监听。
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 pub struct ElevatedUsbReady {
     pub port: u16,
 }
 
-/// Characters a path or command the PC passes to the phone's shell may use:
-/// nothing the shell would read as more than a word.
+/// PC 传给手机 shell 的路径或命令可使用的字符：
+/// 不能有 shell 会理解成不止一个词的字符。
 fn is_shell_word(s: &str) -> bool {
     !s.is_empty()
         && s.bytes()
             .all(|b| b.is_ascii_alphanumeric() || b"._/=~+-:".contains(&b))
 }
 
-/// The app's own installed APK: `/data/app/<package>-<random>/base.apk`, or
-/// since Android 11 `/data/app/~~<random>/<package>-<random>/base.apk`. Android
-/// names the folder after the package, and package names never contain `-`, so
-/// the folder's name up to its first `-` is the package. That has to be
-/// SgLink's own ([`is_own_package`]): another app whose name merely contains
-/// it (`com.x.app.sglink.y`) would otherwise get its code run as the shell.
-/// The path becomes `CLASSPATH`, which `:` splits into several entries, so it
-/// may not hold one (Android's folder names never do).
+/// 应用自身安装的 APK：`/data/app/<package>-<random>/base.apk`，或
+/// Android 11 起的 `/data/app/~~<random>/<package>-<random>/base.apk`。Android
+/// 按包名给目录命名，而包名从不会含 `-`，因此
+/// 目录名到第一个 `-` 为止就是包名。它必须是
+/// SgLink 自己的包（[`is_own_package`]）：否则名字只是包含它的另一个应用
+/// （`com.x.app.sglink.y`）的代码就会被当作 shell 执行。
+/// 该路径会成为 `CLASSPATH`，而 `:` 会把它拆成多个条目，因此
+/// 其中不能含冒号（Android 的目录名从不含）。
 pub fn is_valid_app_apk(apk: &str) -> bool {
     if apk.len() > 512 || apk.contains("..") || apk.contains(':') || !is_shell_word(apk) {
         return false;
@@ -2572,16 +2572,16 @@ pub fn is_valid_app_apk(apk: &str) -> bool {
         .is_some_and(|(package, random)| is_own_package(package) && !random.is_empty())
 }
 
-/// SgLink's package. Debug builds of the PC app also accept its local
-/// test build (`app.sglink.dev`, the `applicationIdSuffix` of a
-/// side-by-side build); release builds accept no other package.
+/// SgLink 的包名。PC 应用的 debug 构建还接受其本地
+/// 测试构建（`app.sglink.dev`，并排安装构建的
+/// `applicationIdSuffix`）；release 构建不接受其它包名。
 pub fn is_own_package(p: &str) -> bool {
     p == elevated::PACKAGE
         || (cfg!(debug_assertions) && p.strip_prefix(elevated::PACKAGE) == Some(".dev"))
 }
 
-/// A grant the phone may ask for itself, and nothing else: a permission or
-/// app op for SgLink's own package, or its own notification listener.
+/// 手机可以为自己索取的授权，别的都不行：SgLink 自身包的
+/// 权限或 app op，或它自己的通知监听器。
 pub fn is_valid_grant(grant: &str) -> bool {
     let words: Vec<&str> = grant.split(' ').collect();
     if !words.iter().all(|w| is_shell_word(w)) {
@@ -2601,30 +2601,30 @@ pub fn is_valid_grant(grant: &str) -> bool {
 }
 
 pub mod mic {
-    /// Offered by phones that stream their microphone.
+    /// 由流式发送其麦克风的手机提供。
     pub const STREAM: &str = "mic.stream";
-    /// Offered by PCs that take a phone's microphone.
+    /// 由接收手机麦克风的 PC 提供。
     pub const LISTEN: &str = "mic.listen";
     pub const SERVICE: &str = "mic";
     pub const OP_PCM: &str = "pcm";
     pub const VERSION: u32 = 1;
-    /// Stream reset code: the microphone stopped.
+    /// 流重置码：麦克风已停止。
     pub const STOPPED: u32 = 13;
 }
 
 pub mod webcam {
-    /// Offered by phones that stream their camera as a webcam.
+    /// 由把摄像头作为摄像头流发送的手机提供。
     pub const STREAM: &str = "camera.stream";
-    /// Offered by PCs that receive and decode a phone's webcam stream.
+    /// 由接收并解码手机摄像头流的 PC 提供。
     pub const VIRTUAL: &str = "camera.virtual";
-    /// Receiver can decode HEVC webcam streams. Absence means H.264 only.
+    /// 接收方可以解码 HEVC 摄像头流。缺省表示只支持 H.264。
     pub const HEVC: &str = "camera.virtual.hevc";
-    /// Offered by PCs where the Windows virtual camera COM add-on is registered.
+    /// 由已注册 Windows 虚拟摄像头 COM 插件的 PC 提供。
     pub const ADDON_VCAM: &str = "addon.vcam";
     pub const SERVICE: &str = "webcam";
     pub const OP_VIDEO: &str = "video";
     pub const VERSION: u32 = 1;
-    /// Stream reset code: webcam stopped.
+    /// 流重置码：摄像头已停止。
     pub const STOPPED: u32 = 12;
     pub const H264: &str = "h264";
     pub const H265: &str = "h265";
@@ -2644,21 +2644,21 @@ fn default_webcam_bitrate() -> u32 {
     6_000_000
 }
 
-/// Body of `webcam.start`: ask a paired phone to stream its camera (or update
-/// camera/resolution while already streaming).
+/// `webcam.start` 的消息体：请已配对的手机流式发送摄像头画面（或
+/// 在已发送时更新摄像头/分辨率）。
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct WebcamStart {
-    /// `"back"` or `"front"`.
+    /// `"back"` 或 `"front"`。
     #[serde(default = "default_webcam_camera")]
     pub camera: String,
-    /// Requested frame width in pixels (e.g. 1280, 1920, 3840).
+    /// 请求的帧宽（像素，如 1280、1920、3840）。
     pub width: u32,
-    /// Requested frame height in pixels (e.g. 720, 1080, 2160).
+    /// 请求的帧高（像素，如 720、1080、2160）。
     pub height: u32,
-    /// Target frames per second (`1..=60`).
+    /// 目标帧率（`1..=60`）。
     #[serde(default = "default_webcam_fps")]
     pub fps: u32,
-    /// Target bitrate in bits per second (`100_000..=50_000_000`).
+    /// 目标比特率（每秒比特，`100_000..=50_000_000`）。
     #[serde(default = "default_webcam_bitrate")]
     pub bitrate: u32,
 }
@@ -2685,22 +2685,22 @@ impl WebcamStart {
     }
 }
 
-/// The format of a webcam stream (a `PacketKind::Config` packet's payload, in CBOR).
+/// 摄像头流的格式（`PacketKind::Config` 包的 payload，CBOR 编码）。
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct WebcamConfig {
-    /// `"h264"` or `"h265"` (only when the receiver advertises webcam::HEVC).
+    /// `"h264"` 或 `"h265"`（仅当接收方声明了 webcam::HEVC 时）。
     pub codec: String,
     pub width: u32,
     pub height: u32,
-    /// `"back"` or `"front"`.
+    /// `"back"` 或 `"front"`。
     #[serde(default = "default_webcam_camera")]
     pub camera: String,
-    /// Frames per second.
+    /// 每秒帧数。
     #[serde(default = "default_webcam_fps")]
     pub fps: u32,
-    /// The highest resolution the camera in use can stream, by its short
-    /// side: 2160 when it can do 4K, else 1080. Phones before 0.1.5 don't
-    /// say, and fall back to 1080p themselves when asked for 4K it can't do.
+    /// 所用摄像头能流式发送的最高分辨率（按其短边）：能 4K 时为
+    /// 2160，否则 1080。0.1.5 之前的手机不说这个，
+    /// 被要求 4K 而做不到时会自行回退到 1080p。
     #[serde(default = "default_webcam_max_height")]
     pub max_height: u32,
 }
@@ -2729,47 +2729,47 @@ impl WebcamConfig {
     }
 }
 
-// ---- Continuity Camera (docs/dev/protocol/v0.md §Continuity Camera) ----
+// ---- 连续互通相机（docs/dev/protocol/v0.md §Continuity Camera） ----
 
 pub mod continuity_camera {
-    /// Offered by phones that can capture a still photo or scan a document on request.
+    /// 由可按请求拍摄静态照片或扫描文档的手机提供。
     pub const CAPTURE: &str = "camera.capture";
-    /// Offered by PCs that can request and receive Continuity Camera captures.
+    /// 由可请求并接收连续互通相机拍摄结果的 PC 提供。
     pub const RECEIVE: &str = "camera.continuity";
 
-    /// The `stream` header's `svc` for a Continuity Camera result upload.
+    /// 连续互通相机结果上传的 `stream` 头 `svc`。
     pub const SERVICE: &str = "camera";
-    /// The `stream` header's `op` for sending a captured photo or scanned document.
+    /// 发送拍摄的照片或扫描文档的 `stream` 头 `op`。
     pub const OP_RESULT: &str = "result";
     pub const VERSION: u32 = 1;
 
-    /// Stream frame type sent before the raw image bytes on a `camera` / `result` stream.
+    /// 在 `camera` / `result` 流上、原始图像字节之前发送的流帧类型。
     pub const RESULT_META: &str = "camera.capture.meta";
 
-    /// Capture mode string values.
+    /// 拍摄模式的字符串取值。
     pub const MODE_PHOTO: &str = "photo";
     pub const MODE_SCAN: &str = "scan";
 
-    /// Maximum image payload size for a Continuity Camera capture (32 MiB).
+    /// 连续互通相机拍摄的最大图像 payload 大小（32 MiB）。
     pub const MAX_IMAGE_BYTES: u64 = 32 * 1024 * 1024;
-    /// Maximum length of a request ID in bytes.
+    /// 请求 ID 的最大字节长度。
     pub const MAX_ID_BYTES: usize = 64;
-    /// Maximum length of a file name in bytes.
+    /// 文件名的最大字节长度。
     pub const MAX_NAME_BYTES: usize = 255;
 }
 
-/// Mode requested for a Continuity Camera capture.
+/// 连续互通相机拍摄请求的模式。
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "lowercase")]
 pub enum CameraCaptureMode {
-    /// Capture a single high-resolution photo.
+    /// 拍摄一张高分辨率照片。
     Photo,
-    /// Capture and perspective-crop / contrast-enhance a document scan.
+    /// 拍摄并做透视校正/对比度增强的文档扫描。
     Scan,
 }
 
 impl CameraCaptureMode {
-    /// Wire/display string (`"photo"` or `"scan"`).
+    /// 线格式/显示用的字符串（`"photo"` 或 `"scan"`）。
     #[must_use]
     pub const fn as_str(self) -> &'static str {
         match self {
@@ -2778,7 +2778,7 @@ impl CameraCaptureMode {
         }
     }
 
-    /// Parses `"photo"` or `"scan"` (case-insensitive).
+    /// 解析 `"photo"` 或 `"scan"`（不区分大小写）。
     #[must_use]
     pub fn parse(raw: &str) -> Option<Self> {
         match raw.trim().to_ascii_lowercase().as_str() {
@@ -2789,20 +2789,20 @@ impl CameraCaptureMode {
     }
 }
 
-/// `camera.capture.request`: PC asks a paired phone to open its camera UI and capture a photo or scan.
+/// `camera.capture.request`：PC 请已配对的手机打开相机界面并拍摄照片或扫描。
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct CameraCaptureRequest {
     pub request_id: String,
     pub mode: CameraCaptureMode,
 }
 
-/// `camera.capture.ok`: Phone acknowledges that the capture UI was launched.
+/// `camera.capture.ok`：手机确认拍摄界面已启动。
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct CameraCaptureOk {
     pub request_id: String,
 }
 
-/// `camera.capture.cancel`: Either side cancels an in-flight capture request.
+/// `camera.capture.cancel`：任一侧取消进行中的拍摄请求。
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct CameraCaptureCancel {
     pub request_id: String,
@@ -2810,13 +2810,13 @@ pub struct CameraCaptureCancel {
     pub reason: Option<String>,
 }
 
-/// `camera.capture.meta`: Header frame sent on a `camera` / `result` stream before the raw image bytes.
+/// `camera.capture.meta`：在 `camera` / `result` 流上、原始图像字节之前发送的头帧。
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct CameraCaptureResultMeta {
     pub request_id: String,
     pub mode: CameraCaptureMode,
     pub file_name: String,
-    /// `"image/jpeg"` or `"image/png"`.
+    /// `"image/jpeg"` 或 `"image/png"`。
     pub mime: String,
     pub size: u64,
     #[serde(default)]
@@ -2825,77 +2825,77 @@ pub struct CameraCaptureResultMeta {
     pub height: u32,
 }
 
-// ---- Messages (docs/dev/protocol/sms.md) ----
+// ---- 消息（docs/dev/protocol/sms.md） ----
 
 pub mod sms {
-    /// Offered by phones that share their text messages.
+    /// 由共享其短信的手机提供。
     pub const READ: &str = "sms.read";
-    /// Offered by phones that send texts when a PC asks.
+    /// 由可按 PC 请求发送短信的手机提供。
     pub const SEND: &str = "sms.send";
-    /// Offered by PCs that show text messages.
+    /// 由展示短信的 PC 提供。
     pub const SHOW: &str = "sms.show";
-    /// Offered by phones that list the SIMs they text from (`sms.sims`) and
-    /// send on the one a PC picks (`sms.send`'s `sim`).
+    /// 由列出其发短信所用 SIM（`sms.sims`）并在 PC 所选那张上
+    /// 发送（`sms.send` 的 `sim`）的手机提供。
     pub const SIMS: &str = "sms.sims";
-    /// Offered by phones that mark a conversation's texts read in the phone's
-    /// own messages when a PC asks (`sms.mark_read`).
+    /// 由按 PC 请求（`sms.mark_read`）在手机本身的短信里把会话的
+    /// 文本标记为已读的手机提供。
     pub const MARK_READ: &str = "sms.mark_read";
-    /// Offered by phones that send one group text (MMS) to several numbers
-    /// when `sms.send` asks with `group` (#720). Phones without it send a
-    /// separate text to each number.
+    /// 由在 `sms.send` 带 `group` 请求时（#720）向多个号码发送
+    /// 一条群发短信（MMS）的手机提供。不支持的手机会
+    /// 分别向每个号码各发一条。
     pub const GROUP: &str = "sms.group";
-    /// Offered by phones that mark a conversation's latest received text
-    /// unread in the phone's own messages when a PC asks (`sms.mark_unread`).
+    /// 由按 PC 请求（`sms.mark_unread`）在手机本身的短信里把会话最新
+    /// 收到的文本标记为未读的手机提供。
     pub const MARK_UNREAD: &str = "sms.mark_unread";
-    /// Offered by phones that delete a conversation or messages from the
-    /// phone's own messages when a PC asks (`sms.delete`).
+    /// 由按 PC 请求（`sms.delete`）从手机本身的短信里删除会话或
+    /// 消息的手机提供。
     pub const DELETE: &str = "sms.delete";
-    /// Most messages one `sms.delete` names.
+    /// 一条 `sms.delete` 最多指定的消息数。
     pub const MAX_DELETE: usize = 100;
-    /// Most conversations or messages in one answer.
+    /// 一条应答中会话或消息的最大数量。
     pub const MAX_PAGE: u32 = 100;
-    /// A text sent from a PC: at most this many bytes.
+    /// 从 PC 发送的一条文本的最大字节数。
     pub const MAX_SEND_BYTES: usize = 8 * 1024;
-    /// At most this many recipients.
+    /// 最多收件人数。
     pub const MAX_RECIPIENTS: usize = 20;
-    /// A picture in a message, fetched with `sms.part`: at most this many bytes.
+    /// 消息中的图片，用 `sms.part` 获取，最大字节数。
     pub const MAX_PART_BYTES: usize = 900 * 1024;
-    /// Most image attachments in one `sms.send` message.
+    /// 一条 `sms.send` 消息中最多图片附件数。
     pub const MAX_ATTACHMENTS: usize = 1;
-    /// An image sent with `sms.send` (MMS): at most this many bytes.
+    /// 随 `sms.send` 发送的图片（MMS）的最大字节数。
     pub const MAX_ATTACHMENT_BYTES: usize = MAX_PART_BYTES;
-    /// A contact's photo with a conversation: a JPEG of at most this many bytes.
+    /// 会话的联系人照片：至多这么多字节的 JPEG。
     pub const MAX_PHOTO_BYTES: usize = 16 * 1024;
 }
 
-/// A conversation, as `sms.threads` lists it.
+/// 一个会话，`sms.threads` 列出它的样子。
 #[derive(Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct SmsThread {
     pub id: String,
-    /// The other people's numbers (more than one: a group).
+    /// 对方的号码（多于一个：群组）。
     pub addresses: Vec<String>,
-    /// Their contact names, in the same order (empty when not a contact).
+    /// 对应的联系人姓名，顺序相同（不是联系人时为空）。
     #[serde(default)]
     pub names: Vec<String>,
-    /// The latest message's text (or a description, like "Photo").
+    /// 最新一条消息的文本（或描述，如 "Photo"）。
     #[serde(default)]
     pub snippet: String,
-    /// The latest message, in Unix milliseconds.
+    /// 最新一条消息的时间，Unix 毫秒。
     pub date: i64,
-    /// Unread messages.
+    /// 未读消息数。
     #[serde(default)]
     pub unread: u32,
-    /// Of the unread, the new ones the phone hasn't shown as seen yet (those with a
-    /// notification, as against a conversation that is only left unread). Missing from a
-    /// phone that doesn't tell them apart: every unread one counts then.
+    /// 未读中，手机尚未标记为已见的那些（即有通知的，
+    /// 而不是只是被留作未读的会话）。不区分二者的手机
+    /// 不发送此字段：此时每个未读都算。
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub fresh: Option<u32>,
-    /// The contact's photo (one-person conversations), a JPEG.
+    /// 联系人的照片（单人会话），JPEG。
     #[serde(default, skip_serializing_if = "Option::is_none", with = "serde_bytes")]
     pub photo: Option<Vec<u8>>,
 }
 
-/// Never prints numbers, names or text (protocol v0 §11).
+/// 绝不打印号码、姓名或文本（协议 v0 §11）。
 impl std::fmt::Debug for SmsThread {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         f.debug_struct("SmsThread")
@@ -2906,43 +2906,43 @@ impl std::fmt::Debug for SmsThread {
     }
 }
 
-/// A picture (or other attachment) in a message.
+/// 消息中的一张图片（或其它附件）。
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct SmsPart {
-    /// Fetched with `sms.part`.
+    /// 用 `sms.part` 获取。
     pub id: String,
     pub mime: String,
     #[serde(default)]
     pub size: u64,
 }
 
-/// A message in a conversation.
+/// 会话中的一条消息。
 #[derive(Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct SmsMessage {
     pub id: String,
     pub thread: String,
-    /// Who sent it (incoming), or the recipient (sent).
+    /// 谁发的（收到的），或收件人（发出的）。
     #[serde(default)]
     pub address: String,
     #[serde(default)]
     pub body: String,
-    /// Unix milliseconds.
+    /// Unix 毫秒。
     pub date: i64,
-    /// Sent from this phone (false: received).
+    /// 从此手机发出（false：收到）。
     #[serde(default)]
     pub outgoing: bool,
-    /// For sent messages: `sent`, `pending` or `failed`.
+    /// 对发出的消息：`sent`、`pending` 或 `failed`。
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub status: Option<String>,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub parts: Vec<SmsPart>,
-    /// The SIM it came in on or went out from (an id from `sms.sims`), when
-    /// the phone knows.
+    /// 它通过哪张 SIM 收发（取自 `sms.sims` 的 id），
+    /// 手机知道时给出。
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub sim: Option<String>,
 }
 
-/// Never prints numbers or text (protocol v0 §11).
+/// 绝不打印号码或文本（协议 v0 §11）。
 impl std::fmt::Debug for SmsMessage {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         f.debug_struct("SmsMessage")
@@ -2954,20 +2954,20 @@ impl std::fmt::Debug for SmsMessage {
     }
 }
 
-/// Body of `sms.threads`: the latest conversations, newest first.
+/// `sms.threads` 的消息体：最近的会话，最新的在前。
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct SmsThreadsGet {
     pub limit: u32,
 }
 
-/// Answer to `sms.threads`.
+/// 对 `sms.threads` 的应答。
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct SmsThreads {
     pub threads: Vec<SmsThread>,
 }
 
-/// Body of `sms.messages`: a conversation's messages before `before`
-/// (Unix milliseconds; the latest when missing), newest first.
+/// `sms.messages` 的消息体：`before` 之前的会话消息
+/// （Unix 毫秒；缺省时取最新），最新的在前。
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct SmsMessagesGet {
     pub thread: String,
@@ -2976,16 +2976,16 @@ pub struct SmsMessagesGet {
     pub limit: u32,
 }
 
-/// Answer to `sms.messages`.
+/// 对 `sms.messages` 的应答。
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct SmsMessages {
     pub messages: Vec<SmsMessage>,
 }
 
-/// An image attachment sent with `sms.send` (MMS).
+/// 随 `sms.send` 发送的图片附件（MMS）。
 #[derive(Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct SmsAttachment {
-    /// `"image/jpeg"` or `"image/png"`.
+    /// `"image/jpeg"` 或 `"image/png"`。
     pub mime: String,
     #[serde(with = "serde_bytes")]
     pub data: Vec<u8>,
@@ -3021,27 +3021,27 @@ impl SmsAttachment {
     }
 }
 
-/// Body of `sms.send`.
+/// `sms.send` 的消息体。
 #[derive(Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct SmsSend {
     pub to: Vec<String>,
     #[serde(default)]
     pub body: String,
-    /// Optional image attachment(s) to send as MMS.
+    /// 可选的一个或多个图片附件，作为 MMS 发送。
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub attachments: Vec<SmsAttachment>,
-    /// The SIM to send on (an id from `sms.sims`); the phone's default when
-    /// missing. Phones from before this send on their default.
+    /// 用哪张 SIM 发送（取自 `sms.sims` 的 id）；缺省时
+    /// 用手机的默认 SIM。此前版本的手机用默认 SIM 发送。
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub sim: Option<String>,
-    /// One group text to everyone in `to` (MMS, so replies go to the group),
-    /// not a text to each (#720). Only to a phone offering `sms.group`: one
-    /// from before it ignores this and texts each number.
+    /// 向 `to` 中所有人发一条群发短信（MMS，因此回复会发到群里），
+    /// 而不是给每人各发一条（#720）。仅发给声明了 `sms.group` 的手机：
+    /// 此前版本的手机忽略它并各发一条。
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub group: bool,
 }
 
-/// Never prints numbers or text (protocol v0 §11).
+/// 绝不打印号码或文本（协议 v0 §11）。
 impl std::fmt::Debug for SmsSend {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         f.debug_struct("SmsSend")
@@ -3066,13 +3066,13 @@ impl SmsSend {
     }
 }
 
-/// Body of `sms.part`: send this attachment.
+/// `sms.part` 的消息体：发送这个附件。
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct SmsPartGet {
     pub id: String,
 }
 
-/// Answer to `sms.part`.
+/// 对 `sms.part` 的应答。
 #[derive(Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct SmsPartData {
     pub mime: String,
@@ -3089,21 +3089,21 @@ impl std::fmt::Debug for SmsPartData {
     }
 }
 
-/// Body of `sms.mark_read`: mark this conversation's received texts read.
+/// `sms.mark_read` 的消息体：把这个会话收到的文本标记为已读。
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct SmsMarkRead {
     pub thread: String,
 }
 
 impl SmsMarkRead {
-    /// A conversation is the phone's number for it: digits only.
+    /// 会话是手机为它分配的号码：只含数字。
     pub fn is_valid(&self) -> bool {
         (1..=18).contains(&self.thread.len()) && self.thread.bytes().all(|b| b.is_ascii_digit())
     }
 }
 
-/// A message's id as `sms.messages` lists it: `sms:` for a text, `mms:` for a
-/// picture message, then its number in digits.
+/// 一条消息的 id，与 `sms.messages` 列出的形式一致：普通短信为
+/// `sms:`，图片消息为 `mms:`，后面是该消息的数字编号。
 fn is_message_id(id: &str) -> bool {
     let digits = id
         .strip_prefix("sms:")
@@ -3112,8 +3112,8 @@ fn is_message_id(id: &str) -> bool {
     (1..=18).contains(&digits.len()) && digits.bytes().all(|b| b.is_ascii_digit())
 }
 
-/// Body of `sms.mark_unread`: mark this conversation's latest received text
-/// unread, or the received text `message` (an id from `sms.messages`) names.
+/// `sms.mark_unread` 的消息体：把这个会话最新收到的文本
+/// 标记为未读，或把 `message`（取自 `sms.messages` 的 id）所指的收到文本标记为未读。
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct SmsMarkUnread {
     pub thread: String,
@@ -3122,7 +3122,7 @@ pub struct SmsMarkUnread {
 }
 
 impl SmsMarkUnread {
-    /// Numbers only: nothing but digits (and `mms:`) reaches the phone's shell.
+    /// 只允许数字：只有数字（以及 `mms:`）才能进入手机的 shell。
     pub fn is_valid(&self) -> bool {
         SmsMarkRead {
             thread: self.thread.clone(),
@@ -3132,26 +3132,26 @@ impl SmsMarkUnread {
     }
 }
 
-/// Body of `sms.delete`: delete a conversation, or only the messages named,
-/// from the phone's own messages. Not undoable.
+/// `sms.delete` 的消息体：从手机本身的短信中删除一个会话，或
+/// 只删除所指的那些消息。不可撤销。
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct SmsDelete {
     pub thread: String,
-    /// Message ids from `sms.messages`; none: the whole conversation.
+    /// 来自 `sms.messages` 的消息 id；为空表示整个会话。
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub messages: Vec<String>,
-    /// For a whole conversation, and required for it: the date (ms) of its newest message the
-    /// PC showed, so a text that arrived since isn't deleted unseen. The phone keeps everything
-    /// dated after the end of that second. Never sent with `messages`.
+    /// 删除整个会话时使用，且此时必填：PC 展示过的最新一条消息的日期
+    /// （毫秒），这样那之后到达的短信不会被不知情地删除。手机会保留
+    /// 该秒结束之后的所有内容。绝不与 `messages` 同时发送。
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub before: Option<i64>,
 }
 
 impl SmsDelete {
-    /// Numbers only, and not a long list: nothing but digits (and `mms:`)
-    /// reaches the phone's shell. A whole conversation always has its
-    /// `before`, so nothing deletes a conversation without a bound; named
-    /// messages never have one.
+    /// 只允许数字，且不是长列表：只有数字（以及 `mms:`）才能
+    /// 进入手机的 shell。整个会话总会带 `before`，
+    /// 因此不会有删除会话却没有边界；指定了消息时
+    /// 则绝不带它。
     pub fn is_valid(&self) -> bool {
         let bounded = if self.messages.is_empty() {
             self.before.is_some_and(|before| before > 0)
@@ -3168,60 +3168,60 @@ impl SmsDelete {
     }
 }
 
-/// Body of `sms.changed`: messages changed in this conversation (or in
-/// any, when missing).
+/// `sms.changed` 的消息体：此会话（或任意会话，
+/// 缺省时）中发生变化的消息。
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct SmsChanged {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub thread: Option<String>,
 }
 
-// ---- Calls (docs/dev/protocol/calls.md) ----
+// ---- 通话（docs/dev/protocol/calls.md） ----
 
 pub mod calls {
-    /// Offered by phones that report their calls.
+    /// 由上报其通话的手机提供。
     pub const STATE: &str = "call.state";
-    /// Offered by phones that answer and decline calls when a PC asks.
+    /// 由可按 PC 请求接听和拒接来电的手机提供。
     pub const CONTROL: &str = "call.control";
-    /// Offered by PCs that show calls.
+    /// 由展示通话的 PC 提供。
     pub const SHOW: &str = "call.show";
-    /// Offered by phones that control a call in progress (mute, speaker,
-    /// hold, keypad) when a PC asks.
+    /// 由可按 PC 请求控制进行中通话（静音、扬声器、
+    /// 保持、拨号盘）的手机提供。
     pub const IN_CALL: &str = "call.incall";
-    /// Offered by phones that list recent calls from the call log.
+    /// 由从通话记录列出最近通话的手机提供。
     pub const LOG: &str = "call.log";
-    /// Offered by phones that place calls (or open the dialer) when a PC asks.
+    /// 由可按 PC 请求拨打电话（或打开拨号盘）的手机提供。
     pub const DIAL: &str = "call.dial";
-    /// Offered by phones that list their SIMs (`call.sims`) and dial on the
-    /// one a PC picks (`call.dial`'s `sim`).
+    /// 由列出其 SIM（`call.sims`）并在 PC 所选那张上拨号
+    /// （`call.dial` 的 `sim`）的手机提供。
     pub const SIMS: &str = "call.sims";
-    /// Offered by phones that carry a call's sound to a PC and the PC's
-    /// microphone into the call (`call.audio.start`).
+    /// 由把通话声音送到 PC、并把 PC 麦克风送入通话的手机
+    /// 提供（`call.audio.start`）。
     pub const AUDIO: &str = "call.audio";
-    /// Stream service of the call's sound; `downlink` goes phone to PC (the
-    /// other party), `uplink` PC to phone (the PC's microphone).
+    /// 通话声音的流服务；`downlink` 为手机到 PC（对方），
+    /// `uplink` 为 PC 到手机（PC 的麦克风）。
     pub const AUDIO_SERVICE: &str = "calls";
     pub const OP_DOWNLINK: &str = "downlink";
     pub const OP_UPLINK: &str = "uplink";
-    /// Offered by phones that play a PC's test sound and send it back, with no
-    /// call (`call.audio.test.start`): a PC's "Test call audio".
+    /// 由播放 PC 的测试声音并回传、不涉及通话的手机提供
+    /// （`call.audio.test.start`）：PC 的“测试通话音频”。
     pub const AUDIO_TEST: &str = "call.audio.test";
-    /// The test's streams: `test-uplink` PC to phone (the PC's microphone),
-    /// `test-downlink` phone to PC (the same sound, sent back).
+    /// 测试的流：`test-uplink` 为 PC 到手机（PC 的麦克风），
+    /// `test-downlink` 为手机到 PC（同一声音的回传）。
     pub const OP_TEST_DOWNLINK: &str = "test-downlink";
     pub const OP_TEST_UPLINK: &str = "test-uplink";
     pub const AUDIO_VERSION: u32 = 1;
-    /// The call's sound: 16 kHz mono 16-bit PCM, both ways.
+    /// 通话声音：16 kHz 单声道 16 位 PCM，双向。
     pub const AUDIO_RATE: u32 = 16_000;
-    /// Stream reset code: the call's sound stopped (or was refused).
+    /// 流重置码：通话声音已停止（或被拒绝）。
     pub const AUDIO_STOPPED: u32 = 14;
-    /// Most SIMs (phone accounts that place calls) in one answer.
+    /// 一条应答中 SIM（可拨打电话的手机账号）的最大数量。
     pub const MAX_SIMS: usize = 8;
-    /// A caller's photo: a JPEG of at most this many bytes.
+    /// 来电者的照片：至多这么多字节的 JPEG。
     pub const MAX_PHOTO_BYTES: usize = 64 * 1024;
-    /// A contact's photo on a call log entry: a JPEG of at most this many bytes.
+    /// 通话记录条目中的联系人照片：至多这么多字节的 JPEG。
     pub const MAX_LOG_PHOTO_BYTES: usize = 16 * 1024;
-    /// Most call log entries in one answer.
+    /// 一条应答中通话记录条目的最大数量。
     pub const MAX_LOG_PAGE: u32 = 100;
     pub const MAX_ID_BYTES: usize = 64;
     pub const MAX_TEXT_BYTES: usize = 256;
@@ -3244,13 +3244,13 @@ pub mod calls {
     pub const EARPIECE: &str = "earpiece";
     pub const HOLD: &str = "hold";
     pub const UNHOLD: &str = "unhold";
-    /// A keypad tone: `digit` is one of `0`-`9`, `*`, `#`.
+    /// 一个拨号盘按键音：`digit` 取 `0`-`9`、`*`、`#` 之一。
     pub const DTMF: &str = "dtmf";
     pub const VOLUME_UP: &str = "volume_up";
     pub const VOLUME_DOWN: &str = "volume_down";
 }
 
-/// A call in progress, as the phone controls it (with `call.incall`).
+/// 进行中的通话，如手机所控制（配合 `call.incall`）。
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
 pub struct CallControls {
     #[serde(default)]
@@ -3259,51 +3259,51 @@ pub struct CallControls {
     pub speaker: bool,
     #[serde(default)]
     pub held: bool,
-    /// The call can be put on hold.
+    /// 可以通话保持。
     #[serde(default)]
     pub can_hold: bool,
 }
 
-/// Body of `call.state`: a call on the phone started ringing, was
-/// answered, or ended.
+/// `call.state` 的消息体：手机上的一个通话开始响铃、被接听
+/// 或已结束。
 #[derive(Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct CallState {
-    /// The phone's ID for this call, the same in each of its messages.
+    /// 手机为此次通话分配的 ID，在它的每条消息中都相同。
     pub id: String,
-    /// `ringing`, `active` or `ended`.
+    /// `ringing`、`active` 或 `ended`。
     pub state: String,
-    /// Incoming (false: the phone's user made the call).
+    /// 来电（false：手机用户拨出的）。
     #[serde(default = "yes")]
     pub incoming: bool,
-    /// The caller's number, when the phone knows it.
+    /// 来电者的号码（手机知道时）。
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub number: Option<String>,
-    /// The contact's name, when the number is a contact.
+    /// 联系人的姓名（号码是联系人时）。
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub name: Option<String>,
-    /// The contact's photo (JPEG), with `ringing` only.
+    /// 联系人的照片（JPEG），仅在 `ringing` 时携带。
     #[serde(default, skip_serializing_if = "Option::is_none", with = "serde_bytes")]
     pub photo: Option<Vec<u8>>,
-    /// With `ended`: it rang and nobody answered.
+    /// 配合 `ended`：响过但无人接听。
     #[serde(default)]
     pub missed: bool,
-    /// With `active`: when it was answered, in Unix milliseconds.
+    /// 配合 `active`：接听时间，Unix 毫秒。
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub since: Option<i64>,
-    /// With `active`, when the phone controls the call: its mute, speaker
-    /// and hold.
+    /// 配合 `active`，手机控制该通话时：它的静音、扬声器
+    /// 和保持。
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub controls: Option<CallControls>,
-    /// The app the call is in (`WhatsApp`, `Signal`...) when it isn't a
-    /// phone call (#434). The phone sends one only when it can answer,
-    /// decline and end it through the app's own buttons; its sound stays on
-    /// the phone, and there's no mute, speaker, hold or keypad.
+    /// 通话所在的应用（`WhatsApp`、`Signal`……），非手机通话时才有
+    /// （#434）。手机只在能通过该应用自己的按钮接听、
+    /// 拒接并结束它时才发送；其声音留在手机上，
+    /// 也没有静音、扬声器、保持或拨号盘。
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub app: Option<String>,
-    /// With `ringing` and a missed `ended`: whether the phone's Do Not
-    /// Disturb keeps this call from ringing there (#1058). `false` when it
-    /// rings through (DND off, or a caller DND lets through). None from a
-    /// phone that doesn't say (0.1.6 and older).
+    /// 配合 `ringing` 与错过的 `ended`：手机的“免打扰”是否
+    /// 阻止此次通话在手机上响铃（#1058）。响铃时为 `false`
+    /// （免打扰关闭，或来电者被免打扰放行）。不说此事的手机
+    /// （0.1.6 及更早）为 None。
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub quiet: Option<bool>,
 }
@@ -3312,7 +3312,7 @@ fn yes() -> bool {
     true
 }
 
-/// Never prints the number, name or photo (protocol v0 §11).
+/// 绝不打印号码、姓名或照片（协议 v0 §11）。
 impl std::fmt::Debug for CallState {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         f.debug_struct("CallState")
@@ -3340,17 +3340,17 @@ impl CallState {
     }
 }
 
-/// Body of `call.action`: answer, decline or silence a ringing call.
+/// `call.action` 的消息体：接听、拒接或静音响铃中的通话。
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct CallAction {
     pub id: String,
     pub action: String,
-    /// With `dtmf`: the key.
+    /// 配合 `dtmf`：那个按键。
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub digit: Option<String>,
 }
 
-/// Whether `digit` is a keypad key (`0`-`9`, `*`, `#`).
+/// `digit` 是否为拨号盘按键（`0`-`9`、`*`、`#`）。
 pub fn is_dtmf_digit(digit: &str) -> bool {
     digit.len() == 1
         && digit
@@ -3358,29 +3358,29 @@ pub fn is_dtmf_digit(digit: &str) -> bool {
             .all(|c| c.is_ascii_digit() || c == '*' || c == '#')
 }
 
-/// One call in the phone's call history (`call.log`).
+/// 手机通话记录中的一次通话（`call.log`）。
 #[derive(Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct CallLogEntry {
     pub id: String,
-    /// Who called, or who was called (empty when withheld).
+    /// 谁来电，或打给谁（隐藏号码时为空）。
     #[serde(default)]
     pub number: String,
-    /// The contact's name, when the number is a contact.
+    /// 联系人的姓名（号码是联系人时）。
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub name: Option<String>,
-    /// `incoming`, `outgoing`, `missed` or `rejected`.
+    /// `incoming`、`outgoing`、`missed` 或 `rejected`。
     pub direction: String,
-    /// When the call started, in Unix milliseconds.
+    /// 通话开始时间，Unix 毫秒。
     pub date: i64,
-    /// Seconds on the call (`0` when missed or not answered).
+    /// 通话秒数（未接或未接听时为 `0`）。
     #[serde(default)]
     pub duration: u32,
-    /// The contact's photo (JPEG, at most 16 KiB).
+    /// 联系人的照片（JPEG，至多 16 KiB）。
     #[serde(default, skip_serializing_if = "Option::is_none", with = "serde_bytes")]
     pub photo: Option<Vec<u8>>,
 }
 
-/// Never prints the number, name or photo (protocol v0 §11).
+/// 绝不打印号码、姓名或照片（协议 v0 §11）。
 impl std::fmt::Debug for CallLogEntry {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         f.debug_struct("CallLogEntry")
@@ -3391,8 +3391,8 @@ impl std::fmt::Debug for CallLogEntry {
     }
 }
 
-/// Body of `call.log`: recent calls before `before` (Unix milliseconds; the
-/// latest when missing), newest first.
+/// `call.log` 的消息体：`before` 之前的最近通话（Unix 毫秒；
+/// 缺省时取最新），最新的在前。
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct CallLogGet {
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -3400,19 +3400,19 @@ pub struct CallLogGet {
     pub limit: u32,
 }
 
-/// Answer to `call.log`.
+/// 对 `call.log` 的应答。
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct CallLog {
     pub entries: Vec<CallLogEntry>,
 }
 
-/// Body of `call.log.changed`.
+/// `call.log.changed` 的消息体。
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub struct CallLogChanged {}
 
-/// Body of `call.dial`: ask the phone to call `number`, on the SIM `sim`
-/// (an `id` from `call.sims`) when given. Phones from before `sim` ignore it
-/// and use their own default.
+/// `call.dial` 的消息体：请手机拨打 `number`，提供 `sim` 时
+/// 用该 SIM（`call.sims` 中的 `id`）。此前版本的手机忽略 `sim`
+/// 并使用自己的默认值。
 #[derive(Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct CallDial {
     pub number: String,
@@ -3420,7 +3420,7 @@ pub struct CallDial {
     pub sim: Option<String>,
 }
 
-/// Never prints the number (protocol v0 §11).
+/// 绝不打印号码（协议 v0 §11）。
 impl std::fmt::Debug for CallDial {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         f.debug_struct("CallDial")
@@ -3439,7 +3439,7 @@ impl CallDial {
     }
 }
 
-/// Body of `call.audio.start`: carry this call's sound to the PC.
+/// `call.audio.start` 的消息体：把此次通话的声音送到 PC。
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct CallAudioStart {
     pub id: String,
@@ -3455,16 +3455,16 @@ fn is_valid_sim_id(id: &str) -> bool {
     !id.is_empty() && id.len() <= calls::MAX_ID_BYTES && !id.chars().any(char::is_control)
 }
 
-/// One way the phone places calls (`call.sims`): a SIM, or a calling app
-/// such as a SIP account. `label` is what Android shows ("SIM 1 · Airtel").
+/// 手机拨打电话的一种方式（`call.sims`）：一张 SIM，或一个通话应用
+/// （如 SIP 账号）。`label` 是 Android 显示的文案（"SIM 1 · Airtel"）。
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct CallSim {
     pub id: String,
     pub label: String,
 }
 
-/// Answer to `call.sims` (an empty body asks): the phone's SIMs, and the
-/// one it uses without asking, if it has one.
+/// 对 `call.sims` 的应答（空消息体表示请求）：手机的 SIM，以及
+/// 不询问时默认使用的那张（若有）。
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub struct CallSims {
     pub sims: Vec<CallSim>,
@@ -3487,54 +3487,54 @@ impl CallSims {
     }
 }
 
-// ---- Contacts (docs/dev/protocol/contacts.md) ----
+// ---- 联系人（docs/dev/protocol/contacts.md） ----
 
 pub mod contacts {
-    /// Offered by phones that share their contacts.
+    /// 由共享其联系人的手机提供。
     pub const READ: &str = "contacts.read";
-    /// Offered by PCs that show contacts.
+    /// 由展示联系人的 PC 提供。
     pub const SHOW: &str = "contacts.show";
-    /// Most contacts in one answer.
+    /// 一条应答中联系人的最大数量。
     pub const MAX_PAGE: u32 = 200;
-    /// A search query: at most this many bytes.
+    /// 搜索词的最大字节数。
     pub const MAX_QUERY_BYTES: usize = 256;
-    /// Most phone numbers on one contact.
+    /// 一个联系人最多电话号码数。
     pub const MAX_NUMBERS: usize = 16;
-    /// A contact's photo: a JPEG of at most this many bytes.
+    /// 联系人的照片：至多这么多字节的 JPEG。
     pub const MAX_PHOTO_BYTES: usize = 16 * 1024;
 }
 
-/// One phone number on a contact.
+/// 联系人上的一个电话号码。
 #[derive(Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct ContactNumber {
     pub number: String,
-    /// Optional type/label, e.g. `"mobile"`, `"home"`, `"work"`.
+    /// 可选的类型/标签，如 `"mobile"`、`"home"`、`"work"`。
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub label: Option<String>,
 }
 
-/// Never prints the number or label (protocol v0 §11).
+/// 绝不打印号码或标签（协议 v0 §11）。
 impl std::fmt::Debug for ContactNumber {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         f.debug_struct("ContactNumber").finish_non_exhaustive()
     }
 }
 
-/// A contact on the phone (`contacts.list`).
+/// 手机上的一个联系人（`contacts.list`）。
 #[derive(Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Contact {
     pub id: String,
     pub name: String,
     pub numbers: Vec<ContactNumber>,
-    /// Favorite / starred on the phone.
+    /// 在手机上标星/收藏。
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub starred: bool,
-    /// Small JPEG thumbnail (at most 16 KiB).
+    /// 小尺寸 JPEG 缩略图（至多 16 KiB）。
     #[serde(default, skip_serializing_if = "Option::is_none", with = "serde_bytes")]
     pub photo: Option<Vec<u8>>,
 }
 
-/// Never prints the name, numbers or photo (protocol v0 §11).
+/// 绝不打印姓名、号码或照片（协议 v0 §11）。
 impl std::fmt::Debug for Contact {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         f.debug_struct("Contact")
@@ -3545,7 +3545,7 @@ impl std::fmt::Debug for Contact {
     }
 }
 
-/// Body of `contacts.list` request.
+/// `contacts.list` 请求的消息体。
 #[derive(Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct ContactsListGet {
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -3559,7 +3559,7 @@ fn is_zero(n: &u32) -> bool {
     *n == 0
 }
 
-/// Never prints the search query (protocol v0 §11).
+/// 绝不打印搜索词（协议 v0 §11）。
 impl std::fmt::Debug for ContactsListGet {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         f.debug_struct("ContactsListGet")
@@ -3570,60 +3570,60 @@ impl std::fmt::Debug for ContactsListGet {
     }
 }
 
-/// Answer to `contacts.list`.
+/// 对 `contacts.list` 的应答。
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct ContactsList {
     pub contacts: Vec<Contact>,
 }
 
-/// Body of `contacts.changed`.
+/// `contacts.changed` 的消息体。
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub struct ContactsChanged {}
 
-// ---- Photos (docs/dev/protocol/photos.md) ----
+// ---- 照片（docs/dev/protocol/photos.md） ----
 
 pub mod photos {
-    /// Offered by phones that announce new photos (and can read them).
+    /// 由会通告新照片（并能读取它们）的手机提供。
     pub const READ: &str = "photos.read";
-    /// Offered by PCs that show announced photos and the phone's gallery.
+    /// 由展示通告的照片与手机相册的 PC 提供。
     pub const SHOW: &str = "photos.show";
-    /// Offered by phones that move photos a PC deletes to the trash only after
-    /// the user confirms on the phone (the Google Play build): `photos.delete`
-    /// then answers `0` at once, and the PC says to look at the phone.
+    /// 由仅在用户在手机上确认之后才把 PC 要删除的照片移到回收站的手机提供
+    /// （Google Play 版本）：此时 `photos.delete` 立刻回答 `0`，
+    /// 由 PC 提示用户去看手机。
     pub const DELETE_ASKS: &str = "photos.delete.ask";
-    /// A photo's ID: at most this many bytes.
+    /// 照片 ID 的最大字节数。
     pub const MAX_ID_BYTES: usize = 64;
-    /// A preview or thumbnail: a JPEG of at most this many bytes.
+    /// 预览或缩略图：至多这么多字节的 JPEG。
     pub const MAX_THUMB_BYTES: usize = 96 * 1024;
-    /// Most items in one `photos.list` answer.
+    /// 一条 `photos.list` 应答中最多条目数。
     pub const MAX_PAGE: u32 = 200;
-    /// Most thumbnails requested in one `photos.thumbs` batch.
+    /// 一次 `photos.thumbs` 批次中最多缩略图数。
     pub const MAX_THUMB_BATCH: usize = 24;
-    /// Most full items requested in one `photos.get` transfer.
+    /// 一次 `photos.get` 传输中最多完整条目数。
     pub const MAX_GET_ITEMS: usize = 200;
-    /// Most formats a `photos.get` lists in `shows`, and the longest one.
+    /// `photos.get` 在 `shows` 中最多列出的格式数，以及单个格式的最大长度。
     pub const MAX_SHOWS: usize = 64;
     pub const MAX_SHOW_BYTES: usize = 16;
 }
 
-/// Body of `photos.new`: a photo or screenshot just appeared on the phone.
+/// `photos.new` 的消息体：手机上刚出现一张照片或截图。
 #[derive(Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct PhotoNew {
-    /// The phone's ID for it; asks for the photo with `photos.get`.
+    /// 手机为它分配的 ID；用 `photos.get` 请求该照片。
     pub id: String,
     pub name: String,
     pub size: u64,
-    /// When it was taken, in Unix seconds.
+    /// 拍摄时间，Unix 秒。
     pub taken: i64,
-    /// A screenshot rather than a photo.
+    /// 是截图而非照片。
     #[serde(default)]
     pub screenshot: bool,
-    /// A small JPEG preview.
+    /// 一张小尺寸 JPEG 预览。
     #[serde(with = "serde_bytes")]
     pub thumb: Vec<u8>,
 }
 
-/// Never prints the name or picture (protocol v0 §11).
+/// 绝不打印名称或图片（协议 v0 §11）。
 impl std::fmt::Debug for PhotoNew {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         f.debug_struct("PhotoNew")
@@ -3643,7 +3643,7 @@ impl PhotoNew {
     }
 }
 
-/// Whether a photo ID is 1-64 printable ASCII characters without path separators or `..`.
+/// 照片 ID 是否为 1-64 个可打印 ASCII 字符，且不含路径分隔符或 `..`。
 pub fn is_valid_photo_id(id: &str) -> bool {
     (1..=photos::MAX_ID_BYTES).contains(&id.len())
         && !id.contains("..")
@@ -3652,21 +3652,21 @@ pub fn is_valid_photo_id(id: &str) -> bool {
             .all(|b| b.is_ascii_graphic() && b != b'/' && b != b'\\')
 }
 
-/// One album on the phone (`photos.albums.list`).
+/// 手机上的一个相册（`photos.albums.list`）。
 #[derive(Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct PhotoAlbum {
-    /// Album bucket identifier on the phone.
+    /// 手机上的相册 bucket 标识。
     pub id: String,
-    /// Display name, e.g. `"Camera"`, `"Screenshots"`.
+    /// 显示名称，如 `"Camera"`、`"Screenshots"`。
     pub name: String,
-    /// Number of photos and videos in the album.
+    /// 相册中的照片与视频数。
     pub count: u32,
-    /// Newest item's ID, for its cover thumbnail.
+    /// 最新条目的 ID，用于封面缩略图。
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub cover: Option<String>,
 }
 
-/// Never prints the album's name (protocol v0 §11).
+/// 绝不打印相册名（协议 v0 §11）。
 impl std::fmt::Debug for PhotoAlbum {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         f.debug_struct("PhotoAlbum")
@@ -3676,29 +3676,29 @@ impl std::fmt::Debug for PhotoAlbum {
     }
 }
 
-/// Body of `photos.albums` request.
+/// `photos.albums` 请求的消息体。
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub struct PhotoAlbumsGet {}
 
-/// Answer to `photos.albums` (`photos.albums.list`).
+/// 对 `photos.albums` 的应答（`photos.albums.list`）。
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub struct PhotoAlbumsList {
     #[serde(default)]
     pub albums: Vec<PhotoAlbum>,
 }
 
-/// Body of `photos.list`: photos and videos on the phone (or in `album`),
-/// newest first, after the item at (`before`, `before_id`) when given (the
-/// last item of the previous page), else from the latest.
+/// `photos.list` 的消息体：手机上的照片与视频（或 `album` 中的），
+/// 最新的在前；提供 (`before`, `before_id`) 时从该条目之后开始
+/// （上一页的最后一条），否则从最新开始。
 #[derive(Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct PhotoListGet {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub album: Option<String>,
-    /// The previous page's last `date` (Unix milliseconds).
+    /// 上一页最后一条的 `date`（Unix 毫秒）。
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub before: Option<i64>,
-    /// The previous page's last `id`, so items sharing its date aren't
-    /// skipped or repeated.
+    /// 上一页最后一条的 `id`，这样与它日期相同的条目不会
+    /// 被跳过或重复。
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub before_id: Option<String>,
     pub limit: u32,
@@ -3715,27 +3715,27 @@ impl std::fmt::Debug for PhotoListGet {
     }
 }
 
-/// One photo or video in `photos.items`.
+/// `photos.items` 中的一张照片或视频。
 #[derive(Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct PhotoItem {
     pub id: String,
     pub name: String,
-    /// When it was taken (Unix milliseconds), or else when it was saved.
+    /// 拍摄时间（Unix 毫秒），否则为保存时间。
     pub date: i64,
     pub size: u64,
     #[serde(default)]
     pub width: u32,
     #[serde(default)]
     pub height: u32,
-    /// Video duration in milliseconds (`None` for photos).
+    /// 视频时长，毫秒（照片为 `None`）。
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub duration: Option<u32>,
-    /// Album bucket identifier.
+    /// 相册 bucket 标识。
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub album: Option<String>,
 }
 
-/// Never prints the file name (protocol v0 §11).
+/// 绝不打印文件名（协议 v0 §11）。
 impl std::fmt::Debug for PhotoItem {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         f.debug_struct("PhotoItem")
@@ -3747,32 +3747,32 @@ impl std::fmt::Debug for PhotoItem {
     }
 }
 
-/// Answer to `photos.list` (`photos.items`).
+/// 对 `photos.list` 的应答（`photos.items`）。
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub struct PhotoItems {
     #[serde(default)]
     pub items: Vec<PhotoItem>,
 }
 
-/// Body of `photos.thumbs`: ask for small JPEG thumbnails for these IDs.
+/// `photos.thumbs` 的消息体：请求这些 ID 的小尺寸 JPEG 缩略图。
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct PhotoThumbsGet {
     pub ids: Vec<String>,
 }
 
-/// Body of `photos.delete`: move these to the phone's trash.
+/// `photos.delete` 的消息体：把这些移到手机的回收站。
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct PhotoDelete {
     pub ids: Vec<String>,
 }
 
-/// Body of `photos.deleted`: how many of them went.
+/// `photos.deleted` 的消息体：移走了多少。
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 pub struct PhotosDeleted {
     pub count: u32,
 }
 
-/// One thumbnail in `photos.thumbs.list`.
+/// `photos.thumbs.list` 中的一张缩略图。
 #[derive(Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct PhotoThumb {
     pub id: String,
@@ -3780,7 +3780,7 @@ pub struct PhotoThumb {
     pub data: Vec<u8>,
 }
 
-/// Never prints thumbnail bytes (protocol v0 §11).
+/// 绝不打印缩略图字节（协议 v0 §11）。
 impl std::fmt::Debug for PhotoThumb {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         f.debug_struct("PhotoThumb")
@@ -3790,31 +3790,31 @@ impl std::fmt::Debug for PhotoThumb {
     }
 }
 
-/// Answer to `photos.thumbs` (`photos.thumbs.list`).
+/// 对 `photos.thumbs` 的应答（`photos.thumbs.list`）。
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub struct PhotoThumbsList {
     #[serde(default)]
     pub thumbs: Vec<PhotoThumb>,
 }
 
-/// Body of `photos.get`: send one (`id`) or several (`ids`) photos or videos.
+/// `photos.get` 的消息体：发送一张（`id`）或几张（`ids`）照片或视频。
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub struct PhotoGet {
     #[serde(default, skip_serializing_if = "String::is_empty")]
     pub id: String,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub ids: Vec<String>,
-    /// Asked to be shown, not kept: the still image formats the asker can
-    /// show, as lowercase file extensions (`jpg`, `png`). A photo in another
-    /// one comes as a JPEG of it, where the phone can make one. Empty (and
-    /// from apps before 0.1.6): the files as they are.
+    /// 用来展示，而非保存：询问方能够展示的静态图片格式，
+    /// 小写文件扩展名（`jpg`、`png`）。其它格式的照片
+    /// 在手机能制作时以 JPEG 形式提供。为空
+    /// （以及 0.1.6 之前版本的应用）：按原样提供文件。
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub shows: Vec<String>,
 }
 
 impl PhotoGet {
-    /// [`shows`](Self::shows) cleaned up: lowercase, without a leading dot,
-    /// short ASCII words only, each once, at most [`photos::MAX_SHOWS`].
+    /// 清理后的 [`shows`](Self::shows)：小写、去掉前导点、
+    /// 仅短 ASCII 词、去重，至多 [`photos::MAX_SHOWS`] 个。
     pub fn shown_formats(&self) -> Vec<String> {
         let mut out: Vec<String> = Vec::new();
         for format in &self.shows {
@@ -3832,7 +3832,7 @@ impl PhotoGet {
         out
     }
 
-    /// Requested item IDs in order: `id` (when set), then `ids`, each once.
+    /// 按顺序请求的条目 ID：先是 `id`（若设置），然后是 `ids`，各一次。
     pub fn requested_ids(&self) -> Vec<String> {
         let mut out: Vec<String> = Vec::with_capacity(self.ids.len() + 1);
         for id in std::iter::once(&self.id).chain(&self.ids) {
@@ -3844,34 +3844,34 @@ impl PhotoGet {
     }
 }
 
-/// Body of `photos.sending`, the answer to `photos.get`: the files
-/// transfer that brings it.
+/// `photos.sending` 的消息体，即对 `photos.get` 的应答：带来
+/// 这些文件的传输。
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct PhotoSending {
     pub transfer: String,
 }
 
-/// Body of `photos.changed`.
+/// `photos.changed` 的消息体。
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub struct PhotosChanged {}
 
-/// Capability: tells and hears of new SgLink builds (`event.update`).
+/// 能力：告知并接收 SgLink 新版本（`event.update`）。
 pub const UPDATE_HINT: &str = "update.hint";
 
-/// Body of `event.update`: a new build of SgLink is out on `channel`.
-/// A device that checks for updates (usually the PC, which is plugged in)
-/// tells its peers, so a phone needn't check on its own. Only a hint: the
-/// receiver checks the channel's feed itself before installing anything.
+/// `event.update` 的消息体：`channel` 上发布了新的 SgLink 构建。
+/// 会检查更新的设备（通常是插着电的 PC）
+/// 告诉它的对端，这样手机无需自己检查。只是提示：
+/// 接收方在安装任何东西之前会自己检查该 channel 的源。
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct UpdateHint {
-    /// `stable` or `nightly`.
+    /// `stable` 或 `nightly`。
     pub channel: String,
     pub version: String,
 }
 
 impl UpdateHint {
-    /// The hint if it's well formed: a known channel, and a short version
-    /// of digits, letters, dots and dashes.
+    /// 如果格式正确则返回该提示：已知的 channel，以及由数字、字母、
+    /// 点和短横线组成的短版本号。
     pub fn sanitized(self) -> Option<Self> {
         let channel_ok = matches!(self.channel.as_str(), "stable" | "nightly");
         let version_ok = !self.version.is_empty()
@@ -3884,16 +3884,16 @@ impl UpdateHint {
     }
 }
 
-/// Body of `link.open`.
+/// `link.open` 的消息体。
 #[derive(Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct LinkOpen {
     pub url: String,
-    /// Optional human-readable title (e.g. the active video's title from the sender's media player).
+    /// 可选的人类可读标题（例如发送方媒体播放器中当前视频的标题）。
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub title: Option<String>,
 }
 
-/// Never prints the link or title (protocol v0 §11).
+/// 绝不打印链接或标题（协议 v0 §11）。
 impl std::fmt::Debug for LinkOpen {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         f.debug_struct("LinkOpen")
@@ -3903,35 +3903,35 @@ impl std::fmt::Debug for LinkOpen {
     }
 }
 
-/// Limits for `task.notify` (`docs/dev/protocol/actions.md`).
+/// `task.notify` 的限制（`docs/dev/protocol/actions.md`）。
 pub mod task_notify {
-    /// Maximum UTF-8 bytes in a task identifier.
+    /// 任务标识的最大 UTF-8 字节数。
     pub const MAX_ID_BYTES: usize = 64;
-    /// Maximum Unicode scalar values in a task title.
+    /// 任务标题的最大 Unicode 标量值数。
     pub const MAX_TITLE_CHARS: usize = 120;
-    /// Maximum concurrent active tasks tracked per Node.
+    /// 每个 Node 跟踪的并发活跃任务上限。
     pub const MAX_ACTIVE: usize = 32;
 }
 
-/// Body of `task.notify`: live or completed PC task status sent to the phone.
+/// `task.notify` 的消息体：发送到手机的实时或已完成的 PC 任务状态。
 #[derive(Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct TaskNotify {
-    /// Stable identifier for this watched task on the sender.
+    /// 发送方上被跟踪任务的稳定标识。
     pub id: String,
-    /// Human-readable task name (e.g. `"cargo build --release"`).
+    /// 人类可读的任务名（如 `"cargo build --release"`）。
     pub title: String,
-    /// `true` while the task is running; `false` when it has finished or been dismissed.
+    /// 任务运行中为 `true`；已结束或被关闭时为 `false`。
     pub active: bool,
-    /// Elapsed wall-clock time in milliseconds since the task started.
+    /// 自任务开始以来的实际耗时（毫秒）。
     #[serde(default)]
     pub elapsed_ms: u64,
-    /// Process exit code when the task has finished (`active == false`).
-    /// When `active == false` and `exit_code == None`, the ongoing notification is dismissed silently.
+    /// 任务结束时的进程退出码（`active == false`）。
+    /// `active == false` 且 `exit_code == None` 时，进行中的通知会被静默关闭。
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub exit_code: Option<i32>,
 }
 
-/// Never prints the task title in logs (protocol v0 §11).
+/// 绝不把任务标题打印到日志（协议 v0 §11）。
 impl std::fmt::Debug for TaskNotify {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         f.debug_struct("TaskNotify")
@@ -3944,7 +3944,7 @@ impl std::fmt::Debug for TaskNotify {
 }
 
 impl TaskNotify {
-    /// Whether `id` and `title` satisfy protocol bounds.
+    /// `id` 与 `title` 是否满足协议边界。
     pub fn is_valid(&self) -> bool {
         let id_ok = (1..=task_notify::MAX_ID_BYTES).contains(&self.id.len())
             && self
@@ -3958,7 +3958,7 @@ impl TaskNotify {
         id_ok && title_ok && (!self.active || self.exit_code.is_none())
     }
 
-    /// Clamps and sanitizes a [`TaskNotify`] within protocol bounds, or returns `None` if invalid.
+    /// 把 [`TaskNotify`] 裁剪并净化到协议边界内；无效时返回 `None`。
     pub fn sanitized(mut self) -> Option<Self> {
         let id: String = self
             .id
@@ -3984,7 +3984,7 @@ impl TaskNotify {
         Some(self)
     }
 
-    /// Formats `elapsed_ms` as `"Took 38s"`, `"Took 4m 12s"`, or `"Took 1h 04m"`.
+    /// 把 `elapsed_ms` 格式化为 `"Took 38s"`、`"Took 4m 12s"` 或 `"Took 1h 04m"`。
     pub fn format_took(elapsed_ms: u64) -> String {
         let total_secs = elapsed_ms / 1000;
         let hours = total_secs / 3600;
@@ -4000,9 +4000,9 @@ impl TaskNotify {
     }
 }
 
-// ---- Files (docs/dev/protocol/files.md) ----
+// ---- 文件（docs/dev/protocol/files.md） ----
 
-/// The files service and its one operation, for stream headers.
+/// 文件服务及其唯一操作，用于流头。
 pub mod files {
     pub const SERVICE: &str = "files";
     pub const OP_SEND: &str = "send";
@@ -4012,34 +4012,34 @@ pub mod files {
     pub const DONE: &str = "files.done";
     pub const RESUME: &str = "files.resume";
     pub const CANCEL: &str = "files.cancel";
-    /// Stream reset code for a cancelled transfer.
+    /// 已取消传输的流重置码。
     pub const CANCELLED: u32 = 10;
-    /// Stream reset code for a manually paused transfer (receiver keeps `.part` files).
+    /// 手动暂停传输的流重置码（接收方保留 `.part` 文件）。
     pub const PAUSED: u32 = 11;
     pub const MAX_FILES: usize = 5000;
     pub const MAX_NAME_BYTES: usize = 255;
-    /// A file's folder: at most this many bytes and this many levels.
+    /// 文件的目录：最大字节数以及最大层级数。
     pub const MAX_FOLDER_BYTES: usize = 1024;
     pub const MAX_FOLDER_DEPTH: usize = 32;
-    /// Offered by PCs that save and convert voice recordings (`docs/dev/protocol/recorder.md`).
+    /// 由保存并转换语音录制的 PC 提供（`docs/dev/protocol/recorder.md`）。
     pub const RECORDER: &str = "recorder";
-    /// Most markers on one voice recording.
+    /// 一段语音录制上的最大标记数。
     pub const MAX_MARKERS: usize = 256;
-    /// Most UTF-8 bytes in a marker's label.
+    /// 标记标签的最大 UTF-8 字节数。
     pub const MAX_MARKER_LABEL_BYTES: usize = 256;
 }
 
-/// A timestamped marker placed during a voice recording (`docs/dev/protocol/recorder.md`).
+/// 语音录制期间放置的带时间戳标记（`docs/dev/protocol/recorder.md`）。
 #[derive(Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct RecordingMarker {
-    /// Elapsed milliseconds from the start of the recording (excluding pauses).
+    /// 距录制开始已过的毫秒数（不含暂停）。
     pub at_ms: u64,
-    /// Optional user label for the marker.
+    /// 标记的可选用户标签。
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub label: Option<String>,
 }
 
-/// Never prints the marker's label (protocol v0 §11).
+/// 绝不打印标记的标签（协议 v0 §11）。
 impl std::fmt::Debug for RecordingMarker {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         f.debug_struct("RecordingMarker")
@@ -4059,21 +4059,21 @@ impl RecordingMarker {
     }
 }
 
-/// One file of an offer.
+/// 一次提供中的一个文件。
 #[derive(Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct FileEntry {
     pub name: String,
     pub size: u64,
-    /// The folder the file is in when a folder is sent: `/`-separated
-    /// names, starting with the sent folder's own (`Trip/Day 1`).
+    /// 发送文件夹时文件所在的目录：以 `/` 分隔的
+    /// 名称，以所发文件夹自身的名字开头（`Trip/Day 1`）。
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub folder: Option<String>,
-    /// Optional lowercase 64-character hex BLAKE3 digest of the file's full bytes.
+    /// 可选的小写 64 字符十六进制 BLAKE3 摘要，覆盖文件完整字节。
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub blake3: Option<String>,
 }
 
-/// Never prints the name (protocol v0 §11).
+/// 绝不打印名称（协议 v0 §11）。
 impl std::fmt::Debug for FileEntry {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         f.debug_struct("FileEntry")
@@ -4090,24 +4090,24 @@ impl FileEntry {
     }
 }
 
-/// Body of `files.offer`.
+/// `files.offer` 的消息体。
 #[derive(Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct FilesOffer {
     pub id: String,
     pub files: Vec<FileEntry>,
-    /// True when this transfer is a voice recording (`docs/dev/protocol/recorder.md`).
+    /// 本次传输是语音录制时为 true（`docs/dev/protocol/recorder.md`）。
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub recording: bool,
-    /// Timestamped markers placed during the recording.
+    /// 录制期间放置的带时间戳标记。
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub markers: Vec<RecordingMarker>,
-    /// True when the sender asked the receiver to open this single safe document
-    /// with the OS default application once it finishes arriving (Rich Handoff).
+    /// 发送方要求接收方在这份单独的受信任文档到达后
+    /// 用操作系统默认应用打开它（Rich Handoff）时为 true。
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub open_on_arrival: bool,
 }
 
-/// Never prints file names (protocol v0 §11).
+/// 绝不打印文件名（协议 v0 §11）。
 impl std::fmt::Debug for FilesOffer {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         f.debug_struct("FilesOffer")
@@ -4120,13 +4120,13 @@ impl std::fmt::Debug for FilesOffer {
     }
 }
 
-/// Body of `files.accept`: bytes already received, per file.
+/// `files.accept` 的消息体：每个文件已接收的字节数。
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct FilesAccept {
     pub have: Vec<u64>,
 }
 
-/// Body of `files.resume` and `files.cancel` control messages.
+/// `files.resume` 与 `files.cancel` 控制消息的消息体。
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct FilesControl {
     pub id: String,
@@ -4138,8 +4138,8 @@ impl FilesControl {
     }
 }
 
-/// Whether a name is a plain file name the spec allows (no path, no
-/// control characters, not `.` or `..`).
+/// 名称是否为规范允许的纯文件名（无路径、无
+/// 控制字符，且不是 `.` 或 `..`）。
 pub fn is_valid_file_name(name: &str) -> bool {
     !name.is_empty()
         && name.len() <= files::MAX_NAME_BYTES
@@ -4150,20 +4150,20 @@ pub fn is_valid_file_name(name: &str) -> bool {
             .any(|c| c == '/' || c == '\\' || c.is_control())
 }
 
-/// Whether a folder is 1-32 valid names joined by `/`, in at most
-/// [`files::MAX_FOLDER_BYTES`].
+/// 目录是否为 1-32 个以 `/` 连接的合法名称，
+/// 且不超过 [`files::MAX_FOLDER_BYTES`]。
 pub fn is_valid_folder(folder: &str) -> bool {
     folder.len() <= files::MAX_FOLDER_BYTES
         && folder.split('/').count() <= files::MAX_FOLDER_DEPTH
         && folder.split('/').all(is_valid_file_name)
 }
 
-/// Whether a string is a 64-character ASCII hexadecimal BLAKE3 digest.
+/// 字符串是否为 64 个 ASCII 十六进制字符的 BLAKE3 摘要。
 pub fn is_valid_blake3_hex(hex: &str) -> bool {
     hex.len() == 64 && hex.bytes().all(|b| b.is_ascii_hexdigit())
 }
 
-/// Whether a transfer ID is 16-64 of `[A-Za-z0-9_-]`.
+/// 传输 ID 是否为 16-64 个 `[A-Za-z0-9_-]`。
 pub fn is_valid_transfer_id(id: &str) -> bool {
     (16..=64).contains(&id.len())
         && id
@@ -4197,12 +4197,12 @@ impl FilesOffer {
     }
 }
 
-// ---- Clipboard (docs/dev/protocol/clipboard.md) ----
+// ---- 剪贴板（docs/dev/protocol/clipboard.md） ----
 
-/// Largest clipboard text sent or accepted, in UTF-8 bytes.
+/// 发送或接受的最大剪贴板文本，UTF-8 字节。
 pub const CLIP_MAX_BYTES: usize = 512 * 1024;
 
-/// Body of `clip.set`.
+/// `clip.set` 的消息体。
 #[derive(Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct ClipSet {
     pub text: String,
@@ -4210,14 +4210,14 @@ pub struct ClipSet {
     pub html: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub rtf: Option<String>,
-    /// A password or the like: the receiver marks it private on its clipboard and
-    /// keeps no record of it.
+    /// 密码之类的内容：接收方在自己的剪贴板上把它标记为私密，
+    /// 并不留存记录。
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub sensitive: bool,
 }
 
 impl ClipSet {
-    /// Whether the text and optional rich-text fields are within the spec's limits.
+    /// 文本与可选富文本字段是否在规范限制内。
     pub fn is_valid(&self) -> bool {
         if self.text.is_empty() {
             return false;
@@ -4232,7 +4232,7 @@ impl ClipSet {
     }
 }
 
-/// Never prints content (protocol v0 §11).
+/// 绝不打印内容（协议 v0 §11）。
 impl std::fmt::Debug for ClipSet {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         f.debug_struct("ClipSet")
@@ -4243,81 +4243,81 @@ impl std::fmt::Debug for ClipSet {
     }
 }
 
-/// Clipboard images, which travel on their own stream.
+/// 剪贴板图片，走独立流。
 pub mod clip {
     pub const SERVICE: &str = "clip";
     pub const OP_IMAGE: &str = "image";
     pub const VERSION: u32 = 1;
     pub const IMAGE: &str = "clip.image";
-    /// The largest image sent or accepted.
+    /// 发送或接受的最大图片。
     pub const MAX_IMAGE_BYTES: u64 = 32 * 1024 * 1024;
-    /// Image types a receiver accepts.
+    /// 接收方接受的图片类型。
     pub const IMAGE_TYPES: &[&str] = &["image/png", "image/jpeg"];
 }
 
-/// Body of `clip.image`: what follows on the stream.
+/// `clip.image` 的消息体：随后在流上跟随的内容。
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct ClipImage {
-    /// `image/png` or `image/jpeg`.
+    /// `image/png` 或 `image/jpeg`。
     pub mime: String,
     pub size: u64,
 }
 
 impl ClipImage {
-    /// Whether the type and size are within the spec's limits.
+    /// 类型与大小是否在规范限制内。
     pub fn is_valid(&self) -> bool {
         clip::IMAGE_TYPES.contains(&self.mime.as_str())
             && (1..=clip::MAX_IMAGE_BYTES).contains(&self.size)
     }
 }
 
-/// A paired device identity as stored in trust stores and exchanged in tests.
+/// 存储在信任库中、测试里交换的已配对设备身份。
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct PeerIdentity {
     pub id: DeviceId,
     pub device: DeviceInfo,
 }
 
-/// Limits and wire constants for `remote.*` (`docs/dev/protocol/remote.md`).
+/// `remote.*` 的限制与线格式常量（`docs/dev/protocol/remote.md`）。
 pub mod remote {
-    /// One-byte QUIC datagram channel tag (`docs/dev/protocol/v0.md` §4).
+    /// 单字节 QUIC datagram 通道标签（`docs/dev/protocol/v0.md` §4）。
     pub const DATAGRAM_TAG: u8 = 0x01;
-    /// Largest datagram body accepted after [`DATAGRAM_TAG`].
+    /// [`DATAGRAM_TAG`] 之后接受的最大 datagram 正文。
     pub const MAX_DATAGRAM_BYTES: usize = 256;
-    /// Largest relative pointer step (`dx` or `dy`), in logical pixels.
+    /// 最大相对指针步长（`dx` 或 `dy`），逻辑像素。
     pub const MAX_MOVE_DELTA: f32 = 4000.0;
-    /// Largest scroll step (`dx` or `dy`), in wheel notches.
+    /// 最大滚动步长（`dx` 或 `dy`），滚轮格数。
     pub const MAX_SCROLL_DELTA: f32 = 200.0;
-    /// Most UTF-8 bytes in one `Text` event.
+    /// 单个 `Text` 事件的最大 UTF-8 字节数。
     pub const MAX_TEXT_BYTES: usize = 256;
-    /// Most modifiers on a key press.
+    /// 一次按键最多修饰键数。
     pub const MAX_MODS: usize = 4;
-    /// Stream service and operation when falling back from datagrams.
+    /// 从 datagram 回退时使用的流服务与操作。
     pub const SERVICE: &str = "remote";
     pub const OP_MOTION: &str = "motion";
     pub const VERSION: u32 = 1;
-    /// The buttons a [`super::PadState`] may hold: the Xbox layout's, so
-    /// `0x0800` (unused there) is never set.
+    /// [`super::PadState`] 可持有的按键：Xbox 布局的，因此
+    /// `0x0800`（那里未用）永不置位。
     pub const PAD_BUTTONS: u16 = 0xF7FF;
 }
 
-/// A whole game controller at one moment, in the Xbox layout
-/// (`docs/dev/protocol/remote.md` §3.1). Each update carries everything, so one
-/// lost on the way is made up for by the next.
+/// 某一时刻的整个游戏手柄，Xbox 布局
+/// （`docs/dev/protocol/remote.md` §3.1）。每次更新都携带全部状态，
+/// 因此途中丢失一次会被下一次补上。
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub struct PadState {
-    /// Pressed buttons, XInput bits: `0x0001` up, `0x0002` down, `0x0004`
-    /// left, `0x0008` right, `0x0010` start, `0x0020` back, `0x0040` left
-    /// stick, `0x0080` right stick, `0x0100` LB, `0x0200` RB, `0x0400`
-    /// guide, `0x1000` A, `0x2000` B, `0x4000` X, `0x8000` Y.
+    /// 按下的按键，XInput 位：`0x0001` 上、`0x0002` 下、`0x0004`
+    /// 左、`0x0008` 右、`0x0010` start、`0x0020` back、`0x0040` 左
+    /// 摇杆、`0x0080` 右摇杆、`0x0100` LB、`0x0200` RB、`0x0400`
+    /// guide、`0x1000` A、`0x2000` B、`0x4000` X、`0x8000` Y。
     #[serde(default)]
     pub buttons: u16,
-    /// Left and right triggers, 0 (released) to 255 (all the way).
+    /// 左右扳机，0（松开）到 255（按到底）。
     #[serde(default)]
     pub lt: u8,
     #[serde(default)]
     pub rt: u8,
-    /// Sticks, -32768 to 32767; `y` positive is up, as in XInput.
+    /// 摇杆，-32768 到 32767；与 XInput 一样 `y` 正值为上。
     #[serde(default)]
     pub lx: i16,
     #[serde(default)]
@@ -4350,7 +4350,7 @@ impl PadState {
     }
 }
 
-/// A mouse button on the PC (`docs/dev/protocol/remote.md` §3).
+/// PC 上的鼠标按键（`docs/dev/protocol/remote.md` §3）。
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
 #[serde(rename_all = "lowercase")]
 pub enum MouseButton {
@@ -4359,7 +4359,7 @@ pub enum MouseButton {
     Middle,
 }
 
-/// What to do with a [`MouseButton`].
+/// 对 [`MouseButton`] 做什么。
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "lowercase")]
 pub enum ButtonAction {
@@ -4368,7 +4368,7 @@ pub enum ButtonAction {
     Click,
 }
 
-/// A modifier held during a [`RemoteInput::Key`] press.
+/// [`RemoteInput::Key`] 按下期间按住的修饰键。
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize)]
 #[serde(rename_all = "lowercase")]
 pub enum KeyMod {
@@ -4378,7 +4378,7 @@ pub enum KeyMod {
     Win,
 }
 
-/// A presentation remote action (`docs/dev/protocol/remote.md` §3).
+/// 演示遥控器动作（`docs/dev/protocol/remote.md` §3）。
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum SlideAction {
@@ -4389,7 +4389,7 @@ pub enum SlideAction {
     Black,
 }
 
-/// Keys and shortcuts accepted by [`RemoteInput::Key`].
+/// [`RemoteInput::Key`] 接受的按键与快捷键。
 pub mod remote_keys {
     use super::KeyMod;
 
@@ -4426,7 +4426,7 @@ pub mod remote_keys {
         DELETE, F1, F2, F3, F4, F5, F6, F7, F8, F9, F10, F11, F12, WIN,
     ];
 
-    /// Common shortcut aliases (`mods` must be empty when using an alias).
+    /// 常用快捷键别名（使用别名时 `mods` 必须为空）。
     pub const COPY: &str = "copy";
     pub const PASTE: &str = "paste";
     pub const CUT: &str = "cut";
@@ -4437,12 +4437,12 @@ pub mod remote_keys {
 
     pub const SHORTCUTS: &[&str] = &[COPY, PASTE, CUT, UNDO, SELECT_ALL, TASK_VIEW, LOCK];
 
-    /// Whether `key` and `mods` form a valid [`super::RemoteInput::Key`].
+    /// `key` 与 `mods` 是否构成合法的 [`super::RemoteInput::Key`]。
     pub fn is_valid(key: &str, mods: &[KeyMod]) -> bool {
         if mods.len() > super::remote::MAX_MODS {
             return false;
         }
-        // Reject duplicate modifiers.
+        // 拒绝重复的修饰键。
         for (i, m) in mods.iter().enumerate() {
             if mods[i + 1..].contains(m) {
                 return false;
@@ -4454,8 +4454,8 @@ pub mod remote_keys {
         if SHORTCUTS.contains(&key) {
             return mods.is_empty();
         }
-        // Single ASCII lowercase letter or digit is valid when combined with at
-        // least one modifier (e.g. Ctrl+C, Win+L, Alt+1).
+        // 单个 ASCII 小写字母或数字在至少搭配一个修饰键时
+        // 合法（如 Ctrl+C、Win+L、Alt+1）。
         if let [b] = key.as_bytes() {
             return !mods.is_empty() && (b.is_ascii_lowercase() || b.is_ascii_digit());
         }
@@ -4463,59 +4463,59 @@ pub mod remote_keys {
     }
 }
 
-/// A touchpad gesture with more than two fingers, or a pinch, done the way
-/// the PC's own touchpad would (`input.gestures`, `docs/dev/protocol/remote.md`).
+/// 超过两根手指的触控板手势，或捏合，按 PC
+/// 自身触控板的方式执行（`input.gestures`，`docs/dev/protocol/remote.md`）。
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum TouchGesture {
-    /// Three-finger tap.
+    /// 三指轻触。
     Search,
-    /// Four-finger tap.
+    /// 四指轻触。
     Notifications,
-    /// Three or four fingers up.
+    /// 三指或四指上滑。
     TaskView,
-    /// Three or four fingers down.
+    /// 三指或四指下滑。
     ShowDesktop,
-    /// Three fingers sideways: the app switcher opens and stays open until
-    /// [`TouchGesture::SwitcherDone`], moving one app each time.
+    /// 三指横滑：应用切换器打开并保持打开，直到
+    /// [`TouchGesture::SwitcherDone`]，每次移动一个应用。
     SwitcherNext,
     SwitcherPrevious,
-    /// The fingers lifted: the app picked in the switcher comes up.
+    /// 手指抬起：切换器中选中的应用被启用。
     SwitcherDone,
-    /// Four fingers sideways.
+    /// 四指横滑。
     DesktopNext,
     DesktopPrevious,
-    /// Two fingers spreading or closing, one step each.
+    /// 两指张合，每次一步。
     ZoomIn,
     ZoomOut,
 }
 
-/// An input event sent from a phone to a PC (`docs/dev/protocol/remote.md`).
+/// 从手机发送到 PC 的输入事件（`docs/dev/protocol/remote.md`）。
 #[derive(Clone, PartialEq, Serialize, Deserialize)]
 #[serde(tag = "type", rename_all = "lowercase")]
 pub enum RemoteInput {
-    /// Relative pointer motion in logical pixels (`dx` right, `dy` down).
-    /// Travels in QUIC datagrams (or the `remote/motion` stream), never on the
-    /// control stream.
+    /// 相对指针移动，逻辑像素（`dx` 向右，`dy` 向下）。
+    /// 走 QUIC datagram（或 `remote/motion` 流），从不在
+    /// 控制流上传输。
     Move { dx: f32, dy: f32 },
-    /// Mouse button press, release or click.
+    /// 鼠标按键按下、抬起或点击。
     Button {
         button: MouseButton,
         action: ButtonAction,
     },
-    /// Smooth or stepped scroll in wheel notches (`dx` right, `dy` vertical).
+    /// 平滑或分步滚动，单位滚轮格（`dx` 向右，`dy` 垂直）。
     Scroll { dx: f32, dy: f32 },
-    /// Typed Unicode text.
+    /// 键入的 Unicode 文本。
     Text { text: String },
-    /// A named key, modified key, or shortcut.
+    /// 命名按键、带修饰键的按键或快捷键。
     Key {
         key: String,
         #[serde(default, skip_serializing_if = "Vec::is_empty")]
         mods: Vec<KeyMod>,
     },
-    /// A presentation remote action.
+    /// 演示遥控器动作。
     Slide { action: SlideAction },
-    /// Laser pointer position on the PC's primary screen (`0.0..=1.0`).
+    /// 激光笔在 PC 主屏幕上的位置（`0.0..=1.0`）。
     Laser {
         on: bool,
         #[serde(default)]
@@ -4523,18 +4523,18 @@ pub enum RemoteInput {
         #[serde(default)]
         y: f32,
     },
-    /// The phone's game controller as it is now. Only to PCs that offer
-    /// `input.gamepad`; repeated while the controller is open, so the PC lets
-    /// go of everything when updates stop.
+    /// 手机游戏手柄当前的状态。仅发给声明 `input.gamepad` 的 PC；
+    /// 手柄打开期间重复发送，因此更新停止时 PC 会
+    /// 松开一切。
     Pad { pad: PadState },
-    /// The phone closed its game controller: the PC unplugs it.
+    /// 手机关闭了游戏手柄：PC 将其拔掉。
     #[serde(rename = "pad_off")]
     PadOff,
-    /// A touchpad gesture. Only to PCs that offer `input.gestures`.
+    /// 触控板手势。仅发给声明 `input.gestures` 的 PC。
     Gesture { gesture: TouchGesture },
 }
 
-/// Never prints typed text (protocol v0 §11).
+/// 绝不打印键入的文本（协议 v0 §11）。
 impl std::fmt::Debug for RemoteInput {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         match self {
@@ -4588,7 +4588,7 @@ impl RemoteInput {
         }
     }
 
-    /// Whether this event may travel in a lossy QUIC datagram.
+    /// 此事件是否可以在有损 QUIC datagram 中传输。
     pub fn is_datagram_allowed(&self) -> bool {
         matches!(
             self,
@@ -4599,20 +4599,20 @@ impl RemoteInput {
         )
     }
 
-    /// Whether this event may travel in a `remote.input` control request.
-    /// Pointer motion (`Move`) never uses the control stream.
+    /// 此事件是否可以在 `remote.input` 控制请求中传输。
+    /// 指针移动（`Move`）从不走控制流。
     pub fn is_control_allowed(&self) -> bool {
         !matches!(self, RemoteInput::Move { .. })
     }
 
-    /// Encodes a datagram prefixed with [`remote::DATAGRAM_TAG`].
+    /// 编码为带 [`remote::DATAGRAM_TAG`] 前缀的 datagram。
     pub fn to_datagram(&self) -> Vec<u8> {
         let mut out = vec![remote::DATAGRAM_TAG];
         let _ = ciborium::into_writer(self, &mut out);
         out
     }
 
-    /// Decodes and validates a datagram prefixed with [`remote::DATAGRAM_TAG`].
+    /// 解码并校验带 [`remote::DATAGRAM_TAG`] 前缀的 datagram。
     pub fn from_datagram(bytes: &[u8]) -> Result<Self, crate::ProtocolError> {
         if bytes.first().copied() != Some(remote::DATAGRAM_TAG) {
             return Err(crate::ProtocolError::BadMessage(
@@ -4634,9 +4634,9 @@ impl RemoteInput {
     }
 }
 
-// ---- Phone toggles (docs/dev/protocol/toggles.md) ----
+// ---- 手机开关（docs/dev/protocol/toggles.md） ----
 
-/// Capability IDs for `phone.toggles` and `phone.toggle.set`.
+/// `phone.toggles` 与 `phone.toggle.set` 的能力 ID。
 pub mod toggles {
     pub const READ: &str = "toggles.read";
     pub const RINGER: &str = "toggles.ringer";
@@ -4646,19 +4646,19 @@ pub mod toggles {
     pub const BRIGHTNESS: &str = "toggles.brightness";
     pub const WIFI: &str = "toggles.wifi";
     pub const BLUETOOTH: &str = "toggles.bluetooth";
-    /// Turns location on or off (#746). Newer phones only: a PC shows the
-    /// switch only when the phone offers it.
+    /// 打开或关闭定位（#746）。仅较新的手机：PC 只在
+    /// 手机声明了该能力时显示这个开关。
     pub const LOCATION: &str = "toggles.location";
-    /// Phone advertises `PC_ACTIVE_WANT` when "Quiet while you use the PC" is on,
-    /// and clears `pc_active` itself on disconnect so PCs only send transitions
-    /// instead of refreshing `pc_active` every 30 s (#852).
+    /// 手机在“使用 PC 时安静”开启时声明 `PC_ACTIVE_WANT`，
+    /// 并在断开时自行清除 `pc_active`，这样 PC 只需发送状态变化，
+    /// 而不必每 30 秒刷新一次 `pc_active`（#852）。
     pub const PC_ACTIVE_OPT_IN: &str = "toggles.pc_active.opt_in";
-    /// Phone wants `pc_active` updates right now ("Quiet while you use the PC" is on).
+    /// 手机现在想要 `pc_active` 更新（“使用 PC 时安静”已开启）。
     pub const PC_ACTIVE_WANT: &str = "toggles.pc_active.want";
     pub const SHOW: &str = "toggles.show";
 }
 
-/// Toggle IDs in `phone.toggle.set`.
+/// `phone.toggle.set` 中的开关 ID。
 pub mod toggle_ids {
     pub const DND: &str = "dnd";
     pub const RINGER: &str = "ringer";
@@ -4675,31 +4675,31 @@ pub mod toggle_ids {
     ];
 }
 
-/// Ringer modes for [`PhoneToggles::ringer`] and `phone.toggle.set` (`id = "ringer"`).
+/// [`PhoneToggles::ringer`] 与 `phone.toggle.set`（`id = "ringer"`）的响铃模式。
 pub mod ringer_modes {
     pub const RING: &str = "ring";
     pub const VIBRATE: &str = "vibrate";
     pub const SILENT: &str = "silent";
 }
 
-/// Body of `phone.toggles` (`docs/dev/protocol/toggles.md` §2.1): a phone's
-/// current quick settings state.
+/// `phone.toggles` 的消息体（`docs/dev/protocol/toggles.md` §2.1）：手机的
+/// 当前快捷设置状态。
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct PhoneToggles {
     pub dnd: bool,
-    /// `"ring"`, `"vibrate"` or `"silent"`.
+    /// `"ring"`、`"vibrate"` 或 `"silent"`。
     pub ringer: String,
-    /// `None` when the phone has no flash unit.
+    /// 手机没有闪光灯单元时为 `None`。
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub flashlight: Option<bool>,
-    /// Media volume, `0..=100`.
+    /// 媒体音量，`0..=100`。
     pub volume: u8,
-    /// Screen brightness, `0..=100`.
+    /// 屏幕亮度，`0..=100`。
     pub brightness: u8,
     pub wifi: bool,
     pub bluetooth: bool,
-    /// Location is on (#746); `None` from phones that don't share it, and
-    /// left out on the wire then, so older apps on either side are unaffected.
+    /// 定位已开启（#746）；不共享它的手机为 `None`，并且
+    /// 此时不写入线路，因此两端较旧的应用不受影响。
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub location: Option<bool>,
 }
@@ -4713,7 +4713,7 @@ impl PhoneToggles {
             && self.brightness <= 100
     }
 
-    /// Validates `ringer` and clamps `volume` and `brightness` to `0..=100`.
+    /// 校验 `ringer`，并把 `volume` 与 `brightness` 限制到 `0..=100`。
     pub fn sanitized(mut self) -> Option<Self> {
         if !matches!(
             self.ringer.as_str(),
@@ -4727,7 +4727,7 @@ impl PhoneToggles {
     }
 }
 
-/// A toggle value in [`PhoneToggleSet`].
+/// [`PhoneToggleSet`] 中的一个开关值。
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(untagged)]
 pub enum PhoneToggleValue {
@@ -4736,7 +4736,7 @@ pub enum PhoneToggleValue {
     Mode(String),
 }
 
-/// Body of `phone.toggle.set` (`docs/dev/protocol/toggles.md` §2.2).
+/// `phone.toggle.set` 的消息体（`docs/dev/protocol/toggles.md` §2.2）。
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct PhoneToggleSet {
     pub id: String,
@@ -4744,8 +4744,8 @@ pub struct PhoneToggleSet {
 }
 
 impl PhoneToggleSet {
-    /// Checks that `id` is a known toggle and `value` has the type and range
-    /// that toggle accepts.
+    /// 检查 `id` 是否为已知开关，`value` 是否为该开关
+    /// 接受的类型与范围。
     pub fn is_valid(&self) -> bool {
         match (self.id.as_str(), &self.value) {
             (
@@ -4770,35 +4770,35 @@ impl PhoneToggleSet {
     }
 }
 
-// ---- Deck (docs/dev/protocol/deck.md) ----
+// ---- Deck（docs/dev/protocol/deck.md） ----
 
 pub mod deck {
-    /// Offered by PCs that share their Deck layout and live state and run Deck actions.
+    /// 由共享其 Deck 布局与实时状态、并执行 Deck 动作的 PC 提供。
     pub const ACTIONS: &str = "deck.actions";
-    /// Offered by PCs that share their active audio output devices and accept `pc.audio.set`.
+    /// 由共享其活动音频输出设备并接受 `pc.audio.set` 的 PC 提供。
     pub const PC_AUDIO: &str = "pc.audio";
-    /// Offered by PCs that report their Wi-Fi and Bluetooth in `deck.state`
-    /// and turn them on or off for `pc.radio.set` (#636).
+    /// 由在 `deck.state` 中报告其 Wi-Fi 与蓝牙、并可按
+    /// `pc.radio.set` 开关它们的 PC 提供（#636）。
     pub const PC_RADIOS: &str = "pc.radios";
-    /// Maximum pages in a `DeckLayout`.
+    /// `DeckLayout` 中的最大页数。
     pub const MAX_PAGES: usize = 8;
-    /// Maximum tiles on a single `DeckPage`.
+    /// 单个 `DeckPage` 上的最大磁贴数。
     pub const MAX_TILES_PER_PAGE: usize = 24;
-    /// Maximum bytes in a page or tile ID.
+    /// 页或磁贴 ID 的最大字节数。
     pub const MAX_ID_BYTES: usize = 64;
-    /// Maximum UTF-8 bytes in a page name or tile label.
+    /// 页名或磁贴标签的最大 UTF-8 字节数。
     pub const MAX_LABEL_BYTES: usize = 64;
-    /// Maximum active audio output devices in a `DeckState`.
+    /// `DeckState` 中活动音频输出设备的最大数量。
     pub const MAX_OUTPUT_DEVICES: usize = 32;
-    /// Maximum `toggle` tiles on at once in a `DeckState`: every tile of every page.
+    /// `DeckState` 中同时处于开启状态的 `toggle` 磁贴的最大数量：每页每个磁贴都算。
     pub const MAX_TOGGLES_ON: usize = MAX_PAGES * MAX_TILES_PER_PAGE;
-    /// Maximum bytes in an audio endpoint ID.
+    /// 音频端点 ID 的最大字节数。
     pub const MAX_DEVICE_ID_BYTES: usize = 256;
-    /// Maximum UTF-8 bytes in an audio endpoint friendly name.
+    /// 音频端点友好名称的最大 UTF-8 字节数。
     pub const MAX_DEVICE_NAME_BYTES: usize = 128;
 }
 
-/// Action kinds for [`DeckTile::kind`] (`docs/dev/protocol/deck.md` §2.4).
+/// [`DeckTile::kind`] 的动作类型（`docs/dev/protocol/deck.md` §2.4）。
 pub mod deck_kinds {
     pub const MEDIA_PLAY_PAUSE: &str = "media_play_pause";
     pub const MEDIA_NEXT: &str = "media_next";
@@ -4816,17 +4816,17 @@ pub mod deck_kinds {
     pub const TYPE_TEXT: &str = "type_text";
     pub const LAUNCH_APP: &str = "launch_app";
     pub const RUN_COMMAND: &str = "run_command";
-    /// Restarts the PC; phones ask first (#490).
+    /// 重启 PC；手机会先询问（#490）。
     pub const RESTART_PC: &str = "restart_pc";
-    /// Shuts the PC down; phones ask first (#490).
+    /// 关闭 PC；手机会先询问（#490）。
     pub const SHUT_DOWN_PC: &str = "shut_down_pc";
-    /// Several actions in a row, with pauses between them (#490).
+    /// 连续执行多个动作，中间有停顿（#490）。
     pub const MACRO: &str = "macro";
-    /// On and off in turn: one action turns it on, another off, and the
-    /// tile shows which it is (`DeckState::toggles_on`, #640).
+    /// 交替开关：一个动作打开它，另一个关闭它，
+    /// 磁贴会显示当前状态（`DeckState::toggles_on`，#640）。
     pub const TOGGLE: &str = "toggle";
 
-    /// Kinds a phone asks about before pressing: they end what's running on the PC.
+    /// 手机按下前会询问的类型：它们会终止 PC 上正在运行的程序。
     pub fn needs_confirmation(kind: &str) -> bool {
         matches!(kind, RESTART_PC | SHUT_DOWN_PC)
     }
@@ -4854,7 +4854,7 @@ pub mod deck_kinds {
         TOGGLE,
     ];
 
-    /// Default icon for an action kind.
+    /// 动作类型的默认图标。
     pub fn default_icon(kind: &str) -> &'static str {
         use super::deck_icons::*;
         match kind {
@@ -4882,7 +4882,7 @@ pub mod deck_kinds {
         }
     }
 
-    /// Default color for an action kind.
+    /// 动作类型的默认颜色。
     pub fn default_color(kind: &str) -> &'static str {
         use super::deck_colors::*;
         match kind {
@@ -4906,7 +4906,7 @@ pub mod deck_kinds {
         }
     }
 
-    /// Default label for an action kind.
+    /// 动作类型的默认标签。
     pub fn default_label(kind: &str) -> &'static str {
         match kind {
             MEDIA_PLAY_PAUSE => "Play / pause",
@@ -4934,7 +4934,7 @@ pub mod deck_kinds {
     }
 }
 
-/// Fixed icon identifiers for [`DeckTile::icon`] (`docs/dev/protocol/deck.md` §2.4).
+/// [`DeckTile::icon`] 的固定图标标识符（`docs/dev/protocol/deck.md` §2.4）。
 pub mod deck_icons {
     pub const PLAY: &str = "play";
     pub const PAUSE: &str = "pause";
@@ -4959,7 +4959,7 @@ pub mod deck_icons {
     pub const POWER: &str = "power";
     pub const RESTART: &str = "restart";
     pub const BOLT: &str = "bolt";
-    /// A switch: for on/off tiles (#640).
+    /// 一个开关：用于开/关磁贴（#640）。
     pub const TOGGLE: &str = "toggle";
 
     pub const ALL: &[&str] = &[
@@ -4990,7 +4990,7 @@ pub mod deck_icons {
     ];
 }
 
-/// Fixed color identifiers for [`DeckTile::color`] (`docs/dev/protocol/deck.md` §2.4).
+/// [`DeckTile::color`] 的固定颜色标识符（`docs/dev/protocol/deck.md` §2.4）。
 pub mod deck_colors {
     pub const AMBER: &str = "amber";
     pub const CORAL: &str = "coral";
@@ -5004,7 +5004,7 @@ pub mod deck_colors {
     pub const ALL: &[&str] = &[AMBER, CORAL, RED, TEAL, GREEN, BLUE, VIOLET, SLATE];
 }
 
-/// Whether a Deck page or tile ID is 1..=64 ASCII alphanumeric, `_`, `-`, or `.` characters.
+/// Deck 页或磁贴 ID 是否为 1..=64 个 ASCII 字母数字、`_`、`-` 或 `.` 字符。
 pub fn is_valid_deck_id(id: &str) -> bool {
     (1..=deck::MAX_ID_BYTES).contains(&id.len())
         && id
@@ -5031,7 +5031,7 @@ fn sanitize_deck_label(s: &str) -> Option<String> {
     (!out.is_empty()).then_some(out)
 }
 
-/// One tile in a [`DeckPage`] (`docs/dev/protocol/deck.md` §2.1).
+/// [`DeckPage`] 中的一个磁贴（`docs/dev/protocol/deck.md` §2.1）。
 #[derive(Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct DeckTile {
     pub id: String,
@@ -5039,18 +5039,18 @@ pub struct DeckTile {
     pub icon: String,
     pub color: String,
     pub kind: String,
-    /// Pressing it runs a shell command on the PC, so it needs the
-    /// `commands` toggle like a `run_command` tile (a macro with a command
-    /// step, #490). Left out when false.
+    /// 按它会在 PC 上执行 shell 命令，因此它像 `run_command` 磁贴一样
+    /// 需要 `commands` 开关（带命令步骤的宏，#490）。
+    /// 为 false 时省略。
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub needs_commands: bool,
-    /// The ID of the picture the user gave it, shown instead of its icon;
-    /// the phone gets it with `deck.image` (#490). Left out when none.
+    /// 用户为它设置的图片 ID，用来代替图标显示；
+    /// 手机通过 `deck.image` 获取（#490）。没有时省略。
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub image: Option<String>,
 }
 
-/// Never prints the user label (protocol v0 §11).
+/// 绝不打印用户标签（协议 v0 §11）。
 impl std::fmt::Debug for DeckTile {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         f.debug_struct("DeckTile")
@@ -5108,13 +5108,13 @@ impl DeckTile {
             color,
             kind: self.kind,
             needs_commands: self.needs_commands,
-            // A picture that can't be fetched is no picture: the icon shows.
+            // 取不到的图片等于没有图片：显示图标。
             image: self.image.filter(|id| deck_image::is_valid_id(id)),
         })
     }
 }
 
-/// One page of tiles in [`DeckLayout`] (`docs/dev/protocol/deck.md` §2.1).
+/// [`DeckLayout`] 中一页磁贴（`docs/dev/protocol/deck.md` §2.1）。
 #[derive(Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct DeckPage {
     pub id: String,
@@ -5123,7 +5123,7 @@ pub struct DeckPage {
     pub tiles: Vec<DeckTile>,
 }
 
-/// Never prints the page name (protocol v0 §11).
+/// 绝不打印页名（协议 v0 §11）。
 impl std::fmt::Debug for DeckPage {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         f.debug_struct("DeckPage")
@@ -5133,7 +5133,7 @@ impl std::fmt::Debug for DeckPage {
     }
 }
 
-/// Body of `deck.layout`: pages and tiles configured on the PC (`docs/dev/protocol/deck.md` §2.1).
+/// `deck.layout` 的消息体：PC 上配置的页与磁贴（`docs/dev/protocol/deck.md` §2.1）。
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct DeckLayout {
     pub pages: Vec<DeckPage>,
@@ -5197,7 +5197,7 @@ impl DeckLayout {
         (!pages.is_empty()).then_some(DeckLayout { pages })
     }
 
-    /// Finds a tile by ID across all pages.
+    /// 在所有页中按 ID 查找磁贴。
     pub fn tile(&self, id: &str) -> Option<&DeckTile> {
         self.pages
             .iter()
@@ -5205,7 +5205,7 @@ impl DeckLayout {
             .find(|t| t.id == id)
     }
 
-    /// The default single-page Deck layout (`docs/dev/protocol/deck.md`).
+    /// 默认的单页 Deck 布局（`docs/dev/protocol/deck.md`）。
     pub fn default_layout() -> Self {
         let tile = |id: &str, kind: &str| DeckTile {
             id: id.into(),
@@ -5244,7 +5244,7 @@ impl Default for DeckLayout {
     }
 }
 
-/// One active audio output endpoint on the PC (`docs/dev/protocol/deck.md` §2.2).
+/// PC 上的一个活动音频输出端点（`docs/dev/protocol/deck.md` §2.2）。
 #[derive(Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct AudioOutputDevice {
     pub id: String,
@@ -5253,7 +5253,7 @@ pub struct AudioOutputDevice {
     pub is_default: bool,
 }
 
-/// Never prints the user's audio device name or system ID in logs (protocol v0 §11).
+/// 绝不把用户的音频设备名或系统 ID 打印到日志（协议 v0 §11）。
 impl std::fmt::Debug for AudioOutputDevice {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         f.debug_struct("AudioOutputDevice")
@@ -5301,7 +5301,7 @@ impl AudioOutputDevice {
     }
 }
 
-/// Body of `deck.state`: live PC state reflected on Deck tiles (`docs/dev/protocol/deck.md` §2.2).
+/// `deck.state` 的消息体：反映在 Deck 磁贴上的 PC 实时状态（`docs/dev/protocol/deck.md` §2.2）。
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub struct DeckState {
     #[serde(default)]
@@ -5314,13 +5314,13 @@ pub struct DeckState {
     pub mic_muted: Option<bool>,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub output_devices: Vec<AudioOutputDevice>,
-    /// The `toggle` tiles that are on, by ID (#640). Left out when none are.
+    /// 处于开启状态的 `toggle` 磁贴，按 ID 列出（#640）。没有时省略。
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub toggles_on: Vec<String>,
-    /// Whether the PC's Wi-Fi is on; left out when it has none or can't tell (#636).
+    /// PC 的 Wi-Fi 是否开启；没有 Wi-Fi 或无法得知时省略（#636）。
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub wifi: Option<bool>,
-    /// Whether the PC's Bluetooth is on; left out when it has none or can't tell (#636).
+    /// PC 的蓝牙是否开启；没有蓝牙或无法得知时省略（#636）。
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub bluetooth: Option<bool>,
 }
@@ -5347,12 +5347,12 @@ impl DeckState {
         Some(self)
     }
 
-    /// Whether the `toggle` tile `id` is on.
+    /// `toggle` 磁贴 `id` 是否开启。
     pub fn is_on(&self, id: &str) -> bool {
         self.toggles_on.iter().any(|t| t == id)
     }
 
-    /// Friendly name of the default audio output device, if reported.
+    /// 默认音频输出设备的友好名称（有上报时）。
     pub fn default_output_name(&self) -> Option<&str> {
         self.output_devices
             .iter()
@@ -5361,7 +5361,7 @@ impl DeckState {
             .map(|d| d.name.as_str())
     }
 
-    /// Short live status text for a tile of `kind`, if `kind` is a live tile.
+    /// 若 `kind` 是实时磁贴，返回其简短的实时状态文本。
     pub fn tile_status(&self, kind: &str) -> Option<String> {
         match kind {
             deck_kinds::MEDIA_PLAY_PAUSE => Some(if self.playing {
@@ -5389,22 +5389,22 @@ impl DeckState {
     }
 }
 
-/// Deck tile pictures (#490, `docs/dev/protocol/deck.md` §2.7).
+/// Deck 磁贴图片（#490，`docs/dev/protocol/deck.md` §2.7）。
 pub mod deck_image {
-    /// An image's ID: the first 16 bytes of its PNG's SHA-256, in lowercase hex.
+    /// 图片 ID：其 PNG 的 SHA-256 前 16 字节的小写十六进制。
     pub const ID_LEN: usize = 32;
-    /// A tile picture's PNG, at most.
+    /// 一个磁贴图片的 PNG 大小上限。
     pub const MAX_BYTES: usize = 64 * 1024;
-    /// Its width and height, at most.
+    /// 其宽高的上限。
     pub const MAX_SIDE: u32 = 256;
 
     pub fn is_valid_id(id: &str) -> bool {
         id.len() == ID_LEN && id.bytes().all(|b| matches!(b, b'0'..=b'9' | b'a'..=b'f'))
     }
 
-    /// Whether `png` is a PNG a tile may show: its signature and header,
-    /// [`MAX_BYTES`] at most and [`MAX_SIDE`] wide and high at most. Only the
-    /// header is read; whoever shows it still decodes it with care.
+    /// `png` 是否为磁贴可展示的 PNG：签名与头正确，
+    /// 至多 [`MAX_BYTES`] 字节、宽高至多 [`MAX_SIDE`]。这里只读
+    /// 头部；实际展示它的一方仍会谨慎解码。
     pub fn is_valid_png(png: &[u8]) -> bool {
         const SIGNATURE: &[u8] = b"\x89PNG\r\n\x1a\n";
         if png.len() > MAX_BYTES
@@ -5419,7 +5419,7 @@ pub mod deck_image {
     }
 }
 
-/// Body of `deck.image`: asks the PC for the picture a tile names (#490).
+/// `deck.image` 的消息体：向 PC 请求磁贴所指的图片（#490）。
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct DeckImageGet {
     pub id: String,
@@ -5431,7 +5431,7 @@ impl DeckImageGet {
     }
 }
 
-/// Body of `deck.image.data`: a tile's picture, a PNG.
+/// `deck.image.data` 的消息体：磁贴的图片，PNG。
 #[derive(Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct DeckImage {
     pub id: String,
@@ -5439,7 +5439,7 @@ pub struct DeckImage {
     pub png: Vec<u8>,
 }
 
-/// Never prints the picture.
+/// 绝不打印图片。
 impl std::fmt::Debug for DeckImage {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         f.debug_struct("DeckImage")
@@ -5449,7 +5449,7 @@ impl std::fmt::Debug for DeckImage {
     }
 }
 
-/// Body of `deck.press`: asks the PC to run a tile's action (`docs/dev/protocol/deck.md` §2.3).
+/// `deck.press` 的消息体：请 PC 执行某个磁贴的动作（`docs/dev/protocol/deck.md` §2.3）。
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct DeckPress {
     pub tile: String,
@@ -5461,26 +5461,26 @@ impl DeckPress {
     }
 }
 
-/// Body of `pc.audio.set`: asks the PC to change its master speaker volume
-/// (`0..=100`), mute state, and/or default output device
-/// (`docs/dev/protocol/deck.md` §2.4).
+/// `pc.audio.set` 的消息体：请 PC 修改主扬声器音量
+/// （`0..=100`）、静音状态和/或默认输出设备
+/// （`docs/dev/protocol/deck.md` §2.4）。
 #[derive(Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub struct PcAudioSet {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub volume: Option<u8>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub muted: Option<bool>,
-    /// The `id` of one of the PC's `output_devices` to make its default output.
+    /// 要设为默认输出的 PC `output_devices` 中某项的 `id`。
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub output: Option<String>,
-    /// The phone's volume buttons asked for `volume` or `muted` (#643): the PC
-    /// may press its own volume keys instead, so its volume pop-up shows.
-    /// PCs from before it ignore it and set the level.
+    /// 手机的实体音量键请求的是 `volume` 或 `muted`（#643）：
+    /// PC 可以改为按自己的音量键，这样它的音量弹窗会显示。
+    /// 此前版本的 PC 忽略它，直接设置音量。
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub keys: bool,
 }
 
-/// Never prints the output device's system ID in logs (protocol v0 §11).
+/// 绝不把输出设备的系统 ID 打印到日志（协议 v0 §11）。
 impl std::fmt::Debug for PcAudioSet {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         f.debug_struct("PcAudioSet")
@@ -5496,8 +5496,8 @@ impl PcAudioSet {
     pub fn is_valid(&self) -> bool {
         let vol_ok = self.volume.is_none_or(|v| v <= 100 || v == 200 || v == 201);
         let phone_speaker = self.volume.is_some_and(|v| v == 200 || v == 201);
-        // The phone-speaker sentinels are a request of their own, not a volume
-        // level to combine with mute or an output change.
+        // 手机扬声器的哨兵值是它自己的请求，
+        // 而不是要与静音或输出变更组合的音量值。
         let phone_speaker_ok = !phone_speaker || (self.muted.is_none() && self.output.is_none());
         let output_ok = self.output.as_deref().is_none_or(|id| {
             !id.trim().is_empty()
@@ -5511,8 +5511,8 @@ impl PcAudioSet {
     }
 }
 
-/// Body of `pc.radio.set`: turn the PC's Wi-Fi and/or Bluetooth on or off
-/// (`docs/dev/protocol/deck.md` §2.6, #636).
+/// `pc.radio.set` 的消息体：开关 PC 的 Wi-Fi 和/或蓝牙
+/// （`docs/dev/protocol/deck.md` §2.6，#636）。
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub struct PcRadioSet {
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -5527,31 +5527,31 @@ impl PcRadioSet {
     }
 }
 
-// ---- Storage (docs/dev/protocol/storage.md) ----
+// ---- 存储（docs/dev/protocol/storage.md） ----
 
 pub mod storage {
-    /// Offered by phones that list folders and read files in shared storage.
+    /// 由列出共享存储中的文件夹并读取文件的手机提供。
     pub const READ: &str = "storage.read";
-    /// Offered by phones that create folders, write/upload files, rename and delete entries.
+    /// 由可创建文件夹、写入/上传文件、重命名与删除条目的手机提供。
     pub const WRITE: &str = "storage.write";
-    /// Offered by PCs that mount phone storage in File Explorer.
+    /// 由在文件资源管理器中挂载手机存储的 PC 提供。
     pub const MOUNT: &str = "storage.mount";
     pub const SERVICE: &str = "storage";
     pub const OP_READ: &str = "read";
     pub const OP_WRITE: &str = "write";
     pub const VERSION: u32 = 1;
-    /// Maximum UTF-8 bytes in a relative storage path.
+    /// 相对存储路径的最大 UTF-8 字节数。
     pub const MAX_PATH_BYTES: usize = 1024;
-    /// Maximum `/`-separated path segments.
+    /// `/` 分隔路径段的最大数量。
     pub const MAX_SEGMENTS: usize = 32;
-    /// Maximum UTF-8 bytes in a single entry name.
+    /// 单个条目名称的最大 UTF-8 字节数。
     pub const MAX_NAME_BYTES: usize = 255;
-    /// Maximum bytes in a write upload ID.
+    /// 写入上传 ID 的最大字节数。
     pub const MAX_ID_BYTES: usize = 64;
 }
 
-/// Whether `name` is a valid single storage entry name (`1..=255` UTF-8 bytes,
-/// not `"."` or `".."`, no `/`, `\`, NUL, or control characters).
+/// `name` 是否为合法的单个存储条目名（`1..=255` UTF-8 字节，
+/// 不是 `"."` 或 `".."`，不含 `/`、`\`、NUL 或控制字符）。
 pub fn is_valid_storage_name(name: &str) -> bool {
     (1..=storage::MAX_NAME_BYTES).contains(&name.len())
         && name != "."
@@ -5561,9 +5561,9 @@ pub fn is_valid_storage_name(name: &str) -> bool {
             .any(|c| c == '/' || c == '\\' || c.is_control())
 }
 
-/// Whether `path` is a valid non-empty relative storage path (`"DCIM/Camera"`,
-/// `"report.pdf"`): `1..=32` `/`-separated segments, at most 1 024 bytes, no
-/// leading or trailing `/`, no `.` or `..` segments, no `\` or control chars.
+/// `path` 是否为合法的非空相对存储路径（`"DCIM/Camera"`、
+/// `"report.pdf"`）：`1..=32` 个 `/` 分隔的段，至多 1 024 字节，
+/// 没有前导或尾随 `/`，没有 `.` 或 `..` 段，不含 `\` 或控制字符。
 pub fn is_valid_storage_path(path: &str) -> bool {
     if path.is_empty()
         || path.len() > storage::MAX_PATH_BYTES
@@ -5582,14 +5582,14 @@ pub fn is_valid_storage_path(path: &str) -> bool {
     count >= 1
 }
 
-/// Whether `path` is a valid storage directory path (`""` for the shared root,
-/// or a valid relative path).
+/// `path` 是否为合法的存储目录路径（`""` 表示共享根目录，
+/// 或一个合法相对路径）。
 pub fn is_valid_storage_dir_path(path: &str) -> bool {
     path.is_empty() || is_valid_storage_path(path)
 }
 
-/// Whether `id` is a valid upload ID (`1..=64` printable ASCII characters
-/// without `/` or `\`).
+/// `id` 是否为合法的上传 ID（`1..=64` 个可打印 ASCII 字符，
+/// 不含 `/` 或 `\`）。
 pub fn is_valid_storage_id(id: &str) -> bool {
     (1..=storage::MAX_ID_BYTES).contains(&id.len())
         && id
@@ -5597,13 +5597,13 @@ pub fn is_valid_storage_id(id: &str) -> bool {
             .all(|b| (0x21..=0x7e).contains(&b) && b != b'/' && b != b'\\')
 }
 
-/// Body of `storage.list` (`docs/dev/protocol/storage.md` §3.1).
+/// `storage.list` 的消息体（`docs/dev/protocol/storage.md` §3.1）。
 #[derive(Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct StorageList {
     pub path: String,
-    /// Entries to skip, for the next page of a folder whose entries don't
-    /// fit one answer. Absent (0) from devices before paging, which then get
-    /// the first page only, as before.
+    /// 要跳过的条目数，用于条目不在一页应答内的文件夹的下一页。
+    /// 分页之前的设备不发它（视为 0），这些设备此时
+    /// 和以前一样只拿到第一页。
     #[serde(default, skip_serializing_if = "is_zero_u64")]
     pub offset: u64,
 }
@@ -5624,17 +5624,17 @@ impl StorageList {
     }
 }
 
-/// One directory entry in `storage.entries` (`docs/dev/protocol/storage.md` §3).
+/// `storage.entries` 中的一个目录条目（`docs/dev/protocol/storage.md` §3）。
 #[derive(Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct StorageEntry {
     pub name: String,
     pub size: u64,
-    /// Last-modified time in Unix milliseconds.
+    /// 最后修改时间，Unix 毫秒。
     pub modified: i64,
     pub is_dir: bool,
 }
 
-/// Never prints entry names in logs (protocol v0 §11).
+/// 绝不把条目名打印到日志（协议 v0 §11）。
 impl std::fmt::Debug for StorageEntry {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         f.debug_struct("StorageEntry")
@@ -5662,17 +5662,17 @@ impl StorageEntry {
     }
 }
 
-/// Body of `storage.entries`: immediate children of a listed folder.
+/// `storage.entries` 的消息体：所列文件夹的直接子项。
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub struct StorageEntries {
     #[serde(default)]
     pub entries: Vec<StorageEntry>,
-    /// More entries follow: ask again with `offset` past these.
+    /// 后面还有更多条目：把 `offset` 设为越过这些条目的位置再请求。
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub more: bool,
 }
 
-/// Body of `storage.read` on a `storage/read` stream (`docs/dev/protocol/storage.md` §4.1).
+/// `storage/read` 流上 `storage.read` 的消息体（`docs/dev/protocol/storage.md` §4.1）。
 #[derive(Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct StorageRead {
     pub path: String,
@@ -5697,7 +5697,7 @@ impl StorageRead {
     }
 }
 
-/// Body of `storage.read.meta`: precedes the raw file bytes on a `storage/read` stream.
+/// `storage.read.meta` 的消息体：在 `storage/read` 流上原始文件字节之前发送。
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 pub struct StorageReadMeta {
     pub size: u64,
@@ -5705,7 +5705,7 @@ pub struct StorageReadMeta {
     pub length: u64,
 }
 
-/// Body of `storage.write` on a `storage/write` stream (`docs/dev/protocol/storage.md` §4.2).
+/// `storage/write` 流上 `storage.write` 的消息体（`docs/dev/protocol/storage.md` §4.2）。
 #[derive(Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct StorageWriteOffer {
     pub id: String,
@@ -5735,24 +5735,24 @@ impl StorageWriteOffer {
     }
 }
 
-/// Body of `storage.write.accept`: how many bytes the phone already has for this upload.
+/// `storage.write.accept` 的消息体：手机为此上传已有多少字节。
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 pub struct StorageWriteAccept {
     pub have: u64,
 }
 
-/// Body of `storage.write.done`: sent by the phone after committing the uploaded file.
+/// `storage.write.done` 的消息体：手机在提交完上传文件后发送。
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 pub struct StorageWriteDone {
     pub size: u64,
     pub modified: i64,
-    /// `modified` is the date the file has now, the one `storage.list` shows.
-    /// Peers before 0.1.6 leave it out and answer with the date asked for.
+    /// `modified` 是文件现在的日期，即 `storage.list` 显示的那个。
+    /// 0.1.6 之前的对端不发送它，并以被询问的日期作答。
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub actual: bool,
 }
 
-/// Body of `storage.mkdir` (`docs/dev/protocol/storage.md` §3.2).
+/// `storage.mkdir` 的消息体（`docs/dev/protocol/storage.md` §3.2）。
 #[derive(Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct StorageMkdir {
     pub path: String,
@@ -5770,14 +5770,14 @@ impl StorageMkdir {
     }
 }
 
-/// Body of `storage.rename` (`docs/dev/protocol/storage.md` §3.3).
+/// `storage.rename` 的消息体（`docs/dev/protocol/storage.md` §3.3）。
 #[derive(Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct StorageRename {
     pub from: String,
     pub to: String,
-    /// Replace a file already at `to`, as a rename on a disk does (a safe
-    /// save's last step). Without it, a file at `to` refuses the rename. A
-    /// folder at `to` always does. Devices from before it ignore it and refuse.
+    /// 替换 `to` 处已有的文件，如同磁盘上的重命名（安全保存的
+    /// 最后一步）。没有它时，`to` 处有文件会拒绝重命名。若 `to`
+    /// 处是文件夹则总是拒绝。此前版本的设备忽略它并拒绝。
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub replace: bool,
 }
@@ -5794,7 +5794,7 @@ impl StorageRename {
     }
 }
 
-/// Body of `storage.delete` (`docs/dev/protocol/storage.md` §3.4).
+/// `storage.delete` 的消息体（`docs/dev/protocol/storage.md` §3.4）。
 #[derive(Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct StorageDelete {
     pub path: String,
@@ -5816,7 +5816,7 @@ impl StorageDelete {
     }
 }
 
-/// Body of `storage.changed` (`docs/dev/protocol/storage.md` §3.5).
+/// `storage.changed` 的消息体（`docs/dev/protocol/storage.md` §3.5）。
 #[derive(Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct StorageChanged {
     pub path: String,
@@ -5834,48 +5834,48 @@ impl StorageChanged {
     }
 }
 
-// ---- Problem reports (docs/dev/protocol/diag.md) ----
+// ---- 问题报告（docs/dev/protocol/diag.md） ----
 
 pub mod diag {
-    /// Offered by devices that answer `diag.ask`.
+    /// 由会应答 `diag.ask` 的设备提供。
     pub const REPORT: &str = "diag.report";
-    /// Most log text in one `diag.log`.
+    /// 一条 `diag.log` 中日志文本的最大字节数。
     pub const MAX_LOG_BYTES: usize = 24 * 1024;
-    /// Most log lines in one `diag.log`.
+    /// 一条 `diag.log` 中日志行的最大数量。
     pub const MAX_LOG_LINES: usize = 400;
-    /// Most checks, facts or hardware lines in a part.
+    /// 一个 part 中检查项、事实或硬件行的最大数量。
     pub const MAX_ITEMS: usize = 32;
-    /// Most days of feature health in a part.
+    /// 一个 part 中功能健康记录的最大天数。
     pub const MAX_DAYS: usize = 14;
-    /// Most crashes in a part.
+    /// 一个 part 中崩溃记录的最大数量。
     pub const MAX_CRASHES: usize = 5;
-    /// Longest single text value in a part.
+    /// 一个 part 中单个文本值的最长长度。
     pub const MAX_TEXT: usize = 200;
-    /// Offered by devices that answer link test streams (`sink` and
-    /// `source`, docs/dev/protocol/diag.md §4).
+    /// 由会应答链路测试流（`sink` 与
+    /// `source`，docs/dev/protocol/diag.md §4）的设备提供。
     pub const LINK_TEST: &str = "diag.link";
-    /// Stream service of the link test.
+    /// 链路测试的流服务。
     pub const SERVICE: &str = "diag";
-    /// The opener sends, the receiver reads and drops what arrives, then
-    /// says how much did (`diag.link.done`).
+    /// 发起方发送，接收方读取并丢弃到达的数据，然后
+    /// 报告接收了多少（`diag.link.done`）。
     pub const OP_SINK: &str = "sink";
-    /// The receiver sends, the opener reads and drops it.
+    /// 由接收方发送，发起方读取并丢弃。
     pub const OP_SOURCE: &str = "source";
     pub const VERSION: u32 = 1;
-    /// Longest a link test stream sends for.
+    /// 链路测试流最长发送时间。
     pub const LINK_TEST_MAX_MS: u32 = 5_000;
-    /// Most bytes a link test stream carries, so a fast link is only
-    /// filled for a moment.
+    /// 链路测试流承载的最大字节数，这样一条快速链路
+    /// 只被填满一小会儿。
     pub const LINK_TEST_MAX_BYTES: u64 = 128 * 1024 * 1024;
-    /// Stream reset code: a side stopped reading a link test stream (its time
-    /// was up, or the sender went past the byte cap).
+    /// 流重置码：某一方停止读取了链路测试流（它的时间
+    /// 到了，或发送方超过了字节上限）。
     pub const LINK_TEST_STOPPED: u32 = 15;
 }
 
-/// Body of `diag.link.ask`, the first frame after a link test stream's
-/// header: how long the sending side sends for, in milliseconds (at most
-/// [`diag::LINK_TEST_MAX_MS`]). The receiver answers `ok` before any data
-/// flows, or an error (`BUSY` while a test with that device runs).
+/// `diag.link.ask` 的消息体，即链路测试流头部之后的第一帧：
+/// 发送方要发送多久，毫秒（至多
+/// [`diag::LINK_TEST_MAX_MS`]）。接收方在任何数据流动之前
+/// 回答 `ok`，或一个错误（与该设备的测试正在进行时为 `BUSY`）。
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub struct LinkTestAsk {
     pub ms: u32,
@@ -5887,29 +5887,29 @@ impl LinkTestAsk {
     }
 }
 
-/// Body of `diag.link.done`, the last frame of a `sink` stream: how many
-/// bytes arrived.
+/// `diag.link.done` 的消息体，即 `sink` 流的最后一帧：到达了
+/// 多少字节。
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub struct LinkTestDone {
     pub bytes: u64,
 }
 
-/// Body of `diag.ask`: a paired device is making a problem report and asks
-/// for this device's part. `log` asks for the recent activity log too,
-/// which its user has to agree to on this device.
+/// `diag.ask` 的消息体：一台已配对设备正在生成问题报告，并请求
+/// 本设备的 part。`log` 还请求最近的活动日志，
+/// 这需要本设备的用户同意。
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub struct DiagAsk {
     #[serde(default)]
     pub log: bool,
     #[serde(default)]
     pub just_now: bool,
-    /// Echoed as `diag.log`'s `ask`, so a log nobody asked for is dropped.
+    /// 回显为 `diag.log` 的 `ask`，这样没人请求的日志会被丢弃。
     #[serde(default)]
     pub nonce: u64,
 }
 
-/// What a device says about itself in a report: versions and hardware,
-/// never names.
+/// 设备在报告中对自己做的说明：版本与硬件，
+/// 绝不含姓名。
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub struct DiagFacts {
     #[serde(default)]
@@ -5924,19 +5924,19 @@ pub struct DiagFacts {
     pub arch: String,
     #[serde(default)]
     pub hardware: Vec<String>,
-    /// `[name, value]`, from fixed lists.
+    /// `[name, value]`，取自固定列表。
     #[serde(default)]
     pub extra: Vec<(String, String)>,
 }
 
-/// One day of feature health: feature, then outcome code and count.
+/// 一天的功能健康记录：功能，然后是结果码与计数。
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub struct DiagDay {
     pub day: String,
     pub counts: Vec<(String, Vec<(String, u32)>)>,
 }
 
-/// One crash: where in SgLink's code, what kind, never values.
+/// 一次崩溃：SgLink 代码中的位置、类型，绝不含取值。
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub struct DiagCrash {
     pub sig: String,
@@ -5945,42 +5945,42 @@ pub struct DiagCrash {
     pub message: String,
     pub version: String,
     pub at: u64,
-    /// `location` with line numbers (0.1.7 phones).
+    /// `location`，带行号（0.1.7 的手机）。
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub frames: Option<String>,
-    /// The root cause's top frames in any code, with line numbers (0.1.7 phones).
+    /// 根因在任意代码中的顶部帧，带行号（0.1.7 的手机）。
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub cause: Option<String>,
-    /// The version code (0.1.7 phones).
+    /// 版本 code（0.1.7 的手机）。
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub build: Option<u64>,
-    /// How the phone's memory looked when it ran out: sizes in MB and
-    /// counts, never contents (0.1.7 phones).
+    /// 手机内存耗尽时的样子：以 MB 为单位的尺寸和
+    /// 计数，绝不含内容（0.1.7 的手机）。
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub memory: Option<String>,
 }
 
-/// What became of the log a `diag.ask` asked for.
+/// `diag.ask` 所请求的日志最终如何了。
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum DiagLogState {
-    /// Not asked for.
+    /// 未被请求。
     #[default]
     NotAsked,
-    /// The user is being asked; `diag.log` follows with the answer.
+    /// 正在询问用户；`diag.log` 随后带着答案到来。
     Asking,
-    /// Asked too recently; not asked again.
+    /// 最近刚问过；不再询问。
     Busy,
-    /// A state from a newer device.
+    /// 来自更新设备的状态。
     #[serde(other)]
     Unknown,
 }
 
-/// Answer to `diag.ask`.
+/// 对 `diag.ask` 的应答。
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub struct DiagPart {
     pub facts: DiagFacts,
-    /// `[check, outcome]`.
+    /// `[check, outcome]`。
     #[serde(default)]
     pub checks: Vec<(String, String)>,
     #[serde(default)]
@@ -5992,7 +5992,7 @@ pub struct DiagPart {
 }
 
 impl DiagPart {
-    /// Within the limits in [`diag`], whatever the sender put in.
+    /// 在 [`diag`] 的限制内，不管发送方放进去什么。
     pub fn sanitized(mut self) -> DiagPart {
         let cut = |s: &mut String| {
             if let Some((at, _)) = s.char_indices().nth(diag::MAX_TEXT) {
@@ -6049,12 +6049,12 @@ impl DiagPart {
     }
 }
 
-/// Body of `diag.log`: the answer to a `diag.ask` that asked for the log,
-/// once this device's user has answered. `ask` is that request's `nonce`.
+/// `diag.log` 的消息体：对请求了日志的 `diag.ask` 的应答，
+/// 在本设备用户回答之后发出。`ask` 是该请求的 `nonce`。
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub struct DiagLog {
     pub ask: u64,
-    /// The user said no (or didn't answer in time).
+    /// 用户拒绝了（或未及时回答）。
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub declined: bool,
     #[serde(default)]
@@ -6062,8 +6062,8 @@ pub struct DiagLog {
 }
 
 impl DiagLog {
-    /// At most [`diag::MAX_LOG_LINES`] lines and [`diag::MAX_LOG_BYTES`],
-    /// newest kept, one line each.
+    /// 至多 [`diag::MAX_LOG_LINES`] 行且 [`diag::MAX_LOG_BYTES`] 字节，
+    /// 保留最新的，每行一条。
     pub fn sanitized(mut self) -> DiagLog {
         let skip = self.lines.len().saturating_sub(diag::MAX_LOG_LINES);
         self.lines.drain(..skip);
@@ -6083,59 +6083,59 @@ impl DiagLog {
     }
 }
 
-// ---- Unlock the PC with the phone (docs/dev/protocol/unlock.md) ----
+// ---- 用手机解锁 PC（docs/dev/protocol/unlock.md） ----
 
 pub mod unlock {
-    /// Offered by a phone that can hold a PC's key behind a strong biometric.
+    /// 由能把 PC 的密钥藏在强生物识别后面的手机提供。
     pub const CAP_KEY: &str = "unlock.key";
-    /// Offered by a PC that can unlock its locked session with a phone.
+    /// 由能用手机解锁其锁定会话的 PC 提供。
     pub const CAP_PC: &str = "unlock.pc";
     pub const CAP_FROM_PHONE: &str = "unlock.pc.from-phone";
-    /// The per-device toggle on both sides, off by default.
+    /// 两端的每设备开关，默认关闭。
     pub const TOGGLE: &str = "unlock";
-    /// Bytes in the key `K`.
+    /// 密钥 `K` 的字节数。
     pub const KEY_LEN: usize = 32;
-    /// Bytes in a request ID.
+    /// 请求 ID 的字节数。
     pub const REQUEST_LEN: usize = 16;
-    /// Largest wrapped key accepted (AES-GCM of 32 bytes plus IV and tag fits
-    /// easily; room for a format byte).
+    /// 接受的最大包装密钥（32 字节的 AES-GCM 加上 IV 和 tag 轻松
+    /// 放得下；还给格式字节留了空间）。
     pub const MAX_WRAPPED: usize = 256;
-    /// Longest PC or user name shown on the phone, in UTF-8 bytes.
+    /// 手机上显示的最长 PC 名或用户名，UTF-8 字节。
     pub const MAX_NAME: usize = 128;
-    /// Longest Windows security identifier (`S-1-5-21-…`).
+    /// 最长的 Windows 安全标识符（`S-1-5-21-…`）。
     pub const MAX_USER: usize = 184;
-    /// Error code for `unlock.request`: the phone doesn't see the connection as
-    /// local, so it won't unlock over it. Not a decline: the PC doesn't count it.
-    /// Phones before 0.1.7 send `DENIED` instead.
+    /// `unlock.request` 的错误码：手机不把这条连接视为
+    /// 本地连接，因此不会经它解锁。这不是拒绝：PC 不计数。
+    /// 0.1.7 之前的手机改为发送 `DENIED`。
     pub const ERR_AWAY: &str = "UNLOCK_AWAY";
-    /// Error code for `unlock.request`: the phone has stopped asking its owner
-    /// for a while after too many unconfirmed prompts from this PC. Not counted
-    /// on the PC, which counted those prompts already. Phones before 0.1.7 send
-    /// `DENIED` instead.
+    /// `unlock.request` 的错误码：在来自此 PC 的未确认提示太多之后，
+    /// 手机暂停向机主询问一段时间。不计入 PC
+    /// （PC 已经计入那些提示了）。0.1.7 之前的手机改为
+    /// 发送 `DENIED`。
     pub const ERR_RESTING: &str = "UNLOCK_RESTING";
-    /// Error code for `unlock.request`: the prompt closed without the owner's
-    /// answer (the phone's system cancelled it, or its screen went away). Not a
-    /// decline: neither side counts it. Phones before 0.1.7 send `DENIED` instead.
+    /// `unlock.request` 的错误码：提示在机主回答前就关闭了
+    /// （手机系统取消了它，或它的屏幕消失了）。这不是
+    /// 拒绝：两端都不计数。0.1.7 之前的手机改为发送 `DENIED`。
     pub const ERR_DISMISSED: &str = "UNLOCK_DISMISSED";
 
-    // Messages a PC sends with `DENIED` when it refuses `unlock.from-phone`,
-    // so a phone from 0.1.7 can say why. Phones before then show their one
-    // text for any `DENIED`; PCs before then send another message.
+    // PC 在拒绝 `unlock.from-phone` 时随 `DENIED` 发送的消息，
+    // 让 0.1.7 起的手机能说明原因。更早的手机对任何 `DENIED`
+    // 都显示它们唯一的那段文本；更早的 PC 发送另一条消息。
 
-    /// Unlocking is off on the PC for this phone.
+    /// 此 PC 上对此手机的解锁功能已关闭。
     pub const FROM_PHONE_OFF: &str = "from-phone: off";
-    /// The PC doesn't see the connection as local.
+    /// PC 不把该连接视为本地连接。
     pub const FROM_PHONE_AWAY: &str = "from-phone: away";
-    /// The PC's session isn't locked.
+    /// PC 的会话未锁定。
     pub const FROM_PHONE_NOT_LOCKED: &str = "from-phone: not locked";
-    /// Nobody has typed the password on the PC since SgLink started there.
+    /// 自 SgLink 在 PC 上启动以来，没有人输入过密码。
     pub const FROM_PHONE_PASSWORD_FIRST: &str = "from-phone: password first";
-    /// The signed-in user isn't set up to unlock with this phone.
+    /// 已登录用户未设置用此手机解锁。
     pub const FROM_PHONE_NOT_ENROLLED: &str = "from-phone: not enrolled";
-    /// The PC can't unlock with a phone right now (its unlock service isn't
-    /// running, or it can't tell which session is its own).
+    /// PC 目前无法用手机解锁（其解锁服务未
+    /// 运行，或无法判断哪个会话是它自己的）。
     pub const FROM_PHONE_NOT_READY: &str = "from-phone: not ready";
-    /// A request from a phone is already waiting on the lock screen.
+    /// 来自手机的请求已经在锁屏上等待。
     pub const FROM_PHONE_BUSY: &str = "from-phone: busy";
 
     pub(crate) fn name_ok(s: &str) -> bool {
@@ -6148,19 +6148,19 @@ pub mod unlock {
             && s.bytes().all(|b| b.is_ascii_alphanumeric() || b == b'-')
     }
 
-    /// Whether `s` looks like a Windows security identifier.
+    /// `s` 是否像 Windows 安全标识符。
     pub fn user_ok_pub(s: &str) -> bool {
         user_ok(s)
     }
 }
 
-/// `unlock.enroll` (PC to phone): wrap `key` behind the phone owner's
-/// biometric for this PC and Windows user.
+/// `unlock.enroll`（PC → 手机）：把 `key` 为此 PC 和 Windows 用户
+/// 包在手机机主的生物识别之后。
 #[derive(Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct UnlockEnroll {
     pub pc_name: String,
     pub user_name: String,
-    /// The Windows user's security identifier.
+    /// Windows 用户的安全标识符。
     pub user: String,
     #[serde(with = "serde_bytes")]
     pub key: Vec<u8>,
@@ -6175,7 +6175,7 @@ impl UnlockEnroll {
     }
 }
 
-/// Never prints the key.
+/// 绝不打印密钥。
 impl std::fmt::Debug for UnlockEnroll {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         f.debug_struct("UnlockEnroll")
@@ -6186,7 +6186,7 @@ impl std::fmt::Debug for UnlockEnroll {
     }
 }
 
-/// `unlock.wrapped` (phone to PC, the answer to `unlock.enroll`).
+/// `unlock.wrapped`（手机 → PC，对 `unlock.enroll` 的应答）。
 #[derive(Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct UnlockWrapped {
     #[serde(with = "serde_bytes")]
@@ -6205,7 +6205,7 @@ impl std::fmt::Debug for UnlockWrapped {
     }
 }
 
-/// `unlock.request` (PC to phone): someone at the locked PC asked to unlock it.
+/// `unlock.request`（PC → 手机）：锁定的 PC 前有人请求解锁。
 #[derive(Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct UnlockRequest {
     #[serde(with = "serde_bytes")]
@@ -6238,8 +6238,8 @@ impl std::fmt::Debug for UnlockRequest {
     }
 }
 
-/// `unlock.release` (phone to PC, the answer to `unlock.request`): the
-/// unwrapped key, after the owner's biometric.
+/// `unlock.release`（手机 → PC，对 `unlock.request` 的应答）：
+/// 机主生物识别通过后的解包密钥。
 #[derive(Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct UnlockRelease {
     #[serde(with = "serde_bytes")]
@@ -6260,15 +6260,15 @@ impl std::fmt::Debug for UnlockRelease {
     }
 }
 
-/// `unlock.forget` (either way): drop what's kept for this pair, or only for
-/// `user`.
+/// `unlock.forget`（双向）：丢弃为此对保留的内容，或只丢弃
+/// `user` 的。
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub struct UnlockForget {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub user: Option<String>,
 }
 
-// ---- Linux session unlock (docs/dev/protocol/linux-unlock.md) ----
+// ---- Linux 会话解锁（docs/dev/protocol/linux-unlock.md） ----
 
 pub mod linux_unlock {
     pub const CAP_PC: &str = "unlock.linux.pc";
@@ -6310,7 +6310,7 @@ impl std::fmt::Debug for LinuxUnlockEnrolled {
 }
 
 impl LinuxUnlockEnrolled {
-    /// Canonical uncompressed P-256 point encoding.
+    /// 规范化的未压缩 P-256 点编码。
     pub fn is_valid(&self) -> bool {
         self.public_key.len() == 65 && self.public_key[0] == 0x04
     }
@@ -6326,7 +6326,7 @@ pub struct LinuxUnlockChallenge {
 }
 
 impl LinuxUnlockChallenge {
-    /// Canonical transcript for P-256/SHA-256, independent of the CBOR envelope.
+    /// P-256/SHA-256 的规范 transcript，与 CBOR 信封无关。
     pub fn signing_bytes(&self) -> Vec<u8> {
         let mut bytes = Vec::with_capacity(linux_unlock::DOMAIN.len() + 100);
         bytes.extend_from_slice(linux_unlock::DOMAIN);
@@ -6358,8 +6358,8 @@ impl std::fmt::Debug for LinuxUnlockSigned {
 }
 
 impl LinuxUnlockSigned {
-    /// Size and tag for the DER SEQUENCE of two P-256 integers.
-    /// The PAM verifier checks the DER contents and the signature itself.
+    /// 两个 P-256 整数的 DER SEQUENCE 的大小和标签。
+    /// PAM 校验器检查 DER 内容以及签名本身。
     pub fn is_valid(&self) -> bool {
         (8..=72).contains(&self.signature.len()) && self.signature[0] == 0x30
     }
@@ -6372,38 +6372,38 @@ pub enum LinuxUnlockForget {
     All,
 }
 
-/// Proximity awareness (#862, docs/dev/protocol/proximity.md): the phone judges
-/// whether it's near a PC by that PC's beacon or the network path, holds its
-/// notifications and refuses trusted actions while it's away, and tells the
-/// PC its verdict. Never raw readings, except the coarse one while a PC
-/// calibrates.
+/// 邻近感知（#862，docs/dev/protocol/proximity.md）：手机依据 PC 的
+/// 信标或网络路径判断自己是否在 PC 附近，在离开时暂存
+/// 通知并拒绝可信操作，并把结论告知
+/// PC。绝不发送原始读数，除了 PC 校准时的
+/// 粗粒度读数。
 pub mod proximity {
-    /// Both sides: understands `proximity.state`, `proximity.watch` and `pc.beacon_state`.
+    /// 双向：理解 `proximity.state`、`proximity.watch` 和 `pc.beacon_state`。
     pub const CAP: &str = "proximity";
-    /// Phone: judges nearness by its PC's beacon, so a PC broadcasts for it
-    /// while the phone wants that (see `beacon.rs`).
+    /// 手机：依据其 PC 的信标判断远近，因此 PC 在手机需要时
+    /// 为其广播（见 `beacon.rs`）。
     pub const BEACON: &str = "beacon.proximity";
-    /// Both sides: the beacon carried as a rotating 128-bit service UUID
-    /// (macOS PCs, which can't put manufacturer data in an advert). A phone
-    /// offering it recognises that form; a PC offering it broadcasts it.
+    /// 双向：信标以轮换的 128 位服务 UUID 承载
+    /// （macOS 的 PC 无法在广播里放厂商数据）。声明了它的手机
+    /// 能识别这种形式；声明了它的 PC 会广播它。
     pub const BEACON_UUID: &str = "beacon.uuid";
 
-    /// Phone to PC, one way: the phone's verdict for this PC.
+    /// 手机 → PC，单向：手机对此 PC 的结论。
     pub const STATE: &str = "proximity.state";
-    /// PC to phone, one way: what the PC wants judged even with both gates off.
+    /// PC → 手机，单向：即使两个门控都关闭，PC 也希望被判断的内容。
     pub const WATCH: &str = "proximity.watch";
-    /// PC to phone, one way: whether the PC can broadcast its beacon.
+    /// PC → 手机，单向：PC 能否广播它的信标。
     pub const BEACON_STATE: &str = "pc.beacon_state";
-    /// PC to phone, one way, body `{}`: the user asked on the PC to change
-    /// the phone's limits for it, so the phone offers its settings for that
-    /// PC. Sent only to a phone offering [`ASK_CAP`].
+    /// PC → 手机，单向，消息体 `{}`：用户在 PC 上要求修改手机为它设的
+    /// 限制，因此手机提供针对该 PC 的设置。
+    /// 仅发给声明了 [`ASK_CAP`] 的手机。
     pub const ASK: &str = "proximity.ask";
-    /// Phone: handles `proximity.ask`.
+    /// 手机：处理 `proximity.ask`。
     pub const ASK_CAP: &str = "proximity.ask";
 
-    /// Error code on a request refused because the phone is away from the PC.
+    /// 因手机不在 PC 附近而被拒绝的请求上的错误码。
     pub const PHONE_AWAY: &str = "PHONE_AWAY";
-    /// `mirror.notice` code: the phone ends the mirroring because it moved away.
+    /// `mirror.notice` 码：手机因离开而结束镜像。
     pub const NOTICE_PHONE_AWAY: &str = "phone_away";
 
     pub const NEAR: &str = "near";
@@ -6431,44 +6431,44 @@ pub mod proximity {
     pub const BEACON_BT_OFF: &str = "bt_off";
     pub const BEACON_CANT_ADVERTISE: &str = "cant_advertise";
 
-    /// The coarse reading a calibrating PC sees, at most this strong or weak.
+    /// 进行校准的 PC 看到的粗粒度读数，最强/最弱不超过这个范围。
     pub const RSSI_RANGE: std::ops::RangeInclusive<i16> = -127..=20;
 
-    /// Whether `word` is a short lowercase token (`a-z`, `_`), as every
-    /// value here is. Unknown ones are kept as they are, for newer peers.
+    /// `word` 是否为短的小写 token（`a-z`、`_`），这里每个
+    /// 值都是如此。未知的保持原样，留待更新的对端处理。
     pub(crate) fn is_token(word: &str) -> bool {
         (1..=24).contains(&word.len()) && word.bytes().all(|b| b.is_ascii_lowercase() || b == b'_')
     }
 }
 
-/// What a phone limits while it's away from a PC (`proximity.state`).
+/// 手机在远离 PC 时限制的内容（`proximity.state`）。
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub struct ProximityGates {
-    /// "Hide notifications while I'm away".
+    /// “离开时隐藏通知”。
     #[serde(default)]
     pub notify: bool,
-    /// "Mirroring and control only while I'm near".
+    /// “仅在附近时允许镜像与控制”。
     #[serde(default)]
     pub control: bool,
-    /// "Clipboard sync only while I'm near": automatic sync pauses both ways.
+    /// “仅在附近时同步剪贴板”：自动同步双向暂停。
     #[serde(default)]
     pub clipboard: bool,
 }
 
-/// Body of `proximity.state` (phone to PC, at session start and on every change).
+/// `proximity.state` 的消息体（手机 → PC，会话开始时以及每次变化时）。
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct ProximityState {
-    /// `near`, `away` or `unknown` (`proximity::NEAR`...).
+    /// `near`、`away` 或 `unknown`（`proximity::NEAR`……）。
     pub state: String,
-    /// Why (`proximity::REASON_*`).
+    /// 原因（`proximity::REASON_*`）。
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub reason: Option<String>,
-    /// How near counts (`proximity::LEVEL_*`).
+    /// 远近如何计数（`proximity::LEVEL_*`）。
     pub level: String,
     #[serde(default)]
     pub gates: ProximityGates,
-    /// The phone's smoothed reading of the beacon, only while the PC
-    /// calibrates (`proximity.watch { calibrate }`).
+    /// 手机对信标的平滑读数，仅在 PC 校准
+    /// （`proximity.watch { calibrate }`）时携带。
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub rssi_dbm: Option<i16>,
 }
@@ -6483,29 +6483,29 @@ impl ProximityState {
                 .is_none_or(|r| proximity::RSSI_RANGE.contains(&r))
     }
 
-    /// Whether the phone counts as near this PC. Anything else, an unknown
-    /// state from a newer phone included, is not near.
+    /// 手机是否算作在此 PC 附近。其它任何值，
+    /// 包括来自更新手机的未知状态，都不算附近。
     pub fn is_near(&self) -> bool {
         self.state == proximity::NEAR
     }
 }
 
-/// Body of `proximity.watch` (PC to phone): asks the phone to judge
-/// nearness even with both its gates off.
+/// `proximity.watch` 的消息体（PC → 手机）：即使手机的两个门控
+/// 都关闭，也请它判断远近。
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub struct ProximityWatch {
-    /// The PC has a "When phone moves away" or "When phone comes back" rule.
+    /// PC 有“当手机离开时”或“当手机回来时”的规则。
     #[serde(default)]
     pub walk_away: bool,
-    /// The PC shows the phone's reading while its Settings are open.
+    /// PC 在其“设置”打开时显示手机的读数。
     #[serde(default)]
     pub calibrate: bool,
 }
 
-/// Body of `pc.beacon_state` (PC to phone, at session start and on change).
+/// `pc.beacon_state` 的消息体（PC → 手机，会话开始时以及变化时）。
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct PcBeaconState {
-    /// `proximity::BEACON_*`.
+    /// `proximity::BEACON_*`。
     pub state: String,
 }
 
@@ -6545,7 +6545,7 @@ mod tests {
 
     #[test]
     fn a_hello_update_without_allows_still_reads_and_old_readers_skip_it() {
-        // From a 0.1.6 app: no `allows`.
+        // 来自 0.1.6 的应用：没有 `allows`。
         let old = HelloUpdate {
             power: Some(PowerLevel::Assist),
             ..Default::default()
@@ -6553,7 +6553,7 @@ mod tests {
         let env = Envelope::new(types::HELLO_UPDATE, &old).unwrap();
         let back: HelloUpdate = Envelope::from_cbor(&env.to_cbor()).unwrap().body().unwrap();
         assert_eq!(back.allows, None);
-        // From a 0.1.7 app to a reader that only knows the old fields.
+        // 来自 0.1.7 的应用，读方只认识旧字段。
         #[derive(serde::Deserialize)]
         struct OldUpdate {
             #[serde(default)]
@@ -6638,8 +6638,8 @@ mod tests {
             .unwrap();
         assert_eq!(back, state);
 
-        // A body without the optional parts (gates from a phone that knows
-        // only some of them) reads with them off.
+        // 缺少可选部分的 body（来自只认识其中一部分的手机的门控）
+        // 会按全部关闭读取。
         #[derive(Serialize)]
         struct Bare<'a> {
             state: &'a str,
@@ -6661,7 +6661,7 @@ mod tests {
         assert_eq!(bare.gates, ProximityGates::default());
         assert_eq!(bare.reason, None);
 
-        // A newer phone's state is kept but never counts as near.
+        // 更新手机的状态会被保留，但永远不算附近。
         let newer = ProximityState {
             state: "nearish".into(),
             ..bare.clone()
@@ -6826,7 +6826,7 @@ name"
             }
             .is_valid()
         );
-        // A whole conversation needs its bound: there is no unbounded delete.
+        // 整个会话必须有边界：不存在无边界删除。
         let bounded = |before| SmsDelete {
             thread: "128".into(),
             messages: vec![],
@@ -6844,7 +6844,7 @@ name"
             }
             .is_valid()
         );
-        // Named messages are exact: a bound with them is a mistake.
+        // 指定了消息就是精确删除：再带边界就是错误。
         assert!(
             !SmsDelete {
                 thread: "128".into(),
@@ -6871,7 +6871,7 @@ name"
                 .unwrap(),
             unread
         );
-        // Without `messages`, a whole conversation with its bound; the empty list isn't on the wire.
+        // 没有 `messages` 时是带边界的整个会话；空列表不会写入线路。
         let bounded = SmsDelete {
             thread: "3".into(),
             messages: vec![],
@@ -7051,7 +7051,7 @@ name"
             .is_valid(),
             "nothing about the screen"
         );
-        // It survives the trip, and a request without it is the screen, as before.
+        // 它能完整往返，而没有它的请求仍表示屏幕，与以前一样。
         let env = crate::Envelope::new(types::MIRROR_START, &sound).unwrap();
         assert!(env.body::<MirrorStart>().unwrap().sound_only);
         let screen = crate::Envelope::new(
@@ -7067,8 +7067,8 @@ name"
 
     #[test]
     fn no_prompt_round_trips_and_older_peers_read_it() {
-        // What a 0.1.6 phone or PC reads and writes: the sound-only request
-        // without `no_prompt` (#1061).
+        // 0.1.6 手机或 PC 读写的结构：只有声音的请求，
+        // 没有 `no_prompt`（#1061）。
         #[derive(Debug, PartialEq, Serialize, Deserialize)]
         struct Older {
             max_size: u32,
@@ -7098,14 +7098,14 @@ name"
             no_prompt: true,
         };
         assert!(quiet.is_valid());
-        // A newer phone reads it as sent.
+        // 更新版本的手机按发送原样读取。
         let env = crate::Envelope::new(types::MIRROR_START, &quiet).unwrap();
         let read: MirrorStart = crate::Envelope::from_cbor(&env.to_cbor())
             .unwrap()
             .body()
             .unwrap();
         assert_eq!(read, quiet);
-        // An older phone reads the same sound-only request, `no_prompt` left aside.
+        // 旧手机读取同样的只有声音的请求，`no_prompt` 被忽略。
         let old: Older = crate::Envelope::from_cbor(&env.to_cbor())
             .unwrap()
             .body()
@@ -7121,7 +7121,7 @@ name"
                 sound_only: true
             }
         );
-        // A newer phone reads an older PC's request: it may still ask.
+        // 更新版本的手机读取旧 PC 的请求：它仍会询问。
         let env = crate::Envelope::new(types::MIRROR_START, &old).unwrap();
         let read: MirrorStart = crate::Envelope::from_cbor(&env.to_cbor())
             .unwrap()
@@ -7135,7 +7135,7 @@ name"
                 ..quiet.clone()
             }
         );
-        // And a request that may ask leaves it off the wire.
+        // 而允许询问的请求不会把 `no_prompt` 写入线路。
         let asking = MirrorStart {
             no_prompt: false,
             ..quiet
@@ -7146,7 +7146,7 @@ name"
 
     #[test]
     fn audit_73_validation_rules() {
-        // A photo request with both `id` and `ids` asks for all of them, once.
+        // 同时带 `id` 与 `ids` 的照片请求会各取一次。
         let get = PhotoGet {
             id: "a".into(),
             ids: vec!["b".into(), "a".into(), "c".into()],
@@ -7163,7 +7163,7 @@ name"
         );
         assert!(PhotoGet::default().requested_ids().is_empty());
 
-        // Dialled numbers: pauses and waits are fine, control characters aren't.
+        // 拨打的号码：暂停与等待符号可以，控制字符不行。
         assert!(
             CallDial {
                 number: "+1 555 0100,,23#".into(),
@@ -7186,7 +7186,7 @@ name"
             .is_valid()
         );
 
-        // `plugged` keeps only the documented values.
+        // `plugged` 只保留文档列出的值。
         let battery = |plugged: &str| Battery {
             level: 50,
             charging: true,
@@ -7199,12 +7199,12 @@ name"
         assert_eq!(battery("usb").sanitized().plugged.as_deref(), Some("usb"));
         assert_eq!(battery("<b>dock</b>").sanitized().plugged, None);
 
-        // A wake target is a unicast adapter address.
+        // 唤醒目标是单播网卡地址。
         assert!(parse_mac("aa:bb:cc:dd:ee:ff").is_some());
         assert!(parse_mac("01:00:5e:00:00:01").is_none(), "multicast");
         assert!(parse_mac("ff:ff:ff:ff:ff:ff").is_none(), "broadcast");
 
-        // An offered file's name is a plain file name.
+        // 被提供文件的名称是纯文件名。
         let file = |name: &str| WatchFile {
             name: name.into(),
             size: 1,
@@ -7247,7 +7247,7 @@ name"
         };
         assert!(start.is_valid());
 
-        // Before Android 11 the package's folder sits right under /data/app.
+        // Android 11 之前，应用的目录直接位于 /data/app 下。
         assert!(
             ElevatedUsbStart {
                 apk: "/data/app/app.sglink-1/base.apk".into(),
@@ -7258,7 +7258,7 @@ name"
         for apk in [
             "/data/app/other.app-1/base.apk",
             "/sdcard/app.sglink/base.apk",
-            // Other apps whose package merely contains SgLink's.
+            // 只是包名里包含 SgLink 的其它应用。
             "/data/app/~~kG3x_Q==/com.x.app.sglink.y-Ab1==/base.apk",
             "/data/app/~~kG3x_Q==/app.sglink.evil-Ab1==/base.apk",
             "/data/app/~~kG3x_Q==/app.sglinkx-Ab1==/base.apk",
@@ -7271,7 +7271,7 @@ name"
             "/data/app/app.sglink-1/../../evil/base.apk",
             "/data/app/app.sglink-1/base.apk; reboot",
             "/data/app/app.sglink-1/base.apk$(id)",
-            // `CLASSPATH` takes a list split on `:`.
+            // `CLASSPATH` 接受以 `:` 分隔的列表。
             "/data/app/app.sglink-x:sdcard/base.apk",
             "/data/app/~~kG3x_Q==/app.sglink-1:sdcard/base.apk",
         ] {
@@ -7317,7 +7317,7 @@ name"
             }
             .is_valid()
         );
-        // The side-by-side test build grants itself, in debug builds only.
+        // 并排安装的测试构建（仅 debug 构建）可以给自己授权。
         let dev = ElevatedUsbStart {
             apk: "/data/app/~~kG3x_Q==/app.sglink.dev-Ab1-cD2==/base.apk".into(),
             grants: vec![
@@ -7353,7 +7353,7 @@ name"
         assert_eq!(info().sanitized(), info(), "ordinary info is unchanged");
 
         let mut dev = info();
-        // A right-to-left override would show "Pixel\u{202E}gnp.exe" as "Pixelexe.png".
+        // 从右到左覆盖符会让 "Pixel\u{202E}gnp.exe" 显示成 "Pixelexe.png"。
         dev.name = " Pixel\u{202E}gnp.exe\u{0007}\n ".into();
         dev.os_ver = "1".repeat(100);
         dev.model = Some("\u{2066}\u{2069}".into());
@@ -7395,7 +7395,7 @@ name"
         let back: DeviceInfo = Envelope::from_cbor(&env.to_cbor()).unwrap().body().unwrap();
         assert_eq!(back.clone().sanitized(), dev);
 
-        // Unknown schema version or out-of-range aspect drops screen cleanly.
+        // 未知 schema 版本或越界的 aspect 会干净地丢弃 screen。
         assert!(
             ScreenShape {
                 v: 2,
@@ -7421,7 +7421,7 @@ name"
             .is_none()
         );
 
-        // Malformed SVG path characters or oversized rect coordinates are sanitized.
+        // 非法的 SVG 路径字符或越界的 rect 坐标会被净化。
         let dirty = ScreenShape {
             v: 1,
             aspect: 0.4495,
@@ -7469,7 +7469,7 @@ name"
         );
         assert!(dirty.cutout_path.is_none());
 
-        // Battery with full_in round-trips and sanitizes when not charging or out of range.
+        // Battery 的 full_in 能往返，并在未充电或越界时被净化处理。
         let b = Battery {
             level: 68,
             charging: true,
@@ -7520,7 +7520,7 @@ name"
         let back: Battery = Envelope::from_cbor(&env.to_cbor()).unwrap().body().unwrap();
         assert_eq!(back.sanitized(), valid);
 
-        // Clamping bars > 4 to 4, stripping control characters, trimming, truncating cell_type to 8 chars.
+        // 把大于 4 的格数夹到 4，去掉控制字符，修剪空白，把 cell_type 截到 8 个字符。
         let dirty = Battery {
             level: 50,
             charging: false,
@@ -7535,7 +7535,7 @@ name"
         assert_eq!(dirty.cell_type.as_deref(), Some("5GUltraW"));
         assert_eq!(dirty.wifi_bars, Some(4));
 
-        // Blank or control-only cell_type becomes None.
+        // 空白或只含控制字符的 cell_type 变为 None。
         let empty_type = Battery {
             level: 50,
             charging: false,
@@ -7550,7 +7550,7 @@ name"
         assert_eq!(empty_type.cell_type, None);
         assert_eq!(empty_type.wifi_bars, Some(0));
 
-        // Backwards-compatible decoding when signal fields are omitted on the wire.
+        // 线路上缺少 signal 字段时的向后兼容解码。
         #[derive(Serialize)]
         struct LegacyBattery {
             level: u8,
@@ -7580,7 +7580,7 @@ name"
                 wifi_bars: None,
             }
         );
-        // None signal fields are omitted on the wire.
+        // 为 None 的 signal 字段不会写入线路。
         let none_env = Envelope::new(types::EVENT_BATTERY, &decoded).unwrap();
         let debug_b = format!("{:?}", none_env.body_value().unwrap());
         assert!(
@@ -7628,7 +7628,7 @@ name"
         assert_eq!(with(Some("random")).localsend_fingerprint(), None);
         assert_eq!(with(Some(&"a".repeat(129))).localsend_fingerprint(), None);
         assert_eq!(with(None).localsend_fingerprint(), None);
-        // An older device's hello, without the field, still reads.
+        // 旧设备的 hello 没有该字段，仍能读取。
         let old = Envelope::new(types::HELLO, &with(None)).unwrap();
         let back: Hello = Envelope::from_cbor(&old.to_cbor())
             .unwrap()
@@ -7712,7 +7712,7 @@ name"
     fn notifications_round_trip_with_binary_icons() {
         let n = notification();
         let env = Envelope::new(types::NOTIFY_POSTED, &n).unwrap();
-        // The icon travels as a CBOR byte string, not an array of numbers.
+        // 图标以 CBOR 字节串传输，而不是数字数组。
         let body_val = env.body_value().unwrap();
         let icon = match &body_val {
             Some(ciborium::Value::Map(fields)) => {
@@ -7950,7 +7950,7 @@ name"
             assert!(!offer(bad).is_valid(), "{bad:?}");
         }
         assert!(!offer(&vec!["d"; files::MAX_FOLDER_DEPTH + 1].join("/")).is_valid());
-        // Without a folder or blake3, the fields aren't sent at all.
+        // 没有 folder 或 blake3 时，这些字段完全不发送。
         let plain = FileEntry {
             name: "a".into(),
             size: 1,
@@ -7993,7 +7993,7 @@ name"
         let back: FilesOffer = Envelope::from_cbor(&env.to_cbor()).unwrap().body().unwrap();
         assert_eq!(back, rec);
 
-        // Recordings must be a single file without a folder.
+        // 录音必须是不带 folder 的单个文件。
         assert!(
             !FilesOffer {
                 files: vec![
@@ -8026,7 +8026,7 @@ name"
             }
             .is_valid()
         );
-        // Non-recordings cannot carry markers.
+        // 非录音不能携带标记。
         assert!(
             !FilesOffer {
                 recording: false,
@@ -8034,7 +8034,7 @@ name"
             }
             .is_valid()
         );
-        // Blank or control-character marker labels are rejected.
+        // 空白或含控制字符的标记标签会被拒绝。
         assert!(
             !FilesOffer {
                 markers: vec![RecordingMarker {
@@ -8059,7 +8059,7 @@ name"
 
     #[test]
     fn a_touch_names_its_finger_only_when_it_isnt_the_first() {
-        // Finger 0 goes out as it always did, so a 0.1.6 phone reads it the same.
+        // 手指 0 按原样发送，因此 0.1.6 手机读到的结果相同。
         let first = MirrorInput::Touch {
             action: TouchAction::Down,
             x: 0.25,
@@ -8073,7 +8073,7 @@ name"
         assert!(!fields.iter().any(|(k, _)| k.as_text() == Some("pointer")));
         assert_eq!(env.body::<MirrorInput>().unwrap(), first);
 
-        // A body from a PC before #739 has no `pointer`: the first finger.
+        // 来自 #739 之前 PC 的 body 没有 `pointer`：即第一根手指。
         let old = ciborium::Value::Map(vec![
             (
                 ciborium::Value::Text("type".into()),
@@ -8104,7 +8104,7 @@ name"
             }
         );
 
-        // Another finger says which, and round-trips.
+        // 另一根手指会说明是哪根，并能往返。
         let third = MirrorInput::Touch {
             action: TouchAction::Up,
             x: 0.1,
@@ -8125,7 +8125,7 @@ name"
         assert_eq!(format!("{third:?}"), "Touch(Up, 3)");
         assert_eq!(format!("{first:?}"), "Touch(Down)");
 
-        // Ten fingers at most.
+        // 至多十根手指。
         let last = MirrorInput::Touch {
             action: TouchAction::Down,
             x: 0.5,
@@ -8281,7 +8281,7 @@ name"
             }
             .is_valid()
         );
-        // Buttons and wheel can be left out when nothing's held or turned.
+        // 没有按住或滚动的键、滚轮可以省略。
         #[derive(Serialize)]
         struct Bare {
             dx: i32,
@@ -8313,7 +8313,7 @@ name"
         };
         assert!(send.is_valid());
         assert!(!format!("{send:?}").contains("way"));
-        // On a SIM the phone listed (#474); an empty or control-character id isn't one.
+        // 手机列出的 SIM 上（#474）；空或含控制字符的 id 不算。
         assert!(
             SmsSend {
                 sim: Some("2".into()),
@@ -8335,7 +8335,7 @@ name"
             }
             .is_valid()
         );
-        // A phone from before SIMs reads a PC's text with one as it always did.
+        // 早于 SIM 支持的手机按原样读取 PC 的文本。
         let env = Envelope::new(
             types::SMS_SEND,
             &SmsSend {
@@ -8418,7 +8418,7 @@ name"
             sim: None,
             group: false,
         };
-        // Not a group: the same bytes as before `group` existed.
+        // 不是群发：与 `group` 出现之前的字节相同。
         let plain = Envelope::new(types::SMS_SEND, &one).unwrap();
         let back: SmsSend = plain.body().unwrap();
         assert!(!back.group);
@@ -8440,7 +8440,7 @@ name"
             before.to_cbor(),
             "group: false isn't written"
         );
-        // A group survives the trip, and a phone from before reads the rest.
+        // 群发能完整往返，旧手机读取其余部分。
         let group = SmsSend {
             group: true,
             ..one.clone()
@@ -8496,7 +8496,7 @@ name"
             }
             .is_valid()
         );
-        // Missing fields take their defaults: incoming, not missed.
+        // 缺少的字段取默认值：来电、未错过。
         let env = Envelope::new(
             "x",
             &CallState {
@@ -8559,7 +8559,7 @@ name"
             app: None,
             quiet: None,
         };
-        // Not said: the same bytes as before `quiet` existed (#1058).
+        // 未说明：与 `quiet` 出现之前的字节相同（#1058）。
         #[derive(Serialize, Deserialize)]
         struct Before {
             id: String,
@@ -8582,7 +8582,7 @@ name"
             plain.to_cbor(),
             Envelope::new(types::CALL_STATE, &before).unwrap().to_cbor()
         );
-        // A 0.1.6 phone's call reads as not saying.
+        // 0.1.6 手机的通话读起来是未说明。
         let from_old: CallState = Envelope::new(types::CALL_STATE, &before)
             .unwrap()
             .body()
@@ -8596,7 +8596,7 @@ name"
             assert!(said.is_valid());
             let env = Envelope::new(types::CALL_STATE, &said).unwrap();
             assert_eq!(env.body::<CallState>().unwrap().quiet, Some(quiet));
-            // A 0.1.6 PC reads the rest of it.
+            // 0.1.6 PC 读取其余部分。
             let old: Before = env.body().unwrap();
             assert_eq!((old.id, old.number), (call.id.clone(), call.number.clone()));
         }
@@ -8703,7 +8703,7 @@ name"
             }
             .is_valid()
         );
-        // A SIM to dial on: checked, and absent from older phones' messages.
+        // 要在哪张 SIM 上拨号：已校验，旧手机的消息里没有它。
         assert!(
             CallDial {
                 number: "555".into(),
@@ -8831,7 +8831,7 @@ name"
 
     #[test]
     fn the_call_audio_test_has_its_own_names() {
-        // A test never shares a stream op, a message or a capability with a call's sound.
+        // 测试绝不与通话声音共用流操作、消息或能力。
         let ops = [
             calls::OP_DOWNLINK,
             calls::OP_UPLINK,
@@ -8929,7 +8929,7 @@ name"
         let back: PhotoGet = Envelope::from_cbor(&env.to_cbor()).unwrap().body().unwrap();
         assert_eq!(back, to_view);
 
-        // A phone from before 0.1.6 reads it as it always did, and sends the file as it is.
+        // 0.1.6 之前的手机按原样读取，并按原样发送文件。
         #[derive(Debug, Deserialize)]
         struct Before {
             #[serde(default)]
@@ -8940,7 +8940,7 @@ name"
         let old: Before = Envelope::from_cbor(&env.to_cbor()).unwrap().body().unwrap();
         assert_eq!((old.id.as_str(), old.ids.len()), ("p1", 0));
 
-        // An older PC's request has no list: the files as they are.
+        // 旧 PC 的请求没有列表：按原样提供文件。
         #[derive(Serialize)]
         struct OldGet {
             id: String,
@@ -8948,7 +8948,7 @@ name"
         let env = Envelope::new(types::PHOTOS_GET, &OldGet { id: "p1".into() }).unwrap();
         let back: PhotoGet = Envelope::from_cbor(&env.to_cbor()).unwrap().body().unwrap();
         assert!(back.shows.is_empty() && back.shown_formats().is_empty());
-        // Asked to be kept, the request is the same bytes it always was.
+        // 要求保留时，请求就是它一直以来的那些字节。
         let to_keep = PhotoGet {
             id: "p1".into(),
             ..Default::default()
@@ -8985,7 +8985,7 @@ name"
 
     #[test]
     fn remote_input_validates_and_round_trips() {
-        // Datagram round-trip for move, scroll, and laser.
+        // move、scroll 与 laser 的 datagram 往返。
         let mv = RemoteInput::Move { dx: 12.5, dy: -8.0 };
         assert!(mv.is_valid() && mv.is_datagram_allowed() && !mv.is_control_allowed());
         let dgram = mv.to_datagram();
@@ -9011,7 +9011,7 @@ name"
             laser_off
         );
 
-        // A controller travels both ways; unplugging it only reliably.
+        // 手柄双向传输；拔掉它只在可靠通道上。
         let pad = RemoteInput::Pad {
             pad: PadState {
                 buttons: PadState::A | PadState::LB,
@@ -9028,7 +9028,7 @@ name"
         assert!(RemoteInput::from_datagram(&RemoteInput::PadOff.to_datagram()).is_err());
         let env = Envelope::new(types::REMOTE_INPUT, &RemoteInput::PadOff).unwrap();
         assert_eq!(env.body::<RemoteInput>().unwrap(), RemoteInput::PadOff);
-        // Bit 0x0800 isn't a button.
+        // 0x0800 不是按键。
         assert!(
             !RemoteInput::Pad {
                 pad: PadState {
@@ -9039,7 +9039,7 @@ name"
             .is_valid()
         );
 
-        // Button or key in a datagram is rejected.
+        // 在 datagram 中发送 Button 或 Key 会被拒绝。
         let click = RemoteInput::Button {
             button: MouseButton::Left,
             action: ButtonAction::Click,
@@ -9047,7 +9047,7 @@ name"
         assert!(click.is_valid() && click.is_control_allowed() && !click.is_datagram_allowed());
         assert!(RemoteInput::from_datagram(&click.to_datagram()).is_err());
 
-        // Bounds checks.
+        // 边界检查。
         assert!(
             !RemoteInput::Move {
                 dx: 5000.0,
@@ -9080,7 +9080,7 @@ name"
             .is_valid()
         );
 
-        // Text and keys.
+        // 文本与按键。
         let text = RemoteInput::Text {
             text: "Hello 🐝 नमस्ते".into(),
         };
@@ -9177,7 +9177,7 @@ name"
             .is_valid()
         );
 
-        // Slide round-trip on the control stream.
+        // Slide 在控制流上的往返。
         let slide = RemoteInput::Slide {
             action: SlideAction::Next,
         };
@@ -9187,7 +9187,7 @@ name"
 
     #[test]
     fn phone_toggles_location_is_compatible_both_ways() {
-        // What an app from before location was shared reads and writes (#746).
+        // 在位置共享出现之前的应用所读写的结构（#746）。
         #[derive(Debug, PartialEq, Serialize, Deserialize)]
         struct Older {
             dnd: bool,
@@ -9209,7 +9209,7 @@ name"
             bluetooth: true,
             location: Some(true),
         };
-        // An older PC reads a newer phone's state, location left aside.
+        // 旧 PC 读取更新手机的状态，location 被忽略。
         let env = Envelope::new(types::PHONE_TOGGLES, &newer).unwrap();
         let old: Older = Envelope::from_cbor(&env.to_cbor()).unwrap().body().unwrap();
         assert_eq!(
@@ -9222,7 +9222,7 @@ name"
             ),
             (true, "vibrate", 30, false, true)
         );
-        // A newer PC reads an older phone's state: location unknown, not off.
+        // 更新 PC 读取旧手机的状态：location 未知，而不是关闭。
         let older = Older {
             dnd: false,
             ringer: ringer_modes::RING.into(),
@@ -9236,7 +9236,7 @@ name"
         let read: PhoneToggles = Envelope::from_cbor(&env.to_cbor()).unwrap().body().unwrap();
         assert_eq!(read.location, None);
         assert_eq!(read.flashlight, Some(false));
-        // And a phone that doesn't share it leaves it off the wire.
+        // 而不共享它的手机不会把它写入线路。
         let without = PhoneToggles {
             location: None,
             ..newer
@@ -9269,7 +9269,7 @@ name"
         let back: PhoneToggles = Envelope::from_cbor(&env.to_cbor()).unwrap().body().unwrap();
         assert_eq!(back, state);
 
-        // Without flash hardware, `flashlight` is omitted on the wire.
+        // 没有闪光灯硬件时，`flashlight` 不会写入线路。
         let no_flash = PhoneToggles {
             flashlight: None,
             ..state.clone()
@@ -9279,7 +9279,7 @@ name"
         let back: PhoneToggles = Envelope::from_cbor(&env.to_cbor()).unwrap().body().unwrap();
         assert_eq!(back, no_flash);
 
-        // Invalid ringer mode is rejected; out-of-range volume/brightness clamp in sanitized().
+        // 非法响铃模式被拒绝；越界的 volume/brightness 在 sanitized() 中被夹紧。
         assert!(
             !PhoneToggles {
                 ringer: "loud".into(),
@@ -9314,7 +9314,7 @@ name"
             100
         );
 
-        // `phone.toggle.set` validation for every toggle ID and value kind.
+        // 对每个开关 ID 与值类型的 `phone.toggle.set` 校验。
         for id in [
             toggle_ids::DND,
             toggle_ids::FLASHLIGHT,
@@ -9448,7 +9448,7 @@ name"
             ipv4_broadcast(Ipv4Addr::new(192, 168, 10, 1), 30),
             Some(Ipv4Addr::new(192, 168, 10, 3))
         );
-        // Invalid prefix lengths or non-routable LAN addresses.
+        // 非法前缀长度或不可路由的局域网地址。
         assert_eq!(ipv4_broadcast(Ipv4Addr::new(192, 168, 1, 42), 0), None);
         assert_eq!(ipv4_broadcast(Ipv4Addr::new(192, 168, 1, 42), 31), None);
         assert_eq!(ipv4_broadcast(Ipv4Addr::new(192, 168, 1, 42), 32), None);
@@ -9480,12 +9480,12 @@ name"
         assert_eq!(PcWakeInfo::from_storage_str(&stored), Some(info.clone()));
         assert_eq!(PcWakeInfo::from_storage_str(""), None);
 
-        // Empty wake_info (sent when pc_actions is turned off) is valid on the wire.
+        // 空的 wake_info（关闭 pc_actions 时发送）在线路上是合法的。
         let empty = PcWakeInfo::default();
         assert!(empty.is_valid());
         assert_eq!(empty.to_storage_string(), "");
 
-        // Invalid MACs and broadcast addresses are rejected by is_valid and stripped by sanitized.
+        // 非法 MAC 与广播地址会被 is_valid 拒绝、被 sanitized 剥离。
         for bad_mac in [
             "",
             "00:00:00:00:00:00",
@@ -9594,7 +9594,7 @@ name"
         assert!(layout.tile("screenshot").is_some());
         assert!(layout.tile("show_desktop").is_some());
 
-        // Debug output hides user labels and page names.
+        // Debug 输出隐藏用户标签与页名。
         let dbg = format!("{layout:?}");
         assert!(
             !dbg.contains("Play / pause") && !dbg.contains("Main"),
@@ -9605,7 +9605,7 @@ name"
         let back: DeckLayout = Envelope::from_cbor(&env.to_cbor()).unwrap().body().unwrap();
         assert_eq!(back, layout);
 
-        // Duplicate tile IDs across pages are invalid and deduplicated by sanitized().
+        // 跨页重复的磁贴 ID 非法，会被 sanitized() 去重。
         let dup_tile = layout.pages[0].tiles[0].clone();
         let with_dup = DeckLayout {
             pages: vec![
@@ -9622,7 +9622,7 @@ name"
         assert!(clean.is_valid());
         assert!(clean.pages[1].tiles.is_empty());
 
-        // Unknown icon/color fall back to the action kind's default in sanitized().
+        // 未知的图标/颜色在 sanitized() 中回退到动作类型的默认值。
         let fallback = DeckTile {
             id: "cmd1".into(),
             label: "  Build\nnow  ".into(),
@@ -9642,11 +9642,11 @@ name"
         assert_eq!(fallback.icon, deck_icons::TERMINAL);
         assert_eq!(fallback.color, deck_colors::CORAL);
 
-        // Empty pages list is rejected.
+        // 空页列表被拒绝。
         assert!(!DeckLayout { pages: vec![] }.is_valid());
         assert_eq!(DeckLayout { pages: vec![] }.sanitized(), None);
 
-        // Live state round-trip and status formatting.
+        // 实时状态往返与状态格式化。
         let state = DeckState {
             playing: true,
             volume: 72,
@@ -9691,7 +9691,7 @@ name"
         let back: DeckState = Envelope::from_cbor(&env.to_cbor()).unwrap().body().unwrap();
         assert_eq!(back, state);
 
-        // PC audio set validation and round-trip.
+        // PC 音频设置的校验与往返。
         let audio_set = PcAudioSet {
             volume: Some(65),
             muted: Some(false),
@@ -9707,8 +9707,8 @@ name"
                 .unwrap(),
             audio_set
         );
-        // The volume buttons' flag goes over the wire, and only when set: a PC
-        // from before it reads the same level.
+        // 音量键标志会写入线路，且仅在设置时写入：此前版本的 PC
+        // 读到的是同样的音量。
         let from_keys = PcAudioSet {
             keys: true,
             ..audio_set.clone()
@@ -9770,7 +9770,7 @@ name"
             .is_valid()
         );
 
-        // Switching the output: an ID on its own is enough, and goes over the wire.
+        // 切换输出：只给一个 ID 就够，并会写入线路。
         let switch = PcAudioSet {
             output: Some("{0.0.0.00000000}.{headphones}".into()),
             ..Default::default()
@@ -9803,7 +9803,7 @@ name"
             );
         }
 
-        // Press validation.
+        // Press 的校验。
         let press = DeckPress {
             tile: "play_pause".into(),
         };
@@ -9927,8 +9927,8 @@ name"
             write
         );
 
-        // A write's answer says whether its date is the file's own. Peers
-        // before 0.1.6 leave that out, and read the new answer as before.
+        // 写入的应答会说明其日期是否为文件自己的日期。0.1.6 之前的
+        // 对端不发送它，并按以前的方式读取新的应答。
         #[derive(Debug, PartialEq, Serialize, Deserialize)]
         struct Before016 {
             size: u64,
@@ -9979,8 +9979,8 @@ name"
             }
             .is_valid()
         );
-        // A rename from before `replace` reads as one that never replaces, and
-        // one that doesn't replace looks the same as before on the wire.
+        // 来自 `replace` 之前的重命名读起来像从不替换，
+        // 而不替换在线上看起来与以前一样。
         #[derive(Serialize, Deserialize, PartialEq, Debug)]
         struct Before017 {
             from: String,
@@ -10050,7 +10050,7 @@ name"
             .is_valid()
         );
 
-        // A file offer: a plain name and a size; it goes over the wire as is.
+        // 文件提供：纯文件名加大小；在线路上原样传输。
         let file = WatchFile {
             name: "Holiday.mp4".into(),
             size: 1_000,
@@ -10115,7 +10115,7 @@ name"
             no_prompt: false,
         };
         assert!(screen.is_valid());
-        // Watching is of the PC's screen session only, never with an app.
+        // 观看仅针对 PC 的屏幕会话，绝不带应用。
         assert!(
             !MirrorStart {
                 session: 3,
@@ -10145,12 +10145,12 @@ name"
             }
             .is_valid()
         );
-        // Older PCs and phones leave it out.
+        // 旧 PC 和手机不发送它。
         let plain = MirrorStart {
             watch: None,
             ..screen
         };
-        // A screen of the PC to view travels as `display`; older PCs ignore it.
+        // 要观看的 PC 屏幕以 `display` 传输；旧 PC 忽略它。
         let on_second = MirrorStart {
             display: Some(1),
             ..plain.clone()
@@ -10158,7 +10158,7 @@ name"
         assert!(on_second.is_valid());
         let env = crate::Envelope::new(types::MIRROR_START, &on_second).unwrap();
         assert_eq!(env.body::<MirrorStart>().unwrap().display, Some(1));
-        // Secondary/cloned Android user profiles require a valid app and non-zero user id.
+        // 次级/克隆的 Android 用户配置要求有效的应用和非零用户 ID。
         let cloned_app = MirrorStart {
             session: 2,
             app: Some("com.example.chat".into()),
@@ -10320,7 +10320,7 @@ name"
         let back: AppManage = Envelope::from_cbor(&env.to_cbor()).unwrap().body().unwrap();
         assert_eq!(back, ask);
 
-        // A newer PC's action is still a message: the phone says UNSUPPORTED.
+        // 较新 PC 的动作仍是合法消息：手机回答 UNSUPPORTED。
         let newer = AppManage {
             pkg: "com.example.chat".into(),
             action: "remove".into(),
@@ -10367,7 +10367,7 @@ name"
             );
         }
 
-        // Only opening App info and stopping an app go without the phone's switch.
+        // 只有打开应用信息和停止应用无需手机的开关。
         assert!(!app_manage::needs_switch(app_manage::INFO));
         assert!(!app_manage::needs_switch(app_manage::FORCE_STOP));
         for action in [
@@ -10379,7 +10379,7 @@ name"
             assert!(app_manage::needs_switch(action), "{action}");
         }
 
-        // A request without a body (a PC before 0.1.7) asks for no turned-off apps.
+        // 没有消息体的请求（0.1.7 之前的 PC）不请求已停用的应用。
         assert_eq!(
             Envelope::empty(types::MIRROR_APPS)
                 .body::<AppsQuery>()
@@ -10394,14 +10394,14 @@ name"
                 .unwrap()
                 .off
         );
-        // ...and an empty query stays an empty map on the wire.
+        // ……空的查询在线上保持为空 map。
         let plain = Envelope::new(types::MIRROR_APPS, &AppsQuery::default()).unwrap();
         assert_eq!(
             plain.body_value().unwrap(),
             Some(ciborium::Value::Map(Vec::new()))
         );
 
-        // `off` travels only when set, and an older answer reads as on.
+        // `off` 仅在设置时传输，旧的应答读作已启用。
         let on = PhoneApp {
             pkg: "com.example.chat".into(),
             label: "Chat".into(),
@@ -10434,7 +10434,7 @@ name"
             .collect();
         assert!(!keys.contains(&"off"), "{keys:?}");
 
-        // The refusals are codes a PC can tell apart, not prose.
+        // 拒绝是 PC 能区分的错误码，而不是散文。
         for code in [app_manage::SWITCH_OFF, app_manage::PROTECTED] {
             let env = Envelope::error(crate::ErrorCode::Other(code.into()), "no");
             let body: ErrorBody = Envelope::from_cbor(&env.to_cbor()).unwrap().body().unwrap();
@@ -10499,7 +10499,7 @@ name"
         );
         assert!(!WebcamConfig { width: 0, ..cfg }.is_valid());
 
-        // A phone before 0.1.5 doesn't say what its camera can do: 4K stays offered.
+        // 0.1.5 之前的手机不说其摄像头能做什么：4K 仍会被提供。
         #[derive(Serialize)]
         struct Before {
             codec: &'static str,
@@ -10552,7 +10552,7 @@ name"
         let back: Notification = Envelope::from_cbor(&env.to_cbor()).unwrap().body().unwrap();
         assert_eq!(back.sanitized(), Some(n));
 
-        // Unknown schema version or empty live metadata drops cleanly.
+        // 未知 schema 版本或空的 live 元数据会干净地丢弃。
         assert!(
             NotificationLive {
                 v: 2,
@@ -10563,7 +10563,7 @@ name"
         );
         assert!(NotificationLive::default().sanitized().is_none());
 
-        // Indeterminate clears determinate progress/max; progress > max clamps to max.
+        // 不确定进度会清除确定的 progress/max；progress > max 截到 max。
         let ind = NotificationLive {
             v: 1,
             progress: Some(40),
@@ -10635,7 +10635,7 @@ name"
         assert!(done.is_valid());
         assert_eq!(done.clone().sanitized(), Some(done));
 
-        // Active tasks cannot carry an exit code.
+        // 活跃任务不能携带退出码。
         let dirty = TaskNotify {
             exit_code: Some(1),
             ..running.clone()
@@ -10643,7 +10643,7 @@ name"
         assert!(!dirty.is_valid());
         assert_eq!(dirty.sanitized().unwrap().exit_code, None);
 
-        // Blank title or invalid ID is rejected.
+        // 空白标题或非法 ID 会被拒绝。
         assert!(
             !TaskNotify {
                 id: "".into(),
@@ -10823,7 +10823,7 @@ name"
             for _ in 0..len {
                 buf.push((next_u64(&mut seed) & 0xFF) as u8);
             }
-            // Also mix in structured CBOR map prefixes so deeper serde paths run.
+            // 也混入结构化的 CBOR map 前缀，让更深的 serde 路径也跑到。
             if i % 2 == 1 && !buf.is_empty() {
                 buf[0] = 0xA0 | ((buf[0] & 0x0F).min(8));
             }
@@ -10848,7 +10848,7 @@ name"
                     .map(|m| (m.is_valid(), m.sanitized()));
             }
 
-            // Directly fuzz CBOR deserialization across message body types.
+            // 直接对消息体类型做 CBOR 反序列化 fuzz。
             macro_rules! try_decode {
                 ($($ty:ty),+ $(,)?) => {{
                     $(
@@ -10943,7 +10943,7 @@ name"
         fn next_f32(seed: &mut u64) -> f32 {
             let r = next_u64(seed);
             match r % 10 {
-                0 => f32::from_bits(r as u32), // includes NaN, Inf, subnormals
+                0 => f32::from_bits(r as u32), // 包含 NaN、Inf、次正规数
                 1 => 0.0,
                 2 => -0.0,
                 3 => 1.0,
@@ -11028,7 +11028,7 @@ name"
                 if let Some(ref path) = clean.cutout_path {
                     assert!(!path.is_empty() && path.len() <= screen_limits::MAX_CUTOUT_PATH_BYTES);
                 }
-                // Idempotence and CBOR round-trip of sanitized ScreenShape.
+                // 净化后的 ScreenShape 的幂等性与 CBOR 往返。
                 let again = clean
                     .clone()
                     .sanitized()
@@ -11078,7 +11078,7 @@ name"
             display: Some(2),
         };
         assert_eq!(MirrorConfig::from_cbor(&config.to_cbor()).unwrap(), config);
-        // An older PC's format names no screen.
+        // 旧 PC 的格式不指明屏幕。
         #[derive(Serialize)]
         struct Old {
             codec: String,
@@ -11098,7 +11098,7 @@ name"
         )
         .unwrap();
         assert_eq!(MirrorConfig::from_cbor(&old).unwrap().display, None);
-        // And leaving it out writes nothing for it, as before.
+        // 而省略它不会为它写入任何东西，与以前一样。
         let none = MirrorConfig {
             display: None,
             ..config
@@ -11132,13 +11132,13 @@ name"
             .body()
             .unwrap();
         assert_eq!(decoded, stop);
-        // An older device reads only the session.
+        // 旧设备只读取会话。
         let old: MirrorSession = crate::Envelope::from_cbor(&env.to_cbor())
             .unwrap()
             .body()
             .unwrap();
         assert_eq!(old, MirrorSession { session: 4 });
-        // And an older device's stop has no reason.
+        // 而旧设备的 stop 没有 reason。
         let env = crate::Envelope::new(types::MIRROR_STOP, &MirrorSession { session: 2 }).unwrap();
         let decoded: MirrorStop = crate::Envelope::from_cbor(&env.to_cbor())
             .unwrap()
@@ -11193,7 +11193,7 @@ name"
 
     #[test]
     fn crash_frames_travel_both_ways_with_0_1_6_devices() {
-        // A 0.1.6 device's DiagCrash, as it was.
+        // 0.1.6 设备的 DiagCrash，按原样。
         #[derive(Debug, PartialEq, Serialize, Deserialize)]
         struct Old {
             sig: String,
@@ -11222,7 +11222,7 @@ name"
         assert_eq!(env.body::<DiagCrash>().unwrap(), new);
         let old: Old = env.body().unwrap();
         assert_eq!(old.location, new.location);
-        // And from a 0.1.6 device: the new fields stay empty.
+        // 而来自 0.1.6 设备的：新字段保持为空。
         let from_old = Old {
             sig: new.sig.clone(),
             kind: new.kind.clone(),

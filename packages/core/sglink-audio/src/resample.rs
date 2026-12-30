@@ -48,7 +48,7 @@ pub struct LinearResampler {
 impl LinearResampler {
     /// 创建重采样器。
     ///
-    /// # Errors
+    /// # 错误
     ///
     /// 采样率为 0 → [`AudioError::InvalidSampleRate`]；声道数不是 1 / 2 →
     /// [`AudioError::UnsupportedChannels`]。
@@ -197,7 +197,7 @@ impl LinearResampler {
 ///
 /// 输出帧数 = `ceil(input_frames × to_rate / from_rate)`（`from == to` 时输出等于输入）。
 ///
-/// # Errors
+/// # 错误
 ///
 /// 同 [`LinearResampler::new`]。
 pub fn resample_linear(

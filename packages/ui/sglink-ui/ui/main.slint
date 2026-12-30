@@ -857,7 +857,7 @@ export component MainWindow inherits Window {
     callback net-cancel();
 
     HorizontalLayout {
-        // ---------------- sidebar ----------------
+        // ---------------- 侧边栏 ----------------
         Rectangle {
             width: 216px;
             background: Theme.sidebar;
@@ -925,7 +925,7 @@ export component MainWindow inherits Window {
             }
         }
 
-        // ---------------- content ----------------
+        // ---------------- 内容 ----------------
         // ---------------- remote page（v4：ID 连接 / IP 连接 / 屏幕墙 / 我的设备） ----------------
         if root.page == 0: Rectangle {
             horizontal-stretch: 1;
@@ -1942,7 +1942,7 @@ export component MainWindow inherits Window {
 
 }
 
-        // ---------------- interconnect page ----------------
+        // ---------------- 互联页 ----------------
         if root.page == 1: Rectangle {
             background: transparent;
             VerticalLayout {
@@ -2459,7 +2459,7 @@ export component MainWindow inherits Window {
             }
         }
 
-        // ---------------- settings page ----------------
+        // ---------------- 设置页 ----------------
         // WP19g：设置页分两个 tab ——「网络」（默认：信令服务器 / 连接方式 / P2P 超时）
         // 与「通用」（原有 传输方式 / 安全 / 日志）。网络表单的保存 / 取消由 Rust 处理：
         // on_net_save 校验 + 写 settings.json + 应用；on_net_cancel 恢复已保存值。

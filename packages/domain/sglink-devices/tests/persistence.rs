@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
-//! Integration tests for persistence, corrupt input, versions and atomic writes.
+//! 持久化、损坏输入、版本与原子写入的集成测试。
 
 mod common;
 
@@ -131,7 +131,7 @@ fn save_and_load_round_trip_preserves_all_fields() -> Result<(), Box<dyn Error>>
     assert_eq!(reloaded.trusted_count(), 2);
     assert_eq!(reloaded.ungrouped_count(), 2);
 
-    // A second save via the bound path produces the same document.
+    // 通过绑定路径再次保存会生成相同的文档。
     reloaded.save()?;
     assert_eq!(fs::read_to_string(&path)?, raw);
     Ok(())
@@ -172,7 +172,7 @@ fn load_accepts_missing_version_legacy_aliases_and_normalizes() -> Result<(), Bo
     let unnamed = store.get("621359144").ok_or("unnamed record missing")?;
     assert_eq!(unnamed.name, "621359144");
 
-    // Unknown fields are ignored; saving writes the canonical schema.
+    // 未知字段被忽略；保存时写入规范 schema。
     store.save()?;
     let raw = fs::read_to_string(&path)?;
     assert!(!raw.contains("future_field"));
@@ -273,7 +273,7 @@ fn newer_version_is_rejected_before_records_are_interpreted() -> Result<(), Box<
         "unexpected: {error:?}"
     );
 
-    // Missing version is treated as the current version for hand-written files.
+    // 手写文件缺少版本时按当前版本处理。
     fs::write(&path, r#"{"devices": []}"#)?;
     let store = DeviceStore::load(&path)?;
     assert!(store.is_empty());
@@ -281,7 +281,7 @@ fn newer_version_is_rejected_before_records_are_interpreted() -> Result<(), Box<
 }
 
 // ---------------------------------------------------------------------------
-// Atomic writes and path binding
+// 原子写入与路径绑定
 // ---------------------------------------------------------------------------
 
 #[test]
@@ -331,7 +331,7 @@ fn atomic_save_leaves_no_temp_files_and_replaces_existing_file() -> Result<(), B
 fn failed_save_removes_temp_file_and_keeps_existing_target_state() -> Result<(), Box<dyn Error>> {
     let dir = TempDir::new("failed")?;
     let target = dir.join("devices.json");
-    // Make the destination a non-empty directory so the final rename fails.
+    // 把目标变成非空目录，使最终重命名失败。
     fs::create_dir(&target)?;
     fs::write(target.join("sentinel"), b"keep")?;
 
@@ -375,8 +375,8 @@ fn failed_save_keeps_previous_file_intact() -> Result<(), Box<dyn Error>> {
     updated.rename("621359144", "改名")?;
     let save_result = updated.save();
 
-    // Root (or a filesystem that ignores mode bits) can still write; detect
-    // that case and skip the failure assertions instead of failing spuriously.
+    // root（或忽略 mode 位的文件系统）仍可写入；检测
+    // 这种情况并跳过失败断言，避免误报失败。
     let probe_written = fs::write(dir.join("probe"), b"x").is_ok();
     fs::set_permissions(dir.path(), fs::Permissions::from_mode(0o755))?;
 

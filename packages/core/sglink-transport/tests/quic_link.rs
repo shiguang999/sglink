@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
-//! End-to-end QUIC test: two real endpoints, handshake, events and a file over
-//! the same interconnect channel that runs over TCP.
+//! QUIC 端到端测试：两个真实端点经同一条（也用于 TCP 的）interconnect
+//! 通道完成握手、事件与文件传输。
 
 use std::net::SocketAddr;
 use std::path::Path;
@@ -72,8 +72,8 @@ fn quic_handshake_clipboard_and_file() {
             }),
         )
         .expect("reply notification");
-        // Give the client a moment to drain the replies before this thread
-        // (and with it the QUIC connection handle) is dropped.
+        // 留一点时间让客户端把回复排空，再结束本线程
+        // （随之丢弃 QUIC 连接的句柄）。
         std::thread::sleep(std::time::Duration::from_millis(800));
         (clipboard, file_size)
     });

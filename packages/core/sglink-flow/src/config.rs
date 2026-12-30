@@ -767,7 +767,7 @@ mod tests {
             "turn:relay.example.com:9585?transport=udp"
         );
 
-        // An explicit turn_credentials_url still wins (including plain http://).
+        // 显式配置的 turn_credentials_url 仍然优先（包括明文 http://）。
         let resolved = ResolvedFlowConfig::resolve(
             "wss://relay.example.com:9585",
             FlowConfig::default()
@@ -809,7 +809,7 @@ mod tests {
             ])),
             "turn:relay.example.com:9585?transport=udp"
         );
-        // Host-less server URL falls back to turn_host:9585.
+        // 服务器 URL 不带主机名时回退到 turn_host:9585。
         assert_eq!(
             resolved.turn_url(&credentials(&["turn:9585?transport=udp"])),
             "turn:127.0.0.1:9585?transport=udp"

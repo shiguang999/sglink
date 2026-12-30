@@ -1,10 +1,10 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
-//! The real 9589 web client (static page + embedded assets) and the
-//! 9585 `/api/*` CORS layer that lets the 9589 origin call the API from a
-//! browser (same host, different port).
+//! 真正的 9589 Web 客户端（静态页面 + 内嵌资源）以及
+//! 9585 的 `/api/*` CORS 层，使 9589 源能
+//! 在浏览器中调用 API（同主机、不同端口）。
 //!
-//! Every test binds its own listeners on `127.0.0.1:0` with an in-memory
-//! SQLite database, so tests stay independent and parallel-safe.
+//! 每个测试都在 `127.0.0.1:0` 上绑定自己的监听，使用内存
+//! SQLite 数据库，因此测试相互独立且可并行。
 
 use std::net::SocketAddr;
 use std::time::Duration;
@@ -35,7 +35,7 @@ fn memory_options() -> ServerOptions {
 }
 
 // ---------------------------------------------------------------------------
-// Tiny HTTP/1.1 client (Connection: close) — no extra HTTP dependency.
+// 小型 HTTP/1.1 客户端（Connection: close）—— 不引入额外 HTTP 依赖。
 // ---------------------------------------------------------------------------
 
 struct HttpReply {
@@ -50,7 +50,7 @@ impl HttpReply {
             .unwrap_or_else(|error| panic!("expected a JSON body ({error}), got: {:?}", self.body))
     }
 
-    /// Value of a response header; `name` is matched case-insensitively.
+    /// 响应头的值；`name` 大小写不敏感匹配。
     fn header(&self, name: &str) -> Option<&str> {
         let prefix = format!("{}:", name.to_ascii_lowercase());
         self.headers
@@ -124,7 +124,7 @@ fn parse_http_response(raw: &str) -> HttpReply {
 }
 
 // ---------------------------------------------------------------------------
-// 9589: real SgLink web client
+// 9589：真正的 SgLink Web 客户端
 // ---------------------------------------------------------------------------
 
 #[tokio::test]
@@ -134,7 +134,7 @@ async fn web_client_serves_real_page_and_embedded_assets() {
         .expect("start web server");
     let web = server.web_addr().expect("web listener");
 
-    // `/` and `/app` serve the same real client page (not the old placeholder).
+    // `/` 与 `/app` 提供同一份真实客户端页面（不是旧占位页）。
     for path in ["/", "/app"] {
         let reply = get(web, path).await;
         assert_eq!(reply.status, 200, "GET web {path}");
@@ -222,7 +222,7 @@ async fn web_client_serves_real_page_and_embedded_assets() {
         );
     }
 
-    // The JavaScript is the real client: WS protocol + WebRTC flow + REST API.
+    // JavaScript 是真正的客户端：WS 协议 + WebRTC flow + REST API。
     let js = get(web, "/app.js").await;
     assert_eq!(js.status, 200);
     let js_type = js.header("content-type").unwrap_or("");
@@ -254,7 +254,7 @@ async fn web_client_serves_real_page_and_embedded_assets() {
         );
     }
 
-    // CSS is served under /app.css and as the /styles.css alias.
+    // CSS 在 /app.css 下提供，并作为 /styles.css 别名提供。
     let css = get(web, "/app.css").await;
     assert_eq!(css.status, 200);
     let css_type = css.header("content-type").unwrap_or("");
@@ -280,7 +280,7 @@ async fn web_client_serves_real_page_and_embedded_assets() {
     );
     assert!(icon.body.contains("<svg"));
 
-    // /health stays a public JSON health check on 9589.
+    // /health 在 9589 上仍是公开的 JSON 健康检查。
     let health = get(web, "/health").await;
     assert_eq!(health.status, 200);
     let body = health.json();
@@ -288,7 +288,7 @@ async fn web_client_serves_real_page_and_embedded_assets() {
     assert_eq!(body["service"], json!("sglink-web"));
     assert_eq!(body["role"], json!("web"));
 
-    // Anything not matched by the routes above is a 404.
+    // 上面路由未匹配的任何路径都返回 404。
     for path in [
         "/does-not-exist",
         "/app.js.map",
@@ -302,7 +302,7 @@ async fn web_client_serves_real_page_and_embedded_assets() {
 }
 
 // ---------------------------------------------------------------------------
-// 9585: CORS for the 9589 origin
+// 9585：面向 9589 源的 CORS
 // ---------------------------------------------------------------------------
 
 #[tokio::test]
@@ -313,8 +313,8 @@ async fn api_cors_allows_browser_preflight_and_cross_origin_requests() {
     let signal = server.signal_addr().expect("signal listener");
     let page_origin = "http://127.0.0.1:9589";
 
-    // Browsers send an OPTIONS preflight before a JSON POST with Authorization.
-    // The middleware answers it with 204 before route matching.
+    // 浏览器在带 Authorization 的 JSON POST 之前会发 OPTIONS 预检。
+    // 中间件在路由匹配之前以 204 应答。
     for (path, method) in [
         ("/api/auth/register", "POST"),
         ("/api/auth/login", "POST"),
@@ -372,8 +372,8 @@ async fn api_cors_allows_browser_preflight_and_cross_origin_requests() {
         );
     }
 
-    // Actual (non-preflight) requests get the allow-origin header, including
-    // error responses: an unauthenticated /api/devices call is a 401.
+    // 实际（非预检）请求也会得到 allow-origin 头，包括
+    // 错误响应：未认证的 /api/devices 调用返回 401。
     let unauthenticated = request(
         signal,
         "GET",
@@ -392,7 +392,7 @@ async fn api_cors_allows_browser_preflight_and_cross_origin_requests() {
         "401 must keep WWW-Authenticate"
     );
 
-    // Cross-origin JSON registration works (Content-Type is in the allow list).
+    // 跨源 JSON 注册可用（Content-Type 在允许列表中）。
     let register_body = json!({
         "email": "web-cors@example.com",
         "username": "webcors",
@@ -418,7 +418,7 @@ async fn api_cors_allows_browser_preflight_and_cross_origin_requests() {
         .expect("register response returns a token")
         .to_string();
 
-    // Authorization Bearer + JSON body from the 9589 origin: device upsert/list.
+    // 来自 9589 源的 Authorization Bearer + JSON 请求体：设备 upsert/list。
     let authorization = format!("Bearer {token}");
     let device_body = json!({
         "device_id": "WEBCORS01",
@@ -469,7 +469,7 @@ async fn api_cors_allows_browser_preflight_and_cross_origin_requests() {
         "no WS register was made in this test"
     );
 
-    // CORS is scoped to /api/*: HTML, /health and unknown paths stay untouched.
+    // CORS 仅作用于 /api/*：HTML、/health 与未知路径保持原样。
     for path in ["/", "/health", "/does-not-exist"] {
         let reply = request(signal, "GET", path, &[("Origin", page_origin)], None).await;
         assert!(

@@ -1,8 +1,8 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
-//! Fake phone interconnect peer over TCP (for PC-side E2E without a device).
+//! 基于 TCP 的伪手机 interconnect 对端（用于没有真机时的 PC 侧端到端测试）。
 //!
-//! Usage: tcp_phone <listen-port> [seconds]
-//! Prints every event it receives and replies with a battery + notification.
+//! 用法：tcp_phone <listen-port> [seconds]
+//! 打印收到的每个事件，并回复一条电量 + 通知。
 
 use std::net::{SocketAddr, TcpListener};
 use std::time::{Duration, Instant};
@@ -18,7 +18,7 @@ fn main() {
     let port: u16 = args.get(1).and_then(|v| v.parse().ok()).unwrap_or(19176);
     let seconds: u64 = args.get(2).and_then(|v| v.parse().ok()).unwrap_or(60);
 
-    // Announce over UDP discovery so a PC can find and auto-connect to us.
+    // 经 UDP 发现广播公告，让 PC 能发现并自动连接我们。
     {
         let announce = DiscoveryAnnouncement::new(
             LinkRole::Phone,
@@ -98,7 +98,7 @@ fn main() {
                                 },
                             )),
                         );
-                        // Send our file to the PC (200 KiB deterministic payload).
+                        // 把我们的文件发给 PC（200 KiB 的确定性 payload）。
                         let payload: Vec<u8> = (0..200_000u32).map(|i| (i % 251) as u8).collect();
                         let send_path = std::path::Path::new("/tmp/fake_phone_file.bin");
                         std::fs::write(send_path, &payload).ok();

@@ -1,9 +1,9 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
-//! SgLink control plane HTTP service.
+//! SgLink 控制面 HTTP 服务。
 //!
-//! Env:
-//! - `SGLINK_CONTROL_ADDR` listen address (default `127.0.0.1:9191`)
-//! - `SGLINK_CONTROL_DATA` JSON snapshot path (default `./sglink-control.json`)
+//! 环境变量：
+//! - `SGLINK_CONTROL_ADDR` 监听地址（默认 `127.0.0.1:9191`）
+//! - `SGLINK_CONTROL_DATA` JSON 快照路径（默认 `./sglink-control.json`）
 
 use std::net::SocketAddr;
 use std::path::PathBuf;

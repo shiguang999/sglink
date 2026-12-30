@@ -1,21 +1,21 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
-#![allow(unsafe_code)] // This crate is the FFI boundary; unsafe is contained here.
-//! SgLink C ABI.
+#![allow(unsafe_code)] // 本 crate 是 FFI 边界；unsafe 都收敛在这里。
+//! SgLink C ABI。
 //!
-//! Native shells (Flutter desktop/Android, Java/Kotlin, ArkTS) call these
-//! functions instead of linking Rust types. The transport is provided by the
-//! shell through callbacks so Rust never assumes a networking stack here.
+//! 原生外壳（Flutter desktop/Android、Java/Kotlin、ArkTS）调用这些
+//! 函数，而不是链接 Rust 类型。传输层由外壳
+//! 通过回调提供，因此这里的 Rust 从不假定存在网络栈。
 //!
-//! ABI conventions: functions returning `i32` use `0` for success, `1` for
-//! "would block / no data", and negative values for errors. Strings are
-//! NUL-terminated UTF-8; byte buffers carry an explicit length.
+//! ABI 约定：返回 `i32` 的函数用 `0` 表示成功，`1` 表示
+//! 「会阻塞 / 无数据」，负值表示错误。字符串为
+//! NUL 结尾的 UTF-8；字节缓冲区带有显式长度。
 
 use std::ffi::{CStr, c_char, c_void};
 use std::ptr;
 
 use sglink_authz::{Scope, Ticket, TicketVerifier};
 use sglink_identity::{DeviceId, DeviceKey};
-use sglink_interconnect as _; // events exposed through the encode/decode ABI below
+use sglink_interconnect as _; // 通过下方 encode/decode ABI 暴露的事件
 use sglink_proto::{MAX_FRAME_LEN, decode_frame, encode_frame};
 use sglink_session::{
     HelloPayload, Session, SessionFrame, SessionState, StreamKind, Transport, TransportError,
@@ -27,23 +27,23 @@ const ERR_PROTOCOL: i32 = -2;
 const ERR_STATE: i32 = -3;
 const ERR_TRANSPORT: i32 = -5;
 
-/// Send callback: 0 on success, negative on error.
+/// 发送回调：成功为 0，出错为负数。
 pub type SglinkSendFn = unsafe extern "C" fn(user: *mut c_void, data: *const u8, len: usize) -> i32;
 
-/// Receive callback: 0 = frame copied into `buf` with length in `out_len`,
-/// 1 = no frame available (would block), negative = error.
+/// 接收回调：0 = 帧已复制到 `buf`，长度写入 `out_len`，
+/// 1 = 没有可用帧（会阻塞），负数 = 错误。
 pub type SglinkRecvFn =
     unsafe extern "C" fn(user: *mut c_void, buf: *mut u8, cap: usize, out_len: *mut usize) -> i32;
 
-/// Transport callbacks provided by the native shell.
+/// 原生外壳提供的传输回调。
 #[repr(C)]
 #[derive(Clone, Copy)]
 pub struct SglinkCallbacks {
-    /// Opaque shell pointer passed back to callbacks.
+    /// 传回给回调的不透明外壳指针。
     pub user: *mut c_void,
-    /// Send one wire frame.
+    /// 发送一个线上帧。
     pub send: Option<SglinkSendFn>,
-    /// Receive one wire frame.
+    /// 接收一个线上帧。
     pub recv: Option<SglinkRecvFn>,
 }
 
@@ -56,7 +56,7 @@ impl std::fmt::Debug for SglinkCallbacks {
     }
 }
 
-/// Device handle.
+/// 设备句柄。
 #[derive(Debug)]
 pub struct SglinkDevice {
     key: DeviceKey,
@@ -77,7 +77,7 @@ struct CallbackTransport {
 impl Transport for CallbackTransport {
     fn send(&mut self, frame: &[u8]) -> Result<(), TransportError> {
         let send = self.cb.send.ok_or(TransportError::Framing)?;
-        // SAFETY: callback and user pointer come from the shell; the slice is valid for the call.
+        // SAFETY：回调与用户指针来自外壳；该切片在调用期间有效。
         let rc = unsafe { send(self.cb.user, frame.as_ptr(), frame.len()) };
         if rc < 0 {
             Err(TransportError::Other(format!("send callback rc={rc}")))
@@ -90,7 +90,7 @@ impl Transport for CallbackTransport {
         let recv = self.cb.recv.ok_or(TransportError::Framing)?;
         let mut buf = vec![0u8; MAX_FRAME_LEN];
         let mut out_len = 0usize;
-        // SAFETY: buffer is valid for `cap` bytes; `out_len` is a valid out pointer.
+        // SAFETY：缓冲区有 `cap` 字节有效；`out_len` 是有效的输出指针。
         let rc = unsafe { recv(self.cb.user, buf.as_mut_ptr(), buf.len(), &mut out_len) };
         match rc {
             0 => {
@@ -106,7 +106,7 @@ impl Transport for CallbackTransport {
     }
 }
 
-/// Session handle.
+/// 会话句柄。
 pub struct SglinkSession {
     inner: Session<CallbackTransport>,
 }
@@ -119,28 +119,28 @@ impl std::fmt::Debug for SglinkSession {
     }
 }
 
-/// Return the FFI version as a NUL-terminated string (static lifetime).
+/// 返回 FFI 版本，NUL 结尾字符串（静态生命周期）。
 #[unsafe(no_mangle)]
 pub extern "C" fn sglink_ffi_version() -> *const c_char {
     FFI_VERSION.as_ptr()
 }
 
-/// Create a new device identity. Free with [`sglink_device_destroy`].
+/// 创建新的设备身份。用 [`sglink_device_destroy`] 释放。
 #[unsafe(no_mangle)]
 pub extern "C" fn sglink_device_create() -> *mut SglinkDevice {
     Box::into_raw(Box::new(SglinkDevice::new()))
 }
 
-/// Destroy a device handle. Passing NULL is a no-op.
+/// 销毁设备句柄。传入 NULL 是空操作。
 #[unsafe(no_mangle)]
 pub extern "C" fn sglink_device_destroy(device: *mut SglinkDevice) {
     if !device.is_null() {
-        // SAFETY: pointer came from `sglink_device_create` and is freed once.
+        // SAFETY：指针来自 `sglink_device_create`，且只释放一次。
         unsafe { drop(Box::from_raw(device)) };
     }
 }
 
-/// Copy the 32-byte Ed25519 public key into `out`.
+/// 把 32 字节的 Ed25519 公钥复制到 `out`。
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn sglink_device_public_key(
     device: *const SglinkDevice,
@@ -150,14 +150,14 @@ pub unsafe extern "C" fn sglink_device_public_key(
     if device.is_null() || out.is_null() || out_len < 32 {
         return ERR_INVALID_ARG;
     }
-    // SAFETY: valid handle per the FFI contract; `out` has at least 32 bytes.
+    // SAFETY：按 FFI 契约是有效句柄；`out` 至少有 32 字节。
     let device = unsafe { &*device };
     let key = device.key.public_key_bytes();
     unsafe { ptr::copy_nonoverlapping(key.as_ptr(), out, 32) };
     0
 }
 
-/// Write the short device id as NUL-terminated hex into `out` (needs 33 bytes).
+/// 把短设备 id 以 NUL 结尾的十六进制写入 `out`（需要 33 字节）。
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn sglink_device_id_hex(
     device: *const SglinkDevice,
@@ -167,18 +167,18 @@ pub unsafe extern "C" fn sglink_device_id_hex(
     if device.is_null() || out.is_null() || out_len < 33 {
         return ERR_INVALID_ARG;
     }
-    // SAFETY: valid handle; buffer has at least 33 bytes.
+    // SAFETY：有效句柄；缓冲区至少有 33 字节。
     let device = unsafe { &*device };
     let mut hex = device.key.device_id().to_hex().into_bytes();
     hex.push(0);
     for (i, byte) in hex.iter().enumerate() {
-        // SAFETY: bounds checked above.
+        // SAFETY：上面已做越界检查。
         unsafe { *out.add(i) = *byte as c_char };
     }
     0
 }
 
-/// Create a session over shell-provided callbacks.
+/// 通过外壳提供的回调创建会话。
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn sglink_session_create(
     callbacks: *const SglinkCallbacks,
@@ -186,7 +186,7 @@ pub unsafe extern "C" fn sglink_session_create(
     if callbacks.is_null() {
         return ptr::null_mut();
     }
-    // SAFETY: caller passes a valid callbacks struct.
+    // SAFETY：调用方传入有效的回调结构体。
     let cb = unsafe { *callbacks };
     if cb.send.is_none() || cb.recv.is_none() {
         return ptr::null_mut();
@@ -195,22 +195,22 @@ pub unsafe extern "C" fn sglink_session_create(
     Box::into_raw(Box::new(SglinkSession { inner: session }))
 }
 
-/// Destroy a session handle.
+/// 销毁会话句柄。
 #[unsafe(no_mangle)]
 pub extern "C" fn sglink_session_destroy(session: *mut SglinkSession) {
     if !session.is_null() {
-        // SAFETY: pointer came from `sglink_session_create`.
+        // SAFETY：指针来自 `sglink_session_create`。
         unsafe { drop(Box::from_raw(session)) };
     }
 }
 
-/// Session state: 0 Init, 1 Handshaking, 2 Active, 3 Closed.
+/// 会话状态：0 Init，1 Handshaking，2 Active，3 Closed。
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn sglink_session_state(session: *const SglinkSession) -> i32 {
     if session.is_null() {
         return ERR_INVALID_ARG;
     }
-    // SAFETY: valid handle.
+    // SAFETY：有效句柄。
     let session = unsafe { &*session };
     match session.inner.state() {
         SessionState::Init => 0,
@@ -220,7 +220,7 @@ pub unsafe extern "C" fn sglink_session_state(session: *const SglinkSession) -> 
     }
 }
 
-/// Send our HELLO. `caps_csv` is a comma-separated capability list.
+/// 发送我们的 HELLO。`caps_csv` 是逗号分隔的能力列表。
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn sglink_session_send_hello(
     session: *mut SglinkSession,
@@ -231,14 +231,14 @@ pub unsafe extern "C" fn sglink_session_send_hello(
     if session.is_null() || device_key.is_null() {
         return ERR_INVALID_ARG;
     }
-    // SAFETY: valid handles/buffers per contract.
+    // SAFETY：按契约传入有效句柄/缓冲区。
     let session = unsafe { &mut *session };
     let mut key = [0u8; 32];
     unsafe { ptr::copy_nonoverlapping(device_key, key.as_mut_ptr(), 32) };
     let caps = if caps_csv.is_null() {
         Vec::new()
     } else {
-        // SAFETY: NUL-terminated string per contract.
+        // SAFETY：按契约传入 NUL 结尾字符串。
         unsafe { CStr::from_ptr(caps_csv) }
             .to_string_lossy()
             .split(',')
@@ -250,7 +250,7 @@ pub unsafe extern "C" fn sglink_session_send_hello(
     let name = if device_name.is_null() {
         String::new()
     } else {
-        // SAFETY: NUL-terminated string per contract.
+        // SAFETY：按契约传入 NUL 结尾字符串。
         unsafe { CStr::from_ptr(device_name) }
             .to_string_lossy()
             .into_owned()
@@ -262,13 +262,13 @@ pub unsafe extern "C" fn sglink_session_send_hello(
     }
 }
 
-/// Receive and accept the peer HELLO. Returns the negotiated version (>= 0).
+/// 接收并接受对端 HELLO。返回协商的版本（>= 0）。
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn sglink_session_accept_hello(session: *mut SglinkSession) -> i32 {
     if session.is_null() {
         return ERR_INVALID_ARG;
     }
-    // SAFETY: valid handle.
+    // SAFETY：有效句柄。
     let session = unsafe { &mut *session };
     match session.inner.recv_envelope() {
         Ok(Some(envelope)) => match HelloPayload::from_envelope(&envelope) {
@@ -283,7 +283,7 @@ pub unsafe extern "C" fn sglink_session_accept_hello(session: *mut SglinkSession
     }
 }
 
-/// Activate the session after interactive host approval.
+/// 在主机交互确认后激活会话。
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn sglink_session_accept_interactive(
     session: *mut SglinkSession,
@@ -293,7 +293,7 @@ pub unsafe extern "C" fn sglink_session_accept_interactive(
     if session.is_null() || peer_id_hex.is_null() {
         return ERR_INVALID_ARG;
     }
-    // SAFETY: valid handles; NUL-terminated string.
+    // SAFETY：有效句柄；NUL 结尾字符串。
     let session = unsafe { &mut *session };
     let peer_hex = unsafe { CStr::from_ptr(peer_id_hex) }.to_string_lossy();
     let Ok(peer) = DeviceId::from_hex(&peer_hex) else {
@@ -312,7 +312,7 @@ pub unsafe extern "C" fn sglink_session_accept_interactive(
     }
 }
 
-/// Send a host-signed ticket (CBOR encoded) to the peer.
+/// 向对端发送主机签名的票据（CBOR 编码）。
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn sglink_session_send_ticket(
     session: *mut SglinkSession,
@@ -322,7 +322,7 @@ pub unsafe extern "C" fn sglink_session_send_ticket(
     if session.is_null() || ticket_cbor.is_null() || ticket_len == 0 {
         return ERR_INVALID_ARG;
     }
-    // SAFETY: valid buffers per contract.
+    // SAFETY：按契约传入有效缓冲区。
     let session = unsafe { &mut *session };
     let bytes = unsafe { std::slice::from_raw_parts(ticket_cbor, ticket_len) };
     let Ok(ticket) = ciborium::from_reader::<Ticket, _>(bytes) else {
@@ -334,7 +334,7 @@ pub unsafe extern "C" fn sglink_session_send_ticket(
     }
 }
 
-/// Verify a ticket presented by the controller and activate the session.
+/// 校验控制器出示的票据并激活会话。
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn sglink_session_accept_ticket(
     session: *mut SglinkSession,
@@ -345,7 +345,7 @@ pub unsafe extern "C" fn sglink_session_accept_ticket(
     if session.is_null() || host_public_key.is_null() || peer_id_hex.is_null() {
         return ERR_INVALID_ARG;
     }
-    // SAFETY: valid handles/buffers.
+    // SAFETY：有效句柄/缓冲区。
     let session = unsafe { &mut *session };
     let mut key = [0u8; 32];
     unsafe { ptr::copy_nonoverlapping(host_public_key, key.as_mut_ptr(), 32) };
@@ -375,7 +375,7 @@ pub unsafe extern "C" fn sglink_session_accept_ticket(
     }
 }
 
-/// Send one multiplexed frame.
+/// 发送一个多路复用帧。
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn sglink_session_send_frame(
     session: *mut SglinkSession,
@@ -387,7 +387,7 @@ pub unsafe extern "C" fn sglink_session_send_frame(
     if session.is_null() || (data.is_null() && data_len > 0) {
         return ERR_INVALID_ARG;
     }
-    // SAFETY: valid handles/buffers.
+    // SAFETY：有效句柄/缓冲区。
     let session = unsafe { &mut *session };
     let Some(kind) = stream_from_u32(stream) else {
         return ERR_INVALID_ARG;
@@ -408,7 +408,7 @@ pub unsafe extern "C" fn sglink_session_send_frame(
     }
 }
 
-/// Receive one multiplexed frame into `out`.
+/// 接收一个多路复用帧到 `out`。
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn sglink_session_recv_frame(
     session: *mut SglinkSession,
@@ -426,7 +426,7 @@ pub unsafe extern "C" fn sglink_session_recv_frame(
     {
         return ERR_INVALID_ARG;
     }
-    // SAFETY: valid handles/out pointers.
+    // SAFETY：有效句柄/输出指针。
     let session = unsafe { &mut *session };
     match session.inner.recv() {
         Ok(Some(frame)) => {
@@ -446,17 +446,17 @@ pub unsafe extern "C" fn sglink_session_recv_frame(
     }
 }
 
-/// Next request id for control messages.
+/// 控制消息的下一个请求 id。
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn sglink_session_next_request_id(session: *mut SglinkSession) -> u64 {
     if session.is_null() {
         return 0;
     }
-    // SAFETY: valid handle.
+    // SAFETY：有效句柄。
     unsafe { &mut *session }.inner.next_request_id()
 }
 
-/// Encode a HELLO wire frame (for shells that manage handshake transport themselves).
+/// 编码一个 HELLO 线上帧（供自行管理握手传输的外壳使用）。
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn sglink_encode_hello(
     device_key: *const u8,
@@ -510,7 +510,7 @@ pub unsafe extern "C" fn sglink_encode_hello(
     0
 }
 
-/// Decode a received wire frame into a HELLO payload (returns 0 on success).
+/// 把收到的线上帧解码为 HELLO payload（成功返回 0）。
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn sglink_decode_hello(
     data: *const u8,
@@ -557,7 +557,7 @@ pub unsafe extern "C" fn sglink_decode_hello(
 fn copy_cstr(text: &str, out: *mut c_char, cap: usize) {
     let bytes = text.as_bytes();
     let n = bytes.len().min(cap.saturating_sub(1));
-    // SAFETY: caller guarantees `out` has at least `cap` bytes.
+    // SAFETY：调用方保证 `out` 至少有 `cap` 字节。
     unsafe {
         for (i, byte) in bytes.iter().take(n).enumerate() {
             *out.add(i) = *byte as c_char;
@@ -687,7 +687,7 @@ mod tests {
             unsafe { sglink_session_send_frame(session, 2, 0, payload.as_ptr(), payload.len()) },
             0
         );
-        assert_eq!(harness.sent.len(), 2); // hello + frame
+        assert_eq!(harness.sent.len(), 2); // hello + 帧
 
         let frame = SessionFrame::new(StreamKind::Clipboard, b"incoming".to_vec());
         let mut body = Vec::new();
@@ -724,24 +724,24 @@ mod tests {
 }
 
 // ---------------------------------------------------------------------------
-// Identity persistence & ticket issuing (added in M1.2)
+// 身份持久化与票据签发（M1.2 新增）
 // ---------------------------------------------------------------------------
 
-/// Rebuild a device from a persisted 32-byte seed.
+/// 从持久化的 32 字节种子重建设备。
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn sglink_device_from_seed(seed: *const u8) -> *mut SglinkDevice {
     if seed.is_null() {
         return ptr::null_mut();
     }
     let mut bytes = [0u8; 32];
-    // SAFETY: caller passes a 32-byte seed buffer.
+    // SAFETY：调用方传入 32 字节的种子缓冲区。
     unsafe { ptr::copy_nonoverlapping(seed, bytes.as_mut_ptr(), 32) };
     Box::into_raw(Box::new(SglinkDevice {
         key: DeviceKey::from_seed(bytes),
     }))
 }
 
-/// Export the device seed (32 bytes) so the shell can persist it in OS secure storage.
+/// 导出设备种子（32 字节），供外壳保存到操作系统安全存储。
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn sglink_device_seed(
     device: *const SglinkDevice,
@@ -751,14 +751,14 @@ pub unsafe extern "C" fn sglink_device_seed(
     if device.is_null() || out.is_null() || out_len < 32 {
         return ERR_INVALID_ARG;
     }
-    // SAFETY: valid handle/buffer per contract.
+    // SAFETY：按契约传入有效句柄/缓冲区。
     let device = unsafe { &*device };
     let seed = device.key.seed();
     unsafe { ptr::copy_nonoverlapping(seed.as_ptr(), out, 32) };
     0
 }
 
-/// Sign `message` with the device key; `out_sig` must hold 64 bytes.
+/// 用设备密钥对 `message` 签名；`out_sig` 必须能容纳 64 字节。
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn sglink_device_sign(
     device: *const SglinkDevice,
@@ -774,7 +774,7 @@ pub unsafe extern "C" fn sglink_device_sign(
     {
         return ERR_INVALID_ARG;
     }
-    // SAFETY: valid handle/buffers per contract.
+    // SAFETY：按契约传入有效句柄/缓冲区。
     let device = unsafe { &*device };
     let msg = if message_len == 0 {
         Vec::new()
@@ -786,7 +786,7 @@ pub unsafe extern "C" fn sglink_device_sign(
     0
 }
 
-/// Issue a host-signed, time-limited ticket (CBOR), for sharing access.
+/// 签发主机签名的限时票据（CBOR），用于分享访问权限。
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn sglink_ticket_issue(
     device: *const SglinkDevice,
@@ -803,7 +803,7 @@ pub unsafe extern "C" fn sglink_ticket_issue(
     if device.is_null() || peer_id_hex.is_null() || out.is_null() || out_len.is_null() {
         return ERR_INVALID_ARG;
     }
-    // SAFETY: valid handles per contract.
+    // SAFETY：按契约传入有效句柄。
     let device = unsafe { &*device };
     let peer_hex = unsafe { CStr::from_ptr(peer_id_hex) }.to_string_lossy();
     let Ok(peer) = DeviceId::from_hex(&peer_hex) else {
@@ -931,10 +931,10 @@ mod identity_tests {
 }
 
 // ---------------------------------------------------------------------------
-// Interconnect events (M1.3): clipboard text encode/decode for shell channels
+// 互联事件（M1.3）：供外壳通道使用的剪贴板文本编解码
 // ---------------------------------------------------------------------------
 
-/// Encode a clipboard-text interconnect event into CBOR.
+/// 把剪贴板文本互联事件编码为 CBOR。
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn sglink_interconnect_encode_clipboard(
     text: *const c_char,
@@ -945,7 +945,7 @@ pub unsafe extern "C" fn sglink_interconnect_encode_clipboard(
     if text.is_null() || out.is_null() || out_len.is_null() {
         return ERR_INVALID_ARG;
     }
-    // SAFETY: NUL-terminated string and valid output buffer per contract.
+    // SAFETY：按契约传入 NUL 结尾字符串和有效输出缓冲区。
     let value = unsafe { CStr::from_ptr(text) }
         .to_string_lossy()
         .into_owned();
@@ -964,7 +964,7 @@ pub unsafe extern "C" fn sglink_interconnect_encode_clipboard(
     0
 }
 
-/// Decode a clipboard-text interconnect event; writes UTF-8 text plus NUL.
+/// 解码剪贴板文本互联事件；写入 UTF-8 文本并附加 NUL。
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn sglink_interconnect_decode_clipboard(
     data: *const u8,
@@ -1023,10 +1023,10 @@ mod interconnect_tests {
 }
 
 // ---------------------------------------------------------------------------
-// Interconnect events (M1.4): file offer & notification encode/decode
+// 互联事件（M1.4）：文件提议与通知编解码
 // ---------------------------------------------------------------------------
 
-/// Encode a file-offer interconnect event into CBOR.
+/// 把文件提议互联事件编码为 CBOR。
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn sglink_interconnect_encode_file_offer(
     name: *const c_char,
@@ -1070,7 +1070,7 @@ pub unsafe extern "C" fn sglink_interconnect_encode_file_offer(
     0
 }
 
-/// Decode a file-offer event: name and hash are copied as NUL-terminated text.
+/// 解码文件提议事件：名称与哈希以 NUL 结尾文本复制。
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn sglink_interconnect_decode_file_offer(
     data: *const u8,
@@ -1100,7 +1100,7 @@ pub unsafe extern "C" fn sglink_interconnect_decode_file_offer(
     0
 }
 
-/// Encode a notification event into CBOR.
+/// 把通知事件编码为 CBOR。
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn sglink_interconnect_encode_notification(
     app: *const c_char,
@@ -1226,13 +1226,13 @@ mod file_event_tests {
 }
 
 // ---------------------------------------------------------------------------
-// Ticket verification (M1.5): host-side accept/deny with scope + ticket id
+// 票据校验（M1.5）：主机侧的接受/拒绝，含范围 + 票据 id
 // ---------------------------------------------------------------------------
 
-/// Verify a CBOR ticket against the host public key and peer device id.
+/// 对照主机公钥与对端设备 id 校验 CBOR 票据。
 ///
-/// On success returns 0 and writes scope bits (bit0 view, bit1 control,
-/// bit2 files, bit3 clipboard, bit4 audio), expiry and the ticket id hex.
+/// 成功时返回 0，并写入范围位（bit0 view、bit1 control、
+/// bit2 files、bit3 clipboard、bit4 audio）、到期时间与票据 id 十六进制。
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn sglink_ticket_verify(
     host_public_key: *const u8,
@@ -1359,7 +1359,7 @@ mod ticket_verify_tests {
             32
         );
 
-        // Wrong peer is rejected.
+        // 对端不匹配会被拒绝。
         let stranger =
             std::ffi::CString::new(DeviceKey::from_seed([53u8; 32]).device_id().to_hex()).unwrap();
         let rc = unsafe {
@@ -1379,8 +1379,8 @@ mod ticket_verify_tests {
     }
 }
 
-/// Verify a CBOR ticket against the host public key using the ticket's own
-/// `peer` field (bearer-ticket mode for session admission).
+/// 使用票据自身的 `peer` 字段对照主机公钥校验 CBOR 票据
+/// （会话准入的 bearer-ticket 模式）。
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn sglink_ticket_verify_bearer(
     host_public_key: *const u8,
@@ -1507,7 +1507,7 @@ mod bearer_ticket_tests {
 }
 
 // ---------------------------------------------------------------------------
-// Interconnect handshake & discovery ABI (PC <-> phone)
+// 互联握手与发现 ABI（PC <-> 手机）
 // ---------------------------------------------------------------------------
 
 fn settings_bits(settings: sglink_interconnect::InterconnectSettings) -> u32 {
@@ -1580,7 +1580,7 @@ fn phone_bits(phone: sglink_interconnect::PhoneCapabilities) -> u32 {
     bits
 }
 
-/// Encode an interconnect hello as CBOR.
+/// 把互联 hello 编码为 CBOR。
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn sglink_interconnect_encode_hello(
     role: u32,
@@ -1612,7 +1612,7 @@ pub unsafe extern "C" fn sglink_interconnect_encode_hello(
     copy_cbor(&hello, out, cap, out_len)
 }
 
-/// Decode an interconnect hello; writes role (0=pc,1=phone), device id/name and capability bits.
+/// 解码互联 hello；写入角色（0=pc，1=phone）、设备 id/名称与能力位。
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn sglink_interconnect_decode_hello(
     data: *const u8,
@@ -1651,7 +1651,7 @@ pub unsafe extern "C" fn sglink_interconnect_decode_hello(
     0
 }
 
-/// Encode a LAN discovery announcement as CBOR.
+/// 把 LAN 发现公告编码为 CBOR。
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn sglink_interconnect_encode_discovery(
     role: u32,
@@ -1684,7 +1684,7 @@ pub unsafe extern "C" fn sglink_interconnect_encode_discovery(
     copy_cbor(&announce, out, cap, out_len)
 }
 
-/// Decode a LAN discovery announcement.
+/// 解码 LAN 发现公告。
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn sglink_interconnect_decode_discovery(
     data: *const u8,
@@ -1844,7 +1844,7 @@ mod interconnect_hello_tests {
 }
 
 // ---------------------------------------------------------------------------
-// Interconnect link over a caller-owned socket fd (PC / Android shells)
+// 基于调用方自有 socket fd 的互联链路（PC / Android 外壳）
 // ---------------------------------------------------------------------------
 
 #[cfg(unix)]
@@ -1867,11 +1867,11 @@ mod link_abi {
         if fd < 0 {
             return None;
         }
-        // SAFETY: caller guarantees the fd stays open for the duration of the call.
+        // SAFETY：调用方保证 fd 在调用期间保持打开。
         Some(ManuallyDrop::new(unsafe { File::from_raw_fd(fd) }))
     }
 
-    /// Perform the PC-side link handshake on an already-connected socket fd.
+    /// 在已连接的 socket fd 上执行 PC 侧链路握手。
     #[unsafe(no_mangle)]
     pub unsafe extern "C" fn sglink_link_handshake(
         fd: i32,
@@ -1908,7 +1908,7 @@ mod link_abi {
         }
     }
 
-    /// Responder-side handshake (read peer hello, then send ours) on a connected fd.
+    /// 在已连接的 fd 上执行响应方握手（读取对端 hello，再发我们的）。
     #[unsafe(no_mangle)]
     pub unsafe extern "C" fn sglink_link_handshake_responder(
         fd: i32,
@@ -2067,7 +2067,7 @@ mod link_abi {
         }
     }
 
-    /// Send a notification event on a link fd.
+    /// 在链路 fd 上发送通知事件。
     #[unsafe(no_mangle)]
     pub unsafe extern "C" fn sglink_link_send_notification(
         fd: i32,
@@ -2104,7 +2104,7 @@ mod link_abi {
         }
     }
 
-    /// Send a battery event on a link fd.
+    /// 在链路 fd 上发送电量事件。
     #[unsafe(no_mangle)]
     pub unsafe extern "C" fn sglink_link_send_battery(
         fd: i32,
@@ -2125,10 +2125,10 @@ mod link_abi {
         }
     }
 
-    /// Poll one event from a non-blocking link fd.
+    /// 从非阻塞链路 fd 轮询一个事件。
     ///
-    /// Returns 0 with kind filled, 1 when no frame is ready, negative on error.
-    /// kind: 0 clipboard, 1 notification, 2 battery, 3 other.
+    /// 返回 0 并填充 kind，1 表示没有就绪的帧，出错为负数。
+    /// kind：0 剪贴板，1 通知，2 电量，3 其它。
     #[unsafe(no_mangle)]
     pub unsafe extern "C" fn sglink_link_poll(
         fd: i32,
@@ -2199,7 +2199,7 @@ mod link_abi {
             }
             Ok(Some(LinkMessage::Media(_))) => 1, // 媒体帧由镜像通道单独消费
             Ok(Some(_)) => 1,
-            Ok(None) => 2, // peer closed the link
+            Ok(None) => 2, // 对端关闭了链路
             Err(ChannelError::Io(err)) if err.kind() == std::io::ErrorKind::WouldBlock => 1,
             Err(ChannelError::Protocol(_)) => ERR_PROTOCOL,
             Err(_) => -5,
@@ -2222,11 +2222,11 @@ mod link_file_abi {
         if fd < 0 {
             return None;
         }
-        // SAFETY: caller guarantees the fd stays open for the call duration.
+        // SAFETY：调用方保证 fd 在调用期间保持打开。
         Some(ManuallyDrop::new(unsafe { File::from_raw_fd(fd) }))
     }
 
-    /// Send a local file over an established link fd (blocking).
+    /// 通过已建立的链路 fd 发送本地文件（阻塞）。
     #[unsafe(no_mangle)]
     pub unsafe extern "C" fn sglink_link_send_file(fd: i32, path: *const c_char) -> i32 {
         let Some(mut file) = file_from_fd(fd) else {
@@ -2246,9 +2246,9 @@ mod link_file_abi {
         }
     }
 
-    /// Receive one file from an established link fd into `save_dir` (blocking).
+    /// 从已建立的链路 fd 接收一个文件到 `save_dir`（阻塞）。
     ///
-    /// On success writes the saved path (NUL-terminated) and returns 0.
+    /// 成功时写入保存路径（NUL 结尾）并返回 0。
     #[unsafe(no_mangle)]
     pub unsafe extern "C" fn sglink_link_recv_file(
         fd: i32,
@@ -2344,7 +2344,7 @@ mod link_open_abi {
         std::os::fd::IntoRawFd::into_raw_fd(stream)
     }
 
-    /// Connect to `host:port`; returns a socket fd (caller owns it) or negative on error.
+    /// 连接 `host:port`；返回 socket fd（调用方拥有）或负错误码。
     #[unsafe(no_mangle)]
     pub unsafe extern "C" fn sglink_link_open(host: *const c_char, port: u16) -> i32 {
         if host.is_null() {
@@ -2362,18 +2362,18 @@ mod link_open_abi {
         }
     }
 
-    /// Close a socket fd opened by `sglink_link_open`.
+    /// 关闭由 `sglink_link_open` 打开的 socket fd。
     #[unsafe(no_mangle)]
     pub extern "C" fn sglink_link_close(fd: i32) -> i32 {
         if fd < 0 {
             return ERR_INVALID_ARG;
         }
-        // SAFETY: fd came from `sglink_link_open` (or dup) and is closed once.
+        // SAFETY：fd 来自 `sglink_link_open`（或 dup），且只关闭一次。
         unsafe { libc_close(fd) }
     }
 
     unsafe fn libc_close(fd: i32) -> i32 {
-        // Avoid a libc dependency: `File::from_raw_fd` closes on drop.
+        // 避免依赖 libc：`File::from_raw_fd` 会在 drop 时关闭。
         let file = unsafe { std::fs::File::from_raw_fd(fd) };
         drop(file);
         0
@@ -2383,7 +2383,7 @@ mod link_open_abi {
 }
 
 // ---------------------------------------------------------------------------
-// QUIC link ABI (id-based registry; used by shells that want QUIC instead of TCP)
+// QUIC 链路 ABI（基于 id 的注册表；供希望用 QUIC 替代 TCP 的外壳使用）
 // ---------------------------------------------------------------------------
 
 #[cfg(unix)]
@@ -2432,7 +2432,7 @@ mod quic_abi {
         }
     }
 
-    /// Open a QUIC connection to `host:port`; returns a link id (>0) or negative.
+    /// 打开到 `host:port` 的 QUIC 连接；返回链路 id（>0）或负数。
     #[unsafe(no_mangle)]
     pub unsafe extern "C" fn sglink_quic_open(host: *const c_char, port: u16) -> i32 {
         if host.is_null() {
@@ -2467,7 +2467,7 @@ mod quic_abi {
         }
     }
 
-    /// Handshake over an opened QUIC link (role 0=PC, 1=phone).
+    /// 在已打开的 QUIC 链路上握手（role 0=PC，1=phone）。
     #[unsafe(no_mangle)]
     pub unsafe extern "C" fn sglink_quic_handshake(
         id: i32,
@@ -2519,7 +2519,7 @@ mod quic_abi {
         )
     }
 
-    /// Send clipboard text over QUIC.
+    /// 通过 QUIC 发送剪贴板文本。
     #[unsafe(no_mangle)]
     pub unsafe extern "C" fn sglink_quic_send_clipboard(id: i32, text: *const c_char) -> i32 {
         if text.is_null() {
@@ -2531,7 +2531,7 @@ mod quic_abi {
         send(id, InterconnectEvent::ClipboardText(value))
     }
 
-    /// Send battery state over QUIC.
+    /// 通过 QUIC 发送电量状态。
     #[unsafe(no_mangle)]
     pub unsafe extern "C" fn sglink_quic_send_battery(id: i32, level: u32, charging: u32) -> i32 {
         send(
@@ -2543,7 +2543,7 @@ mod quic_abi {
         )
     }
 
-    /// Send a notification over QUIC.
+    /// 通过 QUIC 发送通知。
     #[unsafe(no_mangle)]
     pub unsafe extern "C" fn sglink_quic_send_notification(
         id: i32,
@@ -2575,10 +2575,10 @@ mod quic_abi {
         )
     }
 
-    /// Poll one inbound item over QUIC.
+    /// 通过 QUIC 轮询一个入站项。
     ///
-    /// Returns 0 (event or file, see out_kind), 1 (nothing available), negative on error.
-    /// out_kind: 0 clipboard, 1 notification, 2 battery, 3 other, 4 file.
+    /// 返回 0（事件或文件，见 out_kind）、1（无可用项），出错为负数。
+    /// out_kind：0 剪贴板，1 通知，2 电量，3 其它，4 文件。
     #[unsafe(no_mangle)]
     pub unsafe extern "C" fn sglink_quic_poll(
         id: i32,
@@ -2668,9 +2668,9 @@ mod quic_abi {
         )
     }
 
-    /// Listener side: accept one QUIC peer and handshake as responder.
+    /// 监听方：接受一个 QUIC 对端并作为响应方握手。
     ///
-    /// Returns a link id (>0) or negative. `port` 0 is invalid.
+    /// 返回链路 id（>0）或负数。`port` 为 0 无效。
     #[unsafe(no_mangle)]
     pub unsafe extern "C" fn sglink_quic_accept(
         port: u16,
@@ -2717,7 +2717,7 @@ mod quic_abi {
         }
     }
 
-    /// Close a QUIC link id.
+    /// 关闭 QUIC 链路 id。
     #[unsafe(no_mangle)]
     pub extern "C" fn sglink_quic_close(id: i32) -> i32 {
         if id <= 0 {
@@ -2750,7 +2750,7 @@ mod quic_abi_tests {
             )
         });
 
-        // Give the listener a moment to bind.
+        // 给监听器一点时间完成绑定。
         thread::sleep(std::time::Duration::from_millis(300));
         let id = unsafe { sglink_quic_open(c"127.0.0.1".as_ptr(), port) };
         assert!(id > 0, "open failed: {id}");
@@ -2822,7 +2822,7 @@ mod win_link_abi {
         if handle == 0 {
             return None;
         }
-        // SAFETY: caller guarantees the socket stays open for the call duration.
+        // SAFETY：调用方保证 socket 在调用期间保持打开。
         Some(ManuallyDrop::new(unsafe {
             TcpStream::from_raw_socket(handle as RawSocket)
         }))
@@ -3137,7 +3137,7 @@ mod win_link_abi {
         }
     }
 
-    /// Connect to host:port (returns SOCKET handle, 0 on failure).
+    /// 连接 host:port（返回 SOCKET 句柄，失败为 0）。
     #[unsafe(no_mangle)]
     pub unsafe extern "C" fn sglink_link_open(host: *const c_char, port: u16) -> u64 {
         if host.is_null() {
@@ -3158,7 +3158,7 @@ mod win_link_abi {
         }
     }
 
-    /// Close a SOCKET handle opened by `sglink_link_open` (or accepted by the shell).
+    /// 关闭由 `sglink_link_open` 打开（或被外壳接受）的 SOCKET 句柄。
     #[unsafe(no_mangle)]
     pub extern "C" fn sglink_link_close(handle: u64) -> i32 {
         if handle == 0 {

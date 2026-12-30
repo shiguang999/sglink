@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
-//! JSON-backed device archive and its CRUD / search API.
+//! JSON 后端的设备档案及其 CRUD / 搜索 API。
 
 use std::collections::btree_map::Entry;
 use std::collections::{BTreeMap, BTreeSet};
@@ -19,46 +19,46 @@ use crate::record::{
     normalize_name, normalize_record, now_unix,
 };
 
-/// Highest store file version this build reads, and the version it writes.
+/// 本构建可读取的最高存储文件版本，也是它写入的版本。
 pub const STORE_VERSION: u32 = 1;
 
-/// UTF-8 byte-order mark that may prefix files edited on Windows.
+/// 在 Windows 上编辑过的文件可能带有的 UTF-8 字节序标记。
 const UTF8_BOM: &[u8] = b"\xEF\xBB\xBF";
 
-/// Sequence used to keep temporary file names unique within one process.
+/// 用于保证进程内临时文件名唯一的序号。
 static TEMP_SEQUENCE: AtomicU64 = AtomicU64::new(0);
 
-/// On-disk document written by [`DeviceStore::save_to`].
+/// 由 [`DeviceStore::save_to`] 写入磁盘的文档。
 #[derive(Debug, Serialize)]
 struct DeviceFileRef<'a> {
     version: u32,
     devices: Vec<&'a DeviceRecord>,
 }
 
-/// Device list read by [`DeviceStore::load`] after the version probe.
+/// 版本探测后由 [`DeviceStore::load`] 读取的设备列表。
 #[derive(Debug, Deserialize)]
 struct DeviceList {
     #[serde(default)]
     devices: Vec<DeviceRecord>,
 }
 
-/// Reads only the top-level version so a newer file is rejected before its
-/// records are interpreted.
+/// 只读取顶层 version，使更新版本的文件在解释其记录
+/// 之前就被拒绝。
 #[derive(Debug, Deserialize)]
 struct VersionProbe {
     #[serde(default)]
     version: Option<u32>,
 }
 
-/// Local archive of saved devices ("我的设备").
+/// 已保存设备的本地档案（「我的设备」）。
 ///
-/// Records are kept in memory, keyed by canonical device ID. Load with
-/// [`DeviceStore::load`] (a missing file is an empty archive) or
-/// [`DeviceStore::load_from_dir`]; mutations change memory only, and
-/// [`DeviceStore::save`] / [`DeviceStore::save_to`] persist atomically. See
-/// the [crate docs](crate) for the file format and failure behaviour.
+/// 记录保存在内存中，以规范设备 ID 为键。用
+/// [`DeviceStore::load`]（文件不存在视为空档案）或
+/// [`DeviceStore::load_from_dir`] 加载；修改只改变内存，
+/// [`DeviceStore::save`] / [`DeviceStore::save_to`] 原子地持久化。文件格式与
+/// 失败行为见 [crate 文档](crate)。
 ///
-/// # Example
+/// # 示例
 ///
 /// ```
 /// use sglink_devices::{DeviceRecord, DeviceStore};
@@ -77,28 +77,28 @@ pub struct DeviceStore {
 }
 
 impl DeviceStore {
-    /// Create an empty, unbound store.
+    /// 创建空的、未绑定路径的存储。
     ///
-    /// Use [`DeviceStore::load`] to bind a path, or [`DeviceStore::set_path`]
-    /// before calling [`DeviceStore::save`]; `save_to(path)` works unbound.
+    /// 可用 [`DeviceStore::load`] 绑定路径，或在调用 [`DeviceStore::save`] 前
+    /// 使用 [`DeviceStore::set_path`]；未绑定时 `save_to(path)` 也可用。
     pub fn new() -> Self {
         Self::default()
     }
 
-    /// Load the archive at `path` and bind the store to it.
+    /// 加载 `path` 处的档案，并把存储绑定到它。
     ///
-    /// A missing file yields an empty store bound to `path`. Invalid JSON,
-    /// invalid records and duplicate IDs are reported as errors; `load` never
-    /// modifies the file.
+    /// 文件不存在时得到绑定到 `path` 的空存储。无效 JSON、
+    /// 无效记录和重复 ID 都会报错；`load` 绝不
+    /// 修改文件。
     ///
-    /// # Errors
+    /// # 错误
     ///
-    /// Returns [`DeviceError::Io`] for read failures other than "not found",
-    /// [`DeviceError::Corrupt`] for malformed JSON or an unexpected shape,
-    /// [`DeviceError::UnsupportedVersion`] for a newer file version,
-    /// [`DeviceError::InvalidRecord`] for a record with an empty ID, and
-    /// [`DeviceError::DuplicateId`] when two records canonicalize to the same
-    /// ID.
+    /// 除「未找到」外的读取失败返回 [`DeviceError::Io`]；
+    /// JSON 格式错误或结构不符合预期返回 [`DeviceError::Corrupt`]；
+    /// 文件版本更新返回 [`DeviceError::UnsupportedVersion`]；
+    /// ID 为空的记录返回 [`DeviceError::InvalidRecord`]；
+    /// 两个记录规范化后得到同一 ID 时返回
+    /// [`DeviceError::DuplicateId`]。
     pub fn load(path: impl AsRef<Path>) -> Result<Self, DeviceError> {
         let path = path.as_ref();
         let bytes = match fs::read(path) {
@@ -164,52 +164,52 @@ impl DeviceStore {
         })
     }
 
-    /// Load `<config_dir>/devices.json` and bind the store to that file.
+    /// 加载 `<config_dir>/devices.json`，并把存储绑定到该文件。
     ///
-    /// # Errors
+    /// # 错误
     ///
-    /// Same as [`DeviceStore::load`].
+    /// 同 [`DeviceStore::load`]。
     pub fn load_from_dir(config_dir: impl AsRef<Path>) -> Result<Self, DeviceError> {
         Self::load(devices_path(config_dir))
     }
 
-    /// Path this store is bound to (`None` for a store made with
+    /// 本存储绑定的路径（用
     /// [`DeviceStore::new`]).
     pub fn path(&self) -> Option<&Path> {
         self.path.as_deref()
     }
 
-    /// Bind the store to `path` so [`DeviceStore::save`] can write without an
-    /// explicit target. Does not read or write the file.
+    /// 把存储绑定到 `path`，使 [`DeviceStore::save`] 无需显式目标
+    /// 也能写入。不会读写该文件。
     pub fn set_path(&mut self, path: impl Into<PathBuf>) {
         self.path = Some(path.into());
     }
 
-    /// Atomically persist the archive to the bound path.
+    /// 将档案原子地持久化到绑定的路径。
     ///
-    /// # Errors
+    /// # 错误
     ///
-    /// Returns [`DeviceError::NoPath`] when the store has no bound path, and
-    /// [`DeviceError::Io`] or [`DeviceError::Serialize`] if the write fails. A
-    /// failed save leaves the previous file untouched and removes its
-    /// temporary file.
+    /// 存储没有绑定路径时返回 [`DeviceError::NoPath`]；
+    /// 写入失败时返回 [`DeviceError::Io`] 或 [`DeviceError::Serialize`]。
+    /// 保存失败不会改动之前的文件，并会删除其
+    /// 临时文件。
     pub fn save(&self) -> Result<(), DeviceError> {
         let path = self.path.as_deref().ok_or(DeviceError::NoPath)?;
         self.save_to(path)
     }
 
-    /// Atomically persist the archive to `path` without changing the bound
-    /// path. Missing parent directories are created.
+    /// 将档案原子地持久化到 `path`，不改变绑定的
+    /// 路径。缺失的父目录会被创建。
     ///
-    /// The data is written to a unique temporary file in the target directory,
-    /// synced, and renamed over `path`, so readers see either the old file or
-    /// the new file, never a partial write.
+    /// 数据写入目标目录中的唯一临时文件，
+    /// 同步后重命名覆盖 `path`，因此读者看到的要么是旧文件，要么是
+    /// 新文件，绝不会看到部分写入。
     ///
-    /// # Errors
+    /// # 错误
     ///
-    /// Returns [`DeviceError::Io`] when directories or the temporary file
-    /// cannot be created, the data cannot be written, or the final rename
-    /// fails, and [`DeviceError::Serialize`] if the records cannot be encoded.
+    /// 无法创建目录或临时文件、数据无法写入，或最终重命名
+    /// 失败时返回 [`DeviceError::Io`]；记录无法编码时返回
+    /// [`DeviceError::Serialize`]。
     pub fn save_to(&self, path: impl AsRef<Path>) -> Result<(), DeviceError> {
         let path = path.as_ref();
         let file = DeviceFileRef {
@@ -222,26 +222,26 @@ impl DeviceStore {
         write_atomic(path, &json)
     }
 
-    /// Atomically persist to `<config_dir>/devices.json`.
+    /// 原子地持久化到 `<config_dir>/devices.json`。
     ///
-    /// # Errors
+    /// # 错误
     ///
-    /// Same as [`DeviceStore::save_to`].
+    /// 同 [`DeviceStore::save_to`]。
     pub fn save_to_dir(&self, config_dir: impl AsRef<Path>) -> Result<(), DeviceError> {
         self.save_to(devices_path(config_dir))
     }
 
-    /// Number of saved devices.
+    /// 已保存设备的数量。
     pub fn len(&self) -> usize {
         self.devices.len()
     }
 
-    /// Whether the archive contains no devices.
+    /// 档案是否不包含任何设备。
     pub fn is_empty(&self) -> bool {
         self.devices.is_empty()
     }
 
-    /// Number of records whose `trusted` flag is set.
+    /// `trusted` 标志为真的记录数量。
     pub fn trusted_count(&self) -> usize {
         self.devices
             .values()
@@ -249,28 +249,28 @@ impl DeviceStore {
             .count()
     }
 
-    /// Look up a record by device ID.
+    /// 按设备 ID 查找记录。
     ///
-    /// The ID is canonicalized before lookup, so `"621 359 144"` finds a
-    /// record stored as `"621359144"`.
+    /// 查找前会先规范化 ID，因此 `"621 359 144"` 能找到
+    /// 存储为 `"621359144"` 的记录。
     pub fn get(&self, id: &str) -> Option<&DeviceRecord> {
         self.devices.get(&normalize_id(id))
     }
 
-    /// Whether a record with the canonical form of `id` exists.
+    /// 是否存在规范形式为 `id` 的记录。
     pub fn contains(&self, id: &str) -> bool {
         self.devices.contains_key(&normalize_id(id))
     }
 
-    /// Add a new record. The record is normalized before insertion.
+    /// 新增一条记录。插入前会先规范化该记录。
     ///
-    /// `created_at` / `updated_at` default to the current time when absent.
+    /// `created_at` / `updated_at` 缺省时默认为当前时间。
     ///
-    /// # Errors
+    /// # 错误
     ///
-    /// Returns [`DeviceError::InvalidId`] if the ID is empty after
-    /// normalization and [`DeviceError::AlreadyExists`] if the ID is already
-    /// saved (use [`DeviceStore::upsert`] or [`DeviceStore::update`] instead).
+    /// 规范化后 ID 为空时返回 [`DeviceError::InvalidId`]，
+    /// ID 已存在时返回 [`DeviceError::AlreadyExists`]
+    /// （请改用 [`DeviceStore::upsert`] 或 [`DeviceStore::update`]）。
     pub fn add(&mut self, record: DeviceRecord) -> Result<&DeviceRecord, DeviceError> {
         let mut record = normalize_record(record)?;
         let now = now_unix();
@@ -282,16 +282,16 @@ impl DeviceStore {
         }
     }
 
-    /// Insert a record, replacing an existing record with the same canonical
-    /// ID. The record is normalized first.
+    /// 插入记录；若存在相同规范 ID 的记录则替换。
+    /// 记录会先被规范化。
     ///
-    /// An existing record keeps its original `created_at` when the incoming
-    /// record has none. `updated_at` defaults to the current time when absent.
+    /// 传入记录没有 `created_at` 时，已有记录保留原值。
+    /// `updated_at` 缺省时默认为当前时间。
     ///
-    /// # Errors
+    /// # 错误
     ///
-    /// Returns [`DeviceError::InvalidId`] if the ID is empty after
-    /// normalization.
+    /// 规范化后 ID 为空时返回
+    /// [`DeviceError::InvalidId`]。
     pub fn upsert(&mut self, record: DeviceRecord) -> Result<&DeviceRecord, DeviceError> {
         let mut record = normalize_record(record)?;
         let now = now_unix();
@@ -318,15 +318,15 @@ impl DeviceStore {
         }
     }
 
-    /// Apply a partial update to an existing record.
+    /// 对已有记录应用部分更新。
     ///
-    /// `None` fields in `patch` leave the stored value untouched; see
-    /// [`DeviceUpdate`] for how blank strings are treated. `updated_at` is
-    /// refreshed when the patch changes at least one field.
+    /// `patch` 中的 `None` 字段保持存储值不变；空字符串的处理
+    /// 见 [`DeviceUpdate`]。当 patch 至少改动一个字段时，
+    /// `updated_at` 会被刷新。
     ///
-    /// # Errors
+    /// # 错误
     ///
-    /// Returns [`DeviceError::NotFound`] when `id` is unknown.
+    /// `id` 未知时返回 [`DeviceError::NotFound`]。
     pub fn update(&mut self, id: &str, patch: DeviceUpdate) -> Result<&DeviceRecord, DeviceError> {
         let key = normalize_id(id);
         let record = self
@@ -365,11 +365,11 @@ impl DeviceStore {
         Ok(record)
     }
 
-    /// Change a device's display name; a blank name resets it to the ID.
+    /// 修改设备的显示名称；空白名称会重置为 ID。
     ///
-    /// # Errors
+    /// # 错误
     ///
-    /// Returns [`DeviceError::NotFound`] when `id` is unknown.
+    /// `id` 未知时返回 [`DeviceError::NotFound`]。
     pub fn rename(
         &mut self,
         id: &str,
@@ -378,11 +378,11 @@ impl DeviceStore {
         self.update(id, DeviceUpdate::new().name(name.as_ref()))
     }
 
-    /// Move a device to `group`; a blank group means "ungrouped".
+    /// 把设备移动到 `group`；空白组表示「未分组」。
     ///
-    /// # Errors
+    /// # 错误
     ///
-    /// Returns [`DeviceError::NotFound`] when `id` is unknown.
+    /// `id` 未知时返回 [`DeviceError::NotFound`]。
     pub fn set_group(
         &mut self,
         id: &str,
@@ -391,20 +391,20 @@ impl DeviceStore {
         self.update(id, DeviceUpdate::new().group(group.as_ref()))
     }
 
-    /// Mark a device as trusted or untrusted.
+    /// 把设备标记为信任或不信任。
     ///
-    /// # Errors
+    /// # 错误
     ///
-    /// Returns [`DeviceError::NotFound`] when `id` is unknown.
+    /// `id` 未知时返回 [`DeviceError::NotFound`]。
     pub fn set_trusted(&mut self, id: &str, trusted: bool) -> Result<&DeviceRecord, DeviceError> {
         self.update(id, DeviceUpdate::new().trusted(trusted))
     }
 
-    /// Replace a device's free-form note; a blank note clears it.
+    /// 替换设备的自由格式备注；空白备注会清空它。
     ///
-    /// # Errors
+    /// # 错误
     ///
-    /// Returns [`DeviceError::NotFound`] when `id` is unknown.
+    /// `id` 未知时返回 [`DeviceError::NotFound`]。
     pub fn set_note(
         &mut self,
         id: &str,
@@ -413,11 +413,11 @@ impl DeviceStore {
         self.update(id, DeviceUpdate::new().note(note.as_ref()))
     }
 
-    /// Set or clear a device's public-key fingerprint (`None` or blank clears).
+    /// 设置或清除设备的公钥指纹（`None` 或空白表示清除）。
     ///
-    /// # Errors
+    /// # 错误
     ///
-    /// Returns [`DeviceError::NotFound`] when `id` is unknown.
+    /// `id` 未知时返回 [`DeviceError::NotFound`]。
     pub fn set_fingerprint(
         &mut self,
         id: &str,
@@ -429,17 +429,17 @@ impl DeviceStore {
         )
     }
 
-    /// Record a successful connection at `at` (Unix seconds).
+    /// 记录一次发生在 `at`（Unix 秒）的成功连接。
     ///
-    /// If the device is not in the archive yet, a minimal record is created
-    /// with the canonical ID as its name. Existing fields (name, group, trust,
-    /// note, fingerprint) are kept; `last_connected` and `updated_at` are
-    /// refreshed.
+    /// 若设备还不在档案中，会创建一条最小记录，
+    /// 名称为规范 ID。已有字段（名称、分组、信任、
+    /// 备注、指纹）保持不变；`last_connected` 与 `updated_at` 会
+    /// 刷新。
     ///
-    /// # Errors
+    /// # 错误
     ///
-    /// Returns [`DeviceError::InvalidId`] when `id` is empty after
-    /// normalization.
+    /// 规范化后 `id` 为空时返回
+    /// [`DeviceError::InvalidId`]。
     pub fn record_connection(&mut self, id: &str, at: u64) -> Result<&DeviceRecord, DeviceError> {
         let key = normalize_id(id);
         if key.is_empty() {
@@ -456,55 +456,55 @@ impl DeviceStore {
         Ok(record)
     }
 
-    /// Remove a device and return the removed record.
+    /// 移除设备并返回被移除的记录。
     ///
-    /// # Errors
+    /// # 错误
     ///
-    /// Returns [`DeviceError::NotFound`] when `id` is unknown.
+    /// `id` 未知时返回 [`DeviceError::NotFound`]。
     pub fn remove(&mut self, id: &str) -> Result<DeviceRecord, DeviceError> {
         let key = normalize_id(id);
         self.devices.remove(&key).ok_or(DeviceError::NotFound(key))
     }
 
-    /// All records ordered by most recent connection first.
+    /// 所有记录，按最近连接时间从新到旧排序。
     ///
-    /// Records that were never connected (`last_connected == None`) come last.
-    /// Ties are broken by display name (case-insensitive) and then by ID, so
-    /// the order is deterministic.
+    /// 从未连接过的记录（`last_connected == None`）排在最后。
+    /// 并列时按显示名称（大小写不敏感）再按 ID 排序，
+    /// 因此顺序是确定的。
     pub fn list(&self) -> Vec<&DeviceRecord> {
         self.filter("", None, None)
     }
 
-    /// Search display names and device IDs, ignoring case and whitespace.
+    /// 搜索显示名称与设备 ID，忽略大小写和空白。
     ///
-    /// An empty or whitespace-only query matches every record. Results use
-    /// the same order as [`DeviceStore::list`].
+    /// 空或仅含空白的查询匹配所有记录。结果的顺序
+    /// 与 [`DeviceStore::list`] 相同。
     pub fn search(&self, query: &str) -> Vec<&DeviceRecord> {
         self.filter(query, None, None)
     }
 
-    /// Records in one group, ordered like [`DeviceStore::list`].
+    /// 某个分组内的记录，排序同 [`DeviceStore::list`]。
     ///
-    /// `group` is trimmed before matching; an empty group selects ungrouped
-    /// records.
+    /// 匹配前会 trim `group`；空组选择未分组的
+    /// 记录。
     pub fn filter_by_group(&self, group: &str) -> Vec<&DeviceRecord> {
         self.filter("", Some(group), None)
     }
 
-    /// Trusted records only, ordered like [`DeviceStore::list`].
+    /// 仅信任的记录，排序同 [`DeviceStore::list`]。
     pub fn trusted(&self) -> Vec<&DeviceRecord> {
         self.filter("", None, Some(true))
     }
 
-    /// Combined filter used by the "我的设备" toolbar.
+    /// 「我的设备」工具栏使用的组合筛选。
     ///
-    /// - `query`: name/ID search, same rules as [`DeviceStore::search`]; empty
-    ///   matches everything.
-    /// - `group`: `None` matches every group; `Some("")` matches ungrouped
-    ///   records; `Some(label)` matches that group after trimming.
-    /// - `trusted`: `None` matches trusted and untrusted records.
+    /// - `query`：名称/ID 搜索，规则同 [`DeviceStore::search`]；空字符串
+    ///   匹配所有记录。
+    /// - `group`：`None` 匹配所有组；`Some("")` 匹配未分组
+    ///   记录；`Some(label)` 在 trim 后匹配该组。
+    /// - `trusted`：`None` 同时匹配信任与不信任的记录。
     ///
-    /// Results are ordered like [`DeviceStore::list`].
+    /// 结果排序同 [`DeviceStore::list`]。
     pub fn filter(
         &self,
         query: &str,
@@ -527,7 +527,7 @@ impl DeviceStore {
         records
     }
 
-    /// Distinct non-empty group labels, sorted.
+    /// 去重后的非空分组标签，已排序。
     pub fn groups(&self) -> Vec<String> {
         self.devices
             .values()
@@ -538,7 +538,7 @@ impl DeviceStore {
             .collect()
     }
 
-    /// Number of records per non-empty group, sorted by group label.
+    /// 每个非空分组的记录数，按分组标签排序。
     pub fn group_counts(&self) -> BTreeMap<String, usize> {
         let mut counts = BTreeMap::new();
         for record in self.devices.values() {
@@ -549,7 +549,7 @@ impl DeviceStore {
         counts
     }
 
-    /// Number of records without a group.
+    /// 未分组记录的数量。
     pub fn ungrouped_count(&self) -> usize {
         self.devices
             .values()
@@ -558,8 +558,8 @@ impl DeviceStore {
     }
 }
 
-/// Sort records by last connection (newest first, never-connected last), then
-/// by name (case-insensitive) and ID.
+/// 按最后连接时间排序（最新在前，从未连接的在后），然后
+/// 按名称（大小写不敏感）和 ID 排序。
 fn sort_records(records: &mut [&DeviceRecord]) {
     records.sort_by(|left, right| {
         right
@@ -570,8 +570,8 @@ fn sort_records(records: &mut [&DeviceRecord]) {
     });
 }
 
-/// Write `bytes` to `path` via a unique temporary file in the same directory
-/// and an atomic rename. On failure the temporary file is removed.
+/// 通过同目录下的唯一临时文件和原子重命名把 `bytes` 写入 `path`。
+/// 失败时会删除临时文件。
 fn write_atomic(path: &Path, bytes: &[u8]) -> Result<(), DeviceError> {
     let parent = path.parent().filter(|dir| !dir.as_os_str().is_empty());
     if let Some(dir) = parent {
@@ -614,8 +614,8 @@ fn write_all_and_sync(file: &mut fs::File, bytes: &[u8]) -> io::Result<()> {
     file.sync_all()
 }
 
-/// Create a fresh temporary file next to the target. `create_new(true)` makes
-/// the name allocation race-free even when several processes save at once.
+/// 在目标旁边创建新的临时文件。`create_new(true)` 使名称分配
+/// 即使多个进程同时保存也不会竞态。
 fn create_temp_file(
     dir: &Path,
     file_name: &OsStr,

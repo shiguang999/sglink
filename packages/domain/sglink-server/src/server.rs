@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
-//! [`RunningServer`]: bind the listeners selected by [`Role`] and serve them
-//! with graceful shutdown.
+//! [`RunningServer`]：绑定 [`Role`] 选中的监听并为其提供服务，
+//! 支持优雅关闭。
 
 use std::fmt;
 use std::net::SocketAddr;
@@ -21,44 +21,44 @@ use crate::relay::MxpyrdRuntime;
 use crate::signal;
 use crate::state::AppState;
 
-/// How long [`RunningServer::shutdown`] waits for the listener tasks to stop
-/// before aborting them.
+/// [`RunningServer::shutdown`] 在强制中止监听任务之前
+/// 等待它们停止的时长。
 const SHUTDOWN_GRACE: Duration = Duration::from_secs(2);
 
-/// Failure while binding the configured listeners.
+/// 绑定已配置监听时失败。
 #[derive(Debug, Error)]
 pub enum ServerError {
-    /// The OS refused to bind a listener (port in use, bad address, ...).
+    /// 操作系统拒绝绑定监听（端口被占用、地址无效等）。
     #[error("failed to bind the {service} listener on {addr}: {source}")]
     Bind {
-        /// Listener name: `signal`, `admin` or `web`.
+        /// 监听名称：`signal`、`admin` 或 `web`。
         service: &'static str,
-        /// Address that was being bound.
+        /// 当时正在绑定的地址。
         addr: SocketAddr,
-        /// Underlying OS error.
+        /// 底层操作系统错误。
         #[source]
         source: std::io::Error,
     },
-    /// The bound listener did not report its local address.
+    /// 已绑定的监听未报告其本地地址。
     #[error("failed to read the local address of the {service} listener: {source}")]
     LocalAddr {
-        /// Listener name: `signal`, `admin` or `web`.
+        /// 监听名称：`signal`、`admin` 或 `web`。
         service: &'static str,
-        /// Underlying OS error.
+        /// 底层操作系统错误。
         #[source]
         source: std::io::Error,
     },
-    /// The SQLite database could not be opened or initialized.
+    /// 无法打开或初始化 SQLite 数据库。
     #[error("failed to open the SQLite database at {path}: {source}")]
     Database {
-        /// Database path from the configuration.
+        /// 配置中的数据库路径。
         path: PathBuf,
-        /// Underlying SQLite / filesystem error.
+        /// 底层 SQLite / 文件系统错误。
         #[source]
         source: StoreError,
     },
-    /// v2 settings from the environment (used by the [`RunningServer::start`]
-    /// convenience constructor) are invalid.
+    /// 从环境读取的 v2 配置（供 [`RunningServer::start`]
+    /// 便捷构造函数使用）无效。
     #[error("invalid configuration: {0}")]
     Config(#[from] ConfigError),
 }
@@ -80,10 +80,10 @@ pub enum RelayTcp {
     Separate(SocketAddr),
 }
 
-/// A running server: one listener per role, each on its own tokio task.
+/// 正在运行的服务端：每个角色一个监听，各自运行在独立的 tokio 任务中。
 ///
-/// Dropping a `RunningServer` without calling [`RunningServer::shutdown`]
-/// aborts the listener tasks.
+/// 未调用 [`RunningServer::shutdown`] 就丢弃 `RunningServer`
+/// 会中止监听任务。
 pub struct RunningServer {
     role: Role,
     signal_addr: Option<SocketAddr>,
@@ -111,21 +111,21 @@ impl fmt::Debug for RunningServer {
 }
 
 impl RunningServer {
-    /// Bind the listeners selected by `config.role` and start serving.
+    /// 绑定 `config.role` 选中的监听并开始提供服务。
     ///
-    /// All listeners are bound before any task is spawned, so a bind error
-    /// leaves no partially started server behind. `127.0.0.1:0` (or any
-    /// `:0` address) binds an ephemeral port; the actual addresses are
-    /// available through the accessors on the returned value.
+    /// 所有监听都在派生任务之前完成绑定，因此绑定出错时
+    /// 不会留下半启动的服务端。`127.0.0.1:0`（或任何
+    /// `:0` 地址）会绑定临时端口；实际地址
+    /// 可通过返回值上的访问方法获取。
     pub async fn start(config: ServerConfig) -> Result<Self, ServerError> {
         let options = ServerOptions::from_env()?;
         Self::start_with(config, options).await
     }
 
-    /// Like [`RunningServer::start`], but takes explicit v2 [`ServerOptions`]
-    /// (database path, admin token, TURN secret/URLs/TTL, session TTL) instead
-    /// of reading them from the environment. This is what the binary uses and
-    /// what tests should use to stay independent of process-wide variables.
+    /// 类似 [`RunningServer::start`]，但显式接收 v2 [`ServerOptions`]
+    /// （数据库路径、管理 token、TURN 密钥/URL/TTL、会话 TTL），而不是
+    /// 从环境读取。二进制使用此入口，测试也应用它来
+    /// 避免受进程级变量影响。
     pub async fn start_with(
         config: ServerConfig,
         options: ServerOptions,
@@ -133,9 +133,9 @@ impl RunningServer {
         Self::start_with_relay_tcp(config, options, None).await
     }
 
-    /// Like [`RunningServer::start_with`], but also starts the **native mxpyrd
-    /// relay listener** (bare TCP, mxpyrd's JSON frame protocol) when
-    /// `relay_tcp` is `Some(addr)`.
+    /// 类似 [`RunningServer::start_with`]，但还会启动 **原生 mxpyrd
+    /// 中继监听**（裸 TCP，mxpyrd 的 JSON 帧协议），前提是
+    /// `relay_tcp` 为 `Some(addr)`。
     ///
     /// `None` 不启动裸 TCP 监听（库调用方与测试不受影响）；`sglink-server`
     /// 二进制传入配置地址（默认 `0.0.0.0:9586`，`off` 关闭）。
@@ -151,9 +151,9 @@ impl RunningServer {
         Self::start_with_relay_tcp_mode(config, options, mode).await
     }
 
-    /// Like [`RunningServer::start_with_relay_tcp`], but takes an explicit
-    /// [`RelayTcp`] mode (default in the binary: [`RelayTcp::SamePort`] — mxpyrd
-    /// frames multiplexed onto the 9585/TCP signaling listener).
+    /// 类似 [`RunningServer::start_with_relay_tcp`]，但显式接收
+    /// [`RelayTcp`] 模式（二进制默认：[`RelayTcp::SamePort`] ——
+    /// mxpyrd 帧复用到 9585/TCP 信令监听上）。
     pub async fn start_with_relay_tcp_mode(
         config: ServerConfig,
         options: ServerOptions,
@@ -272,38 +272,38 @@ impl RunningServer {
         })
     }
 
-    /// The role this server was started with.
+    /// 启动本服务端时使用的角色。
     pub fn role(&self) -> Role {
         self.role
     }
 
-    /// Actual signaling + relay listener address, if this role started it.
+    /// 实际的信令 + 中继监听地址（若本角色启动了它）。
     pub fn signal_addr(&self) -> Option<SocketAddr> {
         self.signal_addr
     }
 
-    /// Actual admin listener address, if this role started it.
+    /// 实际的管理监听地址（若本角色启动了它）。
     pub fn admin_addr(&self) -> Option<SocketAddr> {
         self.admin_addr
     }
 
-    /// Actual web client listener address, if this role started it.
+    /// 实际的 Web 客户端监听地址（若本角色启动了它）。
     pub fn web_addr(&self) -> Option<SocketAddr> {
         self.web_addr
     }
 
-    /// Native mxpyrd relay (bare TCP) address, if the listener was started.
+    /// 原生 mxpyrd 中继（裸 TCP）地址（若该监听已启动）。
     pub fn relay_tcp_addr(&self) -> Option<SocketAddr> {
         self.relay_tcp_addr
     }
 
-    /// SQLite database file this server opened (may be `:memory:`).
+    /// 本服务端打开的 SQLite 数据库文件（可能是 `:memory:`）。
     pub fn db_path(&self) -> &Path {
         &self.db_path
     }
 
-    /// Stop accepting connections and wait up to two seconds for the listener
-    /// tasks to finish; tasks still running after that are aborted.
+    /// 停止接受连接，并最多等待两秒让监听任务结束；
+    /// 超时仍未结束的任务会被中止。
     pub async fn shutdown(mut self) {
         if let Some(shutdown_tx) = self.shutdown_tx.take() {
             let _ = shutdown_tx.send(true);
@@ -425,8 +425,8 @@ fn spawn_listener(
     mut shutdown: watch::Receiver<bool>,
 ) -> JoinHandle<()> {
     tokio::spawn(async move {
-        // `into_make_service_with_connect_info` lets the TURN handler key its
-        // per-IP rate limiter on the real TCP peer address.
+        // `into_make_service_with_connect_info` 让 TURN 处理器能以真实 TCP
+        // 对端地址作为按 IP 限速器的键。
         let make_service = router.into_make_service_with_connect_info::<SocketAddr>();
         let server = axum::serve(listener, make_service).with_graceful_shutdown(async move {
             let _ = shutdown.wait_for(|stopped| *stopped).await;

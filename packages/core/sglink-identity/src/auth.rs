@@ -1,20 +1,20 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
-//! Connection-code challenge-response authentication.
+//! 连接码挑战-响应认证。
 //!
-//! The 6-character connection code shown by the controlled device is used as a
-//! pre-shared secret to authenticate both ends of a handshake:
+//! 被控端显示的 6 位连接码被用作预共享密钥，
+//! 用于认证握手的双方：
 //!
-//! 1. The responder ([`ServerAuthState`]) picks a fresh 32-byte nonce and sends
-//!    an [`AuthChallenge`] containing the nonce, both device ids, the handshake
-//!    `context`, and the responder's own proof (so the initiator can verify the
-//!    responder also knows the code).
-//! 2. The initiator ([`ClientAuthState`]) verifies that proof and answers with
-//!    an [`AuthResponse`], a keyed BLAKE3 proof over the same transcript using a
-//!    distinct role label.
-//! 3. The responder verifies the response proof in constant time.
+//! 1. 应答方（[`ServerAuthState`]）生成一个新的 32 字节 nonce，并发送
+//!    一个 [`AuthChallenge`]，其中包含该 nonce、双方设备 ID、握手
+//!    `context`，以及应答方自己的证明（这样发起方可以验证
+//!    应答方也知道连接码）。
+//! 2. 发起方（[`ClientAuthState`]）验证该证明，并发送
+//!    一个 [`AuthResponse`] 作答——对同一 transcript 的带密钥 BLAKE3
+//!    证明，使用不同的角色标签。
+//! 3. 应答方以常量时间验证响应证明。
 //!
-//! Proofs are BLAKE3 keyed hashes under a key derived from the normalized
-//! connection code:
+//! 证明是带密钥的 BLAKE3 哈希，其密钥由规范化后的
+//! 连接码派生：
 //!
 //! ```text
 //! key       = derive_key("sglink connection-code auth key v1", code)
@@ -22,21 +22,21 @@
 //! initiator = keyed_hash(key, transcript("initiator", challenge fields))
 //! ```
 //!
-//! The transcript length-prefixes every field and binds the protocol version,
-//! the nonce, both device ids and the handshake context. Distinct role labels
-//! prevent reflecting the responder's proof into an initiator response.
+//! transcript 为每个字段加上长度前缀，并绑定协议版本、
+//! nonce、双方设备 ID 与握手上下文。不同的角色标签
+//! 防止把应答方的证明反射成发起方的响应。
 //!
-//! Replay: a [`ServerAuthState`] is single-use. Any response (valid or not)
-//! consumes its challenge, and every fresh handshake gets a fresh random nonce,
-//! so a response captured from an old handshake is rejected with
-//! [`AuthError::NonceMismatch`]. The stateless [`verify_response`] helper only
-//! performs the cryptographic check; use [`ServerAuthState`] when replay
-//! protection is needed.
+//! 重放：一个 [`ServerAuthState`] 只能使用一次。任何响应（无论有效与否）
+//! 都会消耗掉它的挑战，而每次新握手都会得到新的随机 nonce，
+//! 因此从旧握手捕获的响应会被拒绝，报
+//! [`AuthError::NonceMismatch`]。无状态的 [`verify_response`] 辅助函数
+//! 只做密码学校验；需要防重放时
+//! 请使用 [`ServerAuthState`]。
 //!
-//! Security note: 6 characters from the 32-character alphabet are about 30
-//! bits of entropy. Offline guessing from a captured challenge or response is
-//! inherently possible; rotate the code and rate-limit failed handshakes in
-//! the serving application.
+//! 安全提示：32 字符字母表中的 6 个字符约有 30
+//! 比特熵。从捕获的挑战或响应做离线猜测本质上是
+//! 可能的；请在服务端应用中定期更换连接码，
+//! 并对失败的握手做限流。
 
 use std::fmt;
 
@@ -45,54 +45,54 @@ use serde::{Deserialize, Serialize};
 use thiserror::Error;
 use zeroize::Zeroize;
 
-/// Number of characters in a connection code.
+/// 连接码的字符数。
 pub const CONNECTION_CODE_LEN: usize = 6;
 
-/// Character table for connection codes (32 unambiguous uppercase letters and
-/// digits: no `0`, `O`, `1` or `I`).
+/// 连接码的字符表（32 个无歧义的大写字母和
+/// 数字：不含 `0`、`O`、`1`、`I`）。
 ///
-/// Identical to `sglink-ui`'s `identity_store::CODE_ALPHABET`.
+/// 与 `sglink-ui` 的 `identity_store::CODE_ALPHABET` 相同。
 pub const CONNECTION_CODE_ALPHABET: &[u8] = b"ABCDEFGHJKLMNPQRSTUVWXYZ23456789";
 
-/// Length of the random challenge nonce in bytes.
+/// 随机挑战 nonce 的字节长度。
 pub const NONCE_LEN: usize = 32;
 
-/// Length of an authentication proof in bytes.
+/// 认证证明的字节长度。
 pub const PROOF_LEN: usize = 32;
 
-/// Current connection-code authentication protocol version.
+/// 当前连接码认证协议版本。
 pub const AUTH_PROTOCOL_VERSION: u16 = 1;
 
-/// Domain separation for connection-code key derivation.
+/// 连接码密钥派生的域分隔。
 const KEY_DERIVATION_CONTEXT: &str = "sglink connection-code auth key v1";
 
-/// Domain separation for proof transcripts.
+/// 证明 transcript 的域分隔。
 const TRANSCRIPT_DOMAIN: &[u8] = b"sglink/connection-code-auth/v1";
 
-/// Errors from connection-code challenge-response authentication.
+/// 连接码挑战-响应认证的错误。
 #[derive(Debug, Error, PartialEq, Eq)]
 pub enum AuthError {
-    /// The supplied string is not a valid 6-character connection code.
+    /// 提供的字符串不是有效的 6 位连接码。
     #[error("invalid connection code")]
     InvalidConnectionCode,
-    /// The challenge uses an authentication protocol version we do not support.
+    /// 该挑战使用了我们不支持的认证协议版本。
     #[error("unsupported connection-code auth version {0}")]
     UnsupportedVersion(u16),
-    /// The responder's proof is invalid: wrong code or a tampered challenge.
+    /// 应答方的证明无效：连接码错误，或挑战被篡改。
     #[error("challenge proof is invalid")]
     InvalidChallengeProof,
-    /// The initiator's response proof is invalid.
+    /// 发起方的响应证明无效。
     #[error("response proof is invalid")]
     InvalidResponseProof,
-    /// The response does not answer this challenge (for example a replayed old response).
+    /// 该响应没有应答此挑战（例如重放的旧响应）。
     #[error("response nonce does not match the challenge")]
     NonceMismatch,
-    /// This challenge has already been used; issue a fresh challenge.
+    /// 此挑战已被使用过；请签发新挑战。
     #[error("challenge already used")]
     ChallengeUsed,
 }
 
-/// Whether `code` is exactly 6 characters from [`CONNECTION_CODE_ALPHABET`].
+/// `code` 是否恰为 [`CONNECTION_CODE_ALPHABET`] 中的 6 个字符。
 pub fn is_valid_connection_code(code: &str) -> bool {
     code.len() == CONNECTION_CODE_LEN
         && code
@@ -100,9 +100,9 @@ pub fn is_valid_connection_code(code: &str) -> bool {
             .all(|byte| CONNECTION_CODE_ALPHABET.contains(&byte))
 }
 
-/// Normalize a user-entered code (trim whitespace, uppercase ASCII) and
-/// validate it. The canonical connection code is always 6 uppercase characters
-/// from [`CONNECTION_CODE_ALPHABET`].
+/// 规范化用户输入的连接码（去除首尾空白、ASCII 转大写）并
+/// 校验。规范连接码始终是 [`CONNECTION_CODE_ALPHABET`] 中的
+/// 6 个大写字符。
 pub fn normalize_connection_code(input: &str) -> Result<String, AuthError> {
     let normalized = input.trim().to_ascii_uppercase();
     if is_valid_connection_code(&normalized) {
@@ -112,7 +112,7 @@ pub fn normalize_connection_code(input: &str) -> Result<String, AuthError> {
     }
 }
 
-/// Generate a fresh random 6-character connection code.
+/// 生成一个新的随机 6 位连接码。
 pub fn random_connection_code() -> String {
     let mut rng = rand::rng();
     (0..CONNECTION_CODE_LEN)
@@ -123,11 +123,11 @@ pub fn random_connection_code() -> String {
         .collect()
 }
 
-/// Compare two byte strings without an early exit on the first differing byte.
+/// 比较两个字节串，不在首个不同字节处提前退出。
 ///
-/// The length check leaks only the lengths, which are public here (all proofs
-/// are [`PROOF_LEN`] bytes). Callers should not use this for secret-dependent
-/// control flow beyond a final accept/reject decision.
+/// 长度检查只会泄漏长度，而这里的长度是公开的（所有证明
+/// 都是 [`PROOF_LEN`] 字节）。除最终接受/拒绝的判定外，调用方
+/// 不应将本函数用于依赖秘密的控制流。
 pub fn constant_time_eq(left: &[u8], right: &[u8]) -> bool {
     if left.len() != right.len() {
         return false;
@@ -136,38 +136,38 @@ pub fn constant_time_eq(left: &[u8], right: &[u8]) -> bool {
     for (a, b) in left.iter().zip(right.iter()) {
         difference |= a ^ b;
     }
-    // Keep the comparison opaque to the optimizer so the loop cannot be
-    // short-circuited or folded into an early-exit memcmp.
+    // 让比较对优化器保持不透明，避免循环被短路
+    // 或被折叠为提前退出的 memcmp。
     std::hint::black_box(difference) == 0
 }
 
-/// A challenge sent by the responder (the device holding/displaying the code).
+/// 应答方（持有/显示连接码的设备）发送的挑战。
 ///
-/// It carries the responder's proof so the initiator can authenticate the
-/// responder before revealing its own proof.
+/// 它携带应答方的证明，使发起方能在暴露自己的证明之前
+/// 先认证应答方。
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct AuthChallenge {
-    /// Authentication protocol version ([`AUTH_PROTOCOL_VERSION`]).
+    /// 认证协议版本（[`AUTH_PROTOCOL_VERSION`]）。
     pub version: u16,
-    /// Random one-time nonce chosen by the responder.
+    /// 应答方选择的随机一次性 nonce。
     pub nonce: [u8; NONCE_LEN],
-    /// Device id of the initiator, exactly as carried in its hello.
+    /// 发起方的设备 ID，与它 hello 中携带的完全一致。
     pub initiator_device_id: String,
-    /// Device id of the responder, exactly as carried in its hello.
+    /// 应答方的设备 ID，与它 hello 中携带的完全一致。
     pub responder_device_id: String,
-    /// Handshake context label (e.g. `"sglink.interconnect/1"`).
+    /// 握手上下文标签（如 `"sglink.interconnect/1"`）。
     pub context: String,
-    /// Responder's proof that it knows the connection code.
+    /// 应答方知道连接码的证明。
     pub responder_proof: [u8; PROOF_LEN],
 }
 
 impl AuthChallenge {
-    /// Whether this challenge is bound to the expected handshake participants
-    /// and context.
+    /// 此挑战是否绑定到预期的握手参与方
+    /// 与上下文。
     ///
-    /// Proof verification only shows that the responder knows the code; callers
-    /// should also check this so a challenge minted for another pair of devices
-    /// or another transport cannot be accepted into this handshake.
+    /// 证明校验只能说明应答方知道连接码；调用方
+    /// 还应检查本函数，以免为另一对设备或另一种传输签发的
+    /// 挑战被接受进本次握手。
     pub fn binds(
         &self,
         initiator_device_id: &str,
@@ -180,16 +180,16 @@ impl AuthChallenge {
     }
 }
 
-/// The initiator's answer to an [`AuthChallenge`].
+/// 发起方对 [`AuthChallenge`] 的应答。
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct AuthResponse {
-    /// Echo of the challenge nonce this response answers.
+    /// 回显本响应所应答的挑战 nonce。
     pub nonce: [u8; NONCE_LEN],
-    /// Initiator's proof that it knows the connection code.
+    /// 发起方知道连接码的证明。
     pub proof: [u8; PROOF_LEN],
 }
 
-/// Key derived from a connection code. Zeroized on drop and never printed.
+/// 由连接码派生的密钥。Drop 时清零，且绝不打印。
 struct AuthKey([u8; 32]);
 
 impl AuthKey {
@@ -213,7 +213,7 @@ impl fmt::Debug for AuthKey {
     }
 }
 
-/// Which side of the handshake a proof belongs to.
+/// 某个证明属于握手的哪一侧。
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum ProofRole {
     Responder,
@@ -229,7 +229,7 @@ impl ProofRole {
     }
 }
 
-/// Append `name || value` with unambiguous 32-bit big-endian length prefixes.
+/// 追加 `name || value`，使用无歧义的 32 位大端长度前缀。
 fn push_field(out: &mut Vec<u8>, name: &[u8], value: &[u8]) {
     out.extend_from_slice(&(name.len() as u32).to_be_bytes());
     out.extend_from_slice(name);
@@ -237,8 +237,8 @@ fn push_field(out: &mut Vec<u8>, name: &[u8], value: &[u8]) {
     out.extend_from_slice(value);
 }
 
-/// Canonical transcript bound into a proof. Covers the protocol version, nonce,
-/// both device ids, context and the proof role.
+/// 绑定到证明里的规范 transcript。涵盖协议版本、nonce、
+/// 双方设备 ID、上下文以及证明角色。
 fn transcript(role: ProofRole, challenge: &AuthChallenge) -> Vec<u8> {
     let mut out = Vec::with_capacity(256);
     push_field(&mut out, b"domain", TRANSCRIPT_DOMAIN);
@@ -259,7 +259,7 @@ fn transcript(role: ProofRole, challenge: &AuthChallenge) -> Vec<u8> {
     out
 }
 
-/// Compute a keyed BLAKE3 proof for `role` over `challenge`.
+/// 为 `challenge` 按 `role` 计算带密钥的 BLAKE3 证明。
 fn compute_proof(key: &AuthKey, role: ProofRole, challenge: &AuthChallenge) -> [u8; PROOF_LEN] {
     let mut hasher = blake3::Hasher::new_keyed(&key.0);
     hasher.update(&transcript(role, challenge));
@@ -297,20 +297,20 @@ fn verify_response_with_key(
     }
 }
 
-/// Verify that a challenge was produced by a peer that knows `connection_code`.
+/// 验证挑战确实由知道 `connection_code` 的对端生成。
 ///
-/// The initiator must call this (directly or through [`ClientAuthState`])
-/// before sending its response; it checks the version, then the responder's
-/// proof in constant time.
+/// 发起方必须调用它（直接调用或经由 [`ClientAuthState`]）
+/// 再发送自己的响应；它会检查版本，然后以常量时间
+/// 校验应答方的证明。
 pub fn verify_challenge(connection_code: &str, challenge: &AuthChallenge) -> Result<(), AuthError> {
     let key = AuthKey::from_code(connection_code)?;
     verify_challenge_with_key(&key, challenge)
 }
 
-/// Answer a challenge after verifying the responder's proof.
+/// 在验证应答方证明之后应答挑战。
 ///
-/// This is the stateless equivalent of [`ClientAuthState::new`] followed by
-/// [`ClientAuthState::respond`].
+/// 这是 [`ClientAuthState::new`] 加
+/// [`ClientAuthState::respond`] 的无状态等价写法。
 pub fn answer_challenge(
     connection_code: &str,
     challenge: &AuthChallenge,
@@ -323,12 +323,12 @@ pub fn answer_challenge(
     })
 }
 
-/// Verify an initiator's response against the challenge it answers.
+/// 用该响应所应答的挑战来验证发起方的响应。
 ///
-/// This checks the responder's own proof, the nonce echo, and the response
-/// proof. It is **stateless** and therefore cannot remember that a challenge
-/// was already answered; use [`ServerAuthState`] for single-use, replay-safe
-/// verification.
+/// 会检查应答方自己的证明、nonce 回显以及响应
+/// 证明。它是**无状态**的，因此无法记住某个挑战是否
+/// 已被应答过；单次使用且防重放的校验
+/// 请用 [`ServerAuthState`]。
 pub fn verify_response(
     connection_code: &str,
     challenge: &AuthChallenge,
@@ -339,7 +339,7 @@ pub fn verify_response(
     verify_response_with_key(&key, challenge, response)
 }
 
-/// Responder-side authentication state: one challenge, at most one response.
+/// 应答方认证状态：一个挑战，最多一个响应。
 ///
 /// ```
 /// use sglink_identity::{ClientAuthState, ServerAuthState};
@@ -350,7 +350,7 @@ pub fn verify_response(
 /// server.verify_response(&response).unwrap();
 /// ```
 ///
-/// The connection code and derived key are never included in `Debug` output.
+/// 连接码与派生密钥绝不会出现在 `Debug` 输出中。
 pub struct ServerAuthState {
     key: AuthKey,
     challenge: AuthChallenge,
@@ -367,15 +367,15 @@ impl fmt::Debug for ServerAuthState {
 }
 
 impl ServerAuthState {
-    /// Create a fresh challenge for a handshake.
+    /// 为一次握手创建新挑战。
     ///
-    /// - `connection_code`: the 6-character code (trimmed and uppercased).
-    /// - `initiator_device_id`: the initiator's device id (usually from its hello).
-    /// - `responder_device_id`: this responder's device id.
-    /// - `context`: binds the proof to the handshake context, e.g. one constant
-    ///   per transport/protocol version.
+    /// - `connection_code`：6 位连接码（会去空白并转大写）。
+    /// - `initiator_device_id`：发起方的设备 ID（通常来自它的 hello）。
+    /// - `responder_device_id`：本应答方的设备 ID。
+    /// - `context`：把证明绑定到握手上下文，例如每种传输/协议版本
+    ///   一个常量。
     ///
-    /// Every call draws a new random 32-byte nonce.
+    /// 每次调用都会抽取一个新的随机 32 字节 nonce。
     pub fn new(
         connection_code: &str,
         initiator_device_id: impl Into<String>,
@@ -401,23 +401,23 @@ impl ServerAuthState {
         })
     }
 
-    /// The challenge to send to the initiator.
+    /// 要发给发起方的挑战。
     pub fn challenge(&self) -> &AuthChallenge {
         &self.challenge
     }
 
-    /// Whether a response has already been attempted (successfully or not).
+    /// 是否已经尝试过响应（无论成功与否）。
     pub fn is_used(&self) -> bool {
         self.used
     }
 
-    /// Verify the initiator's response.
+    /// 验证发起方的响应。
     ///
-    /// Single-use: the first call consumes the challenge even when the response
-    /// is invalid, so a caller must create a fresh [`ServerAuthState`] (new
-    /// nonce) before accepting another attempt. Subsequent calls return
-    /// [`AuthError::ChallengeUsed`], which also rejects replaying a response
-    /// that was accepted earlier.
+    /// 单次使用：第一次调用就会消耗掉挑战，即使响应
+    /// 无效，因此调用方必须创建新的 [`ServerAuthState`]（新
+    /// nonce）才能接受下一次尝试。后续调用返回
+    /// [`AuthError::ChallengeUsed`]，这也会拒绝重放
+    /// 之前已被接受的响应。
     pub fn verify_response(&mut self, response: &AuthResponse) -> Result<(), AuthError> {
         if self.used {
             return Err(AuthError::ChallengeUsed);
@@ -427,9 +427,9 @@ impl ServerAuthState {
     }
 }
 
-/// Initiator-side authentication state: verifies a challenge and answers it.
+/// 发起方认证状态：验证挑战并作答。
 ///
-/// The connection code and derived key are never included in `Debug` output.
+/// 连接码与派生密钥绝不会出现在 `Debug` 输出中。
 pub struct ClientAuthState {
     key: AuthKey,
     challenge: AuthChallenge,
@@ -444,26 +444,26 @@ impl fmt::Debug for ClientAuthState {
 }
 
 impl ClientAuthState {
-    /// Verify `challenge` using `connection_code`.
+    /// 使用 `connection_code` 验证 `challenge`。
     ///
-    /// Fails with [`AuthError::InvalidChallengeProof`] if the responder does
-    /// not know the code or the challenge was tampered with, and with
-    /// [`AuthError::UnsupportedVersion`] for a future protocol version.
+    /// 如果应答方不知道连接码，或挑战被篡改，则以
+    /// [`AuthError::InvalidChallengeProof`] 失败；遇到未来的协议版本则报
+    /// [`AuthError::UnsupportedVersion`]。
     ///
-    /// Callers should also use [`AuthChallenge::binds`] to check that the
-    /// challenge names the expected device ids and handshake context.
+    /// 调用方还应使用 [`AuthChallenge::binds`] 检查
+    /// 挑战中列出的设备 ID 与握手上下文是否符合预期。
     pub fn new(connection_code: &str, challenge: AuthChallenge) -> Result<Self, AuthError> {
         let key = AuthKey::from_code(connection_code)?;
         verify_challenge_with_key(&key, &challenge)?;
         Ok(Self { key, challenge })
     }
 
-    /// The challenge this state verified.
+    /// 本状态所验证的挑战。
     pub fn challenge(&self) -> &AuthChallenge {
         &self.challenge
     }
 
-    /// Produce the response to send back to the responder.
+    /// 生成要回给应答方的响应。
     pub fn respond(&self) -> AuthResponse {
         AuthResponse {
             nonce: self.challenge.nonce,
@@ -603,7 +603,7 @@ mod tests {
 
     #[test]
     fn wrong_code_is_rejected_on_both_sides() {
-        // Wrong code on the initiator: it cannot verify the responder's proof.
+        // 发起方用的是错码：它无法验证应答方的证明。
         let mut correct_server = new_server(CODE);
         let challenge = correct_server.challenge().clone();
         assert_eq!(
@@ -615,8 +615,8 @@ mod tests {
             Err(AuthError::InvalidChallengeProof)
         );
 
-        // Wrong code on the responder: its challenge proof is not accepted by a
-        // client holding the right code.
+        // 应答方用的是错码：它签发的挑战证明不会被持有正确
+        // 连接码的客户端接受。
         let wrong_server = new_server(OTHER_CODE);
         let wrong_challenge = wrong_server.challenge().clone();
         assert_eq!(
@@ -624,7 +624,7 @@ mod tests {
             AuthError::InvalidChallengeProof
         );
 
-        // A response computed with the wrong key is rejected by the correct server.
+        // 用错误密钥计算的响应会被正确的服务端拒绝。
         let correct_client = client(CODE, &challenge).expect("correct client");
         let response = correct_client.respond();
         assert_eq!(
@@ -645,7 +645,7 @@ mod tests {
             Err(AuthError::InvalidResponseProof)
         );
 
-        // Stateless verification rejects the wrong code early on the challenge.
+        // 无状态校验在挑战阶段就会因错码被拒绝。
         let server = new_server(CODE);
         let fresh = server.challenge().clone();
         let fresh_response = client(CODE, &fresh).expect("client").respond();
@@ -696,7 +696,7 @@ mod tests {
             AuthError::UnsupportedVersion(AUTH_PROTOCOL_VERSION + 1)
         );
 
-        // Tampered response proof.
+        // 被篡改的响应证明。
         let mut tampered_response = response.clone();
         tampered_response.proof[0] ^= 0x01;
         assert_eq!(
@@ -704,7 +704,7 @@ mod tests {
             Err(AuthError::InvalidResponseProof)
         );
 
-        // Tampered nonce echo (a response for a different challenge).
+        // 被篡改的 nonce 回显（一个针对别的挑战的响应）。
         let mut wrong_nonce = response.clone();
         wrong_nonce.nonce[0] ^= 0x01;
         let mut server = new_server(CODE);
@@ -720,7 +720,7 @@ mod tests {
 
     #[test]
     fn replayed_responses_and_old_challenges_are_rejected() {
-        // First handshake succeeds.
+        // 第一次握手成功。
         let mut first = new_server(CODE);
         let first_challenge = first.challenge().clone();
         let first_response = client(CODE, &first_challenge).expect("client").respond();
@@ -728,13 +728,13 @@ mod tests {
             .verify_response(&first_response)
             .expect("first response accepted");
 
-        // Reusing the same challenge/state is rejected.
+        // 复用同一个挑战/状态会被拒绝。
         assert_eq!(
             first.verify_response(&first_response),
             Err(AuthError::ChallengeUsed)
         );
 
-        // A fresh server state generates a new nonce and rejects the old response.
+        // 新的服务端状态会生成新 nonce，并拒绝旧响应。
         let mut second = new_server(CODE);
         assert_ne!(second.challenge().nonce, first_challenge.nonce);
         assert_eq!(
@@ -742,8 +742,8 @@ mod tests {
             Err(AuthError::NonceMismatch)
         );
 
-        // Replaying a captured old challenge to the client yields a proof for
-        // the old nonce; a fresh server still rejects it.
+        // 把捕获的旧挑战重放给客户端，得到的是针对旧 nonce 的证明；
+        // 新的服务端仍会拒绝它。
         let replayed_response = client(CODE, &first_challenge).expect("client").respond();
         assert_eq!(replayed_response, first_response);
         let mut third = new_server(CODE);
@@ -752,8 +752,8 @@ mod tests {
             Err(AuthError::NonceMismatch)
         );
 
-        // A failed attempt burns the challenge: even the right response is then
-        // rejected and the caller must issue a new challenge.
+        // 失败的尝试会消耗掉挑战：即使之后给出正确响应
+        // 也会被拒绝，调用方必须签发新挑战。
         let mut fourth = new_server(CODE);
         let challenge = fourth.challenge().clone();
         let good_response = client(CODE, &challenge).expect("client").respond();
@@ -791,8 +791,8 @@ mod tests {
         };
         verify_response(CODE, &challenge, &response).expect("baseline");
 
-        // Same nonce and code, different bound fields. The re-signed challenge
-        // verifies on its own, but the response for the original one does not.
+        // nonce 与连接码相同，但绑定的字段不同。重新签名的挑战
+        // 本身能通过校验，但针对原始挑战的响应不行。
         for (field, other) in [
             ("initiator", make_challenge("cc", "bb", CONTEXT)),
             ("responder", make_challenge("aa", "dd", CONTEXT)),
@@ -809,7 +809,7 @@ mod tests {
             );
         }
 
-        // Changing the version is rejected before any proof comparison.
+        // 在比较任何证明之前，版本变化就会被拒绝。
         let mut future = challenge.clone();
         future.version = AUTH_PROTOCOL_VERSION + 1;
         assert_eq!(

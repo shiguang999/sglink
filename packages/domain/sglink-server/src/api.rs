@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
-//! Small shared helpers for the JSON APIs: error envelopes, bearer-token
-//! parsing, input validation and random identifiers.
+//! JSON API 的小型共享辅助函数：错误信封、bearer token
+//! 解析、输入校验与随机标识符。
 
 use axum::Json;
 use axum::http::{HeaderMap, HeaderValue, StatusCode, header};
@@ -8,7 +8,7 @@ use axum::response::{IntoResponse, Response};
 use serde::de::DeserializeOwned;
 use serde_json::{Value, json};
 
-/// JSON error envelope: `{"ok":false,"error":"<code>","message":"..."}`.
+/// JSON 错误信封：`{"ok":false,"error":"<code>","message":"..."}`。
 pub(crate) fn error_response(
     status: StatusCode,
     code: &str,
@@ -25,7 +25,7 @@ pub(crate) fn error_response(
         .into_response()
 }
 
-/// `400 Bad Request` JSON error.
+/// `400 Bad Request` JSON 错误。
 pub(crate) fn bad_request(code: &str, message: impl Into<String>) -> Response {
     error_response(StatusCode::BAD_REQUEST, code, message)
 }
@@ -35,7 +35,7 @@ pub(crate) fn gone(code: &str, message: impl Into<String>) -> Response {
     error_response(StatusCode::GONE, code, message)
 }
 
-/// `401 Unauthorized` response for a missing/invalid/expired user session.
+/// 用户会话缺失/无效/过期时返回的 `401 Unauthorized` 响应。
 pub(crate) fn unauthorized(message: impl Into<String>) -> Response {
     let mut response = error_response(StatusCode::UNAUTHORIZED, "unauthorized", message);
     response.headers_mut().insert(
@@ -45,7 +45,7 @@ pub(crate) fn unauthorized(message: impl Into<String>) -> Response {
     response
 }
 
-/// `500 Internal Server Error` with a generic message (details go to stderr).
+/// `500 Internal Server Error`，使用通用消息（详情写入 stderr）。
 pub(crate) fn internal_error() -> Response {
     error_response(
         StatusCode::INTERNAL_SERVER_ERROR,
@@ -54,12 +54,12 @@ pub(crate) fn internal_error() -> Response {
     )
 }
 
-/// `200 OK` JSON response with `Cache-Control: no-store`.
+/// 带 `Cache-Control: no-store` 的 `200 OK` JSON 响应。
 pub(crate) fn ok_json(payload: Value) -> Response {
     json_response(StatusCode::OK, payload)
 }
 
-/// `201 Created` JSON response with `Cache-Control: no-store`.
+/// 带 `Cache-Control: no-store` 的 `201 Created` JSON 响应。
 pub(crate) fn created_json(payload: Value) -> Response {
     json_response(StatusCode::CREATED, payload)
 }
@@ -72,8 +72,8 @@ pub(crate) fn json_response(status: StatusCode, payload: Value) -> Response {
     response
 }
 
-/// Parse a JSON request body. Empty bodies and syntax errors are reported as
-/// `invalid_json`; structurally invalid payloads as `invalid_request`.
+/// 解析 JSON 请求体。空请求体与语法错误报告为
+/// `invalid_json`；结构不合法的 payload 报告为 `invalid_request`。
 pub(crate) fn parse_json_body<T: DeserializeOwned>(body: &[u8]) -> Result<T, Response> {
     if body.is_empty() {
         return Err(bad_request(
@@ -90,8 +90,8 @@ pub(crate) fn parse_json_body<T: DeserializeOwned>(body: &[u8]) -> Result<T, Res
     })
 }
 
-/// Extract the token from an `Authorization: Bearer <token>` header. The
-/// scheme name is matched case-insensitively; an empty token is `None`.
+/// 从 `Authorization: Bearer <token>` 头中提取 token。
+/// scheme 名称大小写不敏感匹配；空 token 为 `None`。
 pub(crate) fn bearer_token(headers: &HeaderMap) -> Option<&str> {
     let value = headers.get(header::AUTHORIZATION)?.to_str().ok()?.trim();
     let (scheme, token) = value.split_once(' ')?;
@@ -102,9 +102,9 @@ pub(crate) fn bearer_token(headers: &HeaderMap) -> Option<&str> {
     (!token.is_empty()).then_some(token)
 }
 
-/// Compare two byte strings without short-circuiting on the first differing
-/// byte. (The length check itself is not secret: admin tokens have a known
-/// length class and this is not a keyed primitive.)
+/// 比较两个字节串，不在首个不同字节处提前返回。
+/// （长度检查本身不是机密：管理 token 的长度类别是已知的，
+/// 而且这不是带密钥的原语。）
 pub(crate) fn constant_time_eq(left: &[u8], right: &[u8]) -> bool {
     if left.len() != right.len() {
         return false;
@@ -116,8 +116,8 @@ pub(crate) fn constant_time_eq(left: &[u8], right: &[u8]) -> bool {
     difference == 0
 }
 
-/// Validate a signaling/device identifier: non-empty, at most 128 bytes and
-/// free of whitespace or control characters.
+/// 校验信令/设备标识符：非空、最多 128 字节，且
+/// 不含空白或控制字符。
 pub(crate) fn validate_device_id(device_id: &str) -> Result<(), &'static str> {
     if device_id.is_empty() {
         return Err("device_id must not be empty");
@@ -134,7 +134,7 @@ pub(crate) fn validate_device_id(device_id: &str) -> Result<(), &'static str> {
     Ok(())
 }
 
-/// `bytes_len` cryptographically random bytes, lower-case hex encoded.
+/// `bytes_len` 个密码学随机字节，以小写十六进制编码。
 pub(crate) fn random_hex(bytes_len: usize) -> String {
     use rand::RngCore;
 

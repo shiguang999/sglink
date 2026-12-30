@@ -1,22 +1,22 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
-//! `interop_stun_turn` — real-coturn interop for the SgLink WebRTC stack.
+//! `interop_stun_turn` — SgLink WebRTC 栈对接真实 coturn 的互通示例。
 //!
-//! Runs two `RtcPeer`s (offerer A / answerer B) through real UDP sockets and a
-//! **real coturn** (not the mock TURN in `tests/support/mock_turn.rs`):
+//! 让两个 `RtcPeer`（发起方 A / 应答方 B）通过真实 UDP socket 与
+//! **真实 coturn**（而非 `tests/support/mock_turn.rs` 里的 mock TURN）互通：
 //!
-//! * `stun` — L2: both peers use `RtcConfig::l2_url("stun:<host>:<port>")`
-//!   (`RTCIceTransportPolicy::All`, no TURN credentials). Asserts the offer and
-//!   answer SDP carry `typ srflx` candidates (STUN actually answered by coturn),
-//!   then waits for `ChannelOpen` and round-trips text + binary on the
-//!   DataChannel.
-//! * `turn` — L4: both peers use `RtcConfig::l4_url("turn:<host>:<port>?transport=udp", user, pass)`
-//!   (`RTCIceTransportPolicy::Relay`). Asserts the SDP contains **only**
-//!   `typ relay` candidates, then waits for `ChannelOpen` and round-trips text +
-//!   binary. `--turn-b` lets A and B use two TURN servers (needed with
-//!   multiplex-peer when both peers are relay-only on the same host — see
+//! * `stun` — L2：两端都用 `RtcConfig::l2_url("stun:<host>:<port>")`
+//!   （`RTCIceTransportPolicy::All`，不带 TURN 凭据）。断言 offer 与
+//!   answer SDP 带有 `typ srflx` 候选（STUN 确实由 coturn 应答），
+//!   然后等待 `ChannelOpen`，并在 DataChannel 上往返
+//!   文本与二进制。
+//! * `turn` — L4：两端都用 `RtcConfig::l4_url("turn:<host>:<port>?transport=udp", user, pass)`
+//!   （`RTCIceTransportPolicy::Relay`）。断言 SDP 中**只有**
+//!   `typ relay` 候选，然后等待 `ChannelOpen` 并往返文本与二进制。
+//!   `--turn-b` 让 A 和 B 使用两个 TURN 服务器（两端在同一主机上都走
+//!   relay-only 且启用 multiplex-peer 时需要，见
 //!   `docs/ai/调研-真实STUN-TURN-联调.md`).
 //!
-//! Usage (coturn test ports 19585 control / 19586 relay):
+//! 用法（coturn 测试端口：19585 控制 / 19586 中继）：
 //!
 //! ```text
 //! cargo run -p sglink-flow --example interop_stun_turn -- \
@@ -28,9 +28,9 @@
 //!          --user '1799999999:interop' --pass '<base64 hmac-sha1>'
 //! ```
 //!
-//! The script `scripts/interop-stun-turn/run.sh` starts coturn, mints REST
-//! credentials and invokes this example. `interop_flow` is the matching
-//! `FlowClient` + `RunningServer` end-to-end example.
+//! 脚本 `scripts/interop-stun-turn/run.sh` 会启动 coturn、签发 REST
+//! 凭据并调用本示例。`interop_flow` 是对应的
+//! `FlowClient` + `RunningServer` 端到端示例。
 
 use std::time::Duration;
 
@@ -206,8 +206,8 @@ fn parse_args() -> Result<Args, String> {
     Ok(args)
 }
 
-/// Wait for the next event matching `pred` (draining and logging the others)
-/// until `timeout` elapses.
+/// 等待下一个匹配 `pred` 的事件（其它事件会被取出并记录日志），
+/// 直到 `timeout` 到期。
 async fn wait_event(
     peer: &RtcPeer,
     who: &str,
@@ -245,7 +245,7 @@ async fn wait_event(
     }
 }
 
-/// Lines of an SDP that carry an ICE candidate.
+/// SDP 中携带 ICE 候选的行。
 fn candidate_lines(sdp: &str) -> Vec<&str> {
     sdp.lines()
         .filter(|line| line.starts_with("a=candidate:"))
@@ -257,7 +257,7 @@ fn count_typ(candidates: &[&str], typ: &str) -> usize {
     candidates
         .iter()
         .filter(|line| {
-            // Candidate lines may end right after the type token (no trailing space).
+            // 候选行可能在类型标记后立刻结束（没有尾随空格）。
             line.contains(&needle) || line.ends_with(&format!(" typ {typ}"))
         })
         .count()
@@ -313,7 +313,7 @@ fn build_config(args: &Args, who: &str) -> RtcConfig {
         .with_gather_timeout(args.timeout)
 }
 
-/// First relay port from SDP candidate lines (e.g. `... 127.0.0.1 19587 typ relay ...`).
+/// 从 SDP 候选行中取第一个 relay 端口（如 `... 127.0.0.1 19587 typ relay ...`）。
 fn first_relay_port(cands: &[&str]) -> Option<u16> {
     cands
         .iter()
@@ -321,11 +321,11 @@ fn first_relay_port(cands: &[&str]) -> Option<u16> {
         .find_map(|line| line.split_whitespace().nth(5)?.parse::<u16>().ok())
 }
 
-/// F2 follow-up (optional): three relay-only peers against a single
-/// multiplex-peer coturn with `relay-threads=2`. A and B allocate first, then
-/// C (the 3rd client) accepts A's offer. Round-robin thread assignment should
-/// put C on the same relay thread/port as A, so A<->C is expected to fail with
-/// coturn `400 Peer address already used by another multiplex-peer allocation`.
+/// F2 后续实验（可选）：三个 relay-only 对端对接单个启用 `relay-threads=2`
+/// 的 multiplex-peer coturn。A 和 B 先分配，然后 C（第三个客户端）接受
+/// A 的 offer。轮询的线程分配应把 C 放到与 A 相同的 relay 线程/端口上，
+/// 因此 A<->C 预计会失败并报 coturn 的
+/// `400 Peer address already used by another multiplex-peer allocation`。
 async fn run_turn3(args: &Args) -> Result<(), String> {
     println!(
         "[interop] mode=TURN3 udp_bind={} timeout={:?} turn={} (relay-only x3)",
@@ -349,8 +349,8 @@ async fn run_turn3(args: &Args) -> Result<(), String> {
         .await
         .map_err(|e| format!("create peer C: {e}"))?;
 
-    // A and B allocate (offers); B's offer is only used to allocate its relay
-    // port and observe the round-robin thread assignment.
+    // A 和 B 各自分配（offer）；B 的 offer 仅用于分配它的 relay 端口，
+    // 并观察轮询的线程分配结果。
     let offer_a = a
         .create_offer()
         .await
@@ -363,9 +363,9 @@ async fn run_turn3(args: &Args) -> Result<(), String> {
         .map_err(|e| format!("B create_offer: {e}"))?;
     write_sdp(&args.sdp_out, "turn3-offer-b.sdp", &offer_b)?;
     let cand_b = print_candidates("turn3 offer(B)", &offer_b);
-    // C is the 3rd TURN client: it answers A's or B's offer (allocates its
-    // relay port). --turn3-answer lets the caller pick the target offer so the
-    // same-thread pair can be exercised when thread assignment is not fixed.
+    // C 是第三个 TURN 客户端：它应答 A 或 B 的 offer（分配自己的 relay
+    // 端口）。`--turn3-answer` 让调用方挑选目标 offer，以便在线程分配
+    // 不固定时仍能测试同线程的那一对。
     let (target, target_name, target_offer): (&RtcPeer, &str, &str) = if args.turn3_answer == "b" {
         (&b, "B", &offer_b)
     } else {
@@ -494,7 +494,7 @@ async fn run(args: &Args) -> Result<(), String> {
         .await
         .map_err(|e| format!("create peer B: {e}"))?;
 
-    // 1) A offer (non-trickle: waits for ICE gathering, so candidates are in the SDP).
+    // 1) A 的 offer（非 trickle：等 ICE 收集完成，因此候选都在 SDP 里）。
     let offer = a
         .create_offer()
         .await
@@ -502,7 +502,7 @@ async fn run(args: &Args) -> Result<(), String> {
     write_sdp(&args.sdp_out, "offer-a.sdp", &offer)?;
     let offer_candidates = print_candidates("offer(A)", &offer);
 
-    // 2) B answer.
+    // 2) B 的 answer。
     let answer = b
         .accept_offer(&offer)
         .await
@@ -510,8 +510,8 @@ async fn run(args: &Args) -> Result<(), String> {
     write_sdp(&args.sdp_out, "answer-b.sdp", &answer)?;
     let answer_candidates = print_candidates("answer(B)", &answer);
 
-    // Candidate assertions: STUN must actually have produced srflx candidates;
-    // relay-only must have produced relay candidates and nothing else.
+    // 候选断言：STUN 必须确实产出 srflx 候选；
+    // relay-only 必须只产出 relay 候选，别无其它。
     let (offer_srflx, answer_srflx) = (
         count_typ(&offer_candidates, "srflx"),
         count_typ(&answer_candidates, "srflx"),
@@ -561,12 +561,12 @@ async fn run(args: &Args) -> Result<(), String> {
         }
     }
 
-    // 3) A applies the answer; both drivers start ICE/DTLS/SCTP.
+    // 3) A 应用 answer；两端驱动开始 ICE/DTLS/SCTP。
     a.accept_answer(&answer)
         .await
         .map_err(|e| format!("A accept_answer: {e}"))?;
 
-    // 4) Both DataChannels open.
+    // 4) 两端的 DataChannel 都打开。
     let (a_open, b_open) = tokio::join!(
         wait_event(&a, "A", args.timeout, "ChannelOpen", |e| matches!(
             e,
@@ -595,7 +595,7 @@ async fn run(args: &Args) -> Result<(), String> {
         ));
     }
 
-    // 5) Text both ways.
+    // 5) 文本双向收发。
     a.send_text("hello-from-A")
         .await
         .map_err(|e| format!("A send_text: {e}"))?;
@@ -622,7 +622,7 @@ async fn run(args: &Args) -> Result<(), String> {
     .await?;
     println!("[interop] B->A text ok");
 
-    // 6) Binary both ways.
+    // 6) 二进制双向收发。
     a.send_bytes(&[0, 1, 2, 255])
         .await
         .map_err(|e| format!("A send_bytes: {e}"))?;
@@ -649,7 +649,7 @@ async fn run(args: &Args) -> Result<(), String> {
     .await?;
     println!("[interop] B->A binary ok");
 
-    // 7) Close both peers.
+    // 7) 双方各自关闭。
     let _ = a.close().await;
     let _ = b.close().await;
 

@@ -137,7 +137,7 @@ pub fn extra_ca_path() -> Option<PathBuf> {
 /// 读取 [`EXTRA_CA_ENV`]。额外 CA 文件必须存在、可读，且至少包含一个可解析的
 /// `CERTIFICATE` PEM 块，否则返回 [`TlsError`]。
 ///
-/// # Errors
+/// # 错误
 ///
 /// 额外 CA 读取/解析失败，或系统 roots 与额外 CA 都为空时返回 [`TlsError`]。
 pub fn client_config(extra_ca: Option<&Path>) -> Result<Arc<ClientConfig>, TlsError> {
@@ -195,7 +195,7 @@ fn add_extra_ca(roots: &mut RootCertStore, path: &Path) -> Result<(), TlsError> 
 
 /// 把 `host:port` / `[::1]:port` 拆成 `(host, port)`（IPv6 去掉方括号）。
 ///
-/// # Errors
+/// # 错误
 ///
 /// authority 缺端口、端口不是 `u16` 或主机为空时返回 [`TlsError::Authority`]。
 pub fn split_authority(authority: &str) -> Result<(&str, u16), TlsError> {
@@ -225,7 +225,7 @@ pub fn split_authority(authority: &str) -> Result<(&str, u16), TlsError> {
 ///
 /// TLS 的根证书来自 [`client_config`]（系统 roots + 可选额外 CA）。
 ///
-/// # Errors
+/// # 错误
 ///
 /// authority 非法、TCP 建连失败、额外 CA 不可用或 TLS 握手失败时返回 [`TlsError`]。
 pub async fn connect_stream(

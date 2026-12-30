@@ -235,7 +235,7 @@ pub fn samples_from_i16<T: PcmSample>(samples: &[i16]) -> Vec<T> {
 /// - `from > 2, to == 2`：取每帧前两路；
 /// - `from == 2, to == 2` 走直通。
 ///
-/// # Errors
+/// # 错误
 ///
 /// `from == 0` 或 `to ∉ {1, 2}` → [`AudioError::UnsupportedChannels`]；
 /// `samples.len()` 不是 `from` 的整数倍 → [`AudioError::InvalidChannelAlignment`]。

@@ -1,8 +1,8 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
-//! Integration tests for the redesigned admin console API on the 9588 listener:
-//! password login → cookie session → CSRF, the overview/resources/settings
-//! read models, announcements/risk CRUD, device-data requests, login rate
-//! limiting and backward compatibility with the bearer token.
+//! 9588 监听上重新设计的管理控制台 API 的集成测试：
+//! 密码登录 → Cookie 会话 → CSRF，overview/resources/settings
+//! 读模型、公告/风控 CRUD、设备数据请求、登录限速
+//! 以及与 bearer token 的向后兼容。
 
 use std::net::SocketAddr;
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
@@ -38,7 +38,7 @@ fn base_config() -> ServerConfig {
     }
 }
 
-/// Admin token + account password login, in-memory DB, 1h admin sessions.
+/// 管理 token + 账号密码登录、内存数据库、1 小时管理会话。
 fn admin_options() -> ServerOptions {
     ServerOptions {
         db_path: ":memory:".into(),
@@ -220,7 +220,7 @@ async fn ws_recv(ws: &mut WsClient) -> Value {
 }
 
 // ---------------------------------------------------------------------------
-// Cookie-session helpers
+// Cookie 会话辅助函数
 // ---------------------------------------------------------------------------
 
 struct AdminSession {
@@ -273,7 +273,7 @@ async fn admin_post(addr: SocketAddr, path: &str, session: &AdminSession, body: 
 }
 
 // ---------------------------------------------------------------------------
-// Login, session, overview, resources, settings
+// 登录、会话、概览、资源、设置
 // ---------------------------------------------------------------------------
 
 #[tokio::test]
@@ -284,8 +284,8 @@ async fn admin_password_login_session_overview_and_read_models() {
     let signal = server.signal_addr().expect("signal listener");
     let admin = server.admin_addr().expect("admin listener");
 
-    // Seed one account + one registered device, plus one live (unregistered)
-    // WebSocket device so the overview has real, non-zero data to report.
+    // 预置一个账号 + 一个已注册设备，以及一个实时（未注册）
+    // WebSocket 设备，让概览有真实非零数据可报告。
     let alice = token_of(&register(signal, "alice@example.com", "alice", "alice-password").await);
     let device_body = json!({
         "device_id": "dev-reg",
@@ -304,12 +304,12 @@ async fn admin_password_login_session_overview_and_read_models() {
     let ack = ws_recv(&mut ws).await;
     assert_eq!(ack["type"], json!("ack"), "register ack: {ack}");
 
-    // --- unauthenticated reads are rejected without leaking data.
+    // --- 未认证的读请求会被拒绝，且不泄露数据。
     let anonymous = get(admin, "/api/admin/overview").await;
     assert_eq!(anonymous.status, 401);
     assert_eq!(anonymous.json()["error"], json!("admin_unauthorized"));
 
-    // --- invalid JSON / wrong credentials.
+    // --- 无效 JSON / 错误凭据。
     let bad_json = request(
         admin,
         "POST",
@@ -323,7 +323,7 @@ async fn admin_password_login_session_overview_and_read_models() {
     assert_eq!(wrong.status, 401);
     assert_eq!(wrong.json()["error"], json!("invalid_credentials"));
 
-    // --- successful login: cookie attributes + CSRF token, no secret echoed.
+    // --- 成功登录：Cookie 属性 + CSRF token，不回显任何机密。
     let reply = login_request(admin, ADMIN_USER, ADMIN_PASSWORD).await;
     assert_eq!(reply.status, 200, "login: {}", reply.body);
     let set_cookie = reply.header("set-cookie").expect("Set-Cookie header");
@@ -360,7 +360,7 @@ async fn admin_password_login_session_overview_and_read_models() {
         csrf: csrf.to_string(),
     };
 
-    // Login over a TLS-terminating proxy marks the cookie Secure.
+    // 经 TLS 终止代理的登录会把 Cookie 标记为 Secure。
     let https_login = request(
         admin,
         "POST",
@@ -381,7 +381,7 @@ async fn admin_password_login_session_overview_and_read_models() {
         https_login.header("set-cookie")
     );
 
-    // --- /api/admin/session with the cookie.
+    // --- 用 Cookie 访问 /api/admin/session。
     let session_reply = admin_get(admin, "/api/admin/session", &session).await;
     assert_eq!(session_reply.status, 200, "session: {}", session_reply.body);
     let session_body = session_reply.json();
@@ -399,7 +399,7 @@ async fn admin_password_login_session_overview_and_read_models() {
     assert_eq!(data_session.status, 200);
     assert_eq!(data_session.json()["csrf_token"], json!(csrf));
 
-    // --- overview: metric cards, real counts, honest "not collected" fields.
+    // --- 概览：指标卡、真实计数、如实标注「未采集」的字段。
     let overview = admin_get(admin, "/api/admin/overview", &session).await;
     assert_eq!(overview.status, 200, "overview: {}", overview.body);
     assert_eq!(overview.header("cache-control"), Some("no-store"));
@@ -423,7 +423,7 @@ async fn admin_password_login_session_overview_and_read_models() {
     assert!(stats["uptime_secs"].as_u64().is_some());
     assert_eq!(overview["signal_available"], json!(true));
 
-    // Default filter = online: only the live WS device, with no owner.
+    // 默认筛选 = 在线：只有实时 WS 设备，且没有所有者。
     assert_eq!(overview["device_counts"]["online"], json!(1));
     assert_eq!(overview["device_counts"]["offline"], json!(1));
     assert_eq!(overview["device_counts"]["all"], json!(2));
@@ -444,7 +444,7 @@ async fn admin_password_login_session_overview_and_read_models() {
         json!(["1.2.3"])
     );
 
-    // All devices, sorted by id ascending: the registered device carries owner metadata.
+    // 所有设备，按 id 升序：已注册设备带有所有者元数据。
     let all = admin_get(
         admin,
         "/api/admin/overview?device_filter=all&device_sort=device_id&device_order=asc",
@@ -464,7 +464,7 @@ async fn admin_password_login_session_overview_and_read_models() {
     assert_eq!(all["devices"][1]["app_version"], json!("1.2.3"));
     assert!(all["devices"][1]["last_seen_at"].as_u64().is_some());
 
-    // Search, pagination, platform filter and bad parameters.
+    // 搜索、分页、平台筛选以及非法参数。
     let searched = admin_get(
         admin,
         "/api/admin/overview?device_filter=all&device_search=alice",
@@ -506,7 +506,7 @@ async fn admin_password_login_session_overview_and_read_models() {
         assert_eq!(reply.json()["error"], json!("invalid_request"));
     }
 
-    // --- resources: numeric fields present (or honest nulls off Linux).
+    // --- 资源：数值字段存在（非 Linux 上如实为 null）。
     let resources = admin_get(admin, "/api/admin/resources", &session).await;
     assert_eq!(resources.status, 200, "resources: {}", resources.body);
     let resources = resources.json();
@@ -528,7 +528,7 @@ async fn admin_password_login_session_overview_and_read_models() {
     assert!(resources.get("process_rss_bytes").is_some());
     assert!(resources.get("fd_open").is_some());
 
-    // --- settings: read-only effective configuration, secret flags only.
+    // --- 设置：只读的生效配置，仅返回机密标志。
     let settings = admin_get(admin, "/api/admin/settings", &session).await;
     assert_eq!(settings.status, 200, "settings: {}", settings.body);
     let settings = settings.json();
@@ -556,7 +556,7 @@ async fn admin_password_login_session_overview_and_read_models() {
         "settings must never echo credentials"
     );
 
-    // --- legacy endpoints keep their old fields (and gain a few additive ones).
+    // --- 旧端点保留原有字段（并新增少量字段）。
     let stats = admin_get(admin, "/api/admin/stats", &session).await;
     assert_eq!(stats.status, 200, "stats: {}", stats.body);
     let stats = stats.json();
@@ -597,8 +597,8 @@ async fn admin_password_login_session_overview_and_read_models() {
     )
     .await;
     assert_eq!(plat.json()["total"], json!(1));
-    // This legacy endpoint lists registered devices only (the live,
-    // unregistered WS device appears in the overview, not here).
+    // 这个旧端点只列出已注册设备（那个实时、
+    // 未注册的 WS 设备出现在概览里，不在这里）。
     let all_devices = admin_get(admin, "/api/admin/devices?limit=1", &session).await;
     assert_eq!(all_devices.json()["total"], json!(1));
     assert_eq!(
@@ -617,13 +617,13 @@ async fn admin_password_login_session_overview_and_read_models() {
     let expired = admin_get(admin, "/api/admin/sessions?status=expired", &session).await;
     assert_eq!(expired.json()["total"], json!(0));
 
-    // Close the live WS so the server side unregisters it.
+    // 关闭实时 WS，让服务端注销它。
     let _ = ws.close(None).await;
     server.shutdown().await;
 }
 
 // ---------------------------------------------------------------------------
-// CSRF, content type, logout, bearer compatibility
+// CSRF、内容类型、登出、bearer 兼容性
 // ---------------------------------------------------------------------------
 
 #[tokio::test]
@@ -636,11 +636,11 @@ async fn admin_write_requires_csrf_and_logout_clears_the_session() {
     let create =
         json!({"action": "create", "title": "维护通知", "body": "今晚 23:00 升级"}).to_string();
 
-    // No credentials at all.
+    // 完全不提供凭据。
     let anonymous = post_json(admin, "/api/admin/announcements", &[], &create).await;
     assert_eq!(anonymous.status, 401);
 
-    // Cookie but no CSRF header.
+    // 有 Cookie 但没有 CSRF 头。
     let no_csrf = post_json(
         admin,
         "/api/admin/announcements",
@@ -651,7 +651,7 @@ async fn admin_write_requires_csrf_and_logout_clears_the_session() {
     assert_eq!(no_csrf.status, 403, "no csrf: {}", no_csrf.body);
     assert_eq!(no_csrf.json()["error"], json!("invalid_csrf"));
 
-    // Cookie + wrong CSRF token.
+    // Cookie + 错误的 CSRF token。
     let wrong_csrf = post_json(
         admin,
         "/api/admin/announcements",
@@ -665,7 +665,7 @@ async fn admin_write_requires_csrf_and_logout_clears_the_session() {
     assert_eq!(wrong_csrf.status, 403);
     assert_eq!(wrong_csrf.json()["error"], json!("invalid_csrf"));
 
-    // Cookie + CSRF but a non-JSON content type.
+    // Cookie + CSRF 但内容类型不是 JSON。
     let wrong_type = post_json(
         admin,
         "/api/admin/announcements",
@@ -680,13 +680,13 @@ async fn admin_write_requires_csrf_and_logout_clears_the_session() {
     assert_eq!(wrong_type.status, 415, "wrong type: {}", wrong_type.body);
     assert_eq!(wrong_type.json()["error"], json!("invalid_content_type"));
 
-    // Cookie + CSRF + JSON: accepted.
+    // Cookie + CSRF + JSON：接受。
     let created = admin_post(admin, "/api/admin/announcements", &session, &create).await;
     assert_eq!(created.status, 200, "create: {}", created.body);
     assert_eq!(created.json()["announcement"]["title"], json!("维护通知"));
     assert_eq!(created.json()["announcement"]["status"], json!("draft"));
 
-    // The bearer token needs no CSRF (scripts are not ambient credentials).
+    // bearer token 不需要 CSRF（脚本不是环境凭据）。
     let bearer_create =
         json!({"action": "create", "title": "脚本公告", "body": "", "status": "published"})
             .to_string();
@@ -701,7 +701,7 @@ async fn admin_write_requires_csrf_and_logout_clears_the_session() {
     assert_eq!(bearer.json()["announcement"]["status"], json!("published"));
     let listed = get_bearer(admin, "/api/admin/announcements", ADMIN_TOKEN).await;
     assert_eq!(listed.json()["total"], json!(2));
-    // X-Admin-Token remains an accepted alias.
+    // X-Admin-Token 仍是可接受的别名。
     let alias = request(
         admin,
         "GET",
@@ -711,13 +711,13 @@ async fn admin_write_requires_csrf_and_logout_clears_the_session() {
     )
     .await;
     assert_eq!(alias.status, 200);
-    // Bearer /api/admin/session reports no CSRF token but is authenticated.
+    // Bearer 访问 /api/admin/session 不返回 CSRF token，但已认证。
     let bearer_session = get_bearer(admin, "/api/admin/session", ADMIN_TOKEN).await;
     assert_eq!(bearer_session.status, 200);
     assert_eq!(bearer_session.json()["auth_method"], json!("bearer"));
     assert_eq!(bearer_session.json()["csrf_token"], Value::Null);
 
-    // Logout itself is a cookie write and requires CSRF.
+    // 登出本身是 Cookie 写操作，需要 CSRF。
     let logout_without_csrf = post_json(
         admin,
         "/api/admin/logout",
@@ -731,12 +731,12 @@ async fn admin_write_requires_csrf_and_logout_clears_the_session() {
     assert_eq!(logout.status, 200, "logout: {}", logout.body);
     let cleared = logout.header("set-cookie").expect("clearing Set-Cookie");
     assert!(cleared.contains("Max-Age=0"), "{cleared}");
-    // The old cookie no longer authenticates anything.
+    // 旧 Cookie 不再能认证任何请求。
     let after = admin_get(admin, "/api/admin/session", &session).await;
     assert_eq!(after.status, 401);
     let after_overview = admin_get(admin, "/api/admin/overview", &session).await;
     assert_eq!(after_overview.status, 401);
-    // A fresh login gets a fresh session and still works.
+    // 重新登录会得到新会话并仍然可用。
     let second = admin_login(admin).await;
     let ok = admin_get(admin, "/api/admin/session", &second).await;
     assert_eq!(ok.status, 200);
@@ -790,7 +790,7 @@ async fn admin_bearer_only_deployment_disables_password_login_but_keeps_token() 
     .await;
     assert_eq!(created.status, 200, "bearer write: {}", created.body);
 
-    // A username without a password also does not enable password login.
+    // 只有用户名没有密码同样不会启用密码登录。
     let half = ServerOptions {
         db_path: ":memory:".into(),
         admin_token: None,
@@ -815,7 +815,7 @@ async fn admin_bearer_only_deployment_disables_password_login_but_keeps_token() 
 }
 
 // ---------------------------------------------------------------------------
-// Login rate limiting
+// 登录限速
 // ---------------------------------------------------------------------------
 
 #[tokio::test]
@@ -834,7 +834,7 @@ async fn admin_login_is_rate_limited_after_five_failures() {
         );
         assert_eq!(reply.json()["error"], json!("invalid_credentials"));
     }
-    // Even the correct password is refused while the source IP is locked out.
+    // 来源 IP 被锁定时，即使密码正确也会被拒绝。
     let locked = login_request(admin, ADMIN_USER, ADMIN_PASSWORD).await;
     assert_eq!(locked.status, 429, "locked login: {}", locked.body);
     let body = locked.json();
@@ -851,7 +851,7 @@ async fn admin_login_is_rate_limited_after_five_failures() {
         .expect("integer Retry-After");
     assert!(header >= 600, "Retry-After: {header}");
 
-    // The bearer-protected risk page reports the lockout counters.
+    // bearer 保护的风控页面报告锁定计数。
     let risk = get_bearer(admin, "/api/admin/risk", ADMIN_TOKEN).await;
     assert_eq!(risk.status, 200);
     let risk = risk.json();
@@ -866,7 +866,7 @@ async fn admin_login_is_rate_limited_after_five_failures() {
 }
 
 // ---------------------------------------------------------------------------
-// Announcements CRUD + optimistic locking + audit
+// 公告 CRUD + 乐观锁 + 审计
 // ---------------------------------------------------------------------------
 
 #[tokio::test]
@@ -881,7 +881,7 @@ async fn admin_announcements_crud_validation_and_optimistic_lock() {
     assert_eq!(empty.status, 200);
     assert_eq!(empty.json()["total"], json!(0));
 
-    // Validation.
+    // 校验。
     let no_title = admin_post(
         admin,
         "/api/admin/announcements",
@@ -930,7 +930,7 @@ async fn admin_announcements_crud_validation_and_optimistic_lock() {
     assert_eq!(bad_action.status, 400);
     assert_eq!(bad_action.json()["error"], json!("invalid_action"));
 
-    // Create a draft.
+    // 创建草稿。
     let draft = admin_post(
         admin,
         "/api/admin/announcements",
@@ -951,7 +951,7 @@ async fn admin_announcements_crud_validation_and_optimistic_lock() {
         draft["announcement"]["updated_at"]
     );
 
-    // Stale revision is rejected with 409 + current_revision.
+    // 过期版本号被 409 + current_revision 拒绝。
     let stale = admin_post(
         admin,
         "/api/admin/announcements",
@@ -964,7 +964,7 @@ async fn admin_announcements_crud_validation_and_optimistic_lock() {
     assert_eq!(stale.json()["error"], json!("stale_announcement"));
     assert_eq!(stale.json()["current_revision"], json!(1));
 
-    // Correct revision updates title/body and bumps the revision.
+    // 正确版本号会更新 title/body 并递增版本号。
     let updated = admin_post(
         admin,
         "/api/admin/announcements",
@@ -980,7 +980,7 @@ async fn admin_announcements_crud_validation_and_optimistic_lock() {
     assert_eq!(updated["announcement"]["body"], json!("正文 B"));
     assert_eq!(updated["announcement"]["status"], json!("draft"));
 
-    // Publish → published_at is set, revision 3; unpublish clears it.
+    // 发布 → 设置 published_at，版本号 3；取消发布则清空它。
     let published = admin_post(
         admin,
         "/api/admin/announcements",
@@ -994,7 +994,7 @@ async fn admin_announcements_crud_validation_and_optimistic_lock() {
     assert_eq!(published["announcement"]["status"], json!("published"));
     assert!(published["announcement"]["published_at"].as_u64().is_some());
     let published_at = published["announcement"]["published_at"].as_u64().unwrap();
-    // Editing a published announcement keeps the original publish time.
+    // 编辑已发布公告会保留原发布时间。
     let edited = admin_post(
         admin,
         "/api/admin/announcements",
@@ -1024,7 +1024,7 @@ async fn admin_announcements_crud_validation_and_optimistic_lock() {
         Value::Null
     );
 
-    // A second announcement shows up newest-first.
+    // 第二条公告最新在前地显示。
     let second = admin_post(
         admin,
         "/api/admin/announcements",
@@ -1040,7 +1040,7 @@ async fn admin_announcements_crud_validation_and_optimistic_lock() {
     assert_eq!(listed["total"], json!(2));
     assert_eq!(listed["announcements"][0]["title"], json!("已发布公告"));
 
-    // Delete requires the current revision.
+    // 删除需要当前版本号。
     let delete_stale = admin_post(
         admin,
         "/api/admin/announcements",
@@ -1072,7 +1072,7 @@ async fn admin_announcements_crud_validation_and_optimistic_lock() {
         .json();
     assert_eq!(listed["total"], json!(1));
 
-    // Audit trail records announcement writes (and no request bodies/secrets).
+    // 审计记录公告写操作（不含请求体/机密）。
     let audit = admin_get(admin, "/api/admin/audit?limit=50", &session).await;
     assert_eq!(audit.status, 200, "audit: {}", audit.body);
     let audit = audit.json();
@@ -1092,7 +1092,7 @@ async fn admin_announcements_crud_validation_and_optimistic_lock() {
 }
 
 // ---------------------------------------------------------------------------
-// Risk rules: CRUD + enforced at WS register
+// 风控规则：CRUD + 在 WS 注册时执行
 // ---------------------------------------------------------------------------
 
 #[tokio::test]
@@ -1112,7 +1112,7 @@ async fn admin_device_risk_rules_block_and_unblock_ws_registration() {
     assert_eq!(initial["turn_rate_limit_per_min"], json!(30));
     assert_eq!(initial["login_protection"]["failures_in_window"], json!(0));
 
-    // Validation.
+    // 校验。
     for (body, code) in [
         (
             json!({"action": "restrict", "scope": "ip", "target": "1.2.3.4"}),
@@ -1144,7 +1144,7 @@ async fn admin_device_risk_rules_block_and_unblock_ws_registration() {
         assert_eq!(reply.json()["error"], json!(code), "risk {body}");
     }
 
-    // Restrict a device for one hour.
+    // 限制一个设备一小时。
     let before = unix_secs();
     let restricted = admin_post(
         admin,
@@ -1165,7 +1165,7 @@ async fn admin_device_risk_rules_block_and_unblock_ws_registration() {
         "expires_at: {expires_at}"
     );
 
-    // The live signal directory now refuses to register that device id.
+    // 实时信令目录现在拒绝注册该 device id。
     let mut ws = connect_ws(signal, "/ws").await;
     ws_send(
         &mut ws,
@@ -1181,11 +1181,11 @@ async fn admin_device_risk_rules_block_and_unblock_ws_registration() {
     assert_eq!(blocked["code"], json!("device_restricted"));
     assert_eq!(blocked["op"], json!("register"));
 
-    // Overview shows the device as offline (it was never registered).
+    // 概览显示该设备离线（它从未注册过）。
     let overview = admin_get(admin, "/api/admin/overview?device_filter=all", &session).await;
     assert_eq!(overview.json()["device_counts"]["online"], json!(0));
 
-    // Clear the rule → the same connection can now register.
+    // 清除规则 → 同一个连接现在可以注册。
     let cleared = admin_post(
         admin,
         "/api/admin/risk",
@@ -1206,7 +1206,7 @@ async fn admin_device_risk_rules_block_and_unblock_ws_registration() {
     let overview = admin_get(admin, "/api/admin/overview?device_filter=all", &session).await;
     assert_eq!(overview.json()["device_counts"]["online"], json!(1));
 
-    // Clearing a missing rule is an idempotent no-op, not an error.
+    // 清除不存在的规则是无副作用的幂等操作，不算错误。
     let again = admin_post(
         admin,
         "/api/admin/risk",
@@ -1236,7 +1236,7 @@ async fn admin_device_risk_rules_block_and_unblock_ws_registration() {
 }
 
 // ---------------------------------------------------------------------------
-// Device-data requests: query / export / cleanup + audit
+// 设备数据请求：查询 / 导出 / 清理 + 审计
 // ---------------------------------------------------------------------------
 
 #[tokio::test]
@@ -1257,7 +1257,7 @@ async fn admin_device_data_query_export_cleanup() {
     assert_eq!(created.status, 200, "device upsert: {}", created.body);
     let session = admin_login(admin).await;
 
-    // Query: cookie-authenticated POST still requires CSRF.
+    // 查询：Cookie 认证的 POST 仍需 CSRF。
     let no_csrf = post_json(
         admin,
         "/api/admin/device-data/query",
@@ -1315,7 +1315,7 @@ async fn admin_device_data_query_export_cleanup() {
         Some(0)
     );
 
-    // Export: needs human verification + password re-entry.
+    // 导出：需要人工验证 + 重新输入密码。
     let no_verify = admin_post(
         admin,
         "/api/admin/device-data/export",
@@ -1367,7 +1367,7 @@ async fn admin_device_data_query_export_cleanup() {
         Some(1)
     );
 
-    // Cleanup: validation, "history only" is a documented no-op.
+    // 清理：校验；「仅删除历史」是文档中说明的空操作。
     let mismatch = admin_post(
         admin,
         "/api/admin/device-data/cleanup",
@@ -1414,7 +1414,7 @@ async fn admin_device_data_query_export_cleanup() {
             .is_some_and(|note| note.contains("不保存"))
     );
 
-    // An online device cannot be cleaned up.
+    // 在线设备不能被清理。
     let mut ws = connect_ws(signal, "/ws").await;
     ws_send(
         &mut ws,
@@ -1432,7 +1432,7 @@ async fn admin_device_data_query_export_cleanup() {
     assert_eq!(online.status, 409, "online cleanup: {}", online.body);
     assert_eq!(online.json()["error"], json!("device_online"));
 
-    // Disconnect, then "history + identity" removes the registration row.
+    // 断开后，「历史 + 身份」会移除注册行。
     ws_send(
         &mut ws,
         json!({"type": "unregister", "device_id": "dev-data"}),
@@ -1457,7 +1457,7 @@ async fn admin_device_data_query_export_cleanup() {
         .json();
     assert_eq!(devices["total"], json!(0));
 
-    // Audit trail: export + cleanup, with request refs but no passwords.
+    // 审计记录：导出 + 清理，包含请求引用但没有密码。
     let audit = admin_get(admin, "/api/admin/audit?limit=20", &session).await;
     assert_eq!(audit.status, 200);
     let audit = audit.json();
@@ -1489,7 +1489,7 @@ async fn admin_device_data_query_export_cleanup() {
 }
 
 // ---------------------------------------------------------------------------
-// Configuration parsing / secret redaction
+// 配置解析 / 机密脱敏
 // ---------------------------------------------------------------------------
 
 #[test]
@@ -1523,13 +1523,13 @@ fn admin_env_options_parse_and_debug_redacts_secrets() {
     );
     assert!(debug.contains("admin_username: Some(\"root\")"), "{debug}");
 
-    // Defaults: 8h session TTL and no credentials.
+    // 默认值：8 小时会话 TTL 且无凭据。
     let defaults = ServerOptions::default();
     assert_eq!(defaults.admin_session_ttl, Duration::from_secs(8 * 3600));
     assert!(defaults.admin_username.is_none());
     assert!(defaults.admin_password.is_none());
 
-    // A too-long admin session TTL is rejected at startup.
+    // 过长的管理会话 TTL 会在启动时被拒绝。
     let too_long = ServerOptions::from_sources(Vec::<String>::new(), |key| {
         (key == "SGLINK_ADMIN_SESSION_TTL_SECS").then(|| "604801".to_string())
     });

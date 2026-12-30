@@ -1,3 +1,14 @@
+## [Unreleased] — 2026-12-30：架构规范（ADR-0006）+ 功能对齐计划 v10 + 注释中文化
+
+### Added
+- `docs/ai/计划-v10-功能对齐.md`：对标 crossdesk / mxpyrd / rustdesk 的完整功能矩阵 + 阶段 P0–P6 + WP 验收 + 里程碑。
+- `docs/dev/adr/0006-包与模块结构-高内聚低耦合.md` + `docs/ai/调研-参考项目架构与我们的结构.md`：保留 `packages/`；包内按能力分子目录
+  `src/<capability>/mod.rs`；依赖规则 / 何时拆 / 迁移步骤。架构总览 §3.2/§4.2 增补。
+
+### Changed
+- 全仓代码注释中文化（`packages/**`、`apps/**` 的 .rs/.slint/.js；SPDX/代码围栏/协议记号除外）。
+- `apps/web-v7` 确认在用（9589 内嵌）且已提交，保留；`apps/web/` 本地副本 gitignore。
+
 ## [Unreleased] — 2026-12-29 晚：v0.2.1 修复（L1 Windows 候选 / 界面 / 拖动）
 
 ### Fixed

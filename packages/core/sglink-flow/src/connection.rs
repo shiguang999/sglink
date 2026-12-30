@@ -135,8 +135,8 @@ impl Drop for RtcConnection {
             && !peer.is_closed()
             && let Ok(handle) = tokio::runtime::Handle::try_current()
         {
-            // `RtcPeer::close` is async; finish it in the background so dropping a
-            // connection without `close().await` still stops the webrtc-rs driver.
+            // `RtcPeer::close` 是异步的；把它放到后台执行完，这样即使不调用 `close().await`
+            // 直接丢弃连接，也能停掉 webrtc-rs 的驱动。
             handle.spawn(async move {
                 let _ = peer.close().await;
             });
@@ -384,7 +384,7 @@ mod tests {
         assert_eq!(frame[0], RELAY_BYTES_TAG);
         assert_eq!(decode_relay_payload(frame).unwrap(), bytes);
 
-        // Empty payloads survive the round-trip.
+        // 空载荷也能完整往返。
         assert_eq!(
             decode_relay_payload(encode_relay_message(&Message::Text(String::new()))).unwrap(),
             Message::Text(String::new())
@@ -397,7 +397,7 @@ mod tests {
 
     #[test]
     fn relay_envelope_falls_back_to_raw_bytes_for_foreign_frames() {
-        // A raw LinkMessage frame (or any unknown tag) is delivered untouched.
+        // 原始 LinkMessage 帧（或任何未知 tag）原样投递。
         assert_eq!(
             decode_relay_payload(vec![0x42, 0x01, 0x02]).unwrap(),
             Message::Bytes(vec![0x42, 0x01, 0x02])

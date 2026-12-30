@@ -96,7 +96,7 @@ impl StreamSender {
 
     /// 按 [`VideoEncoderConfig`] 创建编码器与发送端。
     ///
-    /// # Errors
+    /// # 错误
     ///
     /// 编码器配置非法或 OpenH264 初始化失败时返回 [`StreamError::Media`]。
     pub fn from_config(config: VideoEncoderConfig) -> Result<Self, StreamError> {
@@ -152,7 +152,7 @@ impl StreamSender {
     /// （`EncodedFrameKind::Skipped`），不发送、只增加 `frames_skipped`，返回 `Ok(stats)`
     /// （调用方可用 `stats.frames_sent` 是否增加判断是否真的发出）。
     ///
-    /// # Errors
+    /// # 错误
     ///
     /// 编码失败（[`StreamError::Media`]）、帧过大（[`StreamError::Frame`]）或
     /// flow 发送失败（[`StreamError::Flow`]）。
@@ -170,7 +170,7 @@ impl StreamSender {
     /// 发送后把 `next_pts_ms` 设为 `pts_ms + pts_step_ms()`（饱和加法），
     /// 便于混合使用两种入口。
     ///
-    /// # Errors
+    /// # 错误
     ///
     /// 同 [`StreamSender::send_video`]。
     pub async fn send_video_at(
@@ -215,7 +215,7 @@ impl StreamSender {
     /// 与发送。`config` 必须与编码器一致（48 kHz、1/2 声道、5–60 ms 帧长），`packet`
     /// 非空。音频 PTS 独立于视频 PTS 时间线。
     ///
-    /// # Errors
+    /// # 错误
     ///
     /// 音频配置非法 / 空包 → [`StreamError::Protocol`]；整帧超过 256 KiB →
     /// [`StreamError::Frame`]；发送失败 → [`StreamError::Flow`]。
@@ -233,7 +233,7 @@ impl StreamSender {
     ///
     /// 发送后把 `next_audio_pts_ms` 设为 `pts_ms + config.frame_duration_ms`（饱和加法）。
     ///
-    /// # Errors
+    /// # 错误
     ///
     /// 同 [`StreamSender::send_audio`]。
     pub async fn send_audio_at(
@@ -259,7 +259,7 @@ impl StreamSender {
 
     /// 发送一条输入事件（委托给自由函数 [`send_input`]）。
     ///
-    /// # Errors
+    /// # 错误
     ///
     /// 同 [`send_input`]。
     pub async fn send_input(
@@ -276,7 +276,7 @@ impl StreamSender {
 /// 与 [`StreamSender::send_audio_at`] 相同，但不维护自动 PTS / 统计；适合临时发一帧
 /// 或没有视频编码器的纯音频发送端。返回整帧字节数（含 ULEB128 + CBOR 封装）。
 ///
-/// # Errors
+/// # 错误
 ///
 /// 音频配置非法 / 空包 → [`StreamError::Protocol`]；整帧超过 256 KiB →
 /// [`StreamError::Frame`]；发送失败 → [`StreamError::Flow`]。
@@ -296,7 +296,7 @@ pub async fn send_opus_frame(
 ///
 /// 返回整帧字节数（含 ULEB128 长度与 CBOR 封装）。
 ///
-/// # Errors
+/// # 错误
 ///
 /// 帧编码失败（[`StreamError::Frame`]，例如超过 256 KiB）或发送失败
 /// （[`StreamError::Flow`]）。
@@ -315,7 +315,7 @@ pub async fn send_link_message(
 /// 返回整帧字节数。接收端用 [`crate::StreamReceiver::next_message`] 或
 /// [`crate::StreamReceiver::recv_input`] 取回（[`crate::Incoming::Input`]）。
 ///
-/// # Errors
+/// # 错误
 ///
 /// 帧编码失败（[`StreamError::Frame`]）或发送失败（[`StreamError::Flow`]）。
 pub async fn send_input(conn: &mut Connection, event: &InputEvent) -> Result<usize, StreamError> {

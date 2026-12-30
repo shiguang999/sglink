@@ -1,9 +1,9 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
-//! SgLink NAPI module (ArkTS on HarmonyOS, Node.js on desktop).
+//! SgLink NAPI 模块（HarmonyOS 上的 ArkTS、桌面端的 Node.js）。
 //!
-//! Exposes the portable Rust core as a native module:
+//! 把可移植的 Rust 核心暴露为原生模块：
 //! `getVersion`, `createDevice`, `deviceFromSeed`, `sign`, `issueTicket`.
-//! On HarmonyOS the same `.so` is loaded through the NAPI module system.
+//! 在 HarmonyOS 上，同一个 `.so` 通过 NAPI 模块系统加载。
 
 use napi::bindgen_prelude::*;
 use napi_derive::napi;
@@ -11,15 +11,15 @@ use napi_derive::napi;
 use sglink_authz::{Scope, TicketSigner};
 use sglink_identity::{DeviceId, DeviceKey};
 
-/// Device identity payload returned to ArkTS/JS.
+/// 返回给 ArkTS/JS 的设备身份 payload。
 #[derive(Debug)]
 #[napi(object)]
 pub struct DeviceInfo {
-    /// Short device id (hex).
+    /// 短设备 id（十六进制）。
     pub device_id_hex: String,
-    /// Ed25519 public key (hex).
+    /// Ed25519 公钥（十六进制）。
     pub public_key_hex: String,
-    /// 32-byte seed (hex) for the shell's secure storage.
+    /// 供外壳安全存储的 32 字节种子（十六进制）。
     pub seed_hex: String,
 }
 
@@ -56,26 +56,26 @@ fn parse_scope(text: &str) -> Scope {
     scope
 }
 
-/// FFI/core version.
+/// FFI/核心版本。
 #[napi]
 pub fn get_version() -> String {
     env!("CARGO_PKG_VERSION").to_string()
 }
 
-/// Generate a new device identity.
+/// 生成新的设备身份。
 #[napi]
 pub fn create_device() -> DeviceInfo {
     device_info(&DeviceKey::generate())
 }
 
-/// Restore a device identity from a persisted seed.
+/// 从持久化的种子恢复设备身份。
 #[napi]
 pub fn device_from_seed(seed_hex: String) -> Result<DeviceInfo> {
     let seed = parse_seed(&seed_hex)?;
     Ok(device_info(&DeviceKey::from_seed(seed)))
 }
 
-/// Sign `message_hex` with the device key; returns 128-char hex signature.
+/// 用设备密钥对 `message_hex` 签名；返回 128 个字符的十六进制签名。
 #[napi]
 pub fn sign(seed_hex: String, message_hex: String) -> Result<String> {
     let seed = parse_seed(&seed_hex)?;
@@ -86,15 +86,15 @@ pub fn sign(seed_hex: String, message_hex: String) -> Result<String> {
     Ok(data_encoding::HEXLOWER.encode(&key.sign(&message)))
 }
 
-/// Issue a host-signed invite ticket; returns CBOR base64 plus ticket id.
+/// 签发主机签名的邀请票据；返回 CBOR base64 以及票据 id。
 #[derive(Debug)]
 #[napi(object)]
 pub struct TicketInfo {
-    /// Ticket id (hex).
+    /// 票据 id（十六进制）。
     pub ticket_id_hex: String,
-    /// CBOR ticket bytes, base64 encoded.
+    /// Base64 编码的票据 CBOR 字节。
     pub ticket_cbor_base64: String,
-    /// Unix seconds when the ticket expires (JS number; NAPI has no u64 field).
+    /// 票据过期的 Unix 秒时间戳（JS number；NAPI 没有 u64 字段）。
     pub expires_at: f64,
 }
 
@@ -142,10 +142,10 @@ pub fn issue_ticket(
     })
 }
 
-// --- Interconnect link over TCP (ArkTS / Node) ---------------------------
+// --- 基于 TCP 的互联链路（ArkTS / Node） ---------------------------
 //
-// Links are addressed by a small integer id (not an OS fd) so the JS side never
-// owns a raw file descriptor; streams live in a process-wide registry.
+// 链路用一个小整数 id（而非 OS fd）寻址，使 JS 侧从不
+// 持有裸文件描述符；流保存在进程级注册表中。
 
 use std::collections::HashMap;
 use std::net::TcpStream;
@@ -170,12 +170,12 @@ fn next_link_id() -> u32 {
     NEXT.fetch_add(1, Ordering::Relaxed)
 }
 
-/// Open a TCP interconnect link; returns a link id (positive) or negative on error.
+/// 打开 TCP 互联链路；返回链路 id（正数）或错误时为负数。
 #[napi]
 pub fn link_open(host: String, port: u16) -> i32 {
     match TcpStream::connect((host.as_str(), port)) {
         Ok(stream) => {
-            // Poll must not block forever: 100 ms read timeout maps to "idle".
+            // 轮询不能永久阻塞：100 毫秒读超时映射为「空闲」。
             let _ = stream.set_read_timeout(Some(std::time::Duration::from_millis(100)));
             let id = next_link_id();
             links().lock().expect("link registry").insert(id, stream);
@@ -185,7 +185,7 @@ pub fn link_open(host: String, port: u16) -> i32 {
     }
 }
 
-/// Close a link id.
+/// 关闭链路 id。
 #[napi]
 pub fn link_close(id: i32) -> i32 {
     if id <= 0 {
@@ -206,7 +206,7 @@ fn with_stream<R>(id: i32, action: impl FnOnce(&mut TcpStream) -> R, fallback: R
     }
 }
 
-/// Perform the handshake (role 0=PC, 1=phone); returns 0 on success.
+/// 执行握手（role 0=PC，1=phone）；成功返回 0。
 #[napi]
 pub fn link_handshake(id: i32, role: u32, device_id_hex: String, name: String) -> i32 {
     let role = if role == 0 {
@@ -237,13 +237,13 @@ fn send_event(id: i32, event: InterconnectEvent) -> i32 {
     )
 }
 
-/// Send clipboard text.
+/// 发送剪贴板文本。
 #[napi]
 pub fn link_send_clipboard(id: i32, text: String) -> i32 {
     send_event(id, InterconnectEvent::ClipboardText(text))
 }
 
-/// Send a notification event.
+/// 发送通知事件。
 #[napi]
 pub fn link_send_notification(id: i32, app: String, title: String, body: String) -> i32 {
     send_event(
@@ -257,7 +257,7 @@ pub fn link_send_notification(id: i32, app: String, title: String, body: String)
     )
 }
 
-/// Send battery state.
+/// 发送电量状态。
 #[napi]
 pub fn link_send_battery(id: i32, level_percent: u32, charging: bool) -> i32 {
     send_event(
@@ -269,7 +269,7 @@ pub fn link_send_battery(id: i32, level_percent: u32, charging: bool) -> i32 {
     )
 }
 
-/// Send a local file.
+/// 发送本地文件。
 #[napi]
 pub fn link_send_file(id: i32, path: String) -> i32 {
     with_stream(
@@ -282,7 +282,7 @@ pub fn link_send_file(id: i32, path: String) -> i32 {
     )
 }
 
-/// Poll one inbound item: "event:<debug>" / "file:<path>:<size>", or null when idle.
+/// 轮询一个入站项："event:<debug>" / "file:<path>:<size>"，空闲时为 null。
 #[napi]
 pub fn link_poll(id: i32, save_dir: String) -> Option<String> {
     with_stream(
@@ -318,7 +318,7 @@ pub fn link_poll(id: i32, save_dir: String) -> Option<String> {
     )
 }
 
-/// Platform detection helper for the ArkTS shell (HarmonyOS vs desktop Node).
+/// 供 ArkTS 外壳使用的平台检测辅助函数（HarmonyOS 或桌面 Node）。
 #[napi]
 pub fn show_platform() -> String {
     if cfg!(target_env = "ohos") {

@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
-//! End-to-end tests for the L3 relay client against a real `sglink-server`
-//! listener bound to `127.0.0.1:0` (ephemeral port).
+//! L3 中继客户端的端到端测试，对接绑定在 `127.0.0.1:0`（临时端口）的
+//! 真实 `sglink-server` 监听。
 
 use std::net::SocketAddr;
 use std::time::Duration;
@@ -32,8 +32,8 @@ async fn start_server() -> RunningServer {
 }
 
 async fn start_server_with(token_ttl: Duration, pair_timeout: Duration) -> RunningServer {
-    // `start_with` keeps the v2 SQLite state in memory and ignores process-wide
-    // `SGLINK_*` environment variables, so tests stay hermetic.
+    // `start_with` 把 v2 SQLite 状态保留在内存中，并忽略进程级的
+    // `SGLINK_*` 环境变量，因此测试保持自洽（hermetic）。
     let options = ServerOptions {
         db_path: ":memory:".into(),
         ..ServerOptions::default()
@@ -54,13 +54,13 @@ async fn recv_message(connection: &mut RelayConnection, label: &str) -> Option<L
         .unwrap_or_else(|error| panic!("recv_message on {label} failed: {error}"))
 }
 
-/// A realistic H.264 Annex-B keyframe: SPS + PPS + IDR header followed by a
-/// 32 KiB payload with every byte value represented.
+/// 一个贴近真实的 H.264 Annex-B 关键帧：SPS + PPS + IDR 头，后面跟着
+/// 32 KiB、覆盖每个字节值的 payload。
 fn h264_media_packet() -> MediaPacket {
     let mut payload = vec![
         0x00, 0x00, 0x00, 0x01, 0x67, 0x64, 0x00, 0x1f, // SPS
         0x00, 0x00, 0x00, 0x01, 0x68, 0xee, 0x3c, 0x80, // PPS
-        0x00, 0x00, 0x00, 0x01, 0x65, // IDR slice header
+        0x00, 0x00, 0x00, 0x01, 0x65, // IDR 分片头
     ];
     payload.extend((0..32 * 1024).map(|index| (index % 251) as u8));
     MediaPacket {
@@ -84,7 +84,7 @@ async fn close_and_drain(connection: &mut RelayConnection, peer: &mut RelayConne
 }
 
 // ---------------------------------------------------------------------------
-// Pairing + LinkMessage exchange
+// 配对 + LinkMessage 交换
 // ---------------------------------------------------------------------------
 
 #[tokio::test]
@@ -94,7 +94,7 @@ async fn relay_pairs_and_exchanges_media_and_input() {
     let client_a = RelayClient::from_addr(addr);
     let client_b = RelayClient::from_addr(addr);
 
-    // A requests a token and connects with it (`connect()` = token + WS).
+    // A 请求 token 并用它连接（`connect()` = token + WS）。
     let mut a = client_a.connect().await.expect("A connect()");
     let token = a
         .token()
@@ -113,14 +113,14 @@ async fn relay_pairs_and_exchanges_media_and_input() {
     assert_eq!(token.pair_timeout_secs, 5);
     assert_eq!(token.device_id, None);
 
-    // B uses the same single-use token (shared over signaling in production).
+    // B 使用同一个一次性 token（生产中经信令共享）。
     let mut b = client_b
         .connect_with_token(&token.token)
         .await
         .expect("B connect_with_token");
     assert!(b.token().is_none());
 
-    // A -> B: H.264 Annex-B media frame.
+    // A -> B：H.264 Annex-B 媒体帧。
     let media = h264_media_packet();
     let sent_media = LinkMessage::Media(media.clone());
     a.send_message(&sent_media).await.expect("A send Media");
@@ -139,7 +139,7 @@ async fn relay_pairs_and_exchanges_media_and_input() {
         other => panic!("expected Media, got {other:?}"),
     }
 
-    // B -> A: reverse control input.
+    // B -> A：反向的控制输入。
     let sent_input = LinkMessage::Input(InputEvent::Swipe {
         from_x: 0.25,
         from_y: 0.75,
@@ -151,7 +151,7 @@ async fn relay_pairs_and_exchanges_media_and_input() {
     let received = recv_message(&mut a, "A").await.expect("A receives Input");
     assert_eq!(received, sent_input);
 
-    // Closing one side ends the peer's stream cleanly and blocks further sends.
+    // 关闭一侧会让对端的流干净结束，并阻止后续发送。
     close_and_drain(&mut a, &mut b).await;
     assert!(a.is_closed());
     assert!(matches!(
@@ -193,7 +193,7 @@ async fn relay_raw_frames_roundtrip_and_reject_malformed_message() {
         .expect("raw frame present");
     assert_eq!(received, raw);
 
-    // A frame that is not a valid LinkMessage is rejected by the decoder.
+    // 不是有效 LinkMessage 的帧会被解码器拒绝。
     a.send_raw(&[0x7f]).await.expect("A send malformed frame");
     let error = tokio::time::timeout(RECV_TIMEOUT, b.recv_message())
         .await
@@ -210,7 +210,7 @@ async fn relay_raw_frames_roundtrip_and_reject_malformed_message() {
 }
 
 // ---------------------------------------------------------------------------
-// Token errors and timeouts
+// token 错误与超时
 // ---------------------------------------------------------------------------
 
 #[tokio::test]
@@ -219,8 +219,8 @@ async fn relay_reports_invalid_and_missing_tokens() {
     let addr = signal_addr(&server);
     let client = RelayClient::from_addr(addr);
 
-    // Unknown token: the WS upgrade succeeds, then the server sends an error
-    // text frame and closes the session.
+    // 未知 token：WS 升级成功，然后服务端发送错误
+    // 文本帧并关闭会话。
     let mut connection = client
         .connect_with_token("0123456789abcdef0123456789abcdef")
         .await
@@ -238,7 +238,7 @@ async fn relay_reports_invalid_and_missing_tokens() {
     assert!(end.is_none(), "server closes after the error frame");
     drop(connection);
 
-    // Empty token: `/relay` answers HTTP 400 before upgrading.
+    // 空 token：`/relay` 在升级前返回 HTTP 400。
     let error = client
         .connect_with_token("")
         .await
@@ -259,7 +259,7 @@ async fn relay_reports_pair_timeout_and_cancelled_token() {
     let client = RelayClient::from_addr(addr);
     let token = client.request_token().await.expect("request relay token");
 
-    // Only one side connects: the server cancels the token after pair_timeout.
+    // 只有一侧连接：服务端在 pair_timeout 后取消该 token。
     let mut loner = client
         .connect_with_token(&token.token)
         .await
@@ -276,7 +276,7 @@ async fn relay_reports_pair_timeout_and_cancelled_token() {
     assert!(end.is_none(), "server closes after the error frame");
     drop(loner);
 
-    // The token is single-use: a late second client sees relay_token_invalid.
+    // token 是一次性的：迟到的第二个客户端会看到 relay_token_invalid。
     let mut late = client
         .connect_with_token(&token.token)
         .await
@@ -303,7 +303,7 @@ async fn relay_reports_expired_token() {
     let client = RelayClient::from_addr(addr);
     let token = client.request_token().await.expect("request relay token");
 
-    // Let the token TTL (150 ms) pass before the first client connects.
+    // 让 token TTL（150 毫秒）过去之后，第一个客户端再连接。
     tokio::time::sleep(Duration::from_millis(300)).await;
     let mut expired = client
         .connect_with_token(&token.token)
@@ -326,7 +326,7 @@ async fn relay_reports_expired_token() {
 
 #[tokio::test]
 async fn relay_reports_unreachable_server_and_timeouts() {
-    // A port that was just closed: TCP connect is refused immediately.
+    // 刚刚关闭的端口：TCP 连接会立即被拒绝。
     let closed_addr = {
         let listener = tokio::net::TcpListener::bind("127.0.0.1:0")
             .await
@@ -353,7 +353,7 @@ async fn relay_reports_unreachable_server_and_timeouts() {
         "unexpected error: {error:?}"
     );
 
-    // A listener that never accepts: both configured client-side timeouts fire.
+    // 从不 accept 的监听器：两个配置的客户端超时都会触发。
     let silent = tokio::net::TcpListener::bind("127.0.0.1:0")
         .await
         .expect("bind silent listener");
@@ -443,7 +443,7 @@ async fn token_request_echoes_device_id_and_validates_endpoint() {
 }
 
 // ---------------------------------------------------------------------------
-// Optional connection-code handshake over the relay
+// relay 上可选的连接码握手
 // ---------------------------------------------------------------------------
 
 fn hello(role: LinkRole, device_id: &str, name: &str) -> InterconnectHello {
@@ -483,7 +483,7 @@ async fn auth_handshake_succeeds_then_media_flows() {
     assert_eq!(link_b.peer_role, LinkRole::Pc);
     assert_eq!(link_b.peer.device_id, hello_a.device_id);
 
-    // Auth frames are ordinary LinkMessages: Media continues on the same socket.
+    // 认证帧是普通的 LinkMessage：Media 在同一 socket 上继续。
     let media = LinkMessage::Media(h264_media_packet());
     a.send_message(&media)
         .await
@@ -518,7 +518,7 @@ async fn auth_handshake_rejects_wrong_connection_code() {
     let hello_a = hello(LinkRole::Pc, "00112233445566778899aabbccddeeff", "pc");
     let hello_b = hello(LinkRole::Phone, "ffeeddccbbaa99887766554433221100", "phone");
 
-    // The responder owns the real code ("ABCDEF"); the initiator guesses wrong.
+    // 应答方持有真实连接码（"ABCDEF"）；发起方故意猜错。
     let responder = tokio::spawn(async move {
         let result = b.handshake_responder_with_code(&hello_b, "ABCDEF").await;
         (b, result)
@@ -531,7 +531,7 @@ async fn auth_handshake_rejects_wrong_connection_code() {
         matches!(error, LinkError::Auth(AuthError::InvalidChallengeProof)),
         "unexpected initiator error: {error:?}"
     );
-    // Dropping our socket lets the responder's pending read finish.
+    // 丢弃我们的 socket，让应答方挂起的读取结束。
     drop(a);
     let (_b, responder_result) = tokio::time::timeout(RECV_TIMEOUT, responder)
         .await
@@ -547,7 +547,7 @@ async fn auth_handshake_rejects_wrong_connection_code() {
 }
 
 // ---------------------------------------------------------------------------
-// sglink-connect fallback integration
+// sglink-connect 回落集成
 // ---------------------------------------------------------------------------
 
 #[tokio::test]

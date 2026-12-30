@@ -1,10 +1,10 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
-//! Integration tests for the v2 server surface: accounts and sessions,
-//! devices, admin API + console, TURN REST credentials and SQLite persistence.
+//! v2 服务端接口的集成测试：账号与会话、
+//! 设备、管理 API + 控制台、TURN REST 凭据与 SQLite 持久化。
 //!
-//! Every test binds its own listener(s) on `127.0.0.1:0` and uses either an
-//! in-memory database or a fresh `tempfile::TempDir` so tests can run in
-//! parallel without sharing state or touching the working directory.
+//! 每个测试都在 `127.0.0.1:0` 上绑定自己的监听，并使用
+//! 内存数据库或新建的 `tempfile::TempDir`，使测试可以并行运行
+//! 而不共享状态或触碰工作目录。
 
 use std::net::SocketAddr;
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
@@ -29,7 +29,7 @@ const ADMIN_TOKEN: &str = "test-admin-token";
 const TURN_SECRET: &str = "test-turn-secret";
 
 // ---------------------------------------------------------------------------
-// Fixtures and tiny HTTP / WebSocket clients
+// 测试夹具与小型 HTTP / WebSocket 客户端
 // ---------------------------------------------------------------------------
 
 fn unix_secs() -> u64 {
@@ -50,7 +50,7 @@ fn base_config(role: Role) -> ServerConfig {
     }
 }
 
-/// v2 settings for tests that need no admin token or TURN secret.
+/// 不需要管理 token 或 TURN 密钥的测试所用的 v2 配置。
 fn memory_options() -> ServerOptions {
     ServerOptions {
         db_path: ":memory:".into(),
@@ -58,8 +58,8 @@ fn memory_options() -> ServerOptions {
     }
 }
 
-/// v2 settings with an admin token, a TURN secret and the full set of v2 knobs
-/// used by the API tests.
+/// 带管理 token、TURN 密钥以及 API 测试所用全部 v2 开关的
+/// v2 配置。
 fn test_options() -> ServerOptions {
     ServerOptions {
         db_path: ":memory:".into(),
@@ -88,7 +88,7 @@ impl HttpReply {
             .unwrap_or_else(|error| panic!("expected a JSON body ({error}), got: {:?}", self.body))
     }
 
-    /// Value of a response header; `name` is matched case-insensitively.
+    /// 响应头的值；`name` 大小写不敏感匹配。
     fn header(&self, name: &str) -> Option<&str> {
         self.headers.iter().find_map(|line| {
             let (key, value) = line.split_once(':')?;
@@ -252,7 +252,7 @@ async fn ws_recv(ws: &mut WsClient) -> Value {
 }
 
 // ---------------------------------------------------------------------------
-// Accounts and sessions
+// 账号与会话
 // ---------------------------------------------------------------------------
 
 #[tokio::test]
@@ -298,7 +298,7 @@ async fn auth_register_login_me_and_validation() {
     let expires_at = body["expires_at"].as_u64().expect("expires_at");
     assert!(expires_at > unix_secs());
 
-    // GET /api/auth/me with the Bearer token.
+    // 使用 Bearer token 请求 GET /api/auth/me。
     let me = get_bearer(addr, "/api/auth/me", token).await;
     assert_eq!(me.status, 200, "me: {}", me.body);
     let me = me.json();
@@ -307,7 +307,7 @@ async fn auth_register_login_me_and_validation() {
     assert_eq!(me["user"]["username"], json!("Alice"));
     assert!(me["user"].get("password_hash").is_none());
 
-    // Missing / malformed / unknown credentials → 401 JSON.
+    // 缺失 / 格式错误 / 未知凭据 → 401 JSON。
     let no_auth = get(addr, "/api/auth/me").await;
     assert_eq!(no_auth.status, 401);
     assert_eq!(no_auth.json()["error"], json!("unauthorized"));
@@ -331,8 +331,8 @@ async fn auth_register_login_me_and_validation() {
     .await;
     assert_eq!(wrong_scheme.status, 401);
 
-    // Login accepts email or username, case-insensitively, and accepts
-    // `email` / `username` aliases as well as the canonical `email_or_username`.
+    // 登录接受邮箱或用户名，大小写不敏感，并接受
+    // `email` / `username` 别名以及规范的 `email_or_username`。
     let login_email = post_json(
         addr,
         "/api/auth/login",
@@ -364,7 +364,7 @@ async fn auth_register_login_me_and_validation() {
     .await;
     assert_eq!(alias_login.status, 200, "login via `username` alias");
 
-    // Wrong password and unknown accounts get the same 401.
+    // 错误密码与未知账号得到相同的 401。
     for body in [
         json!({"email_or_username": "alice@example.com", "password": "wrong password"}),
         json!({"email_or_username": "nobody@example.com", "password": password}),
@@ -375,7 +375,7 @@ async fn auth_register_login_me_and_validation() {
         assert_eq!(reply.json()["ok"], json!(false));
     }
 
-    // Malformed / incomplete login bodies → 400 JSON.
+    // 格式错误 / 不完整的登录请求体 → 400 JSON。
     let missing = post_json(
         addr,
         "/api/auth/login",
@@ -392,7 +392,7 @@ async fn auth_register_login_me_and_validation() {
     assert_eq!(empty_body.status, 400);
     assert_eq!(empty_body.json()["error"], json!("invalid_json"));
 
-    // Duplicate email / username → 409, including case variants.
+    // 重复的邮箱 / 用户名 → 409，包括大小写变体。
     for (body, expected) in [
         (
             json!({"email": "alice@example.com", "username": "alice2", "password": "another password"}),
@@ -423,7 +423,7 @@ async fn auth_register_login_me_and_validation() {
         assert_eq!(reply.json()["ok"], json!(false));
     }
 
-    // Invalid registration input → 400 with a specific code.
+    // 无效的注册输入 → 400，并带特定错误码。
     let cases: [(&str, &str, &str, &str); 4] = [
         (
             "not-an-email",
@@ -463,7 +463,7 @@ async fn auth_register_login_me_and_validation() {
     assert_eq!(invalid_json.status, 400);
     assert_eq!(invalid_json.json()["error"], json!("invalid_json"));
 
-    // None of the rejected attempts created an extra account.
+    // 被拒绝的尝试都没有创建额外账号。
     let stats = get_admin(admin, "/api/admin/stats", ADMIN_TOKEN)
         .await
         .json();
@@ -499,23 +499,23 @@ async fn sessions_expire_and_logout() {
     assert_eq!(get_bearer(addr, "/api/auth/me", &first).await.status, 200);
     assert_eq!(get_bearer(addr, "/api/auth/me", &second).await.status, 200);
 
-    // Logout revokes only the presented session.
+    // 登出只撤销当前呈现的会话。
     let logout = post_empty(addr, "/api/auth/logout", Some(&first)).await;
     assert_eq!(logout.status, 200, "logout: {}", logout.body);
     assert_eq!(logout.json()["ok"], json!(true));
     assert_eq!(get_bearer(addr, "/api/auth/me", &first).await.status, 401);
     assert_eq!(get_bearer(addr, "/api/auth/me", &second).await.status, 200);
-    // Logging out again with the revoked token is itself unauthorized.
+    // 用已撤销的 token 再次登出同样未授权。
     assert_eq!(
         post_empty(addr, "/api/auth/logout", Some(&first))
             .await
             .status,
         401
     );
-    // Logout without any token is unauthorized.
+    // 不带 token 的登出未授权。
     assert_eq!(post_empty(addr, "/api/auth/logout", None).await.status, 401);
 
-    // Password login still works after a logout (logout only revokes sessions).
+    // 登出后密码登录仍然可用（登出只撤销会话）。
     let again = post_json(
         addr,
         "/api/auth/login",
@@ -551,8 +551,8 @@ async fn sessions_expire_after_the_configured_ttl() {
     assert_eq!(reply.json()["expires_in_secs"], json!(1));
     let token = token_of(&reply);
     let expires_at = reply.json()["expires_at"].as_u64().expect("expires_at");
-    // The TTL starts after the password hash completes, so the fresh session
-    // is valid for its full lifetime.
+    // TTL 从密码哈希完成后才开始计算，因此新会话
+    // 在完整有效期内都有效。
     assert!(
         expires_at > unix_secs(),
         "session was created already expired: expires_at={expires_at}, now={}",
@@ -560,14 +560,14 @@ async fn sessions_expire_after_the_configured_ttl() {
     );
     assert_eq!(get_bearer(addr, "/api/auth/me", &token).await.status, 200);
 
-    // Sleep until the expiry second has definitely passed.
+    // 等到过期秒数确定已经过去。
     let wait = expires_at.saturating_sub(unix_secs()) + 1;
     tokio::time::sleep(Duration::from_secs(wait)).await;
     let expired = get_bearer(addr, "/api/auth/me", &token).await;
     assert_eq!(expired.status, 401, "expired session: {}", expired.body);
     assert_eq!(expired.json()["error"], json!("unauthorized"));
 
-    // Expiry invalidates the session, not the account: a fresh login works.
+    // 过期使会话失效，而非账号：重新登录仍可用。
     let fresh = post_json(
         addr,
         "/api/auth/login",
@@ -587,7 +587,7 @@ async fn sessions_expire_after_the_configured_ttl() {
 }
 
 // ---------------------------------------------------------------------------
-// Devices
+// 设备
 // ---------------------------------------------------------------------------
 
 #[tokio::test]
@@ -600,7 +600,7 @@ async fn devices_are_owned_upserted_and_validated() {
     let alice = token_of(&register(addr, "alice@example.com", "alice", "alice-password").await);
     let bob = token_of(&register(addr, "bob@example.com", "bob", "bob-password").await);
 
-    // Authentication is required.
+    // 需要认证。
     assert_eq!(get(addr, "/api/devices").await.status, 401);
     assert_eq!(
         get_bearer(addr, "/api/devices", "not-a-token").await.status,
@@ -618,7 +618,7 @@ async fn devices_are_owned_upserted_and_validated() {
         401
     );
 
-    // Register a device (201-style `created: true` flag in the 200 envelope).
+    // 注册设备（200 信封中带 201 风格的 `created: true` 标志）。
     let reply = post_json(
         addr,
         "/api/devices",
@@ -649,7 +649,7 @@ async fn devices_are_owned_upserted_and_validated() {
     assert!(body["device"]["last_seen_at"].as_u64().is_some());
     assert_eq!(body["device"]["last_seen_at"], body["device"]["updated_at"]);
 
-    // Upsert with only `name`: other fields are kept, `created` is false.
+    // 仅带 `name` 的 upsert：其它字段保持不变，`created` 为 false。
     let reply = post_json(
         addr,
         "/api/devices",
@@ -676,8 +676,8 @@ async fn devices_are_owned_upserted_and_validated() {
         reply.json()["device"]["created_at"].as_u64()
     );
 
-    // A second device for Alice, with defaults for absent optional fields;
-    // `id` is accepted as an alias for `device_id`.
+    // Alice 的第二个设备，缺省的可选字段使用默认值；
+    // `id` 可作为 `device_id` 的别名接受。
     let reply = post_json(
         addr,
         "/api/devices",
@@ -697,7 +697,7 @@ async fn devices_are_owned_upserted_and_validated() {
     assert_eq!(body["device"]["platform"], json!("android"));
     assert_eq!(body["device"]["app_version"], json!(""));
 
-    // List only Alice's devices.
+    // 只列出 Alice 的设备。
     let list = get_bearer(addr, "/api/devices", &alice).await;
     assert_eq!(list.status, 200, "list: {}", list.body);
     let body = list.json();
@@ -717,13 +717,13 @@ async fn devices_are_owned_upserted_and_validated() {
             .all(|device| device["online"] == json!(false))
     );
 
-    // Fetch one device by id.
+    // 按 id 获取单个设备。
     let one = get_bearer(addr, "/api/devices/dev-a", &alice).await;
     assert_eq!(one.status, 200, "get one: {}", one.body);
     assert_eq!(one.json()["device"]["name"], json!("Alice Mac (renamed)"));
     assert_eq!(one.json()["device"]["device_id"], json!("dev-a"));
 
-    // Bob sees none of Alice's devices and cannot fetch them by id.
+    // Bob 看不到 Alice 的任何设备，也不能按 id 获取它们。
     let bob_list = get_bearer(addr, "/api/devices", &bob).await;
     assert_eq!(bob_list.status, 200);
     assert_eq!(bob_list.json()["devices"].as_array().unwrap().len(), 0);
@@ -731,7 +731,7 @@ async fn devices_are_owned_upserted_and_validated() {
     assert_eq!(stolen.status, 404, "foreign device: {}", stolen.body);
     assert_eq!(stolen.json()["error"], json!("device_not_found"));
 
-    // Device ids are scoped per user: Bob may register his own `dev-a`.
+    // 设备 id 按用户隔离：Bob 可以注册自己的 `dev-a`。
     let bob_upsert = post_json(
         addr,
         "/api/devices",
@@ -745,7 +745,7 @@ async fn devices_are_owned_upserted_and_validated() {
         get_bearer(addr, "/api/devices/dev-a", &bob).await.status,
         200
     );
-    // Alice's row is untouched by Bob's upsert.
+    // Bob 的 upsert 不会改动 Alice 的行。
     let alice_one = get_bearer(addr, "/api/devices/dev-a", &alice).await.json();
     assert_eq!(alice_one["device"]["name"], json!("Alice Mac (renamed)"));
     assert_eq!(
@@ -763,12 +763,12 @@ async fn devices_are_owned_upserted_and_validated() {
         1
     );
 
-    // Unknown device → 404.
+    // 未知设备 → 404。
     let missing = get_bearer(addr, "/api/devices/ghost", &alice).await;
     assert_eq!(missing.status, 404);
     assert_eq!(missing.json()["error"], json!("device_not_found"));
 
-    // Invalid input → 400 JSON with specific codes.
+    // 无效输入 → 400 JSON，带特定错误码。
     for (body, expected) in [
         (json!({"device_id": ""}), "invalid_device_id"),
         (json!({"device_id": "has space"}), "invalid_device_id"),
@@ -795,11 +795,11 @@ async fn devices_are_owned_upserted_and_validated() {
     server.shutdown().await;
 }
 
-/// The exact contract the desktop client relies on for
-/// 「账号登录 → 我的设备 → 发起 ID 连接 → 退出登录」, exercised as one flow:
-/// register + login (by email or username) → upsert/list the account's devices
-/// → a second account cannot see them → logout revokes only the presented
-/// token.
+/// 桌面客户端依赖的精确契约：
+/// 「账号登录 → 我的设备 → 发起 ID 连接 → 退出登录」，作为一个流程来验证：
+/// 注册 + 登录（邮箱或用户名）→ upsert/列出该账号的设备
+/// → 第二个账号看不到这些设备 → 登出只撤销当前呈现的
+/// token。
 #[tokio::test]
 async fn account_login_devices_and_logout_end_to_end() {
     let server = RunningServer::start_with(base_config(Role::Signal), memory_options())
@@ -807,7 +807,7 @@ async fn account_login_devices_and_logout_end_to_end() {
         .expect("start server");
     let addr = server.signal_addr().expect("signal listener");
 
-    // 1. Register: 201 + a bearer token + public user fields (never a hash).
+    // 1. 注册：201 + bearer token + 公开用户字段（绝不包含哈希）。
     let password = "alice-password";
     let registered = register(addr, "Alice@Example.com", "Alice", password).await;
     assert_eq!(registered.status, 201, "register: {}", registered.body);
@@ -820,7 +820,7 @@ async fn account_login_devices_and_logout_end_to_end() {
     let alice_id = reg["user"]["id"].as_i64().expect("user id");
     let first_token = reg["token"].as_str().expect("register token").to_string();
 
-    // 2. Login accepts either email or username, each login gets its own token.
+    // 2. 登录接受邮箱或用户名，每次登录得到各自的 token。
     let login_email = post_json(
         addr,
         "/api/auth/login",
@@ -876,7 +876,7 @@ async fn account_login_devices_and_logout_end_to_end() {
     assert_eq!(wrong_password.status, 401);
     assert_eq!(wrong_password.json()["error"], json!("invalid_credentials"));
 
-    // 3. Register the computer itself and a second device under Alice's account.
+    // 3. 在 Alice 账号下注册电脑本身和第二个设备。
     let mac = post_json(
         addr,
         "/api/devices",
@@ -923,8 +923,8 @@ async fn account_login_devices_and_logout_end_to_end() {
     assert_eq!(phone.json()["created"], json!(true));
     assert_eq!(phone.json()["device"]["device_id"], json!("alice-phone"));
 
-    // 4. List with the register-issued token: both devices, sorted by
-    //    last_seen_at DESC, each carrying everything "我的设备" needs.
+    // 4. 用注册时签发的 token 列设备：两个设备都有，按
+    //    last_seen_at DESC 排序，每项都带齐「我的设备」所需的数据。
     let list = get_bearer(addr, "/api/devices", &first_token).await;
     assert_eq!(list.status, 200, "list: {}", list.body);
     let listed = list.json();
@@ -964,14 +964,14 @@ async fn account_login_devices_and_logout_end_to_end() {
         "devices must be sorted by last_seen_at DESC: {seen:?}"
     );
 
-    // 5. Fetch one device by the id a client uses for an ID connection.
+    // 5. 用客户端建立 ID 连接时使用的 id 获取单个设备。
     let one = get_bearer(addr, "/api/devices/alice-mac", &username_token).await;
     assert_eq!(one.status, 200, "get device: {}", one.body);
     assert_eq!(one.json()["device"]["device_id"], json!("alice-mac"));
     assert_eq!(one.json()["device"]["name"], json!("Alice MacBook"));
 
-    // 6. A second account sees none of Alice's devices and any foreign id is
-    //    an indistinguishable 404 (no existence leak).
+    // 6. 第二个账号看不到 Alice 的任何设备，任何外部 id 都得到
+    //    无法区分的 404（不泄露是否存在）。
     let bob_registered = register(addr, "bob@example.com", "bob", "bob-password").await;
     assert_eq!(
         bob_registered.status, 201,
@@ -1010,9 +1010,9 @@ async fn account_login_devices_and_logout_end_to_end() {
         1
     );
 
-    // 7. Presence: `online` reflects a live WS `register` of the same
-    //    device_id, so the list can show which account devices are reachable
-    //    for an ID connection.
+    // 7. 在线状态：`online` 反映同一 `device_id` 的实时 WS `register`，
+    //    这样列表能显示该账号下哪些设备可用于 ID 连接
+    //    而可达。
     let mut ws = connect_ws(addr, "/ws").await;
     ws_send(
         &mut ws,
@@ -1040,8 +1040,8 @@ async fn account_login_devices_and_logout_end_to_end() {
     assert_eq!(phone_row["online"], json!(false));
     drop(ws);
 
-    // 8. Logout revokes only the presented token, immediately; the other
-    //    sessions of the same account and Bob's session stay valid.
+    // 8. 登出立即且只撤销当前呈现的 token；同一账号的其它
+    //    会话以及 Bob 的会话仍然有效。
     let logout = post_empty(addr, "/api/auth/logout", Some(&email_token)).await;
     assert_eq!(logout.status, 200, "logout: {}", logout.body);
     assert_eq!(logout.json()["ok"], json!(true));
@@ -1061,7 +1061,7 @@ async fn account_login_devices_and_logout_end_to_end() {
         200
     );
     assert_eq!(get_bearer(addr, "/api/devices", &bob).await.status, 200);
-    // Logout changes nothing about the account: password login still works.
+    // 登出不改变账号：密码登录仍然可用。
     let again = post_json(
         addr,
         "/api/auth/login",
@@ -1081,7 +1081,7 @@ async fn account_login_devices_and_logout_end_to_end() {
 }
 
 // ---------------------------------------------------------------------------
-// Admin API + console
+// 管理 API + 控制台
 // ---------------------------------------------------------------------------
 
 #[tokio::test]
@@ -1112,7 +1112,7 @@ async fn admin_api_requires_token_and_reports_stats_users_and_devices() {
         assert_eq!(reply.status, 200, "device upsert: {}", reply.body);
     }
 
-    // --- admin auth: missing, wrong bearer, wrong scheme, wrong X-Admin-Token.
+    // --- 管理认证：缺失、错误 bearer、错误 scheme、错误 X-Admin-Token。
     let no_token = get(admin, "/api/admin/stats").await;
     assert_eq!(no_token.status, 401);
     assert_eq!(no_token.json()["error"], json!("admin_unauthorized"));
@@ -1153,7 +1153,7 @@ async fn admin_api_requires_token_and_reports_stats_users_and_devices() {
         .status,
         401
     );
-    // `X-Admin-Token` is accepted as an alternative to Bearer.
+    // `X-Admin-Token` 可作为 Bearer 的替代方式。
     assert_eq!(
         request(
             admin,
@@ -1166,7 +1166,7 @@ async fn admin_api_requires_token_and_reports_stats_users_and_devices() {
         .status,
         200
     );
-    // A wrong X-Admin-Token alongside a correct Bearer is still accepted.
+    // 正确的 Bearer 搭配错误的 X-Admin-Token 仍被接受。
     assert_eq!(
         request(
             admin,
@@ -1182,7 +1182,7 @@ async fn admin_api_requires_token_and_reports_stats_users_and_devices() {
         .status,
         401
     );
-    // A wrong X-Admin-Token alongside a correct Bearer is still accepted.
+    // 正确的 Bearer 搭配错误的 X-Admin-Token 仍被接受。
     let correct_bearer = format!("Bearer {ADMIN_TOKEN}");
     assert_eq!(
         request(
@@ -1200,7 +1200,7 @@ async fn admin_api_requires_token_and_reports_stats_users_and_devices() {
         200
     );
 
-    // --- stats before any WebSocket connects.
+    // --- 任何 WebSocket 连接之前的 stats。
     let stats = get_admin(admin, "/api/admin/stats", ADMIN_TOKEN).await;
     assert_eq!(stats.status, 200, "stats: {}", stats.body);
     assert_eq!(stats.header("cache-control"), Some("no-store"));
@@ -1216,7 +1216,7 @@ async fn admin_api_requires_token_and_reports_stats_users_and_devices() {
     assert!(stats["time"].as_u64().is_some());
     assert!(stats["uptime_secs"].as_u64().is_some());
 
-    // --- users list: no password hashes, device and session counts present.
+    // --- 用户列表：不含密码哈希，包含设备数与会话数。
     let users = get_admin(admin, "/api/admin/users", ADMIN_TOKEN).await;
     assert_eq!(users.status, 200, "users: {}", users.body);
     assert!(!users.body.contains("argon2") && !users.body.contains("password_hash"));
@@ -1237,7 +1237,7 @@ async fn admin_api_requires_token_and_reports_stats_users_and_devices() {
         .expect("bob row");
     assert_eq!(bob_row["device_count"], json!(1));
 
-    // --- devices list before presence: all offline, owner identity attached.
+    // --- 在线状态出现前的设备列表：全部离线，附带所有者身份。
     let devices = get_admin(admin, "/api/admin/devices", ADMIN_TOKEN).await;
     assert_eq!(devices.status, 200, "devices: {}", devices.body);
     assert!(!devices.body.contains("argon2"));
@@ -1258,7 +1258,7 @@ async fn admin_api_requires_token_and_reports_stats_users_and_devices() {
         .expect("bob-device row");
     assert_eq!(bob_device["username"], json!("bob"));
 
-    // --- a WebSocket `register` with a stored device id counts as online.
+    // --- 用已存储的 device id 发起 WebSocket `register` 会计为在线。
     let mut ws = connect_ws(signal, "/ws").await;
     ws_send(&mut ws, json!({"type": "register", "device_id": "dev-a"})).await;
     let ack = ws_recv(&mut ws).await;
@@ -1287,7 +1287,7 @@ async fn admin_api_requires_token_and_reports_stats_users_and_devices() {
         .find(|device| device["device_id"] == json!("dev-b"))
         .unwrap();
     assert_eq!(alice_other["online"], json!(false));
-    // The user-facing device API reflects presence as well.
+    // 面向用户的设备 API 也反映在线状态。
     let alice_devices = get_bearer(signal, "/api/devices", &alice).await.json();
     let alice_dev_a = alice_devices["devices"]
         .as_array()
@@ -1297,11 +1297,11 @@ async fn admin_api_requires_token_and_reports_stats_users_and_devices() {
         .unwrap();
     assert_eq!(alice_dev_a["online"], json!(true));
 
-    // --- the admin API exists only on the 9588 listener, not on 9585.
+    // --- 管理 API 只存在于 9588 监听，9585 上没有。
     assert_eq!(get(signal, "/api/admin/stats").await.status, 404);
     assert_eq!(get(signal, "/api/admin/users").await.status, 404);
 
-    // --- closing the WebSocket returns the device to offline.
+    // --- 关闭 WebSocket 后设备恢复离线。
     ws.close(None).await.expect("close WS");
     let deadline = tokio::time::Instant::now() + Duration::from_secs(3);
     loop {
@@ -1339,8 +1339,8 @@ async fn admin_api_requires_token_and_reports_stats_users_and_devices() {
 
 #[tokio::test]
 async fn admin_console_is_self_contained_and_admin_api_can_be_disabled() {
-    // No SGLINK_ADMIN_TOKEN configured: console page + /health still work, but
-    // every admin API answers 503 admin_disabled.
+    // 未配置 SGLINK_ADMIN_TOKEN：控制台页面 + /health 仍可用，但
+    // 每个管理 API 都返回 503 admin_disabled。
     let options = ServerOptions {
         db_path: ":memory:".into(),
         admin_token: None,
@@ -1386,9 +1386,9 @@ async fn admin_console_is_self_contained_and_admin_api_can_be_disabled() {
             reply.body.contains("SgLink 管理台"),
             "title missing at {path}"
         );
-        // The console shell is split into same-origin static assets, so the
-        // tightened CSP (no 'unsafe-inline') can apply and the page stays
-        // publicly cache-free without embedding any API data or the token.
+        // 控制台外壳拆分为同源静态资源，因此可以应用
+        // 收紧的 CSP（不含 'unsafe-inline'），页面保持
+        // 公开且无缓存，也不内嵌任何 API 数据或 token。
         assert!(
             reply.body.contains(r#"src="/admin/assets/admin.js""#),
             "admin.js script missing at {path}"
@@ -1413,7 +1413,7 @@ async fn admin_console_is_self_contained_and_admin_api_can_be_disabled() {
         );
     }
 
-    // Static assets are public, same-origin and carry the console logic.
+    // 静态资源是公开的、同源的，并承载控制台逻辑。
     let script = get(admin, "/admin/assets/admin.js").await;
     assert_eq!(script.status, 200);
     assert!(
@@ -1436,10 +1436,10 @@ async fn admin_console_is_self_contained_and_admin_api_can_be_disabled() {
             "admin.js does not call {needle}"
         );
     }
-    // The browser bundle never carries the bearer token (nor a token input):
-    // the console signs in with the password cookie and reads its CSRF token
-    // from /api/admin/session. The env var name may appear in a help hint, but
-    // no Authorization header is ever built in the page.
+    // 浏览器包从不携带 bearer token（也没有 token 输入框）：
+    // 控制台用密码 Cookie 登录，并从 /api/admin/session 读取
+    // 其 CSRF token。环境变量名可能出现在提示帮助中，但
+    // 页面中绝不构造 Authorization 头。
     assert!(!script.body.contains("Authorization"));
     assert!(!script.body.contains(r#"id="admin-token""#));
     assert!(!script.body.contains("http://") && !script.body.contains("https://"));
@@ -1469,11 +1469,11 @@ async fn admin_console_is_self_contained_and_admin_api_can_be_disabled() {
         assert_eq!(reply.status, 503, "disabled {path}");
         assert_eq!(reply.json()["error"], json!("admin_disabled"));
         assert_eq!(reply.json()["ok"], json!(false));
-        // Even a supplied token does not make the disabled API respond.
+        // 即使提供了 token，被禁用的 API 也不会响应。
         let with_token = get_admin(admin, path, ADMIN_TOKEN).await;
         assert_eq!(with_token.status, 503);
     }
-    // Login is disabled too while no credentials at all are configured.
+    // 未配置任何凭据时，登录同样被禁用。
     let disabled_login = request(
         admin,
         "POST",
@@ -1487,8 +1487,8 @@ async fn admin_console_is_self_contained_and_admin_api_can_be_disabled() {
     assert_eq!(get(admin, "/does-not-exist").await.status, 404);
     assert_eq!(get(admin, "/admin/nope").await.status, 404);
 
-    // /health stays public and keeps its v1 service names; the 9589 web client
-    // and the signal listener on 9585 are untouched.
+    // /health 仍公开并保留其 v1 服务名；9589 Web 客户端
+    // 以及 9585 上的信令监听不受影响。
     let health = get(admin, "/health").await;
     assert_eq!(health.status, 200);
     assert_eq!(health.json()["service"], json!("sglink-admin"));
@@ -1507,7 +1507,7 @@ async fn admin_console_is_self_contained_and_admin_api_can_be_disabled() {
 }
 
 // ---------------------------------------------------------------------------
-// TURN REST credentials
+// TURN REST 凭据
 // ---------------------------------------------------------------------------
 
 #[tokio::test]
@@ -1517,7 +1517,7 @@ async fn turn_credentials_match_coturn_rest_hmac_and_ttl() {
         .expect("start server");
     let addr = server.signal_addr().expect("signal listener");
 
-    // --- defaults: random name, configured TTL/URLs, HMAC-SHA1 password.
+    // --- 默认值：随机 name、已配置的 TTL/URL、HMAC-SHA1 密码。
     let before = unix_secs();
     let reply = request(addr, "POST", "/api/turn-credentials", &[], None).await;
     let after = unix_secs();
@@ -1541,7 +1541,7 @@ async fn turn_credentials_match_coturn_rest_hmac_and_ttl() {
     );
     assert!(name.starts_with("sglink-"), "random default name: {name}");
     assert!(name.len() > "sglink-".len());
-    // Independently computed coturn REST signature (base64(HMAC-SHA1(secret, username))).
+    // 独立计算的 coturn REST 签名（base64(HMAC-SHA1(secret, username))）。
     let expected = independent_turn_password(TURN_SECRET, username);
     assert_eq!(password, expected);
     assert_eq!(turn_password(TURN_SECRET, username), expected);
@@ -1557,7 +1557,7 @@ async fn turn_credentials_match_coturn_rest_hmac_and_ttl() {
         ])
     );
 
-    // --- `device_id` names the credential; explicit `ttl_secs` is honoured.
+    // --- `device_id` 用作凭据名称；显式 `ttl_secs` 会被采用。
     let before = unix_secs();
     let reply = post_json(
         addr,
@@ -1580,7 +1580,7 @@ async fn turn_credentials_match_coturn_rest_hmac_and_ttl() {
         json!(independent_turn_password(TURN_SECRET, username))
     );
 
-    // `name` takes precedence over `device_id`.
+    // `name` 优先于 `device_id`。
     let reply = post_json(
         addr,
         "/api/turn-credentials",
@@ -1596,7 +1596,7 @@ async fn turn_credentials_match_coturn_rest_hmac_and_ttl() {
             .ends_with(":custom")
     );
 
-    // --- TTL/expiry: a 1-second credential is expired after its expiry second.
+    // --- TTL/过期：1 秒凭据在其过期秒之后即过期。
     let reply = post_json(
         addr,
         "/api/turn-credentials",
@@ -1615,7 +1615,7 @@ async fn turn_credentials_match_coturn_rest_hmac_and_ttl() {
         "1s credential must be expired"
     );
 
-    // --- input validation.
+    // --- 输入校验。
     for (body, expected) in [
         (json!({"ttl_secs": 0}), "invalid_ttl"),
         (json!({"ttl_secs": 3601}), "invalid_ttl"),
@@ -1636,10 +1636,10 @@ async fn turn_credentials_match_coturn_rest_hmac_and_ttl() {
         assert_eq!(reply.status, 400, "raw {raw}: {}", reply.body);
         assert_eq!(reply.json()["error"], json!(expected), "raw {raw}");
     }
-    // Only POST is routed.
+    // 只有 POST 有路由。
     assert_eq!(get(addr, "/api/turn-credentials").await.status, 405);
 
-    // --- pure helper: known secret/name/expiry vector and expiry boundary.
+    // --- 纯辅助函数：已知 secret/name/expiry 向量以及过期边界。
     let fixed = mint_credentials(
         "test-turn-secret",
         "alice",
@@ -1663,7 +1663,7 @@ async fn turn_credentials_match_coturn_rest_hmac_and_ttl() {
 
 #[tokio::test]
 async fn turn_endpoint_is_disabled_without_secret_and_rate_limited() {
-    // --- no SGLINK_TURN_SECRET → 503 turn_disabled.
+    // --- 没有 SGLINK_TURN_SECRET → 503 turn_disabled。
     let server = RunningServer::start_with(base_config(Role::Signal), memory_options())
         .await
         .expect("start server");
@@ -1674,7 +1674,7 @@ async fn turn_endpoint_is_disabled_without_secret_and_rate_limited() {
     assert_eq!(reply.json()["ok"], json!(false));
     server.shutdown().await;
 
-    // --- configured: 30 requests per minute per peer IP, then 429.
+    // --- 已配置：每个对端 IP 每分钟 30 次请求，之后 429。
     let options = ServerOptions {
         db_path: ":memory:".into(),
         turn_secret: Some(TURN_SECRET.to_string()),
@@ -1700,8 +1700,8 @@ async fn turn_endpoint_is_disabled_without_secret_and_rate_limited() {
         (1..=60).contains(&retry_after),
         "Retry-After: {retry_after}"
     );
-    // The rate limit is checked before body validation, so even a malformed
-    // request is rejected with 429 while the budget is exhausted.
+    // 限速在请求体校验之前检查，所以即使格式错误的
+    // 请求，在额度耗尽时也会被 429 拒绝。
     let still_limited = post_json(addr, "/api/turn-credentials", None, "{").await;
     assert_eq!(still_limited.status, 429);
 
@@ -1709,13 +1709,13 @@ async fn turn_endpoint_is_disabled_without_secret_and_rate_limited() {
 }
 
 // ---------------------------------------------------------------------------
-// SQLite persistence across restart
+// 跨重启的 SQLite 持久化
 // ---------------------------------------------------------------------------
 
 #[tokio::test]
 async fn sqlite_state_survives_a_server_restart() {
     let dir: TempDir = tempfile::tempdir().expect("tempdir");
-    // A nested path also exercises parent-directory creation.
+    // 嵌套路径也顺带验证父目录创建。
     let db_path = dir.path().join("nested").join("sglink.db");
     let options = ServerOptions {
         db_path: db_path.clone(),
@@ -1725,7 +1725,7 @@ async fn sqlite_state_survives_a_server_restart() {
     };
     let config = base_config(Role::All);
 
-    // --- first process lifetime.
+    // --- 第一个进程生命周期。
     let server = RunningServer::start_with(config.clone(), options.clone())
         .await
         .expect("start server");
@@ -1759,8 +1759,8 @@ async fn sqlite_state_survives_a_server_restart() {
 
     server.shutdown().await;
 
-    // --- on-disk evidence: file exists; clear-text password/token are absent,
-    // hashes are present, and the rows are in users/sessions/devices.
+    // --- 磁盘证据：文件存在；不含明文密码/token，
+    // 哈希存在，且数据位于 users/sessions/devices 表中。
     assert!(
         db_path.is_file(),
         "database file {} was not created",
@@ -1802,20 +1802,20 @@ async fn sqlite_state_survives_a_server_restart() {
         assert_eq!(device_count, 1);
     }
 
-    // --- second process lifetime against the same file.
+    // --- 针对同一文件的第二个进程生命周期。
     let server = RunningServer::start_with(config, options)
         .await
         .expect("restart server");
     let addr = server.signal_addr().expect("signal listener");
     let admin = server.admin_addr().expect("admin listener");
 
-    // The bearer session issued before the restart is still valid.
+    // 重启前签发的 bearer 会话仍然有效。
     let me = get_bearer(addr, "/api/auth/me", &token).await;
     assert_eq!(me.status, 200, "session after restart: {}", me.body);
     assert_eq!(me.json()["user"]["username"], json!("dora"));
     assert_eq!(me.json()["user"]["id"].as_i64(), Some(user_id));
 
-    // Password login works against the persisted Argon2 hash.
+    // 密码登录可对照持久化的 Argon2 哈希工作。
     let login = post_json(
         addr,
         "/api/auth/login",
@@ -1826,7 +1826,7 @@ async fn sqlite_state_survives_a_server_restart() {
     assert_eq!(login.status, 200, "login after restart: {}", login.body);
     assert_eq!(login.json()["user"]["id"].as_i64(), Some(user_id));
 
-    // Device row survived with all fields.
+    // 设备行完整保留所有字段。
     let devices = get_bearer(addr, "/api/devices", &token).await;
     assert_eq!(devices.status, 200);
     let devices = devices.json();
@@ -1837,7 +1837,7 @@ async fn sqlite_state_survives_a_server_restart() {
     assert_eq!(listed[0]["platform"], json!("macos"));
     assert_eq!(listed[0]["app_version"], json!("0.2.0"));
 
-    // Admin counts reflect persisted rows: register session + login session.
+    // 管理计数反映持久化行：注册会话 + 登录会话。
     let stats = get_admin(admin, "/api/admin/stats", ADMIN_TOKEN)
         .await
         .json();
@@ -1845,7 +1845,7 @@ async fn sqlite_state_survives_a_server_restart() {
     assert_eq!(stats["devices"], json!(1));
     assert_eq!(stats["active_sessions"], json!(2));
 
-    // Unique constraints still hold after the restart.
+    // 重启后唯一约束仍然有效。
     for (email, username, expected) in [
         ("DORA@example.com", "dora2", "email_taken"),
         ("dora2@example.com", "DORA", "username_taken"),
@@ -1859,13 +1859,13 @@ async fn sqlite_state_survives_a_server_restart() {
 }
 
 // ---------------------------------------------------------------------------
-// TURN credentials: crossdesk-aligned `ice_servers` / `turn` view
+// TURN 凭据：与 crossdesk 对齐的 `ice_servers` / `turn` 视图
 // ---------------------------------------------------------------------------
 
-/// `POST /api/turn-credentials` keeps the legacy flat fields and adds the
-/// crossdesk-shaped `ice_servers` / `turn` / `warnings` view:
-/// `turns:` is rejected from `ice_servers` (but still passes through `urls`),
-/// and the TURN group carries the same username/credential as the top level.
+/// `POST /api/turn-credentials` 保留旧的扁平字段，并增加
+/// crossdesk 形态的 `ice_servers` / `turn` / `warnings` 视图：
+/// `turns:` 会从 `ice_servers` 中被拒绝（但仍通过 `urls` 透传），
+/// TURN 组携带与顶层相同的 username/credential。
 #[tokio::test]
 async fn turn_credentials_expose_crossdesk_aligned_ice_servers() {
     let server = RunningServer::start_with(base_config(Role::Signal), test_options())
@@ -1877,7 +1877,7 @@ async fn turn_credentials_expose_crossdesk_aligned_ice_servers() {
     assert_eq!(reply.status, 200, "turn: {}", reply.body);
     let body = reply.json();
 
-    // Legacy passthrough is unchanged (`turns:` included).
+    // 旧的透传保持不变（包含 `turns:`）。
     assert_eq!(
         body["urls"],
         json!([
@@ -1886,7 +1886,7 @@ async fn turn_credentials_expose_crossdesk_aligned_ice_servers() {
         ])
     );
 
-    // `ice_servers` holds only validated endpoints, shaped like RTCIceServer.
+    // `ice_servers` 只包含已校验的端点，形如 RTCIceServer。
     let ice = body["ice_servers"]
         .as_array()
         .expect("ice_servers must be an array");
@@ -1896,14 +1896,14 @@ async fn turn_credentials_expose_crossdesk_aligned_ice_servers() {
     assert_eq!(ice[0]["credential"], body["password"]);
     assert_eq!(ice[0]["expires_at"], body["expires_at"]);
 
-    // The flat `turn` object mirrors crossdesk's `message["turn"]`.
+    // 扁平的 `turn` 对象对应 crossdesk 的 `message["turn"]`。
     assert_eq!(body["turn"]["host"], json!("127.0.0.1"));
     assert_eq!(body["turn"]["port"], json!(9585));
     assert_eq!(body["turn"]["username"], body["username"]);
     assert_eq!(body["turn"]["password"], body["password"]);
     assert_eq!(body["turn"]["expires_at"], body["expires_at"]);
 
-    // `turns:` is reported instead of silently disappearing.
+    // `turns:` 会被报告，而不是悄悄消失。
     let warnings = body["warnings"]
         .as_array()
         .expect("the rejected `turns:` URL must be reported");
@@ -1913,13 +1913,13 @@ async fn turn_credentials_expose_crossdesk_aligned_ice_servers() {
         "warnings: {warnings:?}"
     );
 
-    // --- multiple ICE servers: one STUN group + one credentialed TURN group.
+    // --- 多个 ICE 服务器：一个 STUN 组 + 一个带凭据的 TURN 组。
     let options = ServerOptions {
         turn_urls: vec![
             "stun:stun.example.com:3478".to_string(),
             "turn:relay-a.example.com:3478?transport=udp".to_string(),
             "turn:relay-b.example.com:3478?transport=tcp".to_string(),
-            "turn:RELAY-A.example.com:3478?transport=udp".to_string(), // duplicate
+            "turn:RELAY-A.example.com:3478?transport=udp".to_string(), // 重复
         ],
         ..test_options()
     };

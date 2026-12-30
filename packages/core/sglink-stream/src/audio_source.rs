@@ -38,7 +38,7 @@ use crate::error::StreamError;
 pub trait AudioSource: Send {
     /// 取下一帧 PCM；`Ok(None)` 表示没有更多帧（会话停止取音频）。
     ///
-    /// # Errors
+    /// # 错误
     ///
     /// 音频源自身失败时返回 [`StreamError`]（例如 [`StreamError::Source`] /
     /// [`StreamError::Audio`]）。
@@ -98,7 +98,7 @@ impl SineToneSource {
     ///
     /// `frames == 0` 合法：音频源立即耗尽。
     ///
-    /// # Errors
+    /// # 错误
     ///
     /// 当前默认 `AudioConfig` 不会失败；错误只可能来自音频配置校验（保留以便
     /// 与 [`SineToneSource::with_config`] 一致的返回类型）。
@@ -109,7 +109,7 @@ impl SineToneSource {
     /// 按指定 [`AudioConfig`]（48 kHz、1/2 声道、5/10/20/40/60 ms）创建 `frames` 帧
     /// 440 Hz 测试音。
     ///
-    /// # Errors
+    /// # 错误
     ///
     /// `config` 非法（44.1 kHz / 3 声道 / 不支持的帧长）→ [`StreamError::Source`]。
     pub fn with_config(config: AudioConfig, frames: u32) -> Result<Self, StreamError> {
@@ -133,7 +133,7 @@ impl SineToneSource {
     /// - `frequency_hz` 必须在 `(0, sample_rate / 2)`（Nyquist）内；
     /// - `amplitude` 必须在 `(0, 1]` 内（相对 [`i16::MAX`]）。
     ///
-    /// # Errors
+    /// # 错误
     ///
     /// 帧格式 / 频率 / 振幅非法 → [`StreamError::Source`]。
     pub fn tone(

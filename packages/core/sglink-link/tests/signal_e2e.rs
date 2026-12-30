@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
-//! End-to-end tests for the `/ws` signaling client and the relay-token
-//! exchange against a real `sglink-server` listener on an ephemeral port.
+//! `/ws` 信令客户端与 relay-token 交换的端到端测试，
+//! 对接绑定在临时端口上的真实 `sglink-server` 监听。
 
 use std::net::SocketAddr;
 use std::time::Duration;
@@ -29,8 +29,8 @@ fn test_config(token_ttl: Duration, pair_timeout: Duration) -> ServerConfig {
 }
 
 async fn start_server() -> RunningServer {
-    // `start_with` keeps the v2 SQLite state in memory and ignores process-wide
-    // `SGLINK_*` environment variables, so tests stay hermetic.
+    // `start_with` 把 v2 SQLite 状态保留在内存中，并忽略进程级的
+    // `SGLINK_*` 环境变量，因此测试保持自洽（hermetic）。
     let options = ServerOptions {
         db_path: ":memory:".into(),
         ..ServerOptions::default()
@@ -65,13 +65,13 @@ async fn recv_message(connection: &mut RelayConnection, label: &str) -> Option<L
         .unwrap_or_else(|error| panic!("recv_message on {label} failed: {error}"))
 }
 
-/// A realistic H.264 Annex-B keyframe: SPS + PPS + IDR header followed by a
-/// 32 KiB payload with every byte value represented.
+/// 一个贴近真实的 H.264 Annex-B 关键帧：SPS + PPS + IDR 头，后面跟着
+/// 32 KiB、覆盖每个字节值的 payload。
 fn h264_media_packet() -> MediaPacket {
     let mut payload = vec![
         0x00, 0x00, 0x00, 0x01, 0x67, 0x64, 0x00, 0x1f, // SPS
         0x00, 0x00, 0x00, 0x01, 0x68, 0xee, 0x3c, 0x80, // PPS
-        0x00, 0x00, 0x00, 0x01, 0x65, // IDR slice header
+        0x00, 0x00, 0x00, 0x01, 0x65, // IDR 分片头
     ];
     payload.extend((0..32 * 1024).map(|index| (index % 251) as u8));
     MediaPacket {
@@ -124,7 +124,7 @@ async fn assert_media_and_input_flow(conn_a: &mut RelayConnection, conn_b: &mut 
 }
 
 // ---------------------------------------------------------------------------
-// Signaling: register / lookup / signal / unregister / close
+// 信令：register / lookup / signal / unregister / close
 // ---------------------------------------------------------------------------
 
 #[tokio::test]
@@ -132,8 +132,8 @@ async fn signal_register_lookup_and_bidirectional_forwarding() {
     let server = start_server().await;
     let addr = signal_addr(&server);
 
-    // Both endpoint spellings accepted: a full `ws://host:port/ws` URL and plain
-    // `host:port` (the client always opens `/ws` and strips an input `/ws`).
+    // 两种端点写法都接受：完整的 `ws://host:port/ws` URL 与纯 `host:port`
+    // （客户端总是打开 `/ws`，并去掉输入里的 `/ws`）。
     let mut alice = SignalClient::connect(format!("ws://{addr}/ws"))
         .await
         .expect("connect alice via a full ws://host:port/ws URL");
@@ -166,7 +166,7 @@ async fn signal_register_lookup_and_bidirectional_forwarding() {
         }
     );
 
-    // lookup an online device → typed result
+    // lookup 在线设备 → 类型化结果
     let found = alice.lookup("bob").await.expect("lookup bob");
     assert_eq!(
         found,
@@ -178,7 +178,7 @@ async fn signal_register_lookup_and_bidirectional_forwarding() {
     );
     assert!(found.is_online());
 
-    // A → B: arbitrary nested JSON data is forwarded verbatim with `from` set.
+    // A → B：任意嵌套 JSON 数据原样转发，`from` 为发送方。
     let offer = json!({"kind": "offer", "sdp": "v=0\r\n", "nested": {"seq": 7}});
     let ack = alice
         .send_signal("bob", offer.clone())
@@ -201,7 +201,7 @@ async fn signal_register_lookup_and_bidirectional_forwarding() {
         }
     );
 
-    // B → A: reverse direction with a different payload type.
+    // B → A：反方向，payload 类型不同。
     let answer = json!({"kind": "answer", "sdp": "v=0\r\n"});
     let ack = bob
         .send_signal("alice", answer.clone())
@@ -213,7 +213,7 @@ async fn signal_register_lookup_and_bidirectional_forwarding() {
     assert_eq!(forwarded.to, "alice");
     assert_eq!(forwarded.data, answer);
 
-    // No pending signal: the caller-facing timeout fires cleanly.
+    // 没有待处理信令：面向调用方的超时正常触发。
     let error = alice
         .recv_signal_timeout(Duration::from_millis(80))
         .await
@@ -229,8 +229,8 @@ async fn signal_register_lookup_and_bidirectional_forwarding() {
         "unexpected error: {error:?}"
     );
 
-    // unregister → ack, then lookup/signal report the device as gone and the
-    // now-unregistered connection can no longer send.
+    // unregister → ack；随后 lookup/signal 都报告设备已不在，
+    // 且这个已注销的连接不能再发送。
     let unregistered = alice.unregister().await.expect("unregister alice");
     assert_eq!(
         unregistered,
@@ -255,12 +255,12 @@ async fn signal_register_lookup_and_bidirectional_forwarding() {
         .expect_err("unregistered connection must not send");
     assert_eq!(error.signal_code(), Some("not_registered"), "{error:?}");
 
-    // The same connection can register again after unregistering.
+    // 同一连接可以在注销后再次注册。
     alice.register("alice").await.expect("re-register alice");
     assert!(alice.lookup("bob").await.expect("lookup bob").online);
 
-    // Local close is idempotent, blocks further sends and ends recv with None;
-    // the server drops the registration and the peer observes device_not_found.
+    // 本地关闭是幂等的，会阻止后续发送，并让 recv 以 None 结束；
+    // 服务端会去掉注册，对端观察到 device_not_found。
     alice.close().await.expect("close alice");
     assert!(alice.is_closed());
     assert!(!alice.is_connected());
@@ -297,7 +297,7 @@ async fn signal_errors_for_unregistered_offline_and_invalid_requests() {
     let mut alice = connect(addr).await;
     let mut bob = connect(addr).await;
 
-    // Before register: lookup is allowed, signal/unregister are not.
+    // register 之前：允许 lookup，不允许 signal/unregister。
     let error = alice
         .send_signal("bob", json!({"kind": "hello"}))
         .await
@@ -315,7 +315,7 @@ async fn signal_errors_for_unregistered_offline_and_invalid_requests() {
     assert_eq!(error.signal_code(), Some("device_not_found"), "{error:?}");
     assert_eq!(alice.registered_device(), None);
 
-    // Invalid device ids are rejected without changing the registration state.
+    // 无效设备 ID 会被拒绝，且不改变注册状态。
     for bad in ["", "has space", "x".repeat(129).as_str()] {
         let error = alice
             .register(bad)
@@ -329,7 +329,7 @@ async fn signal_errors_for_unregistered_offline_and_invalid_requests() {
     assert_eq!(ack.connections, 1);
     bob.register("bob").await.expect("register bob");
 
-    // Duplicate register on the same connection is idempotent.
+    // 同一连接重复 register 是幂等的。
     let ack = alice
         .register("alice")
         .await
@@ -346,8 +346,8 @@ async fn signal_errors_for_unregistered_offline_and_invalid_requests() {
         1
     );
 
-    // Signal targets: offline device → device_offline; malformed id →
-    // invalid_request.
+    // signal 目标：离线设备 → device_offline；格式错误的 ID →
+    // invalid_request。
     let error = alice
         .send_signal("ghost", json!({"kind": "x"}))
         .await
@@ -359,7 +359,7 @@ async fn signal_errors_for_unregistered_offline_and_invalid_requests() {
         .expect_err("invalid target id must fail");
     assert_eq!(error.signal_code(), Some("invalid_request"), "{error:?}");
 
-    // Unregistering another device id is rejected and leaves the registration.
+    // 注销另一个设备 ID 会被拒绝，且保持原注册不变。
     let error = alice
         .unregister_device("bob")
         .await
@@ -373,7 +373,7 @@ async fn signal_errors_for_unregistered_offline_and_invalid_requests() {
             .online
     );
 
-    // Registering a different id on the same connection moves the registration.
+    // 在同一连接上注册不同 ID 会迁移注册。
     let ack = bob
         .register("alice2")
         .await
@@ -395,14 +395,14 @@ async fn signal_errors_for_unregistered_offline_and_invalid_requests() {
         1
     );
 
-    // Signals are stamped with the connection's current device id.
+    // 信令会带上连接当前的设备 ID。
     bob.send_signal("alice", json!({"kind": "from-alice2"}))
         .await
         .expect("send as the switched device id");
     let signal = recv_signal(&mut alice, "alice").await;
     assert_eq!(signal.from, "alice2");
 
-    // Unregister by explicit matching device id.
+    // 用显式匹配的设备 ID 注销。
     let ack = bob
         .unregister_device("alice2")
         .await
@@ -454,7 +454,7 @@ async fn signal_fans_out_to_every_connection_of_a_device() {
         }
     );
 
-    // A signal to a multi-connection device is delivered to every connection.
+    // 发给多连接设备的信令会投递给它的每个连接。
     let ack = bob
         .send_signal("alice", json!({"n": 1}))
         .await
@@ -481,7 +481,7 @@ async fn signal_fans_out_to_every_connection_of_a_device() {
         );
     }
 
-    // Unregistering one connection keeps the device online with one left.
+    // 注销其中一个连接后，设备仍在线，还剩一个连接。
     alice_one.unregister().await.expect("unregister alice #1");
     assert_eq!(
         bob.lookup("alice").await.expect("lookup alice").connections,
@@ -495,7 +495,7 @@ async fn signal_fans_out_to_every_connection_of_a_device() {
     let signal = recv_signal(&mut alice_two, "alice connection #2").await;
     assert_eq!(signal.data, json!({"n": 2}));
 
-    // The unregistered connection must not receive the next signal.
+    // 已注销的连接不应再收到下一条信令。
     let error = alice_one
         .recv_signal_timeout(Duration::from_millis(120))
         .await
@@ -511,7 +511,7 @@ async fn signal_fans_out_to_every_connection_of_a_device() {
         "unexpected error: {error:?}"
     );
 
-    // The last connection unregisters → device offline.
+    // 最后一个连接注销 → 设备离线。
     alice_two.unregister().await.expect("unregister alice #2");
     let error = bob
         .lookup("alice")
@@ -526,7 +526,7 @@ async fn signal_fans_out_to_every_connection_of_a_device() {
 }
 
 // ---------------------------------------------------------------------------
-// Relay token over signaling → paired /relay → LinkMessage exchange
+// 经信令的 relay token → 配对 `/relay` → LinkMessage 交换
 // ---------------------------------------------------------------------------
 
 #[tokio::test]
@@ -542,8 +542,8 @@ async fn relay_token_signal_pairs_relay_and_exchanges_media_input() {
     let relay_a = RelayClient::from_addr(addr).with_device_id("alice");
     let relay_b = RelayClient::from_addr(addr);
 
-    // A requests the token (device_id is echoed) and sends the documented
-    // `{"type":"relay_token","token":...}` JSON as signal data.
+    // A 请求 token（device_id 会回显），并把文档中的
+    // `{"type":"relay_token","token":...}` JSON 作为 signal data 发送。
     let token = relay_a.request_token().await.expect("request relay token");
     assert_eq!(token.device_id.as_deref(), Some("alice"));
     let offer = RelayTokenOffer::from_token(&token);
@@ -558,7 +558,7 @@ async fn relay_token_signal_pairs_relay_and_exchanges_media_input() {
         .expect("signal the relay token to bob");
     assert_eq!(ack.delivered, 1);
 
-    // B receives the raw signal and parses the token out of `data`.
+    // B 收到原始信令，并从 `data` 中解析出 token。
     let signal = recv_signal(&mut bob, "bob").await;
     assert_eq!(signal.from, "alice");
     assert_eq!(signal.to, "bob");
@@ -573,7 +573,7 @@ async fn relay_token_signal_pairs_relay_and_exchanges_media_input() {
     assert_eq!(parsed.expires_in_secs, Some(TEST_TTL.as_secs()));
     assert_eq!(parsed.pair_timeout_secs, Some(TEST_PAIR_TIMEOUT.as_secs()));
 
-    // Both sides open /relay with the same single-use token.
+    // 双方用同一个一次性 token 打开 /relay。
     let mut conn_a = relay_a
         .connect_with_token(&parsed.token)
         .await
@@ -604,8 +604,8 @@ async fn relay_token_offer_and_accept_helpers_pair_and_exchange_media_input() {
     let relay_a = RelayClient::from_addr(addr).with_device_id("alice");
     let relay_b = RelayClient::from_addr(addr);
 
-    // Offer and accept run concurrently: A gets a token, signals it, and opens
-    // /relay; B waits for the offer and opens /relay with the same token.
+    // 提供与接受并发进行：A 取到 token、将它发出并打开 /relay；
+    // B 等 offer，然后用同一个 token 打开 /relay。
     let (offered, accepted) = tokio::join!(
         alice.offer_relay_token(&relay_a, "bob"),
         bob.accept_relay_token(&relay_b, "alice"),
@@ -621,7 +621,7 @@ async fn relay_token_offer_and_accept_helpers_pair_and_exchange_media_input() {
     assert_media_and_input_flow(&mut conn_a, &mut conn_b).await;
     close_and_drain(&mut conn_a, &mut conn_b).await;
 
-    // The signal channel itself is still usable after the relay exchange.
+    // relay 交换之后，信令通道本身仍然可用。
     alice
         .send_signal("bob", json!({"kind": "after-relay"}))
         .await
@@ -646,7 +646,7 @@ async fn pair_via_signal_auto_elects_offerer_and_preserves_other_signals() {
     let relay_a = RelayClient::from_addr(addr);
     let relay_b = RelayClient::from_addr(addr);
 
-    // `pair_via_signal` needs a registered device id and a distinct peer.
+    // `pair_via_signal` 需要已注册的设备 ID 和不同的对端。
     let mut unregistered = connect(addr).await;
     let error = pair_via_signal(&mut unregistered, &relay_a, "alice")
         .await
@@ -663,14 +663,14 @@ async fn pair_via_signal_auto_elects_offerer_and_preserves_other_signals() {
         "unexpected error: {error:?}"
     );
 
-    // Send an ordinary signal before pairing: the accept side must not lose it.
+    // 配对之前发送一条普通信令：接受方不能把它弄丢。
     let chat = json!({"kind": "chat", "text": "hello before token"});
     alice
         .send_signal("bob", chat.clone())
         .await
         .expect("chat signal before pairing");
 
-    // "alice" < "bob" → alice offers (requests + signals the token), bob accepts.
+    // "alice" < "bob" → alice 提供（请求并发出 token），bob 接受。
     let (offered, accepted) = tokio::join!(
         pair_via_signal(&mut alice, &relay_a, "bob"),
         pair_via_signal(&mut bob, &relay_b, "alice"),
@@ -678,8 +678,8 @@ async fn pair_via_signal_auto_elects_offerer_and_preserves_other_signals() {
     let mut conn_a = offered.expect("alice (offerer) pairs");
     let mut conn_b = accepted.expect("bob (acceptor) pairs");
 
-    // The chat signal skipped while waiting for the relay-token offer is still
-    // queued on bob's client.
+    // 在等待 relay-token offer 期间被跳过的聊天信令，
+    // 仍排在 bob 客户端里。
     let preserved = recv_signal(&mut bob, "bob").await;
     assert_eq!(
         preserved,
@@ -728,7 +728,7 @@ async fn accept_relay_token_times_out_without_an_offer() {
     );
     assert!(started.elapsed() >= Duration::from_millis(150));
 
-    // The timed-out wait does not wedge the signaling client.
+    // 超时的等待不会卡死信令客户端。
     assert!(
         bob.lookup("bob")
             .await
@@ -736,7 +736,7 @@ async fn accept_relay_token_times_out_without_an_offer() {
             .online
     );
 
-    // Offering to an offline peer fails fast with the server's device_offline.
+    // 向离线对端提供会快速失败，返回服务端的 device_offline。
     let error = bob
         .offer_relay_token(&relay_b, "ghost")
         .await
@@ -749,7 +749,7 @@ async fn accept_relay_token_times_out_without_an_offer() {
 }
 
 // ---------------------------------------------------------------------------
-// Connection errors, endpoint parsing, heartbeat
+// 连接错误、端点解析、心跳
 // ---------------------------------------------------------------------------
 
 #[tokio::test]
@@ -783,7 +783,7 @@ async fn connect_reports_unreachable_server_and_validates_endpoint() {
         assert!(SignalClient::new(bad).is_err(), "{bad:?} must be rejected");
     }
 
-    // A port that was just closed: TCP connect is refused immediately.
+    // 刚刚关闭的端口：TCP 连接会立即被拒绝。
     let closed_addr = {
         let listener = tokio::net::TcpListener::bind("127.0.0.1:0")
             .await
@@ -800,7 +800,7 @@ async fn connect_reports_unreachable_server_and_validates_endpoint() {
         "unexpected error: {error:?}"
     );
 
-    // A listener that never accepts: the client-side connect timeout fires.
+    // 从不 accept 的监听器：客户端连接超时会触发。
     let silent = tokio::net::TcpListener::bind("127.0.0.1:0")
         .await
         .expect("bind silent listener");
@@ -840,7 +840,7 @@ async fn heartbeat_and_ping_keep_idle_signaling_usable() {
     alice.register("alice").await.expect("register alice");
     bob.register("bob").await.expect("register bob");
 
-    // Let several heartbeat Pings go out while the connection is idle.
+    // 在连接空闲期间让几次心跳 Ping 发出去。
     tokio::time::sleep(Duration::from_millis(90)).await;
     alice
         .ping()

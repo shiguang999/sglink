@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: MPL-2.0
-//! Golden wire vectors: the encoders must reproduce `docs/dev/protocol/golden/v0.json`.
-//! Other implementations (Dart/TS/ArkTS) test against the same file.
+//! 黄金线格式向量：编码器必须复现 `docs/dev/protocol/golden/v0.json`。
+//! 其它实现（Dart/TS/ArkTS）也针对同一个文件做测试。
 
 use std::fs;
 

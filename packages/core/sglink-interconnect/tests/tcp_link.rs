@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
-//! End-to-end interconnect channel over a real TCP socket (no mocks).
+//! 经真实 TCP socket 的 interconnect 通道端到端测试（无 mock）。
 
 use std::net::{TcpListener, TcpStream};
 use std::thread;
@@ -29,7 +29,7 @@ fn tcp_handshake_and_event_exchange() {
         let (mut stream, _) = listener.accept().expect("accept");
         let link = Link::handshake_responder(&mut stream, &phone_hello()).expect("phone handshake");
         assert_eq!(link.peer_role, LinkRole::Pc);
-        // Receive a clipboard text and a file offer from the PC.
+        // 从 PC 接收一条剪贴板文本和一个文件提供。
         let mut seen = Vec::new();
         while seen.len() < 2 {
             match read_message(&mut stream).expect("read") {
@@ -40,7 +40,7 @@ fn tcp_handshake_and_event_exchange() {
         }
         assert!(matches!(seen[0], InterconnectEvent::ClipboardText(_)));
         assert!(matches!(seen[1], InterconnectEvent::FileOffer(_)));
-        // Reply with phone-only events (battery + notification).
+        // 用手机侧事件（电量 + 通知）回复。
         write_message(
             &mut stream,
             &LinkMessage::Event(InterconnectEvent::Battery {

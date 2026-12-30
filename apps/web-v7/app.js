@@ -1,64 +1,64 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
-// SgLink Web client (9589): pure static, no build step, no external resources.
+// SgLink Web 客户端（9589）：纯静态，无需构建步骤，不依赖外部资源。
 //
-// What this page does
+// 本页面的功能
 // -------------------
-// 1. Registers the browser as a device on the 9585 signaling WebSocket
-//    (`{"type":"register","device_id":...}`; no account needed).
-// 2. Optionally logs in against the 9585 account/device API (Bearer token, kept
-//    only in memory) to list the user's devices.
-// 3. Connects to a peer by device id using the same protocol as sglink-flow:
-//      * the side that clicks 「连接」 is the initiator and always the offerer
-//        (L2 and L4). The answerer path is only used when an rtc_offer that
-//        arrived while idle was stashed (pendingOffers) — the peer that sent
-//        that offer is the initiator (matches forced-offerer peers such as
-//        sglink-ui's connect_peer_as_offerer / the web_host_stream example);
-//      * non-trickle SDP (candidates are embedded in the SDP; no trickle);
-//      * `rtc_offer` / `rtc_answer` are carried inside
-//        `signal.data` via `{"type":"signal","to":...,"data":{...}}`;
-//      * L2 (P2P) payloads are exactly `{type, sdp}` (no `level`);
-//      * L4 (TURN relay) payloads add `"level":"turn"` and use
-//        `iceTransportPolicy: "relay"` + temporary credentials from
-//        `POST /api/turn-credentials`;
-//      * the DataChannel label is `sglink`.
-// 4. Shows text / binary transport frames and sends text (and an 8-byte
-//    binary sample) over the open transport.
+// 1. 在 9585 信令 WebSocket 上把浏览器注册为一台设备
+//    (`{"type":"register","device_id":...}`；无需账号)。
+// 2. 可选：登录 9585 的账号/设备 API（Bearer token 仅保存在
+//    内存中），列出用户的设备。
+// 3. 使用与 sglink-flow 相同的协议，按设备 id 连接对端：
+//      * 点击「连接」的一方是发起方，始终作为 offerer
+//        （L2 与 L4）。只有闲置期间到达并暂存的 rtc_offer 才会走
+//        answerer 路径（pendingOffers）——发送该 offer 的对端才是发起方
+//        （与强制由 offerer 发起的对端一致，例如
+//        sglink-ui 的 connect_peer_as_offerer / web_host_stream 示例）；
+//      * 非 trickle SDP（候选地址内嵌在 SDP 中；不做 trickle）；
+//      * `rtc_offer` / `rtc_answer` 放在
+//        `signal.data` 中，经 `{"type":"signal","to":...,"data":{...}}` 传递；
+//      * L2（P2P）载荷就是 `{type, sdp}`（不含 `level`）；
+//      * L4（TURN 中继）载荷额外带 `"level":"turn"`，并使用
+//        `iceTransportPolicy: "relay"` + 来自
+//        `POST /api/turn-credentials` 的临时凭据；
+//      * DataChannel 的标签是 `sglink`。
+// 4. 显示文本 / 二进制传输帧，并在已打开的传输通道上发送文本
+//    （以及 8 字节二进制样例）。
 //
-// Transport fallback (WP9c / WP20b): L2 P2P (WebRTC DataChannel) → L3
-// self-hosted relay → L4 TURN (WebRTC with relay-only ICE). `?l3=1` (or the
-// 「强制走 TCP 中继」 checkbox) skips L2 and goes straight to L3.
+// 传输回落（WP9c / WP20b）：L2 P2P（WebRTC DataChannel）→ L3
+// 自建中继 → L4 TURN（仅中继 ICE 的 WebRTC）。`?l3=1`（或
+// 「强制走 TCP 中继」复选框）会跳过 L2，直接走 L3。
 //
-// L3 has two carriers (`?l3=legacy` / `?l3=mxpyrd` pin one):
-//   * mxpyrd (default): `WebSocket /mxpyrd` carries the native mxpyrd byte
-//     stream (`4-byte BE length + JSON` handshake frames, then
-//     `tag || u32 BE length || payload` on the relay pipe). The room key is
-//     `sha256("mxpyrd-room-v1\0sglink\0" + token)` hex; the token comes from
-//     `POST /api/relay-token` or, when that endpoint is gone
-//     (`--legacy-relay off` → 404/405/410), from 32 locally random bytes.
-//   * legacy: `POST /api/relay-token` → `relay_token` signal → `WebSocket
-//     /relay?token=…`. Kept as the automatic fallback when mxpyrd cannot pair
-//     within MXPYRD_PAIR_WAIT_MS, and forced by `?l3=legacy`.
+// L3 有两种载体（`?l3=legacy` / `?l3=mxpyrd` 可指定其一）：
+//   * mxpyrd（默认）：`WebSocket /mxpyrd` 承载原生 mxpyrd 字节
+//     流（握手帧为 `4-byte BE length + JSON`，随后
+//     中继管道上为 `tag || u32 BE length || payload`）。房间密钥为
+//     `sha256("mxpyrd-room-v1\0sglink\0" + token)` 的十六进制；token 来自
+//     `POST /api/relay-token`，当该端点已不存在
+//     （`--legacy-relay off` → 404/405/410）时，则来自 32 字节本地随机数。
+//   * legacy：`POST /api/relay-token` → `relay_token` 信令 → `WebSocket
+//     /relay?token=…`。当 mxpyrd 在 MXPYRD_PAIR_WAIT_MS 内无法配对时
+//     自动回落到它，也可用 `?l3=legacy` 强制指定。
 //
-// The browser has no L1 (9587 LanDirect); the shared ICE attempt covers the
-// host/srflx candidates (L1-ish) as part of L2.
+// 浏览器没有 L1（9587 LanDirect）；共用的 ICE 尝试把
+// host/srflx 候选（近似 L1）作为 L2 的一部分覆盖。
 //
-// L3 framing mirrors sglink-flow: `0x01` = UTF-8 text, `0x02` = binary. The
-// legacy `/relay` WebSocket uses one message per `tag || payload` frame; the
-// mxpyrd pipe has no message boundaries, so the same `tag || payload` bytes are
-// prefixed with a `u32 BE` length there (`sendTransportBinary` /
-// `sendTransportText` add it, `attachMxpyrdSocket` strips it) and then decoded by
-// the shared `handleRelayBinary`. The DataChannel path is untagged.
+// L3 组帧与 sglink-flow 一致：`0x01` = UTF-8 文本，`0x02` = 二进制。
+// legacy `/relay` WebSocket 每帧一条消息，内容为 `tag || payload`；
+// mxpyrd 管道没有消息边界，因此同样的 `tag || payload` 字节在
+// 那里会加上 `u32 BE` 长度前缀（`sendTransportBinary` /
+// `sendTransportText` 负责加，`attachMxpyrdSocket` 负责拆），再由
+// 共用的 `handleRelayBinary` 解码。DataChannel 路径不加 tag。
 
 (() => {
   'use strict';
 
   // -------------------------------------------------------------------------
-  // Constants
+  // 常量
   // -------------------------------------------------------------------------
 
   const API_PORT = 9585;
   const STUN_PORT = 9585;
-  // 32 characters, no I, O, 0, 1 -> 9 chars = 32^9 possibilities; `& 31` is unbiased.
+  // 32 个字符，不含 I、O、0、1 -> 9 位 = 32^9 种可能性；`& 31` 是无偏的。
   const ID_ALPHABET = 'ABCDEFGHJKLMNPQRSTUVWXYZ23456789';
   const ID_LENGTH = 9;
   const STORAGE_KEY = 'sglink.web-v7.device-id';
@@ -69,38 +69,38 @@
   const DC_OPEN_TIMEOUT_MS = 15000;
   const TURN_CREDS_TIMEOUT_MS = 8000;
   const RELAY_TOKEN_TIMEOUT_MS = 8000;
-  // Extra time on top of the server's pair_timeout_secs before we stop waiting
-  // for the first relay frame and treat the (already open) /relay WS as paired.
+  // 在服务器 pair_timeout_secs 基础上额外等待的时间；超过后就不再等
+  // 首条中继帧，并把（已打开的）/relay WS 视为已配对。
   const RELAY_PAIR_SLACK_MS = 2000;
   const RELAY_PAIR_TIMEOUT_FALLBACK_SECS = 15;
-  // sglink-flow `Connection::Relay` framing tags (packages/core/sglink-flow/src/connection.rs).
+  // sglink-flow `Connection::Relay` 的组帧 tag（packages/core/sglink-flow/src/connection.rs）。
   const RELAY_TEXT_TAG = 0x01;
   const RELAY_BYTES_TAG = 0x02;
 
-  // L3 carrier choice: `?l3=legacy` / `?l3=mxpyrd` pin it; the default prefers
-  // mxpyrd and falls back to the legacy `/relay` WebSocket.
+  // L3 载体选择：`?l3=legacy` / `?l3=mxpyrd` 指定其一；默认优先
+  // mxpyrd，失败时回落到 legacy `/relay` WebSocket。
   const L3_CARRIER_AUTO = 'auto';
   const L3_CARRIER_MXPYRD = 'mxpyrd';
   const L3_CARRIER_LEGACY = 'legacy';
 
-  // mxpyrd native frames over `GET /mxpyrd`
-  // (packages/domain/sglink-server/src/mxpyrd_ws.rs +
-  // packages/core/sglink-relay/src/protocol.rs). One WS binary message is an
-  // arbitrary slice of the byte stream that normally runs on raw 9585/TCP:
-  //   handshake: `u32 BE length || JSON`                 (`connect`/`paired`/…)
-  //   relay pipe: `tag(1) || u32 BE length || payload`    (0x01 text / 0x02 bytes)
+  // 经 `GET /mxpyrd` 传输的 mxpyrd 原生帧
+  // （packages/domain/sglink-server/src/mxpyrd_ws.rs +
+  // packages/core/sglink-relay/src/protocol.rs）。一条 WS 二进制消息是
+  // 通常跑在裸 9585/TCP 上的字节流的任意一片：
+  //   握手：`u32 BE length || JSON`                 （`connect`/`paired`/…）
+  //   中继管道：`tag(1) || u32 BE length || payload`    （0x01 文本 / 0x02 字节）
   const MXPYRD_PATH = '/mxpyrd';
   const MXPYRD_ROOM = 'sglink';
   const MXPYRD_ROOM_PREFIX = 'mxpyrd-room-v1\u0000';
   const MXPYRD_VERSION = 2;
   const MXPYRD_VIEWER_MODE = 'relay';
-  // protocol::MAX_FRAME (64 KiB) for handshake frames.
+  // 握手帧用的 protocol::MAX_FRAME（64 KiB）。
   const MXPYRD_MAX_CONTROL_FRAME = 64 * 1024;
-  // sglink_flow::mxpyrd::MXPYRD_MAX_MESSAGE (16 MiB) for relay-pipe messages.
+  // 中继管道消息用的 sglink_flow::mxpyrd::MXPYRD_MAX_MESSAGE（16 MiB）。
   const MXPYRD_MAX_MESSAGE = 16 * 1024 * 1024;
-  // How long to wait for `paired` before falling back to the legacy /relay path.
+  // 等待 `paired` 多久后回落到 legacy /relay 路径。
   const MXPYRD_PAIR_WAIT_MS = 5000;
-  // Retry interval after the server answers `error: offline` (host not yet in).
+  // 服务器返回 `error: offline`（host 尚未接入）后的重试间隔。
   const MXPYRD_RETRY_MS = 200;
   const MXPYRD_RELAY_ACK_WAIT_MS = 5000;
   const PENDING_OFFER_TTL_MS = 60000;
@@ -108,15 +108,15 @@
   const LOG_LIMIT = 300;
   const BINARY_SAMPLE = [0x00, 0x01, 0x02, 0x03, 0x04, 0x05, 0x06, 0x07];
 
-  // WebCodecs H.264 decoder probe order. The codec string is normally derived
-  // from the SPS in the first keyframe (`avc1.PPCCLL`); these are fallbacks.
+  // WebCodecs H.264 解码器的探测顺序。codec 字符串通常由
+  // 首个关键帧的 SPS 推导（`avc1.PPCCLL`）；这些都是回退值。
   const VIDEO_FALLBACK_CODECS = ['avc1.64001f', 'avc1.4d401f', 'avc1.42001f'];
   const VIDEO_MAX_PENDING = 90;
   const SWIPE_MIN_NORMALIZED = 0.02;
 
-  // Android `KeyEvent.KEYCODE_*` values understood by `sglink-input`'s mapping
-  // table (packages/core/sglink-input/src/mapping.rs). Printable keys are sent as
-  // `InputEvent::Text` on keydown instead of Key.
+  // `sglink-input` 映射表（packages/core/sglink-input/src/mapping.rs）
+  // 认得的 Android `KeyEvent.KEYCODE_*` 值。可打印按键在 keydown 时
+  // 以 `InputEvent::Text` 发送，而不是 Key。
   const ANDROID_KEYCODES = {
     Enter: 66,
     Backspace: 67,
@@ -151,7 +151,7 @@
   };
 
   // -------------------------------------------------------------------------
-  // DOM handles (the script is deferred, so the DOM is parsed before this runs)
+  // DOM 引用（脚本是 deferred 的，所以执行到这里时 DOM 已解析完毕）
   // -------------------------------------------------------------------------
 
   const $ = (id) => document.getElementById(id);
@@ -229,7 +229,7 @@
     btnSendRemoteText: $('btn-send-remote-text'),
     forceL3: $('force-l3'),
 
-    // --- redesign v1: views, overlays and the floating control panel ---
+    // --- 改版 v1：视图、浮层与悬浮控制面板 ---
     connectionView: $('connection-view'),
     sessionView: $('session'),
     sessionPeerId: $('session-peer-id'),
@@ -298,7 +298,7 @@
   };
 
   // -------------------------------------------------------------------------
-  // State
+  // 状态
   // -------------------------------------------------------------------------
 
   const state = {
@@ -308,13 +308,13 @@
     stunUrl: '',
     relayBase: '',
     apiHost: '',
-    // `?l3=1` (or the UI checkbox) skips L2 and goes straight to L3.
+    // `?l3=1`（或界面复选框）跳过 L2，直接走 L3。
     forceRelay: false,
-    // L3 carrier: `auto` (mxpyrd first, then the legacy `/relay` fallback),
-    // `mxpyrd` and `legacy` are pinned by `?l3=` / `?l3proto=`.
+    // L3 载体：`auto`（先 mxpyrd，再回落到 legacy `/relay`），
+    // `mxpyrd` 与 `legacy` 由 `?l3=` / `?l3proto=` 指定。
     l3Carrier: 'auto',
 
-    // Signaling socket + in-flight request FIFO + bridge to the RTC engine.
+    // 信令 socket + 在途请求 FIFO + 通往 RTC 引擎的桥接。
     ws: null,
     wsReady: null,
     wsRegisteredId: null,
@@ -324,7 +324,7 @@
     rtcInbox: [],
     rtcWaiters: [],
 
-    // Connection UI / engine.
+    // 连接界面 / 引擎。
     connecting: false,
     connectingTarget: null,
     activeAttempt: null,
@@ -334,7 +334,7 @@
     connNote: '',
     identityError: '',
 
-    // Account (token stays in memory only) + device list.
+    // 账号（token 仅保存在内存中）+ 设备列表。
     auth: {
       token: null,
       user: null,
@@ -342,7 +342,7 @@
       busy: false,
     },
 
-    // Redesign v1 UI-only state (none of this changes the wire protocol).
+    // 改版 v1 的纯 UI 状态（不影响任何线路协议）。
     viewOnly: false,
     lastViewOnlyNotice: 0,
     panelPage: 'main',
@@ -354,15 +354,15 @@
     toastTimer: null,
   };
 
-  // Offers received while completely idle are held briefly so the user can
-  // answer them by clicking "连接 <from>". They are never auto-accepted, and
-  // only a held (fresh) offer makes the page answerer — otherwise 「连接」
-  // always sends its own rtc_offer (initiator = offerer, independent of
-  // device_id order). Map<from, {from, kind, level, sdp, receivedAt}>
+  // 完全空闲时收到的 offer 会短暂保留，让用户可以
+  // 点击 "连接 <from>" 来应答它们。它们绝不会被自动接受，并且
+  // 只有保留的（新鲜的）offer 才会让本页成为 answerer——否则「连接」
+  // 始终发送自己的 rtc_offer（发起方 = offerer，与
+  // device_id 顺序无关）。Map<from, {from, kind, level, sdp, receivedAt}>
   const pendingOffers = new Map();
 
   // -------------------------------------------------------------------------
-  // Small utilities
+  // 小工具函数
   // -------------------------------------------------------------------------
 
   function describeError(error) {
@@ -416,7 +416,7 @@
     try {
       localStorage.setItem(STORAGE_KEY, id);
     } catch (_) {
-      // localStorage can be unavailable (private mode / file://): memory only.
+      // localStorage 可能不可用（隐私模式 / file://）：仅保存在内存中。
     }
   }
 
@@ -425,20 +425,20 @@
       const stored = localStorage.getItem(STORAGE_KEY);
       if (stored && !validateDeviceId(stored)) return stored;
     } catch (_) {
-      // ignore
+      // 忽略
     }
     const fresh = generateDeviceId();
     persistDeviceId(fresh);
     return fresh;
   }
 
-  /** Human label for one L3 carrier (`mxpyrd` vs the legacy `/relay` WS). */
+  /** 某个 L3 载体的可读标签（`mxpyrd` vs legacy `/relay` WS）。 */
   function l3CarrierLabel(carrier) {
     if (carrier === L3_CARRIER_LEGACY) return 'L3 中继（旧 WS /relay）';
     return 'L3 中继（mxpyrd/WS）';
   }
 
-  /** Path label (`/mxpyrd` vs `/relay`) of the L3 carrier in use. */
+  /** 正在使用的 L3 载体的路径标签（`/mxpyrd` vs `/relay`）。 */
   function l3PathLabel(ctx) {
     return ctx && ctx.relayProto === L3_CARRIER_MXPYRD ? MXPYRD_PATH : '/relay';
   }
@@ -477,14 +477,14 @@
     return out;
   }
 
-  /** Lowercase hex without separators (mxpyrd room keys / locally minted tokens). */
+  /** 小写十六进制，无分隔符（mxpyrd 房间密钥 / 本地生成的 token）。 */
   function bytesToHex(bytes) {
     let out = '';
     for (let i = 0; i < bytes.length; i += 1) out += bytes[i].toString(16).padStart(2, '0');
     return out;
   }
 
-  /** Concatenate two byte arrays (mxpyrd reassembly buffers). */
+  /** 拼接两个字节数组（mxpyrd 重组缓冲区）。 */
   function concatBytes(left, right) {
     if (!left || left.length === 0) return right || new Uint8Array(0);
     if (!right || right.length === 0) return left;
@@ -519,7 +519,7 @@
   }
 
   // -------------------------------------------------------------------------
-  // Endpoint derivation: same host, 9585 by default; `?server=host:port` override
+  // 端点推导：同一 host，默认 9585；可用 `?server=host:port` 覆盖
   // -------------------------------------------------------------------------
 
   function detectEndpoints() {
@@ -543,7 +543,7 @@
         }
         secure = parsed.protocol === 'https:' || parsed.protocol === 'wss:';
       } catch (_) {
-        // Malformed override: ignore it and fall back to the default derivation.
+        // 覆盖值格式错误：忽略它，回落到默认推导。
       }
     }
 
@@ -562,8 +562,8 @@
 
     const l3Param = (params.get('l3') || '').trim().toLowerCase();
     state.forceRelay = l3Param === '1' || l3Param === 'true' || l3Param === 'yes' || l3Param === 'on';
-    // `?l3=legacy` / `?l3=mxpyrd` pin the L3 carrier; `?l3proto=` is the
-    // explicit form (it can be combined with `?l3=1` to also skip L2).
+    // `?l3=legacy` / `?l3=mxpyrd` 指定 L3 载体；`?l3proto=` 是
+    // 显式写法（可与 `?l3=1` 组合以同时跳过 L2）。
     const l3ProtoParam = (params.get('l3proto') || '').trim().toLowerCase();
     if (l3Param === L3_CARRIER_LEGACY || l3Param === L3_CARRIER_MXPYRD) {
       state.l3Carrier = l3Param;
@@ -574,7 +574,7 @@
     }
   }
 
-  /** Turn URLs from the server may omit the host (default `turn:9585?...`, the TURN control port). */
+  /** 服务器返回的 Turn URL 可能省略 host（默认 `turn:9585?...`，即 TURN 控制端口）。 */
   function resolveTurnUrl(raw, host) {
     const value = String(raw == null ? '' : raw).trim();
     if (!value) return '';
@@ -594,7 +594,7 @@
   }
 
   // -------------------------------------------------------------------------
-  // Message log
+  // 消息日志
   // -------------------------------------------------------------------------
 
   function addLog(kind, text) {
@@ -630,7 +630,7 @@
   }
 
   // -------------------------------------------------------------------------
-  // Identity / signaling UI
+  // 身份 / 信令 UI
   // -------------------------------------------------------------------------
 
   function setAuthStatus(text, kind) {
@@ -716,7 +716,7 @@
   }
 
   // -------------------------------------------------------------------------
-  // Signaling WebSocket client
+  // 信令 WebSocket 客户端
   // -------------------------------------------------------------------------
 
   let registerChain = Promise.resolve();
@@ -756,8 +756,8 @@
         { once: true },
       );
     });
-    // The rejection is consumed by callers; this guard only prevents an
-    // unhandled-rejection console error if nobody awaits the ready promise.
+    // 调用方会消费该 rejection；这个守卫只是防止无人 await ready 的 promise 时
+    // 出现 unhandled-rejection 控制台报错。
     state.wsReady.catch(() => {});
 
     socket.addEventListener('message', (event) => onWsMessage(event));
@@ -785,7 +785,7 @@
       state.identityError = '信令连接已断开';
       addLog('system', '信令连接已断开');
       if (state.connecting) {
-        // In-flight negotiation cannot continue without signaling: abort it.
+        // 没有信令，在途协商无法继续：中止它。
         state.runToken += 1;
         state.connecting = false;
         state.connectingTarget = null;
@@ -808,7 +808,7 @@
     renderConn();
   }
 
-  /** Serialize register requests on the single socket (server replies are FIFO). */
+  /** 在单一 socket 上串行化 register 请求（服务器回复按 FIFO 顺序）。 */
   function ensureSignaling(deviceId) {
     const task = registerChain.then(
       () => doEnsureSignaling(deviceId),
@@ -850,9 +850,9 @@
   }
 
   /**
-   * Send one request frame and resolve with the server's single reply.
-   * sglink-server sends exactly one reply per client frame, in order; incoming
-   * `signal` frames are asynchronous and never consume a reply slot.
+   * 发送一个请求帧，并用服务器的单条回复 resolve。
+   * sglink-server 对每个客户端帧按顺序恰好回复一次；入站的
+   * `signal` 帧是异步的，从不占用回复槽位。
    */
   function wsRequest(payload, timeoutMs) {
     const limit = timeoutMs || REQUEST_TIMEOUT_MS;
@@ -910,9 +910,9 @@
   }
 
   function handleReply(message) {
-    // Strict FIFO: every client frame gets exactly one reply in order. A reply
-    // arriving for an already-timed-out request is dropped (its timer already
-    // rejected the caller) and must not be matched to a later request.
+    // 严格 FIFO：每个客户端帧按顺序恰好得到一条回复。属于已超时请求的
+    // 回复会被丢弃（它的定时器已经 reject 了调用方），绝不能匹配到
+    // 之后的请求。
     const entry = state.pendingReplies.shift();
     if (!entry) {
       addLog('system', `收到没有对应请求的信令回复（type=${String(message.type)}）。`);
@@ -931,7 +931,7 @@
   }
 
   // -------------------------------------------------------------------------
-  // RTC signal routing (only the target peer may drive the current attempt)
+  // RTC 信令路由（只有目标对端才能驱动当前尝试）
   // -------------------------------------------------------------------------
 
   function prunePendingOffers() {
@@ -1000,15 +1000,15 @@
     const target = ctx ? ctx.peerId : state.connectingTarget;
 
     if (state.connecting && from === target) {
-      // The current attempt's target: hand to the waiter (or queue for it).
+      // 当前尝试的目标：交给等待者（或为它排队）。
       deliverRtcSignal(signal);
       return;
     }
 
     if (!ctx && !state.connecting && kind === 'rtc_offer') {
-      // Idle: remember a solicited offer so clicking "连接 <from>" can answer it.
-      // Never auto-accept; expires after 60 s; a fresh held offer is the only
-      // case where clicking 「连接」 answers as answerer instead of offering.
+      // 空闲：记住主动送来的 offer，以便点击 "连接 <from>" 时可以应答它。
+      // 绝不自动接受；60 秒后过期；只有新鲜的暂存 offer 才会让点击「连接」
+      // 时作为 answerer 应答，而不是主动发起 offer。
       pendingOffers.set(from, { ...signal, receivedAt: Date.now() });
       prunePendingOffers();
       addLog(
@@ -1044,8 +1044,8 @@
   }
 
   function waitForRtcSignal(ctx, kind, level, timeoutMs) {
-    // L2 has no `level` key (null here); callers historically passed `undefined`
-    // for that case. Normalise so `null` from the wire matches `undefined` here.
+    // L2 没有 `level` 键（这里是 null）；调用方历史上对这种情形传 `undefined`。
+    // 统一归一化，让来自线路的 `null` 匹配这里的 `undefined`。
     const wantedLevel = level == null ? null : level;
     const inboxIndex = state.rtcInbox.findIndex(
       (signal) =>
@@ -1090,18 +1090,18 @@
     try {
       ctx.rejectAbort(error instanceof Error ? error : new Error(String(error)));
     } catch (_) {
-      // rejectAbort never throws in practice; keep cleanup safe.
+      // rejectAbort 实际上从不抛错；保持清理路径安全。
     }
   }
 
   // -------------------------------------------------------------------------
-  // WebRTC attempt (shared by L2 P2P and L4 TURN)
+  // WebRTC 尝试（L2 P2P 与 L4 TURN 共用）
   // -------------------------------------------------------------------------
 
   function attachPcEvents(ctx, pc) {
     pc.onicecandidate = () => {
-      // Non-trickle on purpose: candidates are embedded in localDescription and
-      // sent with the offer/answer, matching sglink-flow / sglink-rtc.
+      // 刻意不做 trickle：候选地址内嵌在 localDescription 中并
+      // 随 offer/answer 一起发送，与 sglink-flow / sglink-rtc 一致。
     };
     pc.onicegatheringstatechange = () => {
       if (!ctx.closing) renderConn();
@@ -1137,7 +1137,7 @@
     try {
       dc.binaryType = 'arraybuffer';
     } catch (_) {
-      // ignore: default Blob is handled in handleIncomingData too.
+      // 忽略：默认的 Blob 在 handleIncomingData 中也会处理。
     }
     dc.onopen = () => {
       if (ctx.closing || state.activeAttempt !== ctx) return;
@@ -1205,8 +1205,8 @@
       clearTimeout(ctx.relayGraceTimer);
       ctx.relayGraceTimer = null;
     }
-    // mxpyrd link first: it rejects pending control-frame waiters and closes the
-    // socket (then `ctx.relay` is already null for the legacy cleanup below).
+    // 先处理 mxpyrd 链路：它会 reject 等待中的控制帧 waiter 并关闭
+    // socket（随后 `ctx.relay` 已为 null，供下方 legacy 清理使用）。
     const mxpyrdLink = ctx.mxpyrdLink;
     ctx.mxpyrdLink = null;
     if (mxpyrdLink) mxpyrdLink.dispose('会话已结束');
@@ -1220,7 +1220,7 @@
       try {
         dc.close();
       } catch (_) {
-        // ignore
+        // 忽略
       }
     }
     const relay = ctx.relay;
@@ -1233,7 +1233,7 @@
       try {
         relay.close();
       } catch (_) {
-        // ignore
+        // 忽略
       }
     }
     const pc = ctx.pc;
@@ -1247,15 +1247,15 @@
       try {
         pc.close();
       } catch (_) {
-        // ignore
+        // 忽略
       }
     }
-    // The session is gone (disconnect / endSession / failed attempt): stop the
-    // WebCodecs decoder and return the video panel to its placeholder state.
+    // 会话已结束（disconnect / endSession / 尝试失败）：停止
+    // WebCodecs 解码器，并把视频面板恢复为占位状态。
     resetVideo();
   }
 
-  /** One ICE attempt (L2 or L4) from SDP exchange through DataChannel open. */
+  /** 一次 ICE 尝试（L2 或 L4），从 SDP 交换直到 DataChannel 打开。 */
   async function performRtcAttempt(target, level, rtcConfiguration, roleOverride) {
     // 「连接」的发起方总是 offerer（L2/L4 同一套 rtc_offer/rtc_answer）。
     // answerer 只用于应答闲置时暂存的 rtc_offer（那说明对方才是发起方）。
@@ -1382,10 +1382,10 @@
   }
 
   // -------------------------------------------------------------------------
-  // Transport abstraction: DataChannel (L2/L4) vs relay WebSocket (L3)
+  // 传输抽象：DataChannel（L2/L4）vs 中继 WebSocket（L3）
   // -------------------------------------------------------------------------
 
-  /** True when the current session may send: DataChannel open, or the L3 socket open. */
+  /** 当前会话是否允许发送：DataChannel 已打开，或 L3 socket 已打开。 */
   function transportReady(ctx) {
     if (!ctx || ctx.state !== 'connected') return false;
     if (ctx.transport === 'relay') {
@@ -1394,7 +1394,7 @@
     return Boolean(ctx.dc && ctx.dc.readyState === 'open');
   }
 
-  /** Human-readable WebSocket.readyState (0..3) for the UI. */
+  /** 供 UI 显示的可读 WebSocket.readyState（0..3）。 */
   function socketStateLabel(socket) {
     if (!socket) return '—';
     switch (socket.readyState) {
@@ -1412,10 +1412,10 @@
   }
 
   /**
-   * Send one already-framed binary payload (`encodeLinkFrame` output) on the
-   * active transport. DataChannel: untagged. L3 legacy `/relay`: one WebSocket
-   * message per `0x02 || bytes` frame. L3 mxpyrd: `0x02 || u32 BE len || bytes`
-   * on the byte pipe (matches `Connection::Mxpyrd::send_bytes`).
+   * 在活动传输上发送一个已经组好帧的二进制载荷（`encodeLinkFrame` 的输出）。
+   * DataChannel：不加 tag。L3 legacy `/relay`：一个 WebSocket 消息对应
+   * 一个 `0x02 || bytes` 帧。L3 mxpyrd：字节管道上为
+   * `0x02 || u32 BE len || bytes`（与 `Connection::Mxpyrd::send_bytes` 一致）。
    */
   function sendTransportBinary(ctx, bytes) {
     if (ctx.transport === 'relay') {
@@ -1439,10 +1439,10 @@
   }
 
   /**
-   * Send a text message. DataChannel: native text frame. L3 legacy `/relay`:
-   * `0x01 || UTF-8` as one binary WebSocket frame. L3 mxpyrd:
-   * `0x01 || u32 BE len || UTF-8` on the byte pipe (same as
-   * `Connection::Mxpyrd::send_text`).
+   * 发送一条文本消息。DataChannel：原生文本帧。L3 legacy `/relay`：
+   * `0x01 || UTF-8` 作为一个二进制 WebSocket 帧。L3 mxpyrd：
+   * 字节管道上的 `0x01 || u32 BE len || UTF-8`（与
+   * `Connection::Mxpyrd::send_text` 相同）。
    */
   function sendTransportText(ctx, text) {
     if (ctx.transport === 'relay') {
@@ -1467,10 +1467,10 @@
   }
 
   /**
-   * Decode one `/relay` binary WebSocket frame (tag || payload).
-   *  - 0x02: strip the tag and hand the rest to the shared LinkMessage parser;
-   *  - 0x01: strip the tag and log the UTF-8 text (peer `send_text`);
-   *  - anything else: tolerate as a bare payload (no tag).
+   * 解码一个 `/relay` 二进制 WebSocket 帧（tag || payload）。
+   *  - 0x02：去掉 tag，把剩余部分交给共用的 LinkMessage 解析器；
+   *  - 0x01：去掉 tag，并记录这段 UTF-8 文本（对端 `send_text`）；
+   *  - 其它：当作裸载荷容忍（没有 tag）。
    */
   function handleRelayBinary(ctx, bytes) {
     if (!bytes || bytes.length === 0) {
@@ -1490,10 +1490,10 @@
   }
 
   // -------------------------------------------------------------------------
-  // mxpyrd framing (the native byte stream carried by the `GET /mxpyrd` WS)
+  // mxpyrd 组帧（`GET /mxpyrd` WS 承载的原生字节流）
   // -------------------------------------------------------------------------
 
-  /** `crypto.subtle` (WebCrypto) is only available in secure contexts. */
+  /** `crypto.subtle`（WebCrypto）只在安全上下文中可用。 */
   function mxpyrdSupported() {
     return Boolean(
       typeof crypto !== 'undefined' &&
@@ -1505,9 +1505,9 @@
   }
 
   /**
-   * 32 random bytes as hex. mxpyrd never validates the token (it is only mixed
-   * into the room key), so a locally minted one works when
-   * `POST /api/relay-token` is gone (`--legacy-relay off`).
+   * 32 字节随机数，转为十六进制。mxpyrd 从不校验 token（它只被混入
+   * 房间密钥），因此当 `POST /api/relay-token` 不存在
+   * （`--legacy-relay off`）时，本地生成的 token 也能用。
    */
   function localRelayToken() {
     const bytes = new Uint8Array(32);
@@ -1515,14 +1515,14 @@
     return bytesToHex(bytes);
   }
 
-  /** `sha256("mxpyrd-room-v1\0" + "sglink" + "\0" + token)` hex (64 chars). */
+  /** `sha256("mxpyrd-room-v1\0" + "sglink" + "\0" + token)` 的十六进制（64 字符）。 */
   async function mxpyrdRoomKey(token) {
     const material = textEncoder.encode(`${MXPYRD_ROOM_PREFIX}${MXPYRD_ROOM}\u0000${token}`);
     const digest = await crypto.subtle.digest('SHA-256', material);
     return bytesToHex(new Uint8Array(digest));
   }
 
-  /** `u32 BE length || JSON` — one mxpyrd handshake frame. */
+  /** `u32 BE length || JSON` —— 一个 mxpyrd 握手帧。 */
   function mxpyrdEncodeControlFrame(frame) {
     const body = textEncoder.encode(JSON.stringify(frame));
     if (body.length > MXPYRD_MAX_CONTROL_FRAME) {
@@ -1537,7 +1537,7 @@
     return out;
   }
 
-  /** Take one complete `u32 BE length || JSON` frame out of `rx.control`. */
+  /** 从 `rx.control` 中取出一个完整的 `u32 BE length || JSON` 帧。 */
   function mxpyrdTakeControlFrame(rx) {
     if (rx.control.length < 4) return null;
     const length =
@@ -1551,7 +1551,7 @@
     return body;
   }
 
-  /** `tag(1) || u32 BE length || payload` — one mxpyrd relay-pipe message. */
+  /** `tag(1) || u32 BE length || payload` —— 一条 mxpyrd 中继管道消息。 */
   function mxpyrdEncodeMessage(tag, payload) {
     if (payload.length > MXPYRD_MAX_MESSAGE) {
       throw new Error(`mxpyrd 消息过大（${payload.length} 字节，上限 ${MXPYRD_MAX_MESSAGE}）`);
@@ -1566,7 +1566,7 @@
     return out;
   }
 
-  /** Take one complete `tag || u32 BE length || payload` message out of `rx.data`. */
+  /** 从 `rx.data` 中取出一条完整的 `tag || u32 BE length || payload` 消息。 */
   function mxpyrdTakeDataMessage(rx) {
     if (rx.data.length < 5) return null;
     const tag = rx.data[0];
@@ -1595,15 +1595,15 @@
   }
 
   /**
-   * Wire a `/relay` WebSocket for one L3 attempt.
+   * 为一次 L3 尝试接好一个 `/relay` WebSocket。
    *
-   * Returns two promises:
-   *  - `opened`: the WebSocket upgrade completed (the token was claimed);
-   *  - `paired`: the relay is actually carrying traffic (first peer frame /
-   *    text), or the server reported an error / the socket closed first. If the
-   *    peer stays silent for `pairTimeoutMs`, it resolves with "timeout" and the
-   *    session is kept open (the server's own pair timeout usually closes us
-   *    first, which rejects `paired` and lets connectPeer fall through to L4).
+   * 返回两个 promise：
+   *  - `opened`：WebSocket 升级完成（token 已被认领）；
+   *  - `paired`：中继确实在承载流量（收到对端首帧 / 文本），或服务器先
+   *    报错 / socket 先关闭。若对端在 `pairTimeoutMs` 内保持沉默，则以
+   *    "timeout" resolve，并保持会话打开（服务器自己的配对超时通常会
+   *    先关闭连接，从而 reject `paired`，让 connectPeer 回落到
+   *    L4）。
    */
   function attachRelaySocket(ctx, socket, pairTimeoutMs) {
     let openedResolve;
@@ -1688,8 +1688,8 @@
       if (ctx.closing) return;
       const data = event.data;
       if (typeof data === 'string') {
-        // The server reports relay_token_invalid / relay_token_expired /
-        // relay_pair_timeout as a JSON text frame right before closing.
+        // 服务器会在关闭前以 JSON 文本帧报告 relay_token_invalid / relay_token_expired /
+        // relay_pair_timeout。
         let parsed = null;
         try {
           parsed = JSON.parse(data);
@@ -1736,17 +1736,17 @@
   }
 
   /**
-   * Wire one `/mxpyrd` WebSocket (the native mxpyrd byte stream over WS).
+   * 接好一个 `/mxpyrd` WebSocket（经 WS 承载的原生 mxpyrd 字节流）。
    *
-   * Phases (the server's writer sends every chunk as one binary WS message, so
-   * both phases need a reassembly buffer):
-   *  - `control`: `u32 BE length || JSON` frames (`paired`, `relay-ack`, …);
-   *  - `relay`: `tag || u32 BE length || payload` app messages, handed to the
-   *    shared `handleRelayBinary` (0x01 text / 0x02 LinkMessage).
+   * 阶段（服务器 writer 把每个数据块作为一条二进制 WS 消息发送，因此
+   * 两个阶段都需要重组缓冲区）：
+   *  - `control`：`u32 BE length || JSON` 帧（`paired`、`relay-ack`、…）；
+   *  - `relay`：`tag || u32 BE length || payload` 应用消息，交给共用的
+   *    `handleRelayBinary`（0x01 文本 / 0x02 LinkMessage）。
    *
-   * Returns `{ opened, nextControl, sendControl, sendMessage, enterRelay,
-   * dispose }`. `nextControl(timeoutMs)` resolves the next control frame (or
-   * rejects once the socket fails / is disposed).
+   * 返回 `{ opened, nextControl, sendControl, sendMessage, enterRelay,
+   * dispose }`。`nextControl(timeoutMs)` resolve 下一个控制帧（或在
+   * socket 失败 / 被 dispose 时 reject）。
    */
   function attachMxpyrdSocket(ctx, socket) {
     const rx = { control: new Uint8Array(0), data: new Uint8Array(0) };
@@ -1835,7 +1835,7 @@
         try {
           socket.close();
         } catch (_) {
-          // ignore
+          // 忽略
         }
         failAll(new Error(reason || 'mxpyrd 通道已关闭'));
       },
@@ -1869,7 +1869,7 @@
           try {
             link.sendControl({ t: 'pong' });
           } catch (_) {
-            // the socket already went away; `onclose` reports it
+            // socket 已经消失；由 `onclose` 上报
           }
           continue;
         }
@@ -1888,7 +1888,7 @@
           return;
         }
         if (!message) return;
-        // Re-use the legacy decode path verbatim: `tag || payload`.
+        // 原样复用 legacy 解码路径：`tag || payload`。
         const frame = new Uint8Array(1 + message.payload.length);
         frame[0] = message.tag;
         frame.set(message.payload, 1);
@@ -1934,7 +1934,7 @@
       if (ctx.closing) return;
       const data = event.data;
       if (typeof data === 'string') {
-        // The server only sends binary frames; treat stray text as stream bytes.
+        // 服务器只发送二进制帧；把杂散的文本当作流字节处理。
         pushBytes(textEncoder.encode(data));
         return;
       }
@@ -1958,10 +1958,10 @@
   }
 
   /**
-   * Ask the server for a one-shot relay token. When the legacy endpoint is gone
-   * (`--legacy-relay off` → 404/405/410) the mxpyrd carrier does not need it:
-   * mint 32 random bytes locally (mxpyrd only mixes the token into the room key).
-   * The legacy carrier still needs a server token.
+   * 向服务器申请一次性的 relay token。当 legacy 端点不存在
+   * （`--legacy-relay off` → 404/405/410）时，mxpyrd 载体不需要它：
+   * 本地生成 32 字节随机数即可（mxpyrd 只把 token 混入房间密钥）。
+   * legacy 载体仍然需要服务器签发的 token。
    */
   async function acquireL3Token(carrier) {
     try {
@@ -1988,7 +1988,7 @@
     }
   }
 
-  /** Which carrier this attempt uses; throws when `?l3=mxpyrd` cannot work here. */
+  /** 本次尝试使用哪种载体；当 `?l3=mxpyrd` 在此不可用时抛错。 */
   function resolveL3Carrier() {
     if (state.l3Carrier === L3_CARRIER_LEGACY) return L3_CARRIER_LEGACY;
     if (mxpyrdSupported()) return L3_CARRIER_MXPYRD;
@@ -2002,10 +2002,10 @@
   }
 
   /**
-   * mxpyrd handshake (viewer/offerer side): `connect{key,mode:"relay",ver:2}` →
-   * `paired` → `relay` → `relay-ack` → raw `tag || len || payload` pipe.
-   * Retries `connect` while the server answers `error: offline` (the host may not
-   * have registered yet) until MXPYRD_PAIR_WAIT_MS runs out.
+   * mxpyrd 握手（viewer/offerer 侧）：`connect{key,mode:"relay",ver:2}` →
+   * `paired` → `relay` → `relay-ack` → 裸 `tag || len || payload` 管道。
+   * 当服务器回复 `error: offline`（host 可能尚未注册）时重试 `connect`，
+   * 直到 MXPYRD_PAIR_WAIT_MS 耗尽。
    */
   async function performMxpyrdHandshake(ctx, token, race, phase) {
     const key = await race(mxpyrdRoomKey(token));
@@ -2074,7 +2074,7 @@
     );
   }
 
-  /** Legacy `/relay?token=` handshake with an already issued token. */
+  /** 用已签发的 token 做 legacy `/relay?token=` 握手。 */
   async function performLegacyRelayHandshake(ctx, token, tokenInfo, race, phase) {
     const relayPath =
       tokenInfo && typeof tokenInfo.relay_path === 'string' && tokenInfo.relay_path.startsWith('/')
@@ -2108,17 +2108,17 @@
   }
 
   /**
-   * One L3 attempt (browser is always the offerer; no SDP).
+   * 一次 L3 尝试（浏览器始终是 offerer；没有 SDP）。
    *
-   *   token (POST /api/relay-token, or 32 local random bytes when that endpoint
-   *   is gone) → signal {type:"relay_token",...} → carrier:
-   *     mxpyrd: `ws /mxpyrd` + `connect`/`paired`/`relay`/`relay-ack`;
-   *     legacy: `ws /relay?token=` (also the automatic fallback after
-   *             MXPYRD_PAIR_WAIT_MS, and forced by `?l3=legacy`).
+   *   token（POST /api/relay-token，或该端点不存在时的 32 字节本地随机数）
+   *   → signal {type:"relay_token",...} → 载体：
+   *     mxpyrd：`ws /mxpyrd` + `connect`/`paired`/`relay`/`relay-ack`；
+   *     legacy：`ws /relay?token=`（也是 MXPYRD_PAIR_WAIT_MS 之后的
+   *             自动回落路径，并可用 `?l3=legacy` 强制指定）。
    *
-   * Resolves once the chosen carrier is carrying peer traffic; rejects on
-   * token/HTTP errors, server error frames, WS close, or cancellation so
-   * connectPeer can fall through to L4.
+   * 当选定的载体开始承载对端流量时 resolve；遇到 token/HTTP 错误、
+   * 服务器错误帧、WS 关闭或取消时 reject，以便 connectPeer 回落到
+   * L4。
    */
   async function performL3Attempt(target) {
     const ctx = {
@@ -2137,7 +2137,7 @@
       rejectAbort: null,
       abort: null,
       relay: null,
-      // 'mxpyrd' | 'legacy' — set before the carrier handshake starts.
+      // 'mxpyrd' | 'legacy' —— 在载体握手开始前设置。
       relayProto: L3_CARRIER_LEGACY,
       relayError: '',
       relayPaired: null,
@@ -2155,8 +2155,8 @@
 
     const race = (promise) => Promise.race([promise, ctx.abortPromise]);
     const phase = (text) => {
-      // The carrier label follows `ctx.relayProto`, so an mxpyrd → /relay
-      // fallback shows the path actually in use.
+      // 载体标签跟随 `ctx.relayProto`，因此 mxpyrd → /relay 的
+      // 回落会显示实际正在使用的路径。
       state.phase = `${levelLabel('relay', ctx)} · ${text}`;
       renderConn();
     };
@@ -2195,9 +2195,9 @@
           `已取得 L3 relay token（来源：${tokenInfo.source === 'local' ? '本地随机 32 字节' : 'POST /api/relay-token'}；mxpyrd 不校验 token，只把它揉进房间键）`,
         );
       }
-      // Keep the signal payload field-compatible with `RelayTokenOffer`
-      // (packages/core/sglink-link/src/signal.rs): the answerer needs the token
-      // for whichever carrier it ends up using.
+      // 保持信令载荷字段与 `RelayTokenOffer`
+      // （packages/core/sglink-link/src/signal.rs）兼容：应答方需要拿到 token，
+      // 无论最终使用哪种载体。
       const data = {
         type: 'relay_token',
         token,
@@ -2317,10 +2317,10 @@
   }
 
   /**
-   * Connect to `rawTarget`: L2 P2P → L3 self-hosted relay (mxpyrd `/mxpyrd`
-   * WebSocket by default, legacy `/relay?token=` as the fallback) → L4 TURN.
-   * `?l3=1` / the UI checkbox skips L2; `?l3=legacy` / `?l3=mxpyrd` pin the L3
-   * carrier; L4 stays the last fallback.
+   * 连接 `rawTarget`：L2 P2P → L3 自建中继（默认是 mxpyrd `/mxpyrd`
+   * WebSocket，回落到 legacy `/relay?token=`）→ L4 TURN。
+   * `?l3=1` / 界面复选框跳过 L2；`?l3=legacy` / `?l3=mxpyrd` 指定 L3
+   * 载体；L4 始终是最后一级回落。
    */
   async function connectPeer(rawTarget) {
     const target = normalizeDeviceId(rawTarget);
@@ -2346,10 +2346,10 @@
     state.rtcInbox.length = 0;
     for (const waiter of state.rtcWaiters.splice(0)) clearTimeout(waiter.timer);
 
-    // Role: clicking 「连接」 makes this page the initiator → offerer, regardless
-    // of device_id order (pairs with accept_incoming hosts such as sglink-ui
-    // and `web_host_stream`). Only a fresh rtc_offer that arrived while idle
-    // and was stashed makes this page the answerer — that peer initiated.
+    // 角色：点击「连接」使本页成为发起方 → offerer，与
+    // device_id 顺序无关（与 sglink-ui 和 `web_host_stream` 等
+    // accept_incoming 的 host 配套）。只有闲置期间到达并暂存的新鲜 rtc_offer
+    // 才会让本页成为 answerer —— 那是对端发起的。
     const held = pendingOffers.get(target);
     let attemptRole = 'offerer';
     if (held) {
@@ -2374,11 +2374,11 @@
     renderConn();
 
     try {
-      // 1. Make sure this page is registered on /ws with its own device id.
+      // 1. 确认本页已用自己的 device id 注册到 /ws。
       await ensureSignaling(state.ownId);
       if (runId !== state.runToken) return;
 
-      // 2. Lookup preflight: fail fast with a clear message if the peer is offline.
+      // 2. lookup 预检：若对端离线，快速以清晰的提示失败。
       state.phase = `查询 ${target} 是否在线…`;
       renderConn();
       let lookup;
@@ -2394,7 +2394,7 @@
       if (!lookup.online) throw new Error(`对方设备 ${target} 不在线`);
       addLog('system', `对方 ${target} 在线（${lookup.connections} 个信令连接）`);
 
-      // 3. L2 P2P: STUN 9585 + host candidates, plain rtc_offer/rtc_answer.
+      // 3. L2 P2P：STUN 9585 + host 候选，普通 rtc_offer/rtc_answer。
       let l2Error = null;
       if (state.forceRelay) {
         addLog('system', '已启用「强制走 L3 中继」（?l3=1 / UI 复选框）：跳过 L2 P2P。');
@@ -2417,10 +2417,10 @@
       }
       if (runId !== state.runToken) return;
 
-      // 3.5. L3 self-hosted relay: always as the offerer (no SDP).
-      //   token → signal {type:"relay_token",...} → mxpyrd `/mxpyrd` WS (default)
-      //   or the legacy `/relay?token=` WS (fallback / `?l3=legacy`).
-      // `accept_incoming` hosts take the relay_token directly and join the room.
+      // 3.5. L3 自建中继：始终作为 offerer（没有 SDP）。
+      //   token → signal {type:"relay_token",...} → mxpyrd `/mxpyrd` WS（默认）
+      //   或 legacy `/relay?token=` WS（回落 / `?l3=legacy`）。
+      // `accept_incoming` 的 host 直接接收 relay_token 并加入房间。
       state.phase = 'L3 中继：正在申请 relay token…';
       renderConn();
       let l3Error = null;
@@ -2441,7 +2441,7 @@
         .filter(Boolean)
         .join('；');
 
-      // 4. L4 TURN: temporary credentials, relay-only ICE, "level":"turn" tags.
+      // 4. L4 TURN：临时凭据、仅中继 ICE、`"level":"turn"` 标记。
       state.phase = 'L4 TURN：正在获取临时凭据…';
       renderConn();
       let credentials;
@@ -2509,7 +2509,7 @@
   }
 
   // -------------------------------------------------------------------------
-  // Session UI (state, facts, composer)
+  // 会话界面（状态、事实栏、输入区）
   // -------------------------------------------------------------------------
 
   function updateComposer() {
@@ -2601,7 +2601,7 @@
   }
 
   // -------------------------------------------------------------------------
-  // Redesign v1 UI: view switch, overlays, panel, theme, virtual input
+  // 改版 v1 UI：视图切换、浮层、面板、主题、虚拟输入
   // -------------------------------------------------------------------------
 
   const THEME_KEY = 'sglink.web-v7.theme';
@@ -2623,7 +2623,7 @@
     try {
       window.localStorage.setItem(THEME_KEY, next);
     } catch (_) {
-      // Private mode / storage disabled: the toggle still works for this page.
+      // 隐私模式 / 存储被禁用：本次页面会话中开关仍然有效。
     }
   }
 
@@ -2643,7 +2643,7 @@
     showToast(next === 'dark' ? '已切换到暗色主题' : '已切换到亮色主题');
   }
 
-  /** Connection page ↔ full-screen session. Purely visual; no protocol effect. */
+  /** 连接页 ↔ 全屏会话。纯视觉切换；不影响协议。 */
   function setView(view) {
     const session = view === 'session';
     if (document.body.dataset.view === view) return;
@@ -2727,7 +2727,7 @@
     }
   }
 
-  /** Scale the 320×240-ish canvas up to the stage while keeping its aspect ratio. */
+  /** 把约 320×240 的画布按比例放大到舞台（保持宽高比）。 */
   function fitRemoteCanvas() {
     const canvas = els.remoteVideo;
     const stage = els.videoStage;
@@ -3012,9 +3012,9 @@
     els.btnConnect.disabled = busy || Boolean(ctx);
     els.btnDisconnect.disabled = !(busy || ctx);
 
-    // Connection page ↔ full-screen session. The session view is shown while
-    // connecting and while connected; failures/ended sessions return to the
-    // connection card with the error/note in #conn-sub.
+    // 连接页 ↔ 全屏会话。连接中与已连接时显示会话视图；
+    // 失败/已结束的会话返回连接卡片，错误/提示显示在
+    // #conn-sub。
     const sessionVisible = Boolean(ctx) || busy;
     setView(sessionVisible ? 'session' : 'connect');
     if (els.sessionPeerId) {
@@ -3048,7 +3048,7 @@
   }
 
   // -------------------------------------------------------------------------
-  // DataChannel send / receive
+  // DataChannel 发送 / 接收
   // -------------------------------------------------------------------------
 
   function handleIncomingData(ctx, event) {
@@ -3078,22 +3078,22 @@
   }
 
   // -------------------------------------------------------------------------
-  // Video (WebCodecs VideoDecoder → <canvas>) + InputEvent over DataChannel
+  // 视频（WebCodecs VideoDecoder → <canvas>）+ 经 DataChannel 传输的 InputEvent
   // -------------------------------------------------------------------------
   //
-  // Wire format (mirrors sglink-stream::protocol / sglink-interconnect::channel):
+  // 线路格式（与 sglink-stream::protocol / sglink-interconnect::channel 一致）：
   //   frame   = uleb128(len) || CBOR(LinkMessage)
   //   Media   = {"t":"Media","b":{codec,flags,width,height,pts_ms,payload}}
-  //             codec 1 = H.264 Annex-B; flags bit0 = keyframe; payload = bytes
+  //             codec 1 = H.264 Annex-B；flags bit0 = 关键帧；payload = 字节
   //   Input   = {"t":"Input","b":<InputEvent>}
-  //   InputEvent (internally tagged by "k"):
+  //   InputEvent（以 "k" 做内部标记）：
   //             {"k":"Tap","x":0..1,"y":0..1}
   //             {"k":"Swipe","from_x":..,"from_y":..,"to_x":..,"to_y":..,"duration_ms":..}
   //             {"k":"Key","code":<Android keycode>,"down":true|false}
   //             {"k":"Text","text":"..."}
   //
-  // The page has no bundler and CSP allows only same-origin scripts, so the
-  // minimal CBOR decoder/encoder is inlined below.
+  // 本页没有打包器，且 CSP 只允许同源脚本，因此
+  // 下面内联了最小化的 CBOR 解码器/编码器。
 
   const CBOR_MAX_DEPTH = 16;
   const textEncoder = new TextEncoder();
@@ -3108,8 +3108,8 @@
     return sign * 2 ** (exponent - 15) * (1 + fraction / 1024);
   }
 
-  // Minimal CBOR decoder: uint / negint / bytes / text / array / map / tag /
-  // bool / null / float16/32/64 (enough for LinkMessage + MediaPacket + InputEvent).
+  // 最小 CBOR 解码器：uint / negint / bytes / text / array / map / tag /
+  // bool / null / float16/32/64（足够覆盖 LinkMessage + MediaPacket + InputEvent）。
   function cborDecode(bytes, start) {
     const view = bytes instanceof Uint8Array ? bytes : new Uint8Array(bytes);
     let pos = start || 0;
@@ -3149,7 +3149,7 @@
         pos += 8;
         return hi * 4294967296 + lo;
       }
-      if (info === 31) return -1; // indefinite length
+      if (info === 31) return -1; // 不定长
       throw new Error('CBOR 长度字段非法');
     }
 
@@ -3289,9 +3289,9 @@
     return { value, offset: pos };
   }
 
-  // Minimal CBOR encoder: uint / negint / float64 / text / bytes / array / map /
-  // bool / null. f32 fields (Tap x/y) are sent as float64; serde/ciborium accept
-  // that for Rust `f32` fields. Integers stay integers (u32 code / duration_ms).
+  // 最小 CBOR 编码器：uint / negint / float64 / text / bytes / array / map /
+  // bool / null。f32 字段（Tap x/y）以 float64 发送；serde/ciborium 对
+  // Rust 的 `f32` 字段是接受的。整数保持为整数（u32 code / duration_ms）。
   function cborEncode(value) {
     const chunks = [];
 
@@ -3402,7 +3402,7 @@
     return out;
   }
 
-  // uleb128(len) || CBOR(message) — the exact `LinkMessage::to_frame` layout.
+  // uleb128(len) || CBOR(message) —— 与 `LinkMessage::to_frame` 完全一致的布局。
   function encodeLinkFrame(message) {
     const body = cborEncode(message);
     const prefix = [];
@@ -3419,7 +3419,7 @@
     return out;
   }
 
-  // Inverse of `LinkMessage::to_frame` (strict: exact length, no trailing bytes).
+  // `LinkMessage::to_frame` 的逆操作（严格：长度精确，不允许尾随字节）。
   function parseLinkMessageFrame(input) {
     const bytes = input instanceof Uint8Array ? input : new Uint8Array(input);
     let cursor = 0;
@@ -3445,7 +3445,7 @@
     return message;
   }
 
-  // SPS NAL (type 7) → `avc1.PPCCLL` from profile_idc / constraint flags / level_idc.
+  // SPS NAL（type 7）→ 由 profile_idc / constraint flags / level_idc 得到 `avc1.PPCCLL`。
   function codecStringFromAnnexB(bytes) {
     const hex2 = (value) => value.toString(16).padStart(2, '0');
     for (let index = 0; index + 4 < bytes.length; index += 1) {
@@ -3486,7 +3486,7 @@
     firstFrameAt: 0,
     canvasCtx: null,
     drag: null,
-    // Client-side stats for the network page (no host support needed).
+    // 网络页用的客户端侧统计（无需 host 支持）。
     bytesTotal: 0,
     byteWindow: [],
     decodeStarts: new Map(),
@@ -3537,7 +3537,7 @@
       try {
         if (decoder.state !== 'closed') decoder.close();
       } catch (_) {
-        // already closed
+        // 已关闭
       }
     }
   }
@@ -3580,7 +3580,7 @@
     if (els.videoPlaceholderTitle) els.videoPlaceholderTitle.textContent = placeholderTitle;
     if (els.videoPlaceholderText) els.videoPlaceholderText.textContent = placeholderText;
 
-    // Full-screen overlay while connecting / waiting for the first Media frame.
+    // 连接中 / 等待首个 Media 帧期间显示的全屏遮罩。
     const overlayShown = !live && !video.unsupported && !video.failed && (connecting || Boolean(ctx && ctx.state === 'connected'));
     if (els.connectingOverlay) {
       els.connectingOverlay.hidden = !overlayShown;
@@ -3611,7 +3611,7 @@
     updateNetworkUi();
   }
 
-  /** Client-side stats (frames, bitrate, decode time, buffer, route) for the network page. */
+  /** 网络页用的客户端侧统计（帧数、码率、解码耗时、缓冲、路由）。 */
   function updateNetworkUi() {
     const now = performance.now();
     if (video.lastNetUiAt && now - video.lastNetUiAt < 250) return;
@@ -3677,7 +3677,7 @@
         const context = video.canvasCtx || canvas.getContext('2d');
         if (context) context.clearRect(0, 0, canvas.width, canvas.height);
       } catch (_) {
-        // ignore
+        // 忽略
       }
       canvas.hidden = true;
       canvas.classList.remove('is-dragging');
@@ -3701,7 +3701,7 @@
       try {
         if (decoder.state !== 'closed') decoder.close();
       } catch (_) {
-        // already closed
+        // 已关闭
       }
     }
     addLog('error', `${message}（等待下一个关键帧重新配置）`);
@@ -3754,7 +3754,7 @@
       try {
         frame.close();
       } catch (_) {
-        // already closed
+        // 已关闭
       }
     }
     updateVideoUi();
@@ -3898,7 +3898,7 @@
       updateVideoUi();
       return;
     }
-    // Client-side throughput sample for the network page (last 1s window).
+    // 网络页用的客户端侧吞吐采样（最近 1 秒窗口）。
     video.bytesTotal += payload.length;
     video.byteWindow.push({ t: performance.now(), bytes: payload.length });
     while (video.byteWindow.length > 600) video.byteWindow.shift();
@@ -3931,8 +3931,8 @@
       const codec = codecStringFromAnnexB(payload) || video.codec || VIDEO_FALLBACK_CODECS[0];
       const configKey = `${codec}/${width}x${height}`;
       if (!(video.decoder && video.configured && video.configKey === configKey)) {
-        // New stream / config change: drop anything queued for the old decoder
-        // and reconfigure from this keyframe on the next pump.
+        // 新流 / 配置变化：丢弃旧解码器队列中的所有内容，
+        // 并在下一次 pump 时从这个关键帧起重新配置。
         closeVideoDecoder();
         video.pending.length = 0;
         video.decodeStarts.clear();
@@ -3944,7 +3944,7 @@
     }
 
     if (!key && !video.decoder && video.pending.length === 0) {
-      // Delta before any keyframe (or right after an error): wait for an IDR.
+      // 任何关键帧之前的 Delta（或刚出错之后）：等待 IDR。
       video.dropped += 1;
       updateVideoUi();
       return;
@@ -3975,8 +3975,8 @@
     try {
       message = parseLinkMessageFrame(bytes);
     } catch (_error) {
-      // Not a LinkMessage frame (e.g. the 8-byte binary sample): keep the old
-      // hex preview in the log.
+      // 不是 LinkMessage 帧（例如 8 字节二进制样例）：在日志中保留
+      // 原来的十六进制预览。
       addLog('in-binary', bytesSummary(bytes));
       return;
     }
@@ -4038,7 +4038,7 @@
       try {
         els.remoteVideo.focus();
       } catch (_error) {
-        // ignore
+        // 忽略
       }
     }
     const point = canvasPoint(event.clientX, event.clientY);
@@ -4125,7 +4125,7 @@
   }
 
   // -------------------------------------------------------------------------
-  // Virtual keyboard / virtual mouse (pure front-end helpers over InputEvent)
+  // 虚拟键盘 / 虚拟鼠标（基于 InputEvent 的纯前端辅助函数）
   // -------------------------------------------------------------------------
 
   function onVirtualKeyboardClick(event) {
@@ -4169,7 +4169,7 @@
     try {
       els.virtualMousePad.setPointerCapture(event.pointerId);
     } catch (_) {
-      // Synthetic events / browsers without pointer capture: fine.
+      // 合成事件 / 不支持 pointer capture 的浏览器：没关系。
     }
     const point = virtualPadPoint(event);
     state.virtualCursor.x = point.x;
@@ -4199,7 +4199,7 @@
     try {
       els.virtualMousePad.releasePointerCapture(event.pointerId);
     } catch (_) {
-      // ignore
+      // 忽略
     }
     if (!channelReady()) return;
     const point = virtualPadPoint(event);
@@ -4276,7 +4276,7 @@
   }
 
   // -------------------------------------------------------------------------
-  // 9585 account + device API (Bearer token kept in memory only)
+  // 9585 账号 + 设备 API（Bearer token 仅保存在内存中）
   // -------------------------------------------------------------------------
 
   async function apiFetch(path, options) {
@@ -4645,10 +4645,10 @@
   }
 
   // -------------------------------------------------------------------------
-  // Device id actions
+  // 设备 id 操作
   // -------------------------------------------------------------------------
 
-  /** Change the local device id and register it on /ws (persisted in localStorage). */
+  /** 修改本机 device id 并在 /ws 上重新注册（持久化到 localStorage）。 */
   async function applyDeviceId(raw) {
     const id = normalizeDeviceId(raw);
     const validation = validateDeviceId(id);
@@ -4685,7 +4685,7 @@
   }
 
   // -------------------------------------------------------------------------
-  // Wiring & boot
+  // 接线与启动
   // -------------------------------------------------------------------------
 
   function wireEvents() {
@@ -4765,7 +4765,7 @@
       });
     }
 
-    // --- redesign v1: theme, identity popover, drawers, panel, widgets ---
+    // --- 改版 v1：主题、身份弹出层、抽屉、面板、控件 ---
     if (els.btnTheme) els.btnTheme.addEventListener('click', toggleTheme);
 
     if (els.btnOpenIdentity) els.btnOpenIdentity.addEventListener('click', openIdentityPopover);
@@ -4897,7 +4897,7 @@
       try {
         if (state.ws) state.ws.close();
       } catch (_) {
-        // ignore
+        // 忽略
       }
     });
   }

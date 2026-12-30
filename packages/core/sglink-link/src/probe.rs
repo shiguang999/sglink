@@ -1,11 +1,11 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
-//! Adapter between the L3 relay client and the `sglink-connect` fallback engine.
+//! L3 中继客户端与 `sglink-connect` 回落引擎之间的适配器。
 //!
-//! [`TcpRelayProbe`] implements [`sglink_connect::Probe`]: the engine calls it
-//! for every level in the plan, it fails immediately for non-L3 levels and
-//! opens the relay WebSocket for [`Level::TcpRelay`]. The established
-//! [`RelayConnection`] is stored in a shared slot and taken out by the caller
-//! once the engine reports [`Level::TcpRelay`] as the final level.
+//! [`TcpRelayProbe`] 实现 [`sglink_connect::Probe`]：引擎会对计划中的每个
+//! 层级调用它，非 L3 层级立即失败，
+//! 对 [`Level::TcpRelay`] 则打开中继 WebSocket。建立好的
+//! [`RelayConnection`] 存放于一个共享槽位，调用方在引擎报告
+//! [`Level::TcpRelay`] 为最终层级后把它取走。
 
 use std::fmt;
 use std::sync::Arc;
@@ -15,11 +15,11 @@ use tokio::sync::Mutex;
 
 use crate::relay::{RelayClient, RelayConnection};
 
-/// A [`Probe`] that establishes the L3 self-hosted TCP relay connection.
+/// 建立 L3 自研 TCP 中继连接的 [`Probe`]。
 ///
-/// Both peers need the same single-use token: request it once with
-/// [`RelayClient::request_token`] and pass it to both probes (in production it
-/// is shared over the `/ws` signaling channel).
+/// 双方需要同一个一次性 token：用 [`RelayClient::request_token`] 请求一次，
+/// 并把它传给两个 probe（生产中它经 `/ws`
+/// 信令通道共享）。
 pub struct TcpRelayProbe {
     client: RelayClient,
     token: String,
@@ -28,7 +28,7 @@ pub struct TcpRelayProbe {
 
 impl fmt::Debug for TcpRelayProbe {
     fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
-        // Do not print the token.
+        // 不要打印 token。
         formatter
             .debug_struct("TcpRelayProbe")
             .field("client", &self.client)
@@ -45,8 +45,8 @@ impl fmt::Debug for TcpRelayProbe {
 }
 
 impl TcpRelayProbe {
-    /// Build a probe that connects with `token` when asked for
-    /// [`Level::TcpRelay`].
+    /// 构造一个在请求 [`Level::TcpRelay`] 时用 `token`
+    /// 进行连接的 probe。
     pub fn new(client: RelayClient, token: impl Into<String>) -> Self {
         Self {
             client,
@@ -55,12 +55,12 @@ impl TcpRelayProbe {
         }
     }
 
-    /// The shared slot that receives the established connection.
+    /// 用于接收已建立连接的共享槽位。
     pub fn connection_slot(&self) -> Arc<Mutex<Option<RelayConnection>>> {
         Arc::clone(&self.connection)
     }
 
-    /// Take the connection established by the last successful probe, if any.
+    /// 取出最近一次成功 probe 建立的连接（若有）。
     pub async fn take_connection(&self) -> Option<RelayConnection> {
         self.connection.lock().await.take()
     }

@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
-//! Shared per-process state: the online signaling directory, relay token
-//! table, SQLite store, TURN runtime and the settings needed by handlers.
+//! 进程内共享状态：在线信令目录、中继 token
+//! 表、SQLite 存储、TURN 运行时以及处理器所需的设置。
 
 use std::sync::Arc;
 use std::time::{Duration, Instant};
@@ -13,43 +13,43 @@ use crate::resources::ResourceSampler;
 use crate::signal::SignalHub;
 use crate::turn::TurnRuntime;
 
-/// Cloneable handle shared by the signal, admin and web routers.
+/// 信令、管理与 Web 路由共享的可克隆句柄。
 ///
-/// A single instance is created per `RunningServer`, so the admin listener's
-/// `online_devices` counter sees the WebSocket connections handled by this
-/// same process (i.e. it is accurate for `--role all` and for single-listener
-/// processes; split `--role signal` + `--role admin` processes do not share
-/// in-memory presence and the admin process reports 0).
+/// 每个 `RunningServer` 创建一个实例，因此管理监听的
+/// `online_devices` 计数能看到本进程处理的 WebSocket
+/// 连接（即对 `--role all` 和单监听进程是准确的；
+/// 拆分为 `--role signal` + `--role admin` 的进程不共享
+/// 内存在线状态，管理进程会上报 0）。
 #[derive(Clone)]
 pub(crate) struct AppState {
-    /// In-memory online-device directory (signaling).
+    /// 内存中的在线设备目录（信令）。
     pub(crate) signal: Arc<SignalHub>,
-    /// In-memory relay token table.
+    /// 内存中的中继 token 表。
     pub(crate) relay: Arc<RelayHub>,
     /// 原生 mxpyrd 中继（9586/TCP）：`None` 表示未启用。与 `relay` 共享负载计数。
     pub(crate) mxpyrd: Option<Arc<MxpyrdRuntime>>,
-    /// SQLite persistence.
+    /// SQLite 持久化。
     pub(crate) store: Arc<Store>,
-    /// Process start instant, for `/health` and admin stats.
+    /// 进程启动时刻，用于 `/health` 与管理统计。
     pub(crate) started_at: Instant,
-    /// Process role, echoed by `/health`.
+    /// 进程角色，由 `/health` 回显。
     pub(crate) role: Role,
-    /// Admin API bearer token; `None` disables `/api/admin/*` with 503.
+    /// 管理 API bearer token；`None` 会以 503 禁用 `/api/admin/*`。
     pub(crate) admin_token: Option<String>,
     /// 管理台账号密码登录 + Cookie 会话 + 登录失败限速（仅内存）。
     pub(crate) admin: Arc<AdminAuth>,
     /// Linux `/proc` 采样器（CPU/内存/网络/fd）；其它平台返回「未采集」。
     pub(crate) resources: Arc<ResourceSampler>,
-    /// TURN credentials runtime (secret, URLs, TTL, rate limiter).
+    /// TURN 凭据运行时（密钥、URL、TTL、限速器）。
     pub(crate) turn: Arc<TurnRuntime>,
-    /// Login session lifetime.
+    /// 登录会话有效期。
     pub(crate) session_ttl: Duration,
     /// 旧 WS `/relay` + `/api/relay-token` 是否启用（`--legacy-relay off` 关闭后 410）。
     pub(crate) legacy_relay: bool,
 }
 
 impl AppState {
-    /// Open the SQLite database and build the shared state for one server.
+    /// 打开 SQLite 数据库并为一个服务端构建共享状态。
     pub(crate) fn new(
         config: &ServerConfig,
         options: &ServerOptions,

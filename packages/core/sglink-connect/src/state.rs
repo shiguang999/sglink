@@ -170,7 +170,7 @@ impl ConnectionEngine {
 impl ConnectionSnapshot {
     /// 序列化为 JSON 字符串（便于把当前状态/最近报告交给 UI 或持久化）。
     ///
-    /// # Errors
+    /// # 错误
     ///
     /// 序列化失败时返回 [`serde_json::Error`]（本类型为纯数据，正常不会失败）。
     pub fn to_json(&self) -> Result<String, serde_json::Error> {
@@ -179,7 +179,7 @@ impl ConnectionSnapshot {
 
     /// 从 JSON 字符串恢复快照（[`ConnectionSnapshot::to_json`] 的逆操作）。
     ///
-    /// # Errors
+    /// # 错误
     ///
     /// JSON 非法或字段不匹配时返回 [`serde_json::Error`]。
     pub fn from_json(json: &str) -> Result<Self, serde_json::Error> {

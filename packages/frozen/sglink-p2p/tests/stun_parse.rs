@@ -75,7 +75,7 @@ fn rejects_non_success_and_short_messages() {
         Err(StunError::TooShort(10))
     );
     let mut bad = build_response(&[], &[0u8; 12]);
-    bad[1] = 0x11; // 0x0111 = error response
+    bad[1] = 0x11; // 0x0111 = 错误响应
     assert!(matches!(
         parse_binding_response(&bad),
         Err(StunError::NotSuccess(_))

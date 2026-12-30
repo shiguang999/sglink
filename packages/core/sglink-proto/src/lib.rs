@@ -1,12 +1,12 @@
 // SPDX-License-Identifier: MPL-2.0
-//! SgLink wire protocol (version 0).
+//! SgLink 线协议（版本 0）。
 //!
-//! Derived from the NectarLink protocol crate (MPL-2.0); see `third_party/ATTRIBUTION.md`.
-//! Changes: crate rename, ALPN/label/URI `nectarlink` -> `sglink`, Android helper package ids.
+//! 源自 NectarLink 协议 crate（MPL-2.0）；见 `third_party/ATTRIBUTION.md`。
+//! 改动：crate 改名、ALPN/label/URI `nectarlink` -> `sglink`、Android 辅助包 id。
 //!
-//! This crate is pure protocol logic with no networking: device IDs, message
-//! types, the CBOR envelope, length-prefixed framing and the pairing
-//! primitives. It is specified in `docs/dev/protocol/v0.md`.
+//! 本 crate 是纯协议逻辑，不含网络：设备 ID、消息类型、
+//! CBOR 信封、长度前缀分帧以及配对
+//! 原语。规范见 `docs/dev/protocol/v0.md`。
 
 mod envelope;
 mod error;
@@ -30,20 +30,20 @@ pub use video::{
     MAX_VIDEO_PACKET, PacketKind, VideoPacket, read_video_packet, video_packet_header,
 };
 
-/// ALPN for normal sessions between paired devices.
+/// 已配对设备间普通会话的 ALPN。
 pub const ALPN_SESSION: &[u8] = b"sglink/0";
-/// ALPN for the pairing ceremony.
+/// 配对流程的 ALPN。
 pub const ALPN_PAIR: &[u8] = b"sglink-pair/0";
 
-/// Protocol version spoken by this implementation.
+/// 本实现使用的协议版本。
 pub const PROTOCOL_VERSION: u32 = 0;
-/// Oldest protocol version this implementation still accepts.
+/// 本实现仍接受的最旧协议版本。
 pub const MIN_PROTOCOL_VERSION: u32 = 0;
 
-/// Negotiates the protocol version for a session.
+/// 为一次会话协商协议版本。
 ///
-/// Returns the version both sides will speak, or `None` if either side's
-/// minimum is above what the other speaks.
+/// 返回双方将使用的版本；若任一方的最低版本高于
+/// 另一方使用的版本，则返回 `None`。
 pub fn negotiate_version(local: (u32, u32), remote: (u32, u32)) -> Option<u32> {
     let (local_proto, local_min) = local;
     let (remote_proto, remote_min) = remote;
@@ -63,9 +63,9 @@ mod tests {
 
     #[test]
     fn rejects_versions_below_minimum() {
-        // Local speaks 5 but needs at least 4; remote only speaks 3.
+        // 本地支持 5 但至少需要 4；对端只支持 3。
         assert_eq!(negotiate_version((5, 4), (3, 0)), None);
-        // Remote requires at least 2; local only speaks 1.
+        // 对端至少需要 2；本地只支持 1。
         assert_eq!(negotiate_version((1, 0), (4, 2)), None);
     }
 }

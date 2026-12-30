@@ -1,18 +1,18 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
-//! TURN REST-style ephemeral credentials (`POST /api/turn-credentials`).
+//! TURN REST 风格的临时凭据（`POST /api/turn-credentials`）。
 //!
-//! coturn's `use-auth-secret` / `static-auth-secret` mode accepts a username of
-//! the form `<expiry-unix>:<name>` and the password
-//! `base64(HMAC-SHA1(secret, username))`. The endpoint is intentionally public
-//! (clients may not have signed in yet, and the TURN URL is a last-resort
-//! fallback), but it is rate-limited per peer IP and refuses to mint anything
-//! until `SGLINK_TURN_SECRET` is configured.
+//! coturn 的 `use-auth-secret` / `static-auth-secret` 模式接受形如
+//! `<expiry-unix>:<name>` 的用户名，密码为
+//! `base64(HMAC-SHA1(secret, username))`。该端点是刻意公开的
+//! （客户端可能尚未登录，而 TURN URL 只是最后的
+//! 兜底手段），但会按对端 IP 限速，并且在未配置
+//! `SGLINK_TURN_SECRET` 之前拒绝签发任何凭据。
 //!
-//! The ICE-server side (`SGLINK_TURN_URLS` → `ice_servers`) follows
-//! crossdesk's `ice_server_config_issuer.cpp`: per-URL `stun:`/`turn:`
-//! validation, `turns:` rejected, default port 3478 when a URL omits it,
-//! de-duplication of normalized URLs and the 8 STUN / 8 TURN / 32 URL caps.
-//! Differences from crossdesk are documented in
+//! ICE 服务器侧（`SGLINK_TURN_URLS` → `ice_servers`）与 crossdesk 的
+//! `ice_server_config_issuer.cpp` 保持一致：逐个 URL 校验 `stun:`/`turn:`，
+//! 拒绝 `turns:`，URL 省略端口时默认使用 3478，
+//! 对归一化后的 URL 去重，并设有 8 个 STUN / 8 个 TURN / 32 个 URL 的上限。
+//! 与 crossdesk 的差异记录在
 //! `docs/ai/调研-coturn-crossdesk对齐.md`.
 
 use std::collections::{HashMap, VecDeque};
@@ -37,24 +37,24 @@ use crate::config::{MAX_TURN_TTL_SECS, ServerOptions};
 use crate::state::AppState;
 use crate::unix_secs;
 
-/// Default rate-limit budget: at most this many credential requests per peer
-/// IP within [`TURN_RATE_WINDOW`].
+/// 默认限速额度：每个对端 IP 在 [`TURN_RATE_WINDOW`] 内最多发起这么多次
+/// 凭据请求。
 pub(crate) const TURN_RATE_LIMIT: usize = 30;
-/// Window over which [`TURN_RATE_LIMIT`] is enforced.
+/// 执行 [`TURN_RATE_LIMIT`] 限速的时间窗口。
 pub(crate) const TURN_RATE_WINDOW: Duration = Duration::from_secs(60);
-/// Longest accepted `name` (the part of the username after `<expiry>:`).
+/// 可接受的 `name` 最大长度（用户名中 `<expiry>:` 之后的部分）。
 const MAX_TURN_NAME_LEN: usize = 64;
 
-/// Default port for a `stun:` / `turn:` URL that omits one. crossdesk's
-/// `IceServerConfigIssuer` uses 3478, the STUN/TURN default port.
+/// 省略端口的 `stun:` / `turn:` URL 使用的默认端口。crossdesk 的
+/// `IceServerConfigIssuer` 使用 3478，即 STUN/TURN 默认端口。
 pub const DEFAULT_ICE_PORT: u16 = 3478;
-/// Longest accepted ICE URL, in bytes (crossdesk: 512).
+/// 可接受的 ICE URL 最大长度（字节，crossdesk：512）。
 pub const MAX_ICE_URL_LEN: usize = 512;
-/// Most URLs accepted in one ICE list (crossdesk: 32 per issuer).
+/// 单个 ICE 列表可接受的 URL 数量上限（crossdesk：每个 issuer 32 个）。
 pub const MAX_ICE_URLS: usize = 32;
-/// Most STUN endpoints accepted in one ICE list (crossdesk: 8).
+/// 单个 ICE 列表可接受的 STUN 端点数量上限（crossdesk：8 个）。
 pub const MAX_STUN_ENDPOINTS: usize = 8;
-/// Most TURN endpoints accepted in one ICE list (crossdesk: 8).
+/// 单个 ICE 列表可接受的 TURN 端点数量上限（crossdesk：8 个）。
 pub const MAX_TURN_ENDPOINTS: usize = 8;
 
 const INVALID_ICE_URL: &str =
@@ -62,22 +62,22 @@ const INVALID_ICE_URL: &str =
 const INVALID_ICE_HOST: &str = "invalid or oversized ICE server address";
 const INVALID_ICE_PORT: &str = "invalid ICE server port: expected 1–65535";
 
-/// Scheme of one ICE URL.
+/// 单个 ICE URL 的 scheme。
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum IceScheme {
-    /// `stun:` — STUN only (no credentials).
+    /// `stun:` —— 仅 STUN（无凭据）。
     Stun,
-    /// `turn:` — TURN relay (credentialed).
+    /// `turn:` —— TURN 中继（需凭据）。
     Turn,
 }
 
-/// Transport selected by `?transport=` on a `turn:` URL.
+/// 由 `turn:` URL 上的 `?transport=` 选择的传输方式。
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum IceTransport {
-    /// `?transport=udp` (the coturn default).
+    /// `?transport=udp`（coturn 默认值）。
     Udp,
-    /// `?transport=tcp` — TURN over TCP; still supported by coturn, unlike
-    /// `turns:` (TLS), which crossdesk rejects and so does SgLink.
+    /// `?transport=tcp` —— 基于 TCP 的 TURN；coturn 仍支持，不像
+    /// `turns:`（TLS）那样被 crossdesk 拒绝，SgLink 同样拒绝。
     Tcp,
 }
 
@@ -99,24 +99,24 @@ impl IceScheme {
     }
 }
 
-/// One validated ICE URL.
+/// 一条已校验的 ICE URL。
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct IceUrl {
-    /// `stun:` or `turn:`.
+    /// `stun:` 或 `turn:`。
     pub scheme: IceScheme,
-    /// Lower-cased host without IPv6 brackets. `None` for the historical
-    /// SgLink "port-only" shorthand (`turn:9585`), where the client fills in
-    /// the signaling host (see `sglink-flow`'s `turn_url_has_host`).
+    /// 小写化且去掉 IPv6 方括号的主机名。历史上 SgLink 的「只写端口」简写
+    /// （`turn:9585`）为 `None`，此时由客户端补上
+    /// 信令主机（见 `sglink-flow` 的 `turn_url_has_host`）。
     pub host: Option<String>,
-    /// Port; [`DEFAULT_ICE_PORT`] when the URL omits it.
+    /// 端口；URL 省略时为 [`DEFAULT_ICE_PORT`]。
     pub port: u16,
-    /// `?transport=` value, only ever set for `turn:`.
+    /// `?transport=` 的值，仅在 `turn:` 时设置。
     pub transport: Option<IceTransport>,
 }
 
 impl IceUrl {
-    /// Effective `?transport=` value: TURN defaults to UDP (coturn's default,
-    /// and what crossdesk canonicalizes to); STUN never has one.
+    /// 生效的 `?transport=` 值：TURN 默认为 UDP（coturn 的默认值，
+    /// 也是 crossdesk 归一化后的结果）；STUN 永远没有该值。
     fn effective_transport(&self) -> Option<IceTransport> {
         match self.scheme {
             IceScheme::Turn => Some(self.transport.unwrap_or(IceTransport::Udp)),
@@ -124,8 +124,8 @@ impl IceUrl {
         }
     }
 
-    /// Normalized form used for de-duplication (host lower-cased, explicit
-    /// port, explicit TURN transport), mirroring crossdesk's `canonical` key.
+    /// 用于去重的归一化形式（主机名小写、显式端口、显式 TURN 传输方式），
+    /// 对应 crossdesk 的 `canonical` 键。
     pub fn canonical(&self) -> String {
         let host = self
             .host
@@ -143,8 +143,8 @@ impl IceUrl {
         }
     }
 
-    /// URL as advertised to clients: the original shape, with an explicit
-    /// port and (for TURN) an explicit transport.
+    /// 向客户端公布的 URL：保留原始形态，但补上显式端口，
+    /// 并为 TURN 补上显式传输方式。
     pub fn to_url(&self) -> String {
         match (
             self.host.as_deref().map(render_ice_host),
@@ -157,7 +157,7 @@ impl IceUrl {
                 transport.as_str()
             ),
             (Some(host), None) => format!("{}:{host}:{}", self.scheme.as_str(), self.port),
-            // Port-only shorthand: no host between the scheme and the port.
+            // 只写端口的简写：scheme 与端口之间没有主机名。
             (None, Some(transport)) => format!(
                 "{}:{}?transport={}",
                 self.scheme.as_str(),
@@ -169,12 +169,12 @@ impl IceUrl {
     }
 }
 
-/// Parse and validate one `stun:` / `turn:` ICE URL.
+/// 解析并校验一条 `stun:` / `turn:` ICE URL。
 ///
-/// The grammar is crossdesk's:
+/// 语法与 crossdesk 一致：
 /// `^(stun|turn):(\[<ipv6>\]|<host>)(:<port>)?(\?transport=(udp|tcp))?$`,
-/// with the SgLink extension that a digits-only authority (`turn:9585`) is the
-/// historical "port only, host comes from the signaling endpoint" spelling.
+/// 并加入 SgLink 扩展：纯数字的 authority（`turn:9585`）是历史上
+/// 「只写端口，主机取自信令端点」的写法。
 pub fn parse_ice_url(url: &str) -> Result<IceUrl, &'static str> {
     if url.len() > MAX_ICE_URL_LEN {
         return Err(INVALID_ICE_URL);
@@ -218,8 +218,8 @@ pub fn parse_ice_url(url: &str) -> Result<IceUrl, &'static str> {
     })
 }
 
-/// Split `authority` into `(host, port)`, applying [`DEFAULT_ICE_PORT`] and
-/// the port-only shorthand.
+/// 把 `authority` 拆成 `(host, port)`，并应用 [`DEFAULT_ICE_PORT`] 与
+/// 只写端口的简写规则。
 fn parse_ice_authority(authority: &str) -> Result<(Option<String>, u16), &'static str> {
     if authority.is_empty() {
         return Err(INVALID_ICE_HOST);
@@ -250,7 +250,7 @@ fn parse_ice_authority(authority: &str) -> Result<(Option<String>, u16), &'stati
             Ok((Some(normalize_ice_host(host)), parse_ice_port(port)?))
         }
         None if authority.chars().all(|c| c.is_ascii_digit()) => {
-            // Port-only shorthand: `turn:9585` / `stun:9585`.
+            // 只写端口的简写：`turn:9585` / `stun:9585`。
             Ok((None, parse_ice_port(authority)?))
         }
         None if is_valid_ice_host(authority, false) => {
@@ -270,8 +270,8 @@ fn parse_ice_port(text: &str) -> Result<u16, &'static str> {
     }
 }
 
-/// `host` allowed characters: crossdesk's `[A-Za-z0-9._-]+` for DNS names /
-/// IPv4, plus `:` and `%` (zone id) inside IPv6 brackets.
+/// `host` 允许的字符：DNS 名 / IPv4 使用 crossdesk 的 `[A-Za-z0-9._-]+`，
+/// IPv6 方括号内额外允许 `:` 与 `%`（zone id）。
 fn is_valid_ice_host(host: &str, ipv6: bool) -> bool {
     host.chars().all(|character| {
         character.is_ascii_alphanumeric()
@@ -280,7 +280,7 @@ fn is_valid_ice_host(host: &str, ipv6: bool) -> bool {
     })
 }
 
-/// Lower-case the DNS part of `host`, leaving an IPv6 zone id (`%eth0`) as-is.
+/// 将 `host` 的 DNS 部分转为小写，IPv6 zone id（`%eth0`）保持原样。
 fn normalize_ice_host(host: &str) -> String {
     match host.find('%') {
         Some(zone) => {
@@ -291,7 +291,7 @@ fn normalize_ice_host(host: &str) -> String {
     }
 }
 
-/// Render a host for an ICE URL, re-adding the IPv6 brackets the parser strips.
+/// 渲染 ICE URL 中的主机名，补回解析器去掉的 IPv6 方括号。
 fn render_ice_host(host: &str) -> String {
     if host.contains(':') {
         format!("[{host}]")
@@ -300,13 +300,13 @@ fn render_ice_host(host: &str) -> String {
     }
 }
 
-/// Validate a complete configured ICE list, returning the parsed endpoints or
-/// the first error. This is the strict form of [`IceServerConfig::from_urls`]
-/// (which logs and skips instead of failing, so a bad `SGLINK_TURN_URLS` entry
-/// cannot take the signaling listener down).
+/// 校验完整的已配置 ICE 列表，返回解析后的端点或
+/// 首个错误。这是 [`IceServerConfig::from_urls`] 的严格版本
+/// （后者只记录日志并跳过而不是报错，避免一条错误的 `SGLINK_TURN_URLS` 条目
+/// 导致信令监听无法启动）。
 ///
-/// Kept as the strict entry point for embedders, `scripts/` checks and tests;
-/// the binary itself deliberately uses the lenient form.
+/// 作为面向嵌入方、`scripts/` 检查和测试的严格入口保留；
+/// 二进制自身则刻意使用宽容版本。
 #[allow(dead_code)]
 pub fn validate_ice_urls(urls: &[String]) -> Result<Vec<IceUrl>, String> {
     if urls.len() > MAX_ICE_URLS {
@@ -330,12 +330,12 @@ pub fn validate_ice_urls(urls: &[String]) -> Result<Vec<IceUrl>, String> {
     Ok(endpoints)
 }
 
-/// A validated, de-duplicated ICE endpoint list (crossdesk parity).
+/// 已校验、已去重的 ICE 端点列表（与 crossdesk 对齐）。
 ///
-/// Unlike crossdesk (which throws at construction), [`Self::from_urls`] keeps
-/// the service running: rejected URLs land in [`Self::warnings`] and are left
-/// out of the advertised `ice_servers`, while the legacy `urls` field of the
-/// response remains a verbatim passthrough.
+/// 与 crossdesk（构造时直接抛错）不同，[`Self::from_urls`] 让服务继续运行：
+/// 被拒绝的 URL 会记录到 [`Self::warnings`]，不会出现在对外公布的
+/// `ice_servers` 中，而响应里旧的 `urls` 字段
+/// 仍原样透传。
 #[derive(Debug, Clone, Default)]
 pub struct IceServerConfig {
     endpoints: Vec<IceUrl>,
@@ -343,7 +343,7 @@ pub struct IceServerConfig {
 }
 
 impl IceServerConfig {
-    /// Validate, normalize and de-duplicate `urls`.
+    /// 校验、归一化并去重 `urls`。
     pub fn from_urls<'a>(urls: impl IntoIterator<Item = &'a str>) -> Self {
         let mut config = Self::default();
         let mut seen: Vec<String> = Vec::new();
@@ -367,9 +367,9 @@ impl IceServerConfig {
                 }
             };
             if parsed.host.is_none() {
-                // `turn:9585` is SgLink's port-only shorthand: browsers need a
-                // host, and SgLink clients fill it in from the signaling
-                // endpoint. It stays in the legacy `urls` passthrough only.
+                // `turn:9585` 是 SgLink 的只写端口简写：浏览器需要主机名，
+                // SgLink 客户端会从信令端点补上它。该写法只保留在旧的
+                // `urls` 透传字段中。
                 config.warnings.push(format!(
                     "ICE URL {url:?} has no host; SgLink clients resolve it from the signaling host, so it is not advertised in `ice_servers`"
                 ));
@@ -401,20 +401,20 @@ impl IceServerConfig {
         config
     }
 
-    /// Parsed endpoints, in configuration order (inspection/tests; the HTTP
-    /// path uses [`Self::groups`] and [`Self::first_turn_host`]).
+    /// 按配置顺序排列的已解析端点（供检查/测试用；HTTP
+    /// 路径使用 [`Self::groups`] 与 [`Self::first_turn_host`]）。
     #[allow(dead_code)]
     pub fn endpoints(&self) -> &[IceUrl] {
         &self.endpoints
     }
 
-    /// URLs that were rejected or ignored, with the reason.
+    /// 被拒绝或忽略的 URL 及其原因。
     pub fn warnings(&self) -> &[String] {
         &self.warnings
     }
 
-    /// First TURN endpoint that names an explicit host, if any — used for the
-    /// crossdesk-compatible flat `turn` object.
+    /// 第一个带显式主机的 TURN 端点（如有）—— 用于生成
+    /// 与 crossdesk 兼容的扁平 `turn` 对象。
     pub fn first_turn_host(&self) -> Option<(&str, u16)> {
         self.endpoints
             .iter()
@@ -422,11 +422,11 @@ impl IceServerConfig {
             .and_then(|endpoint| endpoint.host.as_deref().map(|host| (host, endpoint.port)))
     }
 
-    /// `RTCIceServer`-shaped groups: uncredentialed STUN endpoints share the
-    /// first group; credentialed TURN endpoints share the second. SgLink has a
-    /// single shared secret, so one credential covers every TURN URL
-    /// (crossdesk instead emits one group per configured entry). Host-less
-    /// `turn:<port>` shorthands never reach this list (see [`Self::from_urls`]).
+    /// `RTCIceServer` 形式的分组：无凭据的 STUN 端点共用
+    /// 第一组；带凭据的 TURN 端点共用第二组。SgLink 只有
+    /// 一个共享密钥，因此一份凭据覆盖所有 TURN URL
+    /// （crossdesk 则为每个配置项各生成一组）。无主机的
+    /// `turn:<port>` 简写永远不会进入此列表（见 [`Self::from_urls`]）。
     pub fn groups(&self, username: &str, credential: &str, expires_at: u64) -> Vec<IceServerGroup> {
         let mut stun = Vec::new();
         let mut turn = Vec::new();
@@ -457,41 +457,41 @@ impl IceServerConfig {
     }
 }
 
-/// One `RTCIceServer`-shaped entry in the `ice_servers` response field.
+/// `ice_servers` 响应字段中的一条 `RTCIceServer` 形式条目。
 #[derive(Debug, Clone, PartialEq, Eq, serde::Serialize)]
 pub struct IceServerGroup {
-    /// `stun:` / `turn:` URLs sharing one credential.
+    /// 共用一份凭据的 `stun:` / `turn:` URL。
     pub urls: Vec<String>,
-    /// coturn REST username (`<expiry>:<name>`), absent for STUN-only groups.
+    /// coturn REST 用户名（`<expiry>:<name>`），仅 STUN 分组中不出现。
     #[serde(skip_serializing_if = "Option::is_none")]
     pub username: Option<String>,
-    /// coturn REST password, absent for STUN-only groups.
+    /// coturn REST 密码，仅 STUN 分组中不出现。
     #[serde(skip_serializing_if = "Option::is_none")]
     pub credential: Option<String>,
-    /// Unix second at which `credential` expires.
+    /// `credential` 过期的 Unix 秒时间戳。
     #[serde(skip_serializing_if = "Option::is_none")]
     pub expires_at: Option<u64>,
 }
 
-/// A freshly minted coturn REST credential.
+/// 新签发的 coturn REST 凭据。
 #[derive(Debug, Clone, PartialEq, Eq, serde::Serialize)]
 pub struct TurnCredentials {
-    /// `<expiry-unix>:<name>`, as expected by coturn.
+    /// `<expiry-unix>:<name>`，coturn 所要求的形式。
     pub username: String,
     /// `base64(HMAC-SHA1(secret, username))`.
     pub password: String,
-    /// TURN URLs the client should use with this credential.
+    /// 客户端应使用此凭据的 TURN URL。
     pub urls: Vec<String>,
-    /// Lifetime in seconds (from the `now_unix` passed to [`mint_credentials`]).
+    /// 有效时长（秒，从传给 [`mint_credentials`] 的 `now_unix` 起算）。
     pub ttl: u64,
-    /// Unix second at which the credential expires (the `ttl` component).
+    /// 凭据过期的 Unix 秒时间戳（`ttl` 对应的部分）。
     pub expires_at: u64,
 }
 
-/// The coturn REST password for `username`: `base64(HMAC-SHA1(secret, username))`.
+/// `username` 对应的 coturn REST 密码：`base64(HMAC-SHA1(secret, username))`。
 ///
-/// Shared with tests and clients that need to verify an issued credential;
-/// the secret never leaves the server in production use.
+/// 与需要验证已签发凭据的测试和客户端共享；
+/// 生产环境中密钥绝不会离开服务端。
 pub fn turn_password(secret: &str, username: &str) -> String {
     let mut mac = Hmac::<Sha1>::new_from_slice(secret.as_bytes())
         .expect("HMAC-SHA1 accepts keys of any length");
@@ -499,10 +499,10 @@ pub fn turn_password(secret: &str, username: &str) -> String {
     base64::engine::general_purpose::STANDARD.encode(mac.finalize().into_bytes())
 }
 
-/// Build a credential for `name` that expires `ttl_secs` after `now_unix`.
+/// 为 `name` 构造一份在 `now_unix` 之后 `ttl_secs` 秒过期的凭据。
 ///
-/// This function does not validate `ttl_secs`; the HTTP handler enforces
-/// `1..=MAX_TURN_TTL_SECS` and name rules. Expiry arithmetic saturates.
+/// 本函数不校验 `ttl_secs`；由 HTTP 处理器强制
+/// `1..=MAX_TURN_TTL_SECS` 与名称规则。过期时间计算采用饱和运算。
 pub fn mint_credentials(
     secret: &str,
     name: &str,
@@ -522,32 +522,32 @@ pub fn mint_credentials(
     }
 }
 
-/// Why [`try_mint_credentials`] refused to sign a credential.
+/// [`try_mint_credentials`] 拒绝签发凭据的原因。
 ///
-/// Mirrors the `std::invalid_argument` branches of crossdesk's
-/// `TurnCredentialIssuer` (empty secret / user id, zero TTL, invalid issue
-/// time). The HTTP handler validates first, so these are defence in depth for
-/// embedders calling the helper directly.
+/// 对应 crossdesk 的 `TurnCredentialIssuer` 中会抛出
+/// `std::invalid_argument` 的分支（密钥 / 用户 ID 为空、TTL 为零、签发
+/// 时间非法）。HTTP 处理器会先做校验，这些错误只是给
+/// 直接调用此辅助函数的嵌入方多一层防护。
 #[derive(Debug, Clone, Copy, PartialEq, Eq, thiserror::Error)]
 pub enum TurnCredentialError {
-    /// The shared secret is empty.
+    /// 共享密钥为空。
     #[error("TURN shared secret must not be empty")]
     EmptySecret,
-    /// The `name` part of `<expiry>:<name>` is empty.
+    /// `<expiry>:<name>` 的 `name` 部分为空。
     #[error("TURN credential name must not be empty")]
     EmptyName,
-    /// A TTL of zero would produce an already-expired credential.
+    /// TTL 为零会生成一份已经过期的凭据。
     #[error("TURN credential TTL must not be zero")]
     ZeroTtl,
-    /// `now_unix + ttl` does not fit the signed 64-bit window crossdesk (and
-    /// coturn's `expiry` parser) expect.
+    /// `now_unix + ttl` 超出 crossdesk（以及 coturn 的
+    /// `expiry` 解析器）期望的有符号 64 位范围。
     #[error("invalid TURN credential issue time")]
     InvalidIssueTime,
 }
 
-/// Validate then mint, with crossdesk's error branches instead of saturating
-/// silently. [`mint_credentials`] remains the infallible helper used by tests
-/// and by callers that already validated their inputs.
+/// 先校验再签发，按 crossdesk 的错误分支处理，而不是静默饱和。
+/// [`mint_credentials`] 仍是无失败的辅助函数，供测试
+/// 以及已经校验过输入的调用方使用。
 pub fn try_mint_credentials(
     secret: &str,
     name: &str,
@@ -573,20 +573,20 @@ pub fn try_mint_credentials(
     Ok(mint_credentials(secret, name, urls, now_unix, ttl_secs))
 }
 
-/// Whether a credential whose `expires_at` (Unix seconds) is `expires_at` has
-/// reached its expiry at `now_unix`. coturn treats `expiry <= now` as expired;
-/// this helper mirrors that boundary (`now_unix >= expires_at`).
+/// 判断 `expires_at`（Unix 秒）所表示的凭据在 `now_unix` 时是否
+/// 已过期。coturn 将 `expiry <= now` 视为过期；
+/// 本辅助函数与此边界一致（`now_unix >= expires_at`）。
 pub fn is_expired(expires_at: u64, now_unix: u64) -> bool {
     now_unix >= expires_at
 }
 
-/// Per-process TURN configuration plus the rate limiter.
+/// 进程级 TURN 配置以及限速器。
 #[derive(Debug)]
 pub(crate) struct TurnRuntime {
     pub(crate) secret: Option<String>,
     pub(crate) urls: Vec<String>,
     pub(crate) ttl: Duration,
-    /// Validated ICE endpoints advertised through `ice_servers`.
+    /// 通过 `ice_servers` 对外公布的已校验 ICE 端点。
     pub(crate) ice: IceServerConfig,
     limiter: TurnRateLimiter,
 }
@@ -614,7 +614,7 @@ impl TurnRuntime {
     }
 }
 
-/// Sliding-window request counter keyed by peer IP.
+/// 以对端 IP 为键的滑动窗口请求计数器。
 #[derive(Debug)]
 pub(crate) struct TurnRateLimiter {
     hits: Mutex<HashMap<IpAddr, VecDeque<Instant>>>,
@@ -631,8 +631,8 @@ impl TurnRateLimiter {
         }
     }
 
-    /// Record one request from `peer` at `now`, or return how long until a
-    /// slot frees up when the budget is exhausted.
+    /// 记录 `peer` 在 `now` 时的一次请求；若额度已用尽，则返回
+    /// 距离下一个可用名额还需等待多久。
     pub(crate) fn check(&self, peer: IpAddr, now: Instant) -> Result<(), Duration> {
         let mut hits = self
             .hits
@@ -664,7 +664,7 @@ impl TurnRateLimiter {
     }
 }
 
-/// Build the router fragment for `POST /api/turn-credentials`.
+/// 构造 `POST /api/turn-credentials` 的路由片段。
 pub(crate) fn routes() -> Router<AppState> {
     Router::new().route("/api/turn-credentials", post(issue_turn_credentials))
 }
@@ -735,8 +735,8 @@ async fn issue_turn_credentials(
         );
     }
 
-    // Defence in depth: the handler already rejected an empty name and a TTL
-    // outside `1..=MAX_TURN_TTL_SECS`, so this cannot fail in practice.
+    // 纵深防御：处理器已经拒绝空名称以及不在 `1..=MAX_TURN_TTL_SECS`
+    // 范围的 TTL，因此这里实际不会失败。
     let credentials = match try_mint_credentials(secret, &name, &state.turn.urls, unix_secs(), ttl)
     {
         Ok(credentials) => credentials,
@@ -745,8 +745,8 @@ async fn issue_turn_credentials(
             return api::internal_error();
         }
     };
-    // `ice_servers` is the crossdesk-aligned view: validated, normalized and
-    // de-duplicated. `urls` stays a verbatim passthrough for existing clients.
+    // `ice_servers` 是与 crossdesk 对齐的视图：已校验、归一化并
+    // 去重。`urls` 对现有客户端保持原样透传。
     let ice_servers = state.turn.ice.groups(
         &credentials.username,
         &credentials.password,
@@ -761,8 +761,8 @@ async fn issue_turn_credentials(
         "expires_at": credentials.expires_at,
         "ice_servers": ice_servers,
     });
-    // crossdesk also returns a flat `turn` object; keep it for parity when a
-    // configured TURN URL names an explicit host.
+    // crossdesk 还会返回一个扁平的 `turn` 对象；当配置的 TURN URL
+    // 带显式主机时保留它，以保持一致。
     if let Some((host, port)) = state.turn.ice.first_turn_host() {
         payload["turn"] = json!({
             "host": host,
@@ -778,8 +778,8 @@ async fn issue_turn_credentials(
     api::ok_json(payload)
 }
 
-/// TURN usernames are `<expiry>:<name>`; keep `name` free of `:` and other
-/// awkward characters so the split stays unambiguous.
+/// TURN 用户名为 `<expiry>:<name>`；`name` 中不能出现 `:` 等
+/// 容易产生歧义的字符，确保拆分结果唯一。
 fn validate_turn_name(raw: &str) -> Result<String, &'static str> {
     let name = raw.trim();
     if name.is_empty() {
@@ -804,7 +804,7 @@ mod tests {
 
     #[test]
     fn known_hmac_sha1_vectors_match_coturn_rest() {
-        // Reference values computed independently with Python's hmac/hashlib.
+        // 用 Python 的 hmac/hashlib 独立计算出的参考值。
         let credentials = mint_credentials(
             "test-turn-secret",
             "alice",
@@ -854,10 +854,10 @@ mod tests {
         assert!(retry_after > Duration::from_secs(57));
         assert!(retry_after <= Duration::from_secs(58));
 
-        // Another peer has its own budget.
+        // 另一个对端有自己的额度。
         assert!(limiter.check(second, base + Duration::from_secs(2)).is_ok());
 
-        // Once the first hit leaves the window, the first peer may mint again.
+        // 第一次命中移出窗口后，第一个对端可以再次签发。
         assert!(limiter.check(first, base + Duration::from_secs(60)).is_ok());
     }
 
@@ -875,12 +875,12 @@ mod tests {
     }
 
     // -----------------------------------------------------------------------
-    // ICE URL parsing / validation (crossdesk `ice_server_config_issuer.cpp`)
+    // ICE URL 解析 / 校验（对应 crossdesk 的 `ice_server_config_issuer.cpp`）
     // -----------------------------------------------------------------------
 
     #[test]
     fn ice_urls_parse_with_crossdesk_defaults() {
-        // Explicit port + transport.
+        // 显式端口 + 传输方式。
         let turn = parse_ice_url("turn:relay.example.com:3478?transport=txp").unwrap_err();
         assert!(turn.contains("transport"), "unexpected error: {turn}");
         let turn = parse_ice_url("turn:relay.example.com:3478?transport=tcp").unwrap();
@@ -890,7 +890,7 @@ mod tests {
         assert_eq!(turn.transport, Some(IceTransport::Tcp));
         assert_eq!(turn.to_url(), "turn:relay.example.com:3478?transport=tcp");
 
-        // Omitted port → crossdesk's 3478 default; scheme/host are lower-cased.
+        // 省略端口 → 使用 crossdesk 的默认值 3478；scheme/主机名转为小写。
         let stun = parse_ice_url("stun:STUN.Example.COM").unwrap();
         assert_eq!(stun.scheme, IceScheme::Stun);
         assert_eq!(stun.host.as_deref(), Some("stun.example.com"));
@@ -898,7 +898,7 @@ mod tests {
         assert_eq!(stun.transport, None);
         assert_eq!(stun.to_url(), "stun:stun.example.com:3478");
 
-        // TURN URLs normalize to the coturn default transport.
+        // TURN URL 归一化为 coturn 的默认传输方式。
         let default_transport = parse_ice_url("turn:relay.example.com:9585").unwrap();
         assert_eq!(default_transport.transport, None);
         assert_eq!(
@@ -912,7 +912,7 @@ mod tests {
             default_transport.canonical()
         );
 
-        // Bracketed IPv6, with and without a port, keeps the zone id's case.
+        // 带方括号的 IPv6，无论是否指定端口，zone id 的大小写保持不变。
         let ipv6 = parse_ice_url("turn:[2001:DB8::1%eth0]").unwrap();
         assert_eq!(ipv6.host.as_deref(), Some("2001:db8::1%eth0"));
         assert_eq!(ipv6.port, DEFAULT_ICE_PORT);
@@ -923,19 +923,19 @@ mod tests {
             "turn:[::1]:9585?transport=udp"
         );
 
-        // SgLink's historical port-only shorthand (host comes from signaling).
+        // SgLink 历史上只写端口的简写（主机取自信令）。
         let shorthand = parse_ice_url("turn:9585?transport=udp").unwrap();
         assert_eq!(shorthand.host, None);
         assert_eq!(shorthand.port, 9585);
         assert_eq!(shorthand.to_url(), "turn:9585?transport=udp");
         assert_eq!(shorthand.canonical(), "turn::9585?transport=udp");
-        // ...and the built-in default must stay parseable.
+        // ……并且内置默认值必须保持可解析。
         assert!(parse_ice_url(crate::config::DEFAULT_TURN_URL).is_ok());
     }
 
     #[test]
     fn ice_urls_reject_unsupported_and_malformed_shapes() {
-        // crossdesk rejects TURN/TLS because the current backend cannot use it.
+        // crossdesk 拒绝 TURN/TLS，因为当前后端无法使用它。
         assert!(parse_ice_url("turns:relay.example.com:5349").is_err());
         for bad in [
             "http://relay.example.com:3478",
@@ -954,7 +954,7 @@ mod tests {
         ] {
             assert!(parse_ice_url(bad).is_err(), "{bad:?} must be rejected");
         }
-        // Length caps: 512 bytes per URL (crossdesk) and <= 255 bytes host+port.
+        // 长度上限：每个 URL 512 字节（crossdesk），host+port 不超过 255 字节。
         let oversized_url = format!("turn:{}:3478", "a".repeat(MAX_ICE_URL_LEN));
         assert!(parse_ice_url(&oversized_url).is_err());
         let oversized_host = format!("turn:{}:3478", "a".repeat(256));
@@ -965,17 +965,17 @@ mod tests {
     fn ice_server_config_dedupes_groups_and_reports_rejections() {
         let urls = [
             "turn:relay.example.com:3478?transport=udp",
-            "turn:RELAY.example.com:3478", // duplicate after normalization
+            "turn:RELAY.example.com:3478", // 归一化后重复
             "stun:stun.example.com:3478",
-            "turns:relay.example.com:5349", // rejected (TURN/TLS)
-            "turn:9585?transport=udp",      // host-less: kept, but not advertised
-            "turn:relay.example.com:3478?transport=udp", // exact duplicate
-            "not-an-ice-url",               // rejected
+            "turns:relay.example.com:5349", // 被拒绝（TURN/TLS）
+            "turn:9585?transport=udp",      // 无主机：保留，但不对外公布
+            "turn:relay.example.com:3478?transport=udp", // 完全重复
+            "not-an-ice-url",               // 被拒绝
         ];
         let config = IceServerConfig::from_urls(urls);
 
-        // Only the normalized STUN + TURN endpoints survive; `turns:` and the
-        // host-less `turn:9585` shorthand are reported instead of advertised.
+        // 只有归一化后的 STUN + TURN 端点会保留；`turns:` 与
+        // 无主机的 `turn:9585` 简写只报告而不对外公布。
         assert_eq!(
             config.endpoints().len(),
             2,
@@ -1000,11 +1000,11 @@ mod tests {
 
         let groups = config.groups("1700000600:alice", "cGFzcw==", 1_700_000_600);
         assert_eq!(groups.len(), 2);
-        // STUN only: a browser cannot use a host-less `turn:` URL.
+        // 仅 STUN：浏览器无法使用无主机的 `turn:` URL。
         assert_eq!(groups[0].urls, ["stun:stun.example.com:3478"]);
         assert_eq!(groups[0].username, None);
         assert_eq!(groups[0].credential, None);
-        // Credentialed TURN group.
+        // 带凭据的 TURN 组。
         assert_eq!(
             groups[1].urls,
             ["turn:relay.example.com:3478?transport=udp"]

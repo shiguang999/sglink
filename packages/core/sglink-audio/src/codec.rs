@@ -71,7 +71,7 @@ pub struct OpusEncoder {
 impl OpusEncoder {
     /// 按 `config`（帧格式）与 `opus_config`（码率 / FEC / DTX / complexity 等）创建编码器。
     ///
-    /// # Errors
+    /// # 错误
     ///
     /// `config` 或 `opus_config` 非法，或 libopus 初始化 / 参数设置失败时返回
     /// [`AudioError`]。
@@ -126,7 +126,7 @@ impl OpusEncoder {
     /// `pcm` 必须恰好是 `config.samples_per_frame_interleaved()` 个交错 `i16`。
     /// 启用 DTX 时，静音帧可能返回极短（1–2 字节）的包；正常语音帧不会是空包。
     ///
-    /// # Errors
+    /// # 错误
     ///
     /// 长度不匹配 → [`AudioError::InvalidFrameSize`]；libopus 编码失败 →
     /// [`AudioError::Opus`]。
@@ -205,7 +205,7 @@ pub struct OpusDecoder {
 impl OpusDecoder {
     /// 按 `config` 创建解码器。
     ///
-    /// # Errors
+    /// # 错误
     ///
     /// `config` 非法或 libopus 初始化失败时返回 [`AudioError`]。
     pub fn new(config: AudioConfig) -> Result<Self, AudioError> {
@@ -233,7 +233,7 @@ impl OpusDecoder {
     /// 需要 FEC 恢复时，对丢失帧调用 [`OpusDecoder::decode_fec`] 并传入**下一帧**
     /// 的包，再正常解码下一帧。
     ///
-    /// # Errors
+    /// # 错误
     ///
     /// `out_len` 非法 → [`AudioError::InvalidOutputLength`]；包损坏 / libopus 解码
     /// 失败 → [`AudioError::Opus`]。
@@ -255,7 +255,7 @@ impl OpusDecoder {
     /// `out.len()` 必须是非空的 `channels` 整数倍；`out.len() / channels` 是允许的
     /// 最大每声道样本数（上限 5760）。`packet = None` 时做 PLC，填满整个缓冲区。
     ///
-    /// # Errors
+    /// # 错误
     ///
     /// 输出缓冲区长度非法 → [`AudioError::InvalidOutputBuffer`] /
     /// [`AudioError::InvalidOutputLength`]；libopus 解码失败 → [`AudioError::Opus`]。
@@ -290,7 +290,7 @@ impl OpusDecoder {
     /// 第 N+1 帧。若对端编码器未嵌入 FEC 数据（未启用 `fec`、非 20 ms 帧、或
     /// CELT-only 模式），libopus 会退化为 PLC —— 仍返回 `out_len` 个样本、不报错。
     ///
-    /// # Errors
+    /// # 错误
     ///
     /// `next_packet` 为空 → [`AudioError::EmptyFecPacket`]；`out_len` 非法或 libopus
     /// 解码失败时返回对应 [`AudioError`]。

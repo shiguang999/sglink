@@ -1,8 +1,8 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
-//! QUIC interconnect probe: `listen <port>` (phone/PC) or `connect <host:port>`.
+//! QUIC interconnect 探测工具：`listen <port>`（手机/PC）或 `connect <host:port>`。
 //!
-//! Demonstrates that the same interconnect frames/handshake/events run over
-//! QUIC without changing `sglink-interconnect`.
+//! 演示同一套 interconnect 帧/握手/事件可以直接跑在 QUIC 上，
+//! 无需修改 `sglink-interconnect`。
 
 use std::net::SocketAddr;
 use std::time::{Duration, Instant};

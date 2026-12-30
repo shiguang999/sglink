@@ -1,13 +1,13 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
-//! Best-effort host/process resource sampling for the admin console.
+//! 为管理控制台尽力采样主机/进程资源。
 //!
-//! Linux reads `/proc/stat` (host CPU), `/proc/self/schedstat` (process CPU),
-//! `/proc/meminfo`, `/proc/self/status`, `/proc/net/dev` and `/proc/self/fd`.
-//! Everything is sampled inside the server process without extra crates. CPU
-//! and network rates need two samples, so the first call reports `null` for
-//! those fields instead of inventing a `0`. Platforms without procfs (macOS,
-//! Windows) report every host metric as `null`; the console renders "—" and a
-//! short "未采集" note.
+//! Linux 读取 `/proc/stat`（主机 CPU）、`/proc/self/schedstat`（进程 CPU）、
+//! `/proc/meminfo`、`/proc/self/status`、`/proc/net/dev` 与 `/proc/self/fd`。
+//! 所有采样都在服务端进程内完成，无需额外 crate。CPU
+//! 与网络速率需要两次采样，因此第一次调用对这些字段
+//! 报告 `null`，而不是编造一个 `0`。没有 procfs 的平台（macOS、
+//! Windows）把所有主机指标都报告为 `null`；控制台显示「—」和一段
+//! 简短的「未采集」说明。
 
 use std::sync::Mutex;
 #[cfg(target_os = "linux")]
@@ -17,35 +17,35 @@ use serde::Serialize;
 
 use crate::unix_secs;
 
-/// Latest resource sample. All host metrics are optional because reading
-/// procfs can fail (container limits, non-Linux) and must not be faked.
+/// 最新的资源采样。所有主机指标都是可选的，因为读取
+/// procfs 可能失败（容器限制、非 Linux），且不能伪造。
 #[derive(Debug, Clone, Serialize)]
 pub(crate) struct ResourceSample {
-    /// Whether the host metrics are supported on this platform (Linux).
+    /// 本平台是否支持主机指标（Linux）。
     pub supported: bool,
-    /// `linux` or the compile-time target OS.
+    /// `linux` 或编译时的目标操作系统。
     pub platform: &'static str,
-    /// Whole-host CPU usage in percent (delta between two samples).
+    /// 整台主机的 CPU 使用率（百分比，两次采样之差）。
     pub cpu_percent: Option<f64>,
-    /// Server process CPU in percent of one core (delta between two samples).
+    /// 服务端进程的 CPU 使用率（占单核百分比，两次采样之差）。
     pub process_cpu_percent: Option<f64>,
-    /// Host memory available, in bytes.
+    /// 主机可用内存（字节）。
     pub memory_available_bytes: Option<u64>,
-    /// Host memory total, in bytes.
+    /// 主机内存总量（字节）。
     pub memory_total_bytes: Option<u64>,
-    /// Resident set size of this server process, in bytes.
+    /// 本服务端进程的常驻内存大小（RSS，字节）。
     pub process_rss_bytes: Option<u64>,
-    /// Inbound network rate in **bits** per second (delta between samples).
+    /// 入站网络速率，单位为每秒 **比特**（两次采样之差）。
     pub network_rx_bps: Option<f64>,
-    /// Outbound network rate in **bits** per second (delta between samples).
+    /// 出站网络速率，单位为每秒 **比特**（两次采样之差）。
     pub network_tx_bps: Option<f64>,
-    /// Interface the network rates were read from.
+    /// 网络速率所读取的网卡接口。
     pub interface: Option<String>,
-    /// Open file descriptors of this process.
+    /// 本进程打开的文件描述符数。
     pub fd_open: Option<u64>,
-    /// Soft `RLIMIT_NOFILE` of this process.
+    /// 本进程的软 `RLIMIT_NOFILE` 上限。
     pub fd_limit: Option<u64>,
-    /// Unix seconds when the sample was taken.
+    /// 采样时的 Unix 秒时间戳。
     pub sampled_at: u64,
 }
 
@@ -71,31 +71,31 @@ impl ResourceSample {
 
 #[derive(Debug, Default)]
 struct SampleState {
-    /// Previous `/proc/stat` `(total, idle)` jiffies.
+    /// 上一次 `/proc/stat` 的 `(total, idle)` jiffies。
     #[cfg(target_os = "linux")]
     cpu: Option<(u64, u64)>,
-    /// Previous process CPU time in nanoseconds and the wall clock.
+    /// 上一次的进程 CPU 时间（纳秒）与墙上时钟。
     #[cfg(target_os = "linux")]
     process: Option<(u64, Instant)>,
-    /// Previous `/proc/net/dev` `(rx_bytes, tx_bytes)` and the wall clock.
+    /// 上一次 `/proc/net/dev` 的 `(rx_bytes, tx_bytes)` 与墙上时钟。
     #[cfg(target_os = "linux")]
     network: Option<(u64, u64, Instant)>,
 }
 
-/// Per-process sampler that remembers the previous counters for rate math.
+/// 每进程采样器，记住上一次的计数器用于计算速率。
 #[derive(Debug, Default)]
 pub(crate) struct ResourceSampler {
     state: Mutex<SampleState>,
 }
 
 impl ResourceSampler {
-    /// Create a sampler with no previous sample (first rates are `null`).
+    /// 创建没有上一次采样的采样器（首次速率均为 `null`）。
     pub(crate) fn new() -> Self {
         Self::default()
     }
 
-    /// Take one sample. Cheap enough to run on demand; never fails (fields are
-    /// `None` when a value cannot be read).
+    /// 采集一次样本。开销低，可按需运行；永不失败（
+    /// 无法读取的值对应字段为 `None`）。
     pub(crate) fn sample(&self) -> ResourceSample {
         let mut state = self
             .state
@@ -118,7 +118,7 @@ fn read_trimmed(path: &str) -> Option<String> {
     std::fs::read_to_string(path).ok()
 }
 
-/// Parse `key: <number> kB` from `/proc/meminfo`-style text into bytes.
+/// 把 `/proc/meminfo` 风格的文本中的 `key: <number> kB` 解析为字节数。
 #[cfg(target_os = "linux")]
 fn proc_kb_field(text: &str, key: &str) -> Option<u64> {
     let line = text.lines().find(|line| line.starts_with(key))?;
@@ -135,8 +135,8 @@ mod linux {
     use super::{ResourceSample, SampleState, proc_kb_field, read_trimmed};
     use crate::unix_secs;
 
-    /// `/proc/self/schedstat` exposes CPU time in nanoseconds; fall back to the
-    /// 100 Hz USER_HZ assumption of `/proc/self/stat` when it is unavailable.
+    /// `/proc/self/schedstat` 以纳秒给出 CPU 时间；不可用时回退到
+    /// `/proc/self/stat` 的 100 Hz USER_HZ 假设。
     fn process_cpu_ns(stat: &str) -> Option<u64> {
         if let Some(text) = read_trimmed("/proc/self/schedstat")
             && let Some(value) = text.split_whitespace().next()
@@ -206,7 +206,7 @@ mod linux {
         let mut sample = ResourceSample::unavailable();
         sample.supported = true;
 
-        // --- host CPU: delta of aggregate jiffies (first eight /proc/stat fields).
+        // --- 主机 CPU：聚合 jiffies 的差值（/proc/stat 的前八个字段）。
         if let Some(text) = read_trimmed("/proc/stat")
             && let Some(line) = text.lines().next()
             && let Some(rest) = line.strip_prefix("cpu ")
@@ -231,7 +231,7 @@ mod linux {
             }
         }
 
-        // --- process CPU: CPU nanoseconds delta / wall-clock delta.
+        // --- 进程 CPU：CPU 纳秒差值 / 墙上时钟差值。
         let now = Instant::now();
         if let Some(ns) = process_self_stat().as_deref().and_then(process_cpu_ns) {
             if let Some((prev_ns, prev_at)) = state.process.replace((ns, now)) {
@@ -244,7 +244,7 @@ mod linux {
             }
         }
 
-        // --- memory: host available/total and this process's RSS.
+        // --- 内存：主机可用量/总量以及本进程的 RSS。
         if let Some(text) = read_trimmed("/proc/meminfo") {
             sample.memory_total_bytes = proc_kb_field(&text, "MemTotal:");
             sample.memory_available_bytes =
@@ -259,19 +259,19 @@ mod linux {
                 .and_then(|value| value.parse().ok())
                 .unwrap_or(0);
             if rss_pages > 0 {
-                // Linux page size is 4096 on every tier-1 target; statm has no
-                // way to ask for it without libc.
+                // 所有 tier-1 目标的 Linux 页大小都是 4096；statm 不借助 libc
+                // 无法查询它。
                 sample.process_rss_bytes = Some(rss_pages.saturating_mul(4096));
             }
         }
 
-        // --- network rates and the interface they came from.
+        // --- 网络速率及其来源网卡接口。
         let (rx_bps, tx_bps, interface) = sample_network(state, now);
         sample.network_rx_bps = rx_bps;
         sample.network_tx_bps = tx_bps;
         sample.interface = interface;
 
-        // --- file descriptors: /proc/self/fd entries and the soft limit.
+        // --- 文件描述符：/proc/self/fd 条目与软上限。
         if let Ok(entries) = std::fs::read_dir("/proc/self/fd") {
             sample.fd_open = Some(entries.count() as u64);
         }

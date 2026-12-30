@@ -1,9 +1,9 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
-//! `SGLINK_TLS_EXTRA_CA` environment-variable test.
+//! `SGLINK_TLS_EXTRA_CA` 环境变量测试。
 //!
-//! This file contains a single test so mutating the process environment cannot
-//! race with another test in the same binary. Other TLS tests pass an explicit
-//! `with_tls_extra_ca` path and never read the environment.
+//! 本文件只包含一个测试，因此修改进程环境不会与同一二进制中
+//! 其它测试竞争。其它 TLS 测试都传入显式的
+//! `with_tls_extra_ca` 路径，从不读取环境变量。
 
 mod common;
 
@@ -14,14 +14,14 @@ use common::{TlsProxy, test_pki};
 use sglink_link::{ChatMessage, LinkMessage, RelayClient, SignalClient};
 use sglink_server::{Role, RunningServer, ServerConfig, ServerOptions};
 
-/// Sets `SGLINK_TLS_EXTRA_CA` and removes it again on drop.
+/// 设置 `SGLINK_TLS_EXTRA_CA`，并在 Drop 时移除它。
 struct ExtraCaEnv;
 
 impl ExtraCaEnv {
     #[allow(unsafe_code)]
     fn set(path: &Path) -> Self {
-        // SAFETY: this test binary has exactly one test; no other thread reads
-        // or writes the environment while the guard is alive.
+        // SAFETY: 本测试二进制只有一个测试；守卫存活期间，没有其它线程
+        // 读写环境变量。
         unsafe { std::env::set_var(sglink_link::tls::EXTRA_CA_ENV, path) };
         Self
     }
@@ -30,7 +30,7 @@ impl ExtraCaEnv {
 impl Drop for ExtraCaEnv {
     #[allow(unsafe_code)]
     fn drop(&mut self) {
-        // SAFETY: see `ExtraCaEnv::set`.
+        // SAFETY: 见 `ExtraCaEnv::set`。
         unsafe { std::env::remove_var(sglink_link::tls::EXTRA_CA_ENV) };
     }
 }
@@ -60,7 +60,7 @@ async fn wss_and_https_trust_extra_ca_from_environment() {
 
     let _env = ExtraCaEnv::set(&pki.ca_path);
 
-    // No explicit `with_tls_extra_ca`: the CA must come from the env var.
+    // 没有显式 `with_tls_extra_ca`：CA 必须来自环境变量。
     let mut signal = SignalClient::connect(&endpoint)
         .await
         .expect("wss signaling trusts SGLINK_TLS_EXTRA_CA");
@@ -74,8 +74,8 @@ async fn wss_and_https_trust_extra_ca_from_environment() {
     );
     signal.close().await.expect("close signaling");
 
-    // RelayClient::connect() requests the token over https and opens /relay over
-    // wss, both with the environment-provided CA.
+    // RelayClient::connect() 经 https 请求 token，并经 wss 打开 /relay，
+    // 两者都使用环境变量提供的 CA。
     let mut a = RelayClient::new(&endpoint)
         .expect("parse relay endpoint")
         .connect()

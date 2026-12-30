@@ -1,10 +1,10 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
-//! Self-hosted TCP relay bookkeeping (v7 L3, `GET /relay?token=...` on 9585/TCP).
+//! 自托管 TCP 中继的簿记（v7 L3，9585/TCP 上的 `GET /relay?token=...`）。
 //!
-//! A short-lived, single-use token pairs exactly two WebSocket connections.
-//! The first connection to arrive waits for the second (bounded by
-//! `pair_timeout`); once both are present the caller pipes binary/text frames
-//! between them until one side closes. Token state lives in memory only.
+//! 一个短期、一次性的 token 恰好配对两个 WebSocket 连接。
+//! 先到的连接等待第二个（受
+//! `pair_timeout` 限制）；两者都到齐后，调用方在它们之间转发二进制/文本帧，
+//! 直到一侧关闭。token 状态只保存在内存中。
 
 use std::collections::HashMap;
 use std::net::SocketAddr;
@@ -15,27 +15,27 @@ use std::time::{Duration, Instant};
 use axum::extract::ws::WebSocket;
 use tokio::sync::oneshot;
 
-/// Why a relay connection could not claim a token.
+/// 中继连接未能认领 token 的原因。
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) enum ClaimError {
-    /// The token was never issued, is already paired, or was cancelled.
+    /// token 从未签发、已经配对或已被取消。
     Invalid,
-    /// The token passed its TTL before the first client connected.
+    /// token 在第一个客户端连接之前已超过 TTL。
     Expired,
 }
 
-/// What a connecting client became after claiming its token.
+/// 连接客户端认领 token 后的身份。
 pub(crate) enum RelayClaim {
-    /// First client: wait for the peer's socket to arrive on this receiver.
+    /// 第一个客户端：在该接收端等待对端 socket 到达。
     Wait(oneshot::Receiver<WebSocket>),
-    /// Second client: hand our own socket to the waiting first client.
+    /// 第二个客户端：把自己的 socket 交给等待中的第一个客户端。
     Join(oneshot::Sender<WebSocket>),
 }
 
 enum TicketState {
-    /// Issued but not yet claimed by the first client.
+    /// 已签发但尚未被第一个客户端认领。
     Issued,
-    /// First client is waiting; the sender hands the second client's socket over.
+    /// 第一个客户端正在等待；其中保存的发送端会交出第二个客户端的 socket。
     Waiting(oneshot::Sender<WebSocket>),
 }
 
@@ -44,7 +44,7 @@ struct Ticket {
     state: TicketState,
 }
 
-/// In-memory token table for the relay listener.
+/// 中继监听的内存 token 表。
 pub(crate) struct RelayHub {
     tokens: Mutex<HashMap<String, Ticket>>,
     token_ttl: Duration,
@@ -68,12 +68,12 @@ impl RelayHub {
         self.pair_timeout
     }
 
-    /// Mint a fresh 32-hex-character token that is valid for `token_ttl` from now.
+    /// 签发一个全新的 32 位十六进制 token，自现在起 `token_ttl` 内有效。
     pub(crate) fn issue_token(&self) -> String {
         let mut tokens = self.lock();
         let now = Instant::now();
-        // Expired *unclaimed* tokens are dropped eagerly. A ticket whose first
-        // client is already waiting is governed by `pair_timeout` instead.
+        // 已过期且 *未被认领* 的 token 会被立即清理。第一个客户端已在等待的票据
+        // 则改由 `pair_timeout` 管理。
         tokens.retain(|_, ticket| {
             !matches!(&ticket.state, TicketState::Issued) || ticket.expires_at > now
         });
@@ -93,8 +93,8 @@ impl RelayHub {
         }
     }
 
-    /// Claim `token`: the first caller becomes the waiter, the second caller
-    /// receives the waiter's sender (and a copy of the token entry is consumed).
+    /// 认领 `token`：第一个调用方成为等待者，第二个调用方
+    /// 收到等待者的发送端（并消费一份 token 条目副本）。
     pub(crate) fn claim(&self, token: &str) -> Result<RelayClaim, ClaimError> {
         let mut tokens = self.lock();
         let Some(mut ticket) = tokens.remove(token) else {
@@ -110,13 +110,13 @@ impl RelayHub {
                 tokens.insert(token.to_string(), ticket);
                 Ok(RelayClaim::Wait(rx))
             }
-            // The ticket is single-use: it was removed above and is not reinserted.
+            // 该票据是一次性的：上面已经移除，不会再插回。
             TicketState::Waiting(waiter) => Ok(RelayClaim::Join(waiter)),
         }
     }
 
-    /// Drop a ticket that is still waiting for its second client (pair timeout
-    /// or cancelled wait). Tokens already handed to a second client are gone.
+    /// 丢弃仍在等待第二个客户端的票据（配对超时
+    /// 或取消等待）。已交给第二个客户端的 token 已经不存在。
     pub(crate) fn cancel_waiting(&self, token: &str) {
         let mut tokens = self.lock();
         if matches!(
@@ -134,7 +134,7 @@ impl RelayHub {
     }
 }
 
-/// 16 random bytes from the thread RNG, hex-encoded (32 chars).
+/// 来自线程 RNG 的 16 个随机字节，以十六进制编码（32 个字符）。
 fn random_token() -> String {
     use rand::RngCore;
 

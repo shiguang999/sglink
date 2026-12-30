@@ -3,7 +3,7 @@ use std::{fmt, str::FromStr};
 
 use serde::{Deserialize, Deserializer, Serialize, Serializer};
 
-/// Error codes carried in `error` messages (protocol §8).
+/// `error` 消息携带的错误码（协议 §8）。
 #[derive(Debug, Clone, PartialEq, Eq, Hash)]
 pub enum ErrorCode {
     Unsupported,
@@ -14,9 +14,9 @@ pub enum ErrorCode {
     Denied,
     Busy,
     Internal,
-    /// The thing the request names no longer exists.
+    /// 请求所指的对象已不存在。
     NotFound,
-    /// A code this implementation doesn't know yet (forward compatibility).
+    /// 本实现尚不认识的错误码（向前兼容）。
     Other(String),
 }
 
@@ -36,7 +36,7 @@ impl ErrorCode {
         }
     }
 
-    /// Numeric QUIC application close code for this error.
+    /// 此错误对应的 QUIC 应用关闭数字码。
     pub fn close_code(&self) -> u32 {
         match self {
             ErrorCode::Unsupported => 1,
@@ -90,7 +90,7 @@ impl<'de> Deserialize<'de> for ErrorCode {
     }
 }
 
-/// Errors produced while encoding, decoding or framing messages.
+/// 编码、解码或分帧消息时产生的错误。
 #[derive(Debug, thiserror::Error)]
 pub enum ProtocolError {
     #[error("frame of {0} bytes exceeds the {max} byte limit", max = crate::MAX_FRAME_LEN)]
@@ -110,7 +110,7 @@ pub enum ProtocolError {
 }
 
 impl ProtocolError {
-    /// The error code to report to the peer for this local failure.
+    /// 发生此本地失败时应向对端报告的错误码。
     pub fn code(&self) -> ErrorCode {
         match self {
             ProtocolError::FrameTooLarge(_) => ErrorCode::FrameTooLarge,

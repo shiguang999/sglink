@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
-//! End-to-end loopback test of the M1 stack: HELLO handshake, signed ticket
-//! authentication, and multiplexed frames between two in-memory sessions.
+//! M1 栈的端到端回环测试：HELLO 握手、签名票据
+//! 认证，以及两个内存会话之间的复用帧。
 
 use std::collections::VecDeque;
 use std::sync::{Arc, Mutex};
@@ -25,7 +25,7 @@ impl Wire {
     }
 }
 
-/// Transport that writes into `out` and reads from `incoming`.
+/// 写入 `out`、从 `incoming` 读取的传输。
 struct LoopTransport {
     outgoing: Wire,
     incoming: Wire,
@@ -64,7 +64,7 @@ fn ticket_authenticated_session_exchanges_frames() {
 
     let (mut controller, mut host) = pair();
 
-    // --- HELLO both ways ---
+    // --- 双向 HELLO ---
     controller
         .send_hello(&HelloPayload::local(
             controller_key.public_key_bytes(),
@@ -93,7 +93,7 @@ fn ticket_authenticated_session_exchanges_frames() {
     assert_eq!(host.state(), SessionState::Handshaking);
     assert_eq!(controller.state(), SessionState::Handshaking);
 
-    // --- Host issues a view-only ticket, controller presents it ---
+    // --- 宿主签发只读票据，控制端出示它 ---
     let now = std::time::SystemTime::now()
         .duration_since(std::time::UNIX_EPOCH)
         .unwrap()
@@ -123,7 +123,7 @@ fn ticket_authenticated_session_exchanges_frames() {
     assert_eq!(grant.scope, Scope::VIEW_ONLY);
     assert_eq!(host.state(), SessionState::Active);
 
-    // --- Multiplexed frames both directions ---
+    // --- 双向复用帧 ---
     host.send(SessionFrame::new(StreamKind::Screen, b"frame-1".to_vec()))
         .unwrap();
     let frame = controller.recv().unwrap().unwrap();
@@ -136,7 +136,7 @@ fn ticket_authenticated_session_exchanges_frames() {
     let input = host.recv().unwrap().unwrap();
     assert_eq!(input.stream, StreamKind::Input);
 
-    // Host identity matches the ticket issuer.
+    // 宿主身份与票据签发者一致。
     assert_eq!(host_id, signer.host());
 }
 

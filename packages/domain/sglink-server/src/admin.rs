@@ -1,21 +1,21 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
-//! Admin console API served on the 9588 listener.
+//! 在 9588 监听上提供的管理控制台 API。
 //!
-//! Two credentials are accepted:
+//! 接受两种凭据：
 //!
-//! * **Bearer token** — `Authorization: Bearer <SGLINK_ADMIN_TOKEN>` or
-//!   `X-Admin-Token: <token>`; for scripts/CI. Never needs CSRF.
-//! * **Cookie session** — the console signs in with the account/password from
+//! * **Bearer token** —— `Authorization: Bearer <SGLINK_ADMIN_TOKEN>` 或
+//!   `X-Admin-Token: <token>`；供脚本/CI 使用，永远不需要 CSRF。
+//! * **Cookie 会话** —— 控制台使用账号/密码登录
 //!   `SGLINK_ADMIN_USERNAME`/`SGLINK_ADMIN_PASSWORD` (`POST /api/admin/login`)
-//!   and receives an opaque `sglink_admin_session` cookie (HttpOnly,
-//!   SameSite=Strict). Every cookie-authenticated write additionally needs
-//!   `Content-Type: application/json` and the session's `X-SGLINK-CSRF` token
-//!   (from `GET /api/admin/session` or `/api/admin/data-session`).
+//!   并收到不透明的 `sglink_admin_session` Cookie（HttpOnly、
+//!   SameSite=Strict）。每个通过 Cookie 认证的写请求还需要
+//!   `Content-Type: application/json` 以及该会话的 `X-SGLINK-CSRF` token
+//!   （来自 `GET /api/admin/session` 或 `/api/admin/data-session`）。
 //!
-//! When neither a token nor a username/password pair is configured every
-//! `/api/admin/*` route answers `503 admin_disabled`. Missing/invalid
-//! credentials answer `401 admin_unauthorized` (with a Bearer challenge). The
-//! public page shell contains no data and is served from `pages.rs`.
+//! 当既没有配置 token 也没有配置用户名/密码时，所有
+//! `/api/admin/*` 路由都会返回 `503 admin_disabled`。缺失或无效的
+//! 凭据返回 `401 admin_unauthorized`（带 Bearer 挑战）。
+//! 公共页面外壳不含数据，由 `pages.rs` 提供。
 
 use std::collections::{HashMap, HashSet};
 use std::net::SocketAddr;
@@ -41,30 +41,30 @@ use crate::state::AppState;
 use crate::turn::TURN_RATE_LIMIT;
 use crate::unix_secs;
 
-/// Admin API version reported by `/api/admin/session` and `/api/admin/overview`.
+/// 由 `/api/admin/session` 与 `/api/admin/overview` 报告的管理 API 版本。
 const SERVER_VERSION: &str = env!("CARGO_PKG_VERSION");
-/// Longest accepted announcement title, in bytes.
+/// 可接受的公告标题最大长度（字节）。
 const MAX_ANNOUNCEMENT_TITLE_BYTES: usize = 240;
-/// Longest accepted announcement body, in bytes.
+/// 可接受的公告正文最大长度（字节）。
 const MAX_ANNOUNCEMENT_BODY_BYTES: usize = 8000;
-/// Longest accepted risk-rule reason, in bytes.
+/// 可接受的风控规则原因最大长度（字节）。
 const MAX_RISK_REASON_BYTES: usize = 500;
-/// Longest accepted `request_ref` for device-data requests, in bytes.
+/// 设备数据请求可接受的 `request_ref` 最大长度（字节）。
 const MAX_REQUEST_REF_BYTES: usize = 128;
-/// Default page size for the overview device table.
+/// 概览设备表的默认分页大小。
 const OVERVIEW_DEVICE_LIMIT: usize = 50;
-/// Hard cap on any list page size.
+/// 任何列表分页大小的硬上限。
 const MAX_PAGE_LIMIT: usize = 200;
-/// Shortest accepted manual restriction duration: 1 minute.
+/// 可接受的最短手动限制时长：1 分钟。
 const MIN_RISK_DURATION_SECS: u64 = 60;
-/// Longest accepted manual restriction duration: 30 days.
+/// 可接受的最长手动限制时长：30 天。
 const MAX_RISK_DURATION_SECS: u64 = 30 * 24 * 60 * 60;
-/// Default manual restriction duration: 24 hours.
+/// 默认手动限制时长：24 小时。
 const DEFAULT_RISK_DURATION_SECS: u64 = 24 * 60 * 60;
-/// Risk scope enforced by this version (only device rules block at `register`).
+/// 本版本执行的风控范围（只有设备规则会在 `register` 时拦截）。
 const RISK_SCOPE_DEVICE: &str = "device";
 
-/// Build the admin API routes; mounted on the 9588 listener only.
+/// 构建管理 API 路由；仅挂载在 9588 监听上。
 pub(crate) fn routes() -> Router<AppState> {
     Router::new()
         .route("/api/admin/login", post(login))
@@ -90,19 +90,19 @@ pub(crate) fn routes() -> Router<AppState> {
 }
 
 // ---------------------------------------------------------------------------
-// Authentication and CSRF
+// 认证与 CSRF
 // ---------------------------------------------------------------------------
 
-/// Who is calling an admin endpoint.
+/// 调用管理端点的主体。
 enum AdminPrincipal {
-    /// `Authorization: Bearer <token>` or `X-Admin-Token: <token>`.
+    /// `Authorization: Bearer <token>` 或 `X-Admin-Token: <token>`。
     Bearer,
-    /// Cookie session created by `POST /api/admin/login`.
+    /// 由 `POST /api/admin/login` 创建的 Cookie 会话。
     Session(AdminSession),
 }
 
 impl AdminPrincipal {
-    /// Label recorded in the audit log.
+    /// 记录到审计日志的标签。
     fn label(&self) -> &str {
         match self {
             Self::Bearer => "bearer",
@@ -111,8 +111,8 @@ impl AdminPrincipal {
     }
 }
 
-/// Whether at least one admin credential is configured. Without one every
-/// admin API route answers `503 admin_disabled`.
+/// 是否至少配置了一种管理凭据。若没有，所有
+/// 管理 API 路由都返回 `503 admin_disabled`。
 fn admin_configured(state: &AppState) -> bool {
     token_configured(state) || state.admin.password_login_enabled()
 }
@@ -124,9 +124,9 @@ fn token_configured(state: &AppState) -> bool {
         .is_some_and(|token| !token.is_empty())
 }
 
-/// Whether the request carries the configured bearer token (in either the
-/// `Authorization: Bearer` or `X-Admin-Token` form). Both candidates are
-/// checked even after a match to keep the timing independent of which one hit.
+/// 请求是否携带了已配置的 bearer token（`Authorization: Bearer` 或
+/// `X-Admin-Token` 形式）。即使已经匹配，也会检查两个候选，
+/// 让耗时与哪个候选命中无关。
 fn bearer_matches(state: &AppState, headers: &HeaderMap) -> bool {
     let Some(expected) = state
         .admin_token
@@ -150,7 +150,7 @@ fn bearer_matches(state: &AppState, headers: &HeaderMap) -> bool {
     matched
 }
 
-/// Read the admin session cookie from the `Cookie` header.
+/// 从 `Cookie` 头读取管理会话 Cookie。
 fn session_cookie(headers: &HeaderMap) -> Option<String> {
     for value in headers.get_all(header::COOKIE) {
         let Ok(text) = value.to_str() else {
@@ -171,7 +171,7 @@ fn session_cookie(headers: &HeaderMap) -> Option<String> {
     None
 }
 
-/// Authenticate a read request: bearer token first, then a valid cookie session.
+/// 认证读请求：先试 bearer token，再试有效的 Cookie 会话。
 fn authorize(state: &AppState, headers: &HeaderMap) -> Result<AdminPrincipal, Response> {
     if !admin_configured(state) {
         return Err(api::error_response(
@@ -200,9 +200,9 @@ fn authorize(state: &AppState, headers: &HeaderMap) -> Result<AdminPrincipal, Re
     Err(response)
 }
 
-/// Whether a proxied request arrived over HTTPS (`X-Forwarded-Proto`). The
-/// server itself is plaintext behind a TLS terminator, so only that header can
-/// tell us whether the cookie may be marked `Secure`.
+/// 经代理的请求是否通过 HTTPS 到达（`X-Forwarded-Proto`）。
+/// 服务端自身在 TLS 终止器后面是明文，因此只能靠该头
+/// 判断 Cookie 是否可以标记 `Secure`。
 fn request_is_https(headers: &HeaderMap) -> bool {
     headers
         .get("x-forwarded-proto")
@@ -230,10 +230,10 @@ fn clear_session_cookie(response: &mut Response, secure: bool) {
     set_session_cookie(response, "", 0, secure);
 }
 
-/// Authenticate a write request. Cookie-authenticated writes must carry
-/// `Content-Type: application/json` and the session's CSRF token; bearer-token
-/// writes are not ambient credentials and need neither (matching crossdesk's
-/// treatment of non-browser clients).
+/// 认证写请求。通过 Cookie 认证的写请求必须携带
+/// `Content-Type: application/json` 与该会话的 CSRF token；bearer token
+/// 写请求不是环境凭据，两者都不需要（与 crossdesk 对
+/// 非浏览器客户端的处理一致）。
 fn authorize_write(state: &AppState, headers: &HeaderMap) -> Result<AdminPrincipal, Response> {
     let principal = authorize(state, headers)?;
     if let AdminPrincipal::Session(session) = &principal {
@@ -272,7 +272,7 @@ fn store_error(context: &str, error: impl std::fmt::Display) -> Response {
 }
 
 // ---------------------------------------------------------------------------
-// Query-string helpers
+// 查询串辅助函数
 // ---------------------------------------------------------------------------
 
 fn param<'a>(params: &'a HashMap<String, String>, key: &str) -> Option<&'a str> {
@@ -295,8 +295,8 @@ fn parse_offset(params: &HashMap<String, String>, key: &str) -> Result<usize, Re
     }
 }
 
-/// Parse an optional `limit`: absent means "no limit" (`None`), present must be
-/// within `1..=max`.
+/// 解析可选的 `limit`：缺省表示「不限」（`None`），存在时必须
+/// 在 `1..=max` 范围内。
 fn parse_optional_limit(
     params: &HashMap<String, String>,
     key: &str,
@@ -319,7 +319,7 @@ fn parse_optional_limit(
     }
 }
 
-/// Parse a `limit` that always has a value (for the overview device table).
+/// 解析必有值的 `limit`（用于概览设备表）。
 fn parse_limit(
     params: &HashMap<String, String>,
     key: &str,
@@ -356,7 +356,7 @@ fn paginate<T>(items: Vec<T>, offset: usize, limit: Option<usize>) -> Vec<T> {
 }
 
 // ---------------------------------------------------------------------------
-// Login / logout / session
+// 登录 / 登出 / 会话
 // ---------------------------------------------------------------------------
 
 #[derive(Debug, Deserialize)]
@@ -469,8 +469,8 @@ fn session_fields(state: &AppState, session: &AdminSession) -> Value {
     })
 }
 
-/// `GET /api/admin/session` — current identity + CSRF token for the console.
-/// A valid bearer token gets `auth_method: "bearer"` with no CSRF token.
+/// `GET /api/admin/session` —— 当前身份 + 供控制台使用的 CSRF token。
+/// 有效的 bearer token 得到 `auth_method: "bearer"`，无 CSRF token。
 async fn session_info(State(state): State<AppState>, headers: HeaderMap) -> Response {
     let login_enabled = state.admin.password_login_enabled();
     let token_ok = token_configured(&state);
@@ -523,7 +523,7 @@ async fn session_info(State(state): State<AppState>, headers: HeaderMap) -> Resp
     }
 }
 
-/// `GET /api/admin/data-session` — the console's CSRF token (crossdesk name).
+/// `GET /api/admin/data-session` —— 控制台的 CSRF token（沿用 crossdesk 命名）。
 async fn data_session(State(state): State<AppState>, headers: HeaderMap) -> Response {
     match authorize(&state, &headers) {
         Ok(AdminPrincipal::Session(session)) => api::ok_json(json!({
@@ -543,10 +543,10 @@ async fn data_session(State(state): State<AppState>, headers: HeaderMap) -> Resp
 }
 
 // ---------------------------------------------------------------------------
-// Device directory shared by overview and device-data
+// 概览与设备数据共用的设备目录
 // ---------------------------------------------------------------------------
 
-/// One row of the merged (SQLite registrations + live SignalHub) device table.
+/// 合并后设备表（SQLite 注册记录 + 实时 SignalHub）的一行。
 #[derive(Debug, Clone, Serialize)]
 struct DeviceRow {
     device_id: String,
@@ -563,10 +563,10 @@ struct DeviceRow {
     last_seen_at: Option<u64>,
 }
 
-/// Merge registered devices from SQLite with live devices from `SignalHub`.
-/// Online devices that were never registered (anonymous Web ids, ...) appear
-/// with only `device_id`/`online`/`connections`; registered devices that are
-/// offline keep their metadata with `connections == 0`.
+/// 把 SQLite 中已注册的设备与 `SignalHub` 的实时设备合并。
+/// 从未注册过的在线设备（匿名 Web id 等）只带有
+/// `device_id`/`online`/`connections`；已注册但离线的
+/// 设备保留其元数据，且 `connections == 0`。
 fn device_rows(state: &AppState) -> Result<Vec<DeviceRow>, Response> {
     let records = state
         .store
@@ -656,7 +656,7 @@ fn sort_device_rows(rows: &mut [DeviceRow], sort: &str, order: &str) {
 }
 
 // ---------------------------------------------------------------------------
-// Overview
+// 概览
 // ---------------------------------------------------------------------------
 
 async fn overview(
@@ -672,9 +672,9 @@ async fn overview(
         Ok(counts) => counts,
         Err(error) => return store_error("counts", error),
     };
-    // "今日新增" uses the UTC day: no local-timezone database is available to
-    // the server, so the console labels the cutoff explicitly instead of
-    // silently guessing a timezone.
+    // 「今日新增」使用 UTC 日：服务端没有本地时区数据库，因此
+    // 控制台会显式标注截止时间，而不是
+    // 悄悄猜测一个时区。
     let day_started_at = now - now % 86_400;
     let new_counts = match state.store.counts_since(day_started_at) {
         Ok(counts) => counts,
@@ -689,8 +689,8 @@ async fn overview(
     let all_devices = rows.len();
     let online_devices = rows.iter().filter(|row| row.online).count();
 
-    // Dropdown options come from all registered devices, not from the filtered
-    // page, so a chosen platform filter never removes its own option.
+    // 下拉选项来自所有已注册设备，而不是当前筛选出的
+    // 分页，因此选中的平台筛选永远不会把自身的选项删掉。
     let mut platforms: Vec<String> = rows
         .iter()
         .filter_map(|row| row.platform.as_deref())
@@ -805,7 +805,7 @@ async fn overview(
 }
 
 // ---------------------------------------------------------------------------
-// Resources
+// 资源
 // ---------------------------------------------------------------------------
 
 #[derive(Debug, Serialize)]
@@ -819,11 +819,11 @@ struct ResourcesResponse {
     ok: bool,
     #[serde(flatten)]
     sample: crate::resources::ResourceSample,
-    /// Live `/ws` connections; `null` when this process has no signaling state.
+    /// 实时 `/ws` 连接数；本进程没有信令状态时为 `null`。
     connections: Option<usize>,
-    /// No connection cap exists for signaling in this version.
+    /// 本版本的信令没有连接数上限。
     connection_limit: Option<usize>,
-    /// Native-relay sessions; `null` when mxpyrd is not enabled (or no state).
+    /// 原生中继会话数；mxpyrd 未启用（或没有状态）时为 `null`。
     relay_sessions: Option<RelaySessionsView>,
     signal_available: bool,
     role: &'static str,
@@ -853,7 +853,7 @@ async fn resources(State(state): State<AppState>, headers: HeaderMap) -> Respons
 }
 
 // ---------------------------------------------------------------------------
-// Legacy compatibility: stats / users / devices (+ optional query parameters)
+// 旧版兼容：stats / users / devices（+ 可选查询参数）
 // ---------------------------------------------------------------------------
 
 async fn stats(State(state): State<AppState>, headers: HeaderMap) -> Response {
@@ -976,7 +976,7 @@ async fn users(
     }))
 }
 
-/// Legacy device row: storage fields plus owner identity and live presence.
+/// 旧版设备行：存储字段加上所有者身份与实时在线状态。
 #[derive(Debug, Serialize)]
 struct AdminDeviceView {
     #[serde(flatten)]
@@ -1101,7 +1101,7 @@ async fn devices(
     }))
 }
 
-/// `GET /api/admin/sessions` — account login sessions (never token hashes).
+/// `GET /api/admin/sessions` —— 账号登录会话（绝不返回 token 哈希）。
 async fn account_sessions(
     State(state): State<AppState>,
     headers: HeaderMap,
@@ -1160,7 +1160,7 @@ async fn account_sessions(
 }
 
 // ---------------------------------------------------------------------------
-// Settings (read-only)
+// 设置（只读）
 // ---------------------------------------------------------------------------
 
 async fn settings(State(state): State<AppState>, headers: HeaderMap) -> Response {
@@ -1215,7 +1215,7 @@ async fn settings(State(state): State<AppState>, headers: HeaderMap) -> Response
 }
 
 // ---------------------------------------------------------------------------
-// Announcements
+// 公告
 // ---------------------------------------------------------------------------
 
 #[derive(Debug, Deserialize)]
@@ -1451,7 +1451,7 @@ async fn announcements_write(
 }
 
 // ---------------------------------------------------------------------------
-// Risk rules (device scope) + login-protection / TURN limits overview
+// 风控规则（device 范围）+ 登录保护 / TURN 限额总览
 // ---------------------------------------------------------------------------
 
 #[derive(Debug, Deserialize)]
@@ -1611,7 +1611,7 @@ async fn risk_write(State(state): State<AppState>, headers: HeaderMap, body: Byt
 }
 
 // ---------------------------------------------------------------------------
-// Device-data requests (query / export / cleanup)
+// 设备数据请求（查询 / 导出 / 清理）
 // ---------------------------------------------------------------------------
 
 #[derive(Debug, Default, Deserialize)]
@@ -1653,9 +1653,9 @@ fn validate_request_ref(request_ref: Option<&str>) -> Result<Option<String>, Res
     Ok(Some(value.to_string()))
 }
 
-/// Elevated-action check: when password login is configured the caller must
-/// re-enter the admin password. Bearer-only deployments have no password to
-/// check, and the token itself is already the sole admin credential.
+/// 敏感操作检查：配置了密码登录时，调用方必须
+/// 重新输入管理密码。仅用 bearer 的部署没有密码可
+/// 校验，token 本身已经是唯一的管理凭据。
 fn require_elevation(state: &AppState, password: Option<&str>) -> Result<(), Response> {
     if !state.admin.password_login_enabled() {
         return Ok(());
@@ -1677,9 +1677,9 @@ fn require_elevation(state: &AppState, password: Option<&str>) -> Result<(), Res
     Ok(())
 }
 
-/// Summary of what the server stores for one device id. SgLink keeps only the
-/// registration row (name/platform/version/owner/last_seen); there is no
-/// device-side history table, and this is stated in the payload.
+/// 服务端为某个设备 id 存储的内容摘要。SgLink 只保留
+/// 注册行（name/platform/version/owner/last_seen）；没有
+/// 设备侧历史表，payload 中也对此作了说明。
 fn device_data_summary(state: &AppState, device_id: &str, now: u64) -> Result<Value, Response> {
     let rows = device_rows(state)?;
     let matching: Vec<&DeviceRow> = rows
@@ -1738,8 +1738,8 @@ async fn device_data_query(
     body: Bytes,
 ) -> Response {
     if let Err(response) = authorize_write(&state, &headers) {
-        // The query is read-only, but it is a POST: cookie sessions still have
-        // to prove they are the console (CSRF), while bearer calls pass.
+        // 该查询是只读的，但仍是 POST：Cookie 会话仍须
+        // 证明自己来自控制台（CSRF），而 bearer 调用可直接通过。
         return response;
     }
     let (request, device_id) = match device_data_request(&body) {
@@ -1872,7 +1872,7 @@ async fn device_data_cleanup(
             "note": "服务器不保存设备端历史数据（没有历史表），本次没有删除任何记录。要移除设备登记/归属信息，请选择「历史+身份」。",
         }));
     }
-    // history_and_identity: only an offline device can be removed.
+    // history_and_identity：只有离线的设备才能被移除。
     if state.signal.lookup(&device_id).is_some() {
         return api::error_response(
             StatusCode::CONFLICT,
@@ -1904,7 +1904,7 @@ async fn device_data_cleanup(
 }
 
 // ---------------------------------------------------------------------------
-// Audit log
+// 审计日志
 // ---------------------------------------------------------------------------
 
 async fn audit_list(

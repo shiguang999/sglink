@@ -76,7 +76,7 @@ pub const DEFAULT_QUEUE_CAPACITY_FRAMES: usize = 20;
 impl PcmQueue {
     /// 按目标帧格式 `config` 与容量（帧数）创建队列。
     ///
-    /// # Errors
+    /// # 错误
     ///
     /// `config` 非法，或 `capacity_frames == 0`。
     pub fn new(
@@ -147,7 +147,7 @@ impl PcmQueue {
     ///   输入**最新**的 `capacity_frames` 帧；
     /// - `DropNewest`：保留已排队内容，只接收能放下的输入前缀，其余丢弃。
     ///
-    /// # Errors
+    /// # 错误
     ///
     /// `samples.len()` 不是整帧的整数倍 → [`AudioError::InvalidFrameAlignment`]。
     pub fn push(&mut self, samples: &[i16]) -> Result<PushReport, AudioError> {
@@ -250,7 +250,7 @@ pub struct FrameChunker {
 impl FrameChunker {
     /// 按目标帧格式创建分帧器。
     ///
-    /// # Errors
+    /// # 错误
     ///
     /// `config` 非法时返回 [`AudioError`]。
     pub fn new(config: AudioConfig) -> Result<Self, AudioError> {

@@ -1,39 +1,39 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
-//! WebSocket `/ws` signaling client for sglink-server, plus the relay-token
-//! exchange that joins signaling with the L3 `/relay` connection.
+//! sglink-server 的 WebSocket `/ws` 信令客户端，以及把信令与 L3 `/relay`
+//! 连接衔接起来的 relay token 交换逻辑。
 //!
-//! sglink-server's `/ws` endpoint speaks JSON text frames
+//! sglink-server 的 `/ws` 端点使用 JSON 文本帧
 //! (`docs/deploy/连接与端口方案-v7-四级回落.md`, server README §8):
 //!
-//! | request | server reply |
+//! | 请求 | 服务端回复 |
 //! |---|---|
 //! | `{"type":"register","device_id":"alice"}` | `{"type":"ack","op":"register","device_id":"alice","connections":1}` |
 //! | `{"type":"lookup","device_id":"bob"}` | `{"type":"lookup_result","device_id":"bob","online":true,"connections":1}` |
-//! | `{"type":"signal","to":"bob","data":<json>}` | sender: `{"type":"ack","op":"signal","to":"bob","delivered":1}`; receiver: `{"type":"signal","from":"alice","to":"bob","data":<json>}` |
+//! | `{"type":"signal","to":"bob","data":<json>}` | 发送方：`{"type":"ack","op":"signal","to":"bob","delivered":1}`；接收方：`{"type":"signal","from":"alice","to":"bob","data":<json>}` |
 //! | `{"type":"unregister"}` | `{"type":"ack","op":"unregister","device_id":"alice"}` |
 //!
-//! Failures arrive as `{"type":"error","code":..,"message":..,"op":..}` and are
-//! surfaced as [`LinkError::Signal`] (`signal_code()` returns the code).
+//! 失败以 `{"type":"error","code":..,"message":..,"op":..}` 返回，并
+//! 以 [`LinkError::Signal`] 暴露（`signal_code()` 返回错误码）。
 //!
-//! [`SignalClient`] owns a background task that serializes requests on the
-//! socket, matches replies to the in-flight requests in order (the server sends
-//! exactly one reply per client frame, in order), and forwards incoming
-//! `signal` frames to an async queue read by [`SignalClient::recv_signal`].
-//! Because the server's replies carry no request id, the queue is FIFO: a
-//! timed-out request stays in the queue until its reply arrives (or the socket
-//! closes) so later replies never get mis-matched to the wrong request.
+//! [`SignalClient`] 拥有一个后台任务，在 socket 上串行发送请求，
+//! 并按顺序把回复匹配到在途请求（服务端对每个客户端帧恰好
+//! 回复一条，且保序），同时把入站的 `signal` 帧转发到
+//! 由 [`SignalClient::recv_signal`] 读取的异步队列。
+//! 由于服务端回复不带请求 ID，队列是先进先出的：
+//! 超时的请求会留在队列里直到其回复到达（或 socket 关闭），
+//! 这样后续回复永远不会错配到错误的请求上。
 //!
-//! # Relay token exchange
+//! # Relay token 交换
 //!
-//! [`SignalClient::offer_relay_token`] requests a single-use token from
-//! `POST /api/relay-token`, sends it to the peer as
+//! [`SignalClient::offer_relay_token`] 向 `POST /api/relay-token` 请求一个
+//! 一次性 token，把它作为
 //! `{"type":"relay_token","token":"...","relay_path":"/relay?token=..."}`
-//! ([`RelayTokenOffer`]), and opens `/relay`; [`SignalClient::accept_relay_token`]
-//! waits for that signal and opens `/relay` with the received token. Both
-//! return a paired [`RelayConnection`]. [`pair_via_signal`] is a symmetric
-//! convenience wrapper (it elects the offerer by registered device id order).
-//! Signals that are not relay-token offers are kept in an internal backlog and
-//! returned by the next [`SignalClient::recv_signal`] call.
+//! （[`RelayTokenOffer`]）发给对端，并打开 `/relay`；
+//! [`SignalClient::accept_relay_token`] 则等待这个信令，并用收到的 token
+//! 打开 `/relay`。两者都返回已配对的 [`RelayConnection`]。
+//! [`pair_via_signal`] 是对称的便捷封装（按已注册设备 ID 的顺序选出
+//! offerer）。不是 relay-token offer 的信令会留在内部 backlog 中，
+//! 由下一次 [`SignalClient::recv_signal`] 调用返回。
 
 use std::collections::VecDeque;
 use std::fmt;
@@ -57,80 +57,80 @@ use crate::relay::{
 };
 use crate::tls;
 
-/// Default timeout for one signaling request (register / lookup / signal /
-/// unregister ack, ping or close).
+/// 单个信令请求的默认超时（register / lookup / signal /
+/// unregister 的 ack、ping 或 close）。
 pub const DEFAULT_SIGNAL_REQUEST_TIMEOUT: Duration = Duration::from_secs(5);
-/// Default timeout for waiting for the peer's relay-token offer in
-/// [`SignalClient::accept_relay_token`] / [`pair_via_signal`].
+/// 在 [`SignalClient::accept_relay_token`] /
+/// [`pair_via_signal`] 中等待对端 relay-token offer 的默认超时。
 pub const DEFAULT_SIGNAL_PAIR_TIMEOUT: Duration = Duration::from_secs(30);
 
-/// A `signal` frame forwarded by sglink-server:
-/// `{"type":"signal","from":"alice","to":"bob","data":<json>}`.
+/// sglink-server 转发的 `signal` 帧：
+/// `{"type":"signal","from":"alice","to":"bob","data":<json>}`。
 ///
-/// `data` is arbitrary JSON chosen by the sender; the server forwards it
-/// verbatim. This crate uses [`RelayTokenOffer`] as one convention for
-/// `data`, but callers may send any value (SDP/ICE candidates, chat, ...).
+/// `data` 是发送方任意选择的 JSON；服务端原样转发。
+/// 本 crate 把 [`RelayTokenOffer`] 用作 `data` 的一种约定，
+/// 但调用方可以发送任意值（SDP/ICE 候选、聊天、……）。
 #[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
 pub struct Signal {
-    /// Device id the server recorded for the sending connection.
+    /// 服务端为发送方连接记录的设备 ID。
     pub from: String,
-    /// Target device id from the original `signal` request.
+    /// 原 `signal` 请求中的目标设备 ID。
     pub to: String,
-    /// Sender-supplied payload, forwarded verbatim.
+    /// 发送方提供的 payload，原样转发。
     pub data: Value,
 }
 
-/// Successful reply to a `lookup` request.
+/// `lookup` 请求的成功回复。
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct LookupResult {
-    /// Device id that was looked up.
+    /// 被查询的设备 ID。
     pub device_id: String,
-    /// Whether the device has at least one registered connection. The current
-    /// server only sends `lookup_result` when the device is online; an offline
-    /// device instead yields [`LinkError::Signal`] with `device_not_found`.
+    /// 该设备是否至少有一个已注册连接。当前服务端只在设备在线时
+    /// 才发送 `lookup_result`；离线设备反而会得到
+    /// 带 `device_not_found` 的 [`LinkError::Signal`]。
     pub online: bool,
-    /// Number of live WS connections registered as this device.
+    /// 注册为该设备的活跃 WS 连接数。
     pub connections: usize,
 }
 
 impl LookupResult {
-    /// Whether the device is currently online (`online` and at least one
-    /// registered connection).
+    /// 设备当前是否在线（`online` 为真且至少有一个
+    /// 已注册连接）。
     pub fn is_online(&self) -> bool {
         self.online && self.connections > 0
     }
 }
 
-/// Successful reply to a `register` request.
+/// `register` 请求的成功回复。
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct RegisterAck {
-    /// Device id the connection is now registered as.
+    /// 该连接现在注册成的设备 ID。
     pub device_id: String,
-    /// Number of live connections registered as this device, including this
-    /// one. A duplicate `register` on the same connection keeps it at 1.
+    /// 注册为该设备的活跃连接数，包含本连接。
+    /// 同一连接重复 `register` 时仍保持为 1。
     pub connections: usize,
 }
 
-/// Successful reply to a `send_signal` request.
+/// `send_signal` 请求的成功回复。
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct SignalAck {
-    /// Target device id echoed by the server.
+    /// 服务端回显的目标设备 ID。
     pub to: String,
-    /// Number of target connections the signal was queued to. The server
-    /// replies with `device_offline` instead of a zero delivery count.
+    /// 该信令被排入的目标连接数。目标离线时服务端会回复
+    /// `device_offline`，而不会给出 0 的投递计数。
     pub delivered: usize,
 }
 
-/// Successful reply to an `unregister` request.
+/// `unregister` 请求的成功回复。
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct UnregisterAck {
-    /// Device id that was unregistered from this connection.
+    /// 已从本连接注销的设备 ID。
     pub device_id: String,
 }
 
-/// JSON payload carried in `signal.data` to hand a relay token to the peer.
+/// 放在 `signal.data` 中、用于把 relay token 交给对端的 JSON payload。
 ///
-/// Wire shape:
+/// 线格式：
 ///
 /// ```json
 /// {
@@ -143,30 +143,30 @@ pub struct UnregisterAck {
 /// }
 /// ```
 ///
-/// Only `type` and `token` are required on the receiving side; the metadata
-/// fields are optional and omitted when `None`. [`RelayTokenOffer::from_token`]
-/// fills them from the `POST /api/relay-token` reply. The `relay_path` is
-/// informational: the accept side always opens `/relay?token=<token>` itself.
+/// 接收方只要求 `type` 与 `token` 必填；元数据字段是可选的，
+/// 为 `None` 时省略。[`RelayTokenOffer::from_token`]
+/// 会从 `POST /api/relay-token` 的回复中填充它们。`relay_path` 只是
+/// 说明性的：接受方始终自己打开 `/relay?token=<token>`。
 ///
-/// `Debug` redacts `token` and `relay_path`, mirroring [`RelayToken`].
+/// `Debug` 会对 `token` 与 `relay_path` 做脱敏，与 [`RelayToken`] 一致。
 #[derive(Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct RelayTokenOffer {
-    /// Always [`RelayTokenOffer::KIND`] (`relay_token`) for payloads produced
-    /// by this crate.
+    /// 对由本 crate 产生的 payload，始终为 [`RelayTokenOffer::KIND`]
+    /// （`relay_token`）。
     #[serde(rename = "type")]
     pub kind: String,
-    /// Single-use relay pairing token.
+    /// 一次性 relay 配对 token。
     pub token: String,
-    /// Relay path embedded in the token reply (`/relay?token=<token>`).
+    /// token 回复中内嵌的 relay 路径（`/relay?token=<token>`）。
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub relay_path: Option<String>,
-    /// Token validity window reported by `/api/relay-token`.
+    /// `/api/relay-token` 报告的 token 有效期。
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub expires_in_secs: Option<u64>,
-    /// Pairing wait timeout reported by `/api/relay-token`.
+    /// `/api/relay-token` 报告的配对等待超时。
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub pair_timeout_secs: Option<u64>,
-    /// Device id echoed by `/api/relay-token`, when one was requested.
+    /// `/api/relay-token` 回显的设备 ID（请求时提供才有）。
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub device_id: Option<String>,
 }
@@ -189,10 +189,10 @@ impl fmt::Debug for RelayTokenOffer {
 }
 
 impl RelayTokenOffer {
-    /// `type` value that marks a relay-token signal payload.
+    /// 标记 relay-token 信令 payload 的 `type` 值。
     pub const KIND: &'static str = "relay_token";
 
-    /// Build the payload from a `POST /api/relay-token` reply.
+    /// 由 `POST /api/relay-token` 的回复构造 payload。
     pub fn from_token(token: &RelayToken) -> Self {
         Self {
             kind: Self::KIND.to_string(),
@@ -204,11 +204,11 @@ impl RelayTokenOffer {
         }
     }
 
-    /// Parse `signal.data` as a relay-token offer.
+    /// 把 `signal.data` 解析为 relay-token offer。
     ///
-    /// Returns `None` when `data` is not a JSON object with
-    /// `type == "relay_token"` and a non-empty `token`, so callers can keep
-    /// using `signal.data` for other message kinds.
+    /// 当 `data` 不是带 `type == "relay_token"` 且 `token` 非空的 JSON 对象时
+    /// 返回 `None`，以便调用方继续把 `signal.data`
+    /// 用于其它消息类型。
     pub fn parse(data: &Value) -> Option<Self> {
         let offer: Self = serde_json::from_value(data.clone()).ok()?;
         if offer.kind != Self::KIND || offer.token.trim().is_empty() {
@@ -217,31 +217,31 @@ impl RelayTokenOffer {
         Some(offer)
     }
 
-    /// The relay token carried by this offer.
+    /// 本 offer 携带的 relay token。
     pub fn token(&self) -> &str {
         &self.token
     }
 }
 
-/// Builder + live connection for the `/ws` signaling endpoint.
+/// `/ws` 信令端点的构造器兼活动连接。
 ///
-/// `new` / `from_addr` validate the endpoint and configure timeouts without
-/// touching the network; `open` (or the associated [`SignalClient::connect`])
-/// performs the WebSocket upgrade and spawns the background dispatcher.
+/// `new` / `from_addr` 只校验端点并配置超时，不触碰网络；
+/// `open`（或关联函数 [`SignalClient::connect`]）执行
+/// WebSocket 升级并启动后台分发器。
 ///
-/// The endpoint follows exactly the same rules as [`RelayClient`]: a
-/// `host:port` authority optionally prefixed with `http://`, `https://`,
-/// `ws://` or `wss://`. A path is rejected; the client always opens
-/// `ws://<authority>/ws` (or `wss://<authority>/ws` when TLS is selected).
-/// TLS uses the system roots plus an optional `SGLINK_TLS_EXTRA_CA` PEM file
-/// (or an explicit [`SignalClient::with_tls_extra_ca`] path).
+/// 端点规则与 [`RelayClient`] 完全相同：一个 `host:port` 形式的
+/// authority，可选带 `http://`、`https://`、`ws://` 或 `wss://`
+/// 前缀。路径会被拒绝；客户端始终打开
+/// `ws://<authority>/ws`（选中 TLS 时是 `wss://<authority>/ws`）。
+/// TLS 使用系统根证书外加可选的 `SGLINK_TLS_EXTRA_CA` PEM 文件
+/// （或显式的 [`SignalClient::with_tls_extra_ca`] 路径）。
 ///
-/// After `open`, request methods (`register`, `lookup`, `send_signal`,
-/// `unregister`, `ping`) take `&mut self`, await the matching server reply and
-/// return [`LinkError::Signal`] for server error frames. Incoming signals are
-/// delivered through [`SignalClient::recv_signal`] /
-/// [`SignalClient::recv_signal_timeout`]. All methods apply the configured
-/// request timeout (default 5 s, [`DEFAULT_SIGNAL_REQUEST_TIMEOUT`]).
+/// `open` 之后，请求方法（`register`、`lookup`、`send_signal`、
+/// `unregister`、`ping`）接收 `&mut self`，等待对应的服务端回复，
+/// 服务端错误帧则返回 [`LinkError::Signal`]。入站信令通过
+/// [`SignalClient::recv_signal`] /
+/// [`SignalClient::recv_signal_timeout`] 交付。所有方法都会应用
+/// 配置的请求超时（默认 5 秒，[`DEFAULT_SIGNAL_REQUEST_TIMEOUT`]）。
 pub struct SignalClient {
     endpoint: String,
     authority: String,
@@ -253,8 +253,8 @@ pub struct SignalClient {
     heartbeat: Option<Duration>,
     inner: Option<SignalInner>,
     registered_device: Option<String>,
-    /// Signals received while a `pair_via_signal` helper was waiting for a
-    /// relay-token offer; handed out by the next `recv_signal` call.
+    /// 在 `pair_via_signal` 辅助函数等待 relay-token offer 期间收到的
+    /// 信令；由下一次 `recv_signal` 调用交出。
     backlog: VecDeque<Signal>,
 }
 
@@ -278,18 +278,18 @@ struct SignalInner {
 }
 
 impl SignalClient {
-    /// Validate `endpoint` and return an unconnected client.
+    /// 校验 `endpoint` 并返回未连接的客户端。
     ///
-    /// `endpoint` is `host:port`, `http://host:port`, `https://host:port`,
-    /// `ws://host:port` or `wss://host:port` (the port is required). The `/ws`
-    /// path is appended by the client; a trailing `/ws` on the input is
-    /// accepted and stripped, any other path/query is rejected. Call
-    /// [`SignalClient::open`] to connect, or use [`SignalClient::connect`] to
-    /// do both in one step.
+    /// `endpoint` 为 `host:port`、`http://host:port`、`https://host:port`、
+    /// `ws://host:port` 或 `wss://host:port`（端口必填）。`/ws`
+    /// 路径由客户端追加；输入末尾的 `/ws` 会被接受并去掉，
+    /// 其它任何路径/查询串都会被拒绝。调用 [`SignalClient::open`] 连接，
+    /// 或使用 [`SignalClient::connect`] 一步
+    /// 完成这两件事。
     ///
-    /// # Errors
+    /// # 错误
     ///
-    /// [`LinkError::Endpoint`] for an invalid endpoint or an unsupported scheme.
+    /// 端点无效或不支持的 scheme 时返回 [`LinkError::Endpoint`]。
     pub fn new(endpoint: impl AsRef<str>) -> Result<Self, LinkError> {
         let parsed = parse_endpoint(strip_ws_path(endpoint.as_ref()))?;
         Ok(Self {
@@ -307,7 +307,7 @@ impl SignalClient {
         })
     }
 
-    /// Create an unconnected client from an already-resolved socket address.
+    /// 从已经解析好的 socket 地址创建未连接的客户端。
     pub fn from_addr(addr: SocketAddr) -> Self {
         let authority = addr.to_string();
         Self {
@@ -325,80 +325,80 @@ impl SignalClient {
         }
     }
 
-    /// Parse `endpoint`, connect `ws://<endpoint>/ws` and return the live
-    /// client. Equivalent to `SignalClient::new(endpoint)?.open().await`.
+    /// 解析 `endpoint`，连接 `ws://<endpoint>/ws` 并返回活动
+    /// 客户端。等价于 `SignalClient::new(endpoint)?.open().await`。
     ///
-    /// # Errors
+    /// # 错误
     ///
-    /// [`LinkError::Endpoint`] for a bad endpoint, [`LinkError::Timeout`]
-    /// (`operation: "signal websocket connect"`) when the TCP connect + WS
-    /// upgrade exceeds the connect timeout (default 10 s), and
-    /// [`LinkError::WebSocket`] for transport or handshake failures (for
-    /// example a non-101 response).
+    /// 端点有误时返回 [`LinkError::Endpoint`]；TCP 连接 + WS 升级
+    /// 超过连接超时（默认 10 秒）时返回 [`LinkError::Timeout`]
+    /// （`operation: "signal websocket connect"`）；
+    /// 传输或握手失败（例如非 101 响应）时返回
+    /// [`LinkError::WebSocket`]。
     pub async fn connect(endpoint: impl AsRef<str>) -> Result<Self, LinkError> {
         Self::new(endpoint)?.open().await
     }
 
-    /// Override the TCP connect + WebSocket upgrade timeout (default 10 s).
+    /// 覆盖 TCP 连接 + WebSocket 升级超时（默认 10 秒）。
     pub fn with_connect_timeout(mut self, timeout: Duration) -> Self {
         self.connect_timeout = timeout;
         self
     }
 
-    /// Override the per-request timeout (default 5 s).
+    /// 覆盖单次请求超时（默认 5 秒）。
     pub fn with_request_timeout(mut self, timeout: Duration) -> Self {
         self.request_timeout = timeout;
         self
     }
 
-    /// Override how long `accept_relay_token` / `pair_via_signal` waits for
-    /// the peer's relay-token offer (default 30 s).
+    /// 覆盖 `accept_relay_token` / `pair_via_signal` 等待对端
+    /// relay-token offer 的时间（默认 30 秒）。
     pub fn with_pair_timeout(mut self, timeout: Duration) -> Self {
         self.pair_timeout = timeout;
         self
     }
 
-    /// Send a WebSocket Ping every `interval` while connected (default: no
-    /// periodic ping). A zero interval disables the heartbeat. This keeps
-    /// idle NAT/proxy mappings alive; it does not implement a pong deadline or
-    /// automatic reconnect. [`SignalClient::ping`] sends a single ping.
+    /// 连接期间每隔 `interval` 发送一次 WebSocket Ping（默认不定期发送
+    /// ping）。间隔为 0 则禁用心跳。它用于保持空闲的
+    /// NAT/代理映射存活；并不实现 pong 超时或
+    /// 自动重连。[`SignalClient::ping`] 发送单次 ping。
     pub fn with_heartbeat_interval(mut self, interval: Duration) -> Self {
         self.heartbeat = (!interval.is_zero()).then_some(interval);
         self
     }
 
-    /// Use a specific PEM file of extra trusted root certificates (in addition
-    /// to the system roots) for TLS connections. Takes precedence over
-    /// `SGLINK_TLS_EXTRA_CA`.
+    /// 为 TLS 连接使用指定的额外受信任根证书 PEM 文件（在
+    /// 系统根证书之外）。优先于
+    /// `SGLINK_TLS_EXTRA_CA`。
     pub fn with_tls_extra_ca(mut self, path: impl Into<PathBuf>) -> Self {
         self.tls_extra_ca = Some(path.into());
         self
     }
 
-    /// Whether this endpoint selects TLS (`wss://` / `https://`).
+    /// 本端点是否选择 TLS（`wss://` / `https://`）。
     pub fn is_tls(&self) -> bool {
         self.tls
     }
 
-    /// The normalized endpoint: `host:port` for plaintext, `wss://host:port`
-    /// when TLS is selected.
+    /// 规范化后的端点：明文为 `host:port`，选中 TLS 时为
+    /// `wss://host:port`。
     pub fn endpoint(&self) -> &str {
         &self.endpoint
     }
 
-    /// The device id registered on this connection, if any (the last successful
-    /// [`SignalClient::register`] that has not been unregistered).
+    /// 本连接上注册的设备 ID（若有；取最近一次成功且尚未注销的
+    /// [`SignalClient::register`]）。
     pub fn registered_device(&self) -> Option<&str> {
         self.registered_device.as_deref()
     }
 
-    /// Whether the client is connected (has a live dispatcher handle).
+    /// 客户端是否已连接（持有活动的分发器句柄）。
     pub fn is_connected(&self) -> bool {
         self.inner.is_some()
     }
 
-    /// Whether the client is not connected, was closed, or the socket died.
-    /// A fresh, never-opened client also reports `true`.
+    /// 客户端是否未连接、已关闭或 socket 已死。
+    /// 全新、从未打开过的客户端也返回 `true`。
     pub fn is_closed(&self) -> bool {
         match &self.inner {
             None => true,
@@ -406,16 +406,16 @@ impl SignalClient {
         }
     }
 
-    /// Perform the WebSocket upgrade and start the background dispatcher.
+    /// 执行 WebSocket 升级并启动后台分发器。
     ///
-    /// Consumes the builder and returns it in the connected state. On failure
-    /// the client is dropped; nothing is left running.
+    /// 消耗构造器并返回已连接状态的客户端。失败时
+    /// 客户端被丢弃，不会留下任何运行中的东西。
     ///
-    /// # Errors
+    /// # 错误
     ///
-    /// [`LinkError::Timeout`] (`operation: "signal websocket connect"`) or
-    /// [`LinkError::WebSocket`], plus [`LinkError::SignalProtocol`] if the
-    /// client is already connected.
+    /// [`LinkError::Timeout`]（`operation: "signal websocket connect"`）或
+    /// [`LinkError::WebSocket`]；如果客户端已经连接，
+    /// 则返回 [`LinkError::SignalProtocol`]。
     pub async fn open(mut self) -> Result<Self, LinkError> {
         if self.inner.is_some() {
             return Err(LinkError::SignalProtocol(
@@ -452,18 +452,18 @@ impl SignalClient {
         Ok(self)
     }
 
-    /// Register this connection as `device_id` and await the server `ack`.
+    /// 把本连接注册为 `device_id` 并等待服务端 `ack`。
     ///
-    /// Registering the same id again on this connection is idempotent (the
-    /// ack reports the device's connection count, typically still 1);
-    /// registering a different id first unregisters the old one. On a server
-    /// error the previous registration is left unchanged.
+    /// 在同一连接上再次注册相同 ID 是幂等的（ack 会报告
+    /// 该设备的连接数，通常仍为 1）；
+    /// 注册不同 ID 会先注销旧的。服务端
+    /// 报错时，之前的注册保持不变。
     ///
-    /// # Errors
+    /// # 错误
     ///
-    /// [`LinkError::Signal`] for `invalid_request` (bad device id) and other
-    /// server errors, [`LinkError::Timeout`], [`LinkError::SignalClosed`], or
-    /// [`LinkError::SignalProtocol`] for a malformed ack.
+    /// `invalid_request`（设备 ID 有误）及其它服务端错误返回
+    /// [`LinkError::Signal`]；还可能返回 [`LinkError::Timeout`]、[`LinkError::SignalClosed`]，
+    /// 或对格式错误的 ack 返回 [`LinkError::SignalProtocol`]。
     pub async fn register(
         &mut self,
         device_id: impl Into<String>,
@@ -483,15 +483,15 @@ impl SignalClient {
         Ok(ack)
     }
 
-    /// Look up whether `device_id` is online and how many connections it has.
+    /// 查询 `device_id` 是否在线以及它有多少个连接。
     ///
-    /// Lookup works on an unregistered connection. An offline device is a
-    /// server error (`device_not_found`), not an `online: false` result.
+    /// 未注册的连接也可以 lookup。离线设备会是
+    /// 服务端错误（`device_not_found`），而不是 `online: false` 的结果。
     ///
-    /// # Errors
+    /// # 错误
     ///
-    /// [`LinkError::Signal`] with `device_not_found` or `invalid_request`;
-    /// transport/timeout/closed errors as for [`SignalClient::register`].
+    /// 返回带 `device_not_found` 或 `invalid_request` 的 [`LinkError::Signal`]；
+    /// 传输/超时/已关闭错误同 [`SignalClient::register`]。
     pub async fn lookup(
         &mut self,
         device_id: impl Into<String>,
@@ -513,19 +513,19 @@ impl SignalClient {
         })
     }
 
-    /// Send `data` to every online connection of device `to`.
+    /// 向设备 `to` 的所有在线连接发送 `data`。
     ///
-    /// `data` is any JSON value (`serde_json::json!`, a `Value`, a string,
-    /// ...). The server requires this connection to have registered; it
-    /// forwards `{"type":"signal","from":<self>,"to":<to>,"data":<data>}` to
-    /// the target and replies with an ack carrying `delivered`.
+    /// `data` 是任意 JSON 值（`serde_json::json!`、`Value`、字符串、……）。
+    /// 服务端要求本连接已经注册；它会把
+    /// `{"type":"signal","from":<self>,"to":<to>,"data":<data>}` 转发给
+    /// 目标，并回复一个携带 `delivered` 的 ack。
     ///
-    /// # Errors
+    /// # 错误
     ///
-    /// [`LinkError::Signal`] with `not_registered` (call [`SignalClient::register`]
-    /// first), `device_offline` (target has no connection), or
-    /// `invalid_request` (bad target id); transport/timeout/closed errors as
-    /// for [`SignalClient::register`].
+    /// 返回带 `not_registered`（先调用 [`SignalClient::register`]）、
+    /// `device_offline`（目标没有连接）或 `invalid_request`（目标 ID 有误）的
+    /// [`LinkError::Signal`]；传输/超时/已关闭错误同
+    /// [`SignalClient::register`]。
     pub async fn send_signal(
         &mut self,
         to: impl Into<String>,
@@ -548,17 +548,17 @@ impl SignalClient {
         })
     }
 
-    /// Receive the next `signal` forwarded to this device by the server.
+    /// 接收服务端转发给本设备的下一条 `signal`。
     ///
-    /// Returns `Ok(None)` after a clean close (`SignalClient::close`, the
-    /// server closing the socket, or the connection dropping). Server error
-    /// frames that are not replies to a pending request are returned as
-    /// `Err(LinkError::Signal { .. })`; malformed server frames as
-    /// `Err(LinkError::SignalProtocol(_))`.
+    /// 干净关闭后返回 `Ok(None)`（`SignalClient::close`、服务端关闭
+    /// socket，或连接断开）。不是待处理请求回复的服务端
+    /// 错误帧会以 `Err(LinkError::Signal { .. })` 返回；
+    /// 格式错误的服务端帧则返回
+    /// `Err(LinkError::SignalProtocol(_))`。
     ///
-    /// Signals skipped by `accept_relay_token` / `pair_via_signal` (for
-    /// example chat or candidate signals that arrived before the relay-token
-    /// offer) are returned first, in arrival order.
+    /// 被 `accept_relay_token` / `pair_via_signal` 跳过的信令
+    /// （例如在 relay-token offer 之前到达的聊天或候选
+    /// 信令）会最先按到达顺序返回。
     pub async fn recv_signal(&mut self) -> Result<Option<Signal>, LinkError> {
         if let Some(signal) = self.backlog.pop_front() {
             return Ok(Some(signal));
@@ -566,12 +566,12 @@ impl SignalClient {
         self.recv_raw_signal().await
     }
 
-    /// [`SignalClient::recv_signal`] with a caller-supplied timeout.
+    /// 带调用方指定超时的 [`SignalClient::recv_signal`]。
     ///
-    /// # Errors
+    /// # 错误
     ///
-    /// [`LinkError::Timeout`] with `operation: "signal recv"` when no signal
-    /// arrives in time; otherwise like [`SignalClient::recv_signal`].
+    /// 超时内没有信令到达时返回 [`LinkError::Timeout`]
+    /// （`operation: "signal recv"`）；其余同 [`SignalClient::recv_signal`]。
     pub async fn recv_signal_timeout(
         &mut self,
         timeout: Duration,
@@ -584,12 +584,12 @@ impl SignalClient {
             })?
     }
 
-    /// Unregister this connection from its current device id and await the ack.
+    /// 把本连接从其当前设备 ID 注销并等待 ack。
     ///
-    /// # Errors
+    /// # 错误
     ///
-    /// [`LinkError::Signal`] with `not_registered` when the connection is not
-    /// registered; otherwise like [`SignalClient::register`].
+    /// 连接未注册时返回带 `not_registered` 的 [`LinkError::Signal`]；
+    /// 其余同 [`SignalClient::register`]。
     pub async fn unregister(&mut self) -> Result<UnregisterAck, LinkError> {
         let value = self
             .request(
@@ -601,13 +601,13 @@ impl SignalClient {
         self.finish_unregister(value)
     }
 
-    /// Unregister only if the connection is currently registered as
-    /// `device_id` (the server rejects a mismatch with `not_registered`).
+    /// 仅当连接当前注册为 `device_id` 时才注销
+    /// （不匹配时服务端会拒绝并返回 `not_registered`）。
     ///
-    /// # Errors
+    /// # 错误
     ///
-    /// [`LinkError::Signal`] with `not_registered` for no registration or a
-    /// mismatched id; otherwise like [`SignalClient::unregister`].
+    /// 没有注册或 ID 不匹配时返回带 `not_registered` 的
+    /// [`LinkError::Signal`]；其余同 [`SignalClient::unregister`]。
     pub async fn unregister_device(
         &mut self,
         device_id: impl Into<String>,
@@ -633,14 +633,14 @@ impl SignalClient {
         Ok(ack)
     }
 
-    /// Send one WebSocket Ping frame and wait until it has been written to the
-    /// socket. sglink-server ignores Ping/Pong frames at the signaling layer;
-    /// this is a keepalive / transport check, not a pong round-trip.
+    /// 发送一个 WebSocket Ping 帧，并等到它已写入
+    /// socket。sglink-server 在信令层忽略 Ping/Pong 帧；
+    /// 这是保活/传输检查，不是 pong 往返。
     ///
-    /// # Errors
+    /// # 错误
     ///
-    /// [`LinkError::Timeout`] (`operation: "signal ping"`),
-    /// [`LinkError::SignalClosed`], or [`LinkError::WebSocket`].
+    /// [`LinkError::Timeout`]（`operation: "signal ping"`）、
+    /// [`LinkError::SignalClosed`] 或 [`LinkError::WebSocket`]。
     pub async fn ping(&mut self) -> Result<(), LinkError> {
         let timeout = self.request_timeout;
         let (reply_tx, reply_rx) = oneshot::channel();
@@ -663,16 +663,16 @@ impl SignalClient {
             .map_err(|_| LinkError::SignalClosed)?
     }
 
-    /// Close the `/ws` WebSocket and stop the dispatcher. Idempotent: closing
-    /// an already-closed client returns `Ok(())`. Unread signals, in-flight
-    /// requests and the backlog are discarded.
+    /// 关闭 `/ws` WebSocket 并停止分发器。幂等：关闭一个已关闭的
+    /// 客户端返回 `Ok(())`。未读取的信令、在途请求
+    /// 和 backlog 都会被丢弃。
     ///
-    /// # Errors
+    /// # 错误
     ///
-    /// [`LinkError::Timeout`] (`operation: "signal close"`) when the Close
-    /// frame cannot be written within the request timeout; the client is
-    /// marked closed either way. [`LinkError::WebSocket`] if the Close frame
-    /// write fails.
+    /// 请求超时内无法写出 Close 帧时返回 [`LinkError::Timeout`]
+    /// （`operation: "signal close"`）；无论哪种情况客户端都会
+    /// 标记为已关闭。Close 帧写入失败时返回
+    /// [`LinkError::WebSocket`]。
     pub async fn close(&mut self) -> Result<(), LinkError> {
         let Some(inner) = self.inner.take() else {
             self.backlog.clear();
@@ -701,24 +701,24 @@ impl SignalClient {
         }
     }
 
-    /// Offer side of the relay-token exchange.
+    /// relay-token 交换的提供方一侧。
     ///
-    /// Requests a fresh token via `relay.request_token()` (the `RelayClient`
-    /// may carry a `device_id` for the token API), sends a [`RelayTokenOffer`]
-    /// payload to `peer_id` over `/ws` signaling, then opens the paired
-    /// `/relay` connection with `relay.connect_with_token(token)`. Returns
-    /// once the `/relay` upgrade completes (the server may still be waiting
-    /// for the accepting peer to arrive).
+    /// 通过 `relay.request_token()` 请求一个新 token（`RelayClient` 可能
+    /// 携带 `device_id` 用于 token API），经 `/ws` 信令把 [`RelayTokenOffer`]
+    /// payload 发给 `peer_id`，然后用 `relay.connect_with_token(token)`
+    /// 打开配对好的 `/relay` 连接。`/relay` 升级完成就
+    /// 返回（服务端可能仍在等待
+    /// 接受方对端到来）。
     ///
-    /// The returned connection was opened with `connect_with_token`, so
-    /// [`RelayConnection::token`] is `None` and the token is not retained.
+    /// 返回的连接是用 `connect_with_token` 打开的，因此
+    /// [`RelayConnection::token`] 为 `None`，不会保留 token。
     ///
-    /// # Errors
+    /// # 错误
     ///
-    /// Everything [`RelayClient::request_token`] and
-    /// [`SignalClient::send_signal`] can return (including `device_offline`
-    /// when the peer is not registered), plus [`RelayClient::connect_with_token`]
-    /// errors.
+    /// [`RelayClient::request_token`] 与 [`SignalClient::send_signal`] 可能返回的
+    /// 一切错误（包括对端未注册时的
+    /// `device_offline`），再加上
+    /// [`RelayClient::connect_with_token`] 的错误。
     pub async fn offer_relay_token(
         &mut self,
         relay: &RelayClient,
@@ -739,21 +739,21 @@ impl SignalClient {
         relay.connect_with_token(&token.token).await
     }
 
-    /// Accept side of the relay-token exchange.
+    /// relay-token 交换的接受方一侧。
     ///
-    /// Waits up to the configured pair timeout (default 30 s,
-    /// [`DEFAULT_SIGNAL_PAIR_TIMEOUT`]) for a signal from `peer_id` whose
-    /// `data` parses as a [`RelayTokenOffer`], then opens `/relay` with
-    /// `relay.connect_with_token(token)`. Signals from other devices or with
-    /// non-offer `data` are kept in the backlog for a later
-    /// [`SignalClient::recv_signal`] call.
+    /// 等待来自 `peer_id`、且 `data` 可解析为 [`RelayTokenOffer`] 的信令，
+    /// 最长等待配置的配对超时（默认 30 秒，[`DEFAULT_SIGNAL_PAIR_TIMEOUT`]），
+    /// 然后用 `relay.connect_with_token(token)` 打开 `/relay`。
+    /// 来自其它设备的信令，或 `data` 不是 offer 的信令，
+    /// 会留在 backlog 中，供之后的一次
+    /// [`SignalClient::recv_signal`] 调用处理。
     ///
-    /// # Errors
+    /// # 错误
     ///
-    /// [`LinkError::Timeout`] (`operation: "relay token exchange"`) when no
-    /// offer from `peer_id` arrives in time, [`LinkError::SignalClosed`] if
-    /// the socket closes first, plus [`RelayClient::connect_with_token`]
-    /// errors.
+    /// 超时内没有来自 `peer_id` 的 offer 到达时返回 [`LinkError::Timeout`]
+    /// （`operation: "relay token exchange"`）；socket 先关闭则返回
+    /// [`LinkError::SignalClosed`]；此外还有
+    /// [`RelayClient::connect_with_token`] 的错误。
     pub async fn accept_relay_token(
         &mut self,
         relay: &RelayClient,
@@ -779,13 +779,13 @@ impl SignalClient {
             {
                 return Ok(offer.token);
             }
-            // Not the offer we are waiting for: keep it for the next
-            // `recv_signal` call instead of dropping user data.
+            // 不是我们要等的 offer：保留下来给下一次 `recv_signal` 调用，
+            // 而不是丢弃用户数据。
             self.backlog.push_back(signal);
         }
     }
 
-    /// Read the next queued signal from the dispatcher, ignoring the backlog.
+    /// 从分发器读取下一条已排队的信令，忽略 backlog。
     async fn recv_raw_signal(&mut self) -> Result<Option<Signal>, LinkError> {
         let Some(inner) = self.inner.as_mut() else {
             return Ok(None);
@@ -829,10 +829,10 @@ impl SignalClient {
     }
 }
 
-/// Symmetric relay-token exchange over `/ws` signaling.
+/// 经 `/ws` 信令的对称 relay-token 交换。
 ///
-/// Call this on both peers concurrently (for example with `tokio::join!`)
-/// after both have registered and looked each other up:
+/// 在双方都注册并互相 lookup 之后，于两端并发调用
+/// （例如用 `tokio::join!`）：
 ///
 /// ```no_run
 /// # use sglink_link::{RelayClient, SignalClient, pair_via_signal};
@@ -852,18 +852,18 @@ impl SignalClient {
 /// # }
 /// ```
 ///
-/// Both sides must be registered (the local device id is compared with
-/// `peer_id`); the peer with the lexicographically smaller registered device
-/// id takes the offer side ([`SignalClient::offer_relay_token`]), the other
-/// the accept side ([`SignalClient::accept_relay_token`]). This deterministic
-/// election means the two peers always pick opposite roles without an extra
-/// round trip. To choose the role explicitly, call the two methods directly.
+/// 双方都必须已注册（本地设备 ID 会与
+/// `peer_id` 比较）；已注册设备 ID 字典序较小的一方承担提供方角色
+/// （[`SignalClient::offer_relay_token`]），另一方承担接受方角色
+/// （[`SignalClient::accept_relay_token`]）。这种确定性的
+/// 选举让两端总能选到相反角色，且不需要额外的往返。
+/// 若想显式指定角色，直接调用那两个方法。
 ///
-/// # Errors
+/// # 错误
 ///
-/// [`LinkError::SignalProtocol`] when the client is not registered or
-/// `peer_id` equals the local device id; otherwise the errors of
-/// [`SignalClient::offer_relay_token`] or [`SignalClient::accept_relay_token`].
+/// 客户端未注册，或 `peer_id` 等于本地设备 ID 时返回
+/// [`LinkError::SignalProtocol`]；其余是
+/// [`SignalClient::offer_relay_token`] 或 [`SignalClient::accept_relay_token`] 的错误。
 pub async fn pair_via_signal(
     signal: &mut SignalClient,
     relay: &RelayClient,
@@ -887,7 +887,7 @@ pub async fn pair_via_signal(
 }
 
 // ---------------------------------------------------------------------------
-// Background dispatcher
+// 后台分发器
 // ---------------------------------------------------------------------------
 
 enum Command {
@@ -916,7 +916,7 @@ enum Inbound {
     Closed,
 }
 
-/// Own the WebSocket and multiplex requests/replies and incoming signals.
+/// 持有 WebSocket，并多路复用请求/回复与入站信令。
 async fn run_signal_loop(
     stream: WebSocketStream<MaybeTlsStream<TcpStream>>,
     mut commands: mpsc::UnboundedReceiver<Command>,
@@ -929,8 +929,8 @@ async fn run_signal_loop(
     let mut terminal_error: Option<LinkError> = None;
     let has_heartbeat = heartbeat.is_some();
     if let Some(interval) = heartbeat.as_mut() {
-        // The first `Interval::tick` completes immediately; consume it so the
-        // first Ping goes out after one full interval.
+        // `Interval::tick` 第一次会立即完成；把它消耗掉，
+        // 这样第一个 Ping 会在一整个间隔之后发出。
         let _ = interval.tick().await;
     }
 
@@ -965,8 +965,8 @@ async fn run_signal_loop(
                         break 'dispatch;
                     }
                     None => {
-                        // Every client handle was dropped: close the socket
-                        // gracefully so the server unregisters the device.
+                        // 客户端句柄已全部被丢弃：优雅地关闭 socket，
+                        // 以便服务端注销该设备。
                         let _ = sink.send(WsMessage::Close(None)).await;
                         break 'dispatch;
                     }
@@ -1004,8 +1004,8 @@ async fn run_signal_loop(
 
     closed.store(true, Ordering::Relaxed);
     if let Some(error) = terminal_error {
-        // Hand the transport error to the waiting request (if any); otherwise
-        // let the next recv_signal surface it.
+        // 把传输错误交给等待中的请求（若有）；否则
+        // 留给下一次 recv_signal 抛出。
         if let Some(first) = pending.pop_front() {
             let _ = first.reply.send(Err(error));
         } else {
@@ -1027,8 +1027,8 @@ async fn heartbeat_tick(heartbeat: &mut Option<tokio::time::Interval>) {
     }
 }
 
-/// Route one server text frame to the oldest pending request or the inbound
-/// signal queue.
+/// 把一个服务端文本帧路由到最旧的待处理请求，或入站
+/// 信令队列。
 fn dispatch_server_frame(
     text: &str,
     pending: &mut VecDeque<Pending>,
@@ -1133,14 +1133,14 @@ fn handle_error_frame(
                     let _ = request.reply.send(Err(error));
                 }
             } else {
-                // Unsolicited or for a request that is no longer at the front:
-                // do not disturb the pending queue, surface it to recv_signal.
+                // 主动到达的帧，或对应已不在队首的请求：不要触动
+                // 待处理队列，而是交给 recv_signal。
                 let _ = inbound.send(Inbound::Error(error));
             }
         }
         None => {
-            // `invalid_json` / `unsupported_binary` do not echo an `op`; they
-            // answer the oldest in-flight frame.
+            // `invalid_json` / `unsupported_binary` 不回显 `op`；
+            // 它们应答最旧的在途帧。
             if let Some(request) = pending.pop_front() {
                 let _ = request.reply.send(Err(error));
             } else {
@@ -1186,8 +1186,8 @@ fn required_usize(value: &Value, field: &str, context: &str) -> Result<usize, Li
         .map_err(|_| LinkError::SignalProtocol(format!("{context} `{field}` is too large: {raw}")))
 }
 
-/// Strip an optional trailing `/ws` path (and any trailing slash) from a
-/// signaling endpoint, leaving the authority for `parse_endpoint`.
+/// 剥掉信令端点上可选的末尾 `/ws` 路径（以及任何末尾斜杠），
+/// 把 authority 留给 `parse_endpoint`。
 fn strip_ws_path(input: &str) -> &str {
     let trimmed = input.trim().trim_end_matches('/');
     trimmed.strip_suffix("/ws").unwrap_or(trimmed)
@@ -1224,7 +1224,7 @@ mod tests {
         assert!(!debug.contains(&token.token), "Debug leaked token: {debug}");
         assert!(debug.contains("<redacted>"));
 
-        // Only `type` and `token` are required; metadata is optional.
+        // 只要求 `type` 与 `token`；元数据是可选的。
         let minimal = json!({"type": "relay_token", "token": "abc"});
         let parsed = RelayTokenOffer::parse(&minimal).expect("minimal offer");
         assert_eq!(parsed.token, "abc");
@@ -1317,7 +1317,7 @@ mod tests {
             "127.0.0.1:9585"
         );
 
-        // TLS schemes are accepted and normalized to wss:// (https:// included).
+        // 接受 TLS scheme 并规范化为 wss://（也包括 https://）。
         for tls_input in [
             "wss://signal.example.com:9585",
             "https://signal.example.com:9585",
@@ -1357,7 +1357,7 @@ mod tests {
         let (inbound_tx, mut inbound_rx) = mpsc::unbounded_channel::<Inbound>();
         let mut pending: VecDeque<Pending> = VecDeque::new();
 
-        // A forwarded signal goes to the inbound queue, not to pending requests.
+        // 转发的信令进入入站队列，而不是待处理请求队列。
         dispatch_server_frame(
             r#"{"type":"signal","from":"alice","to":"bob","data":{"n":1}}"#,
             &mut pending,
@@ -1373,7 +1373,7 @@ mod tests {
         }
         assert!(pending.is_empty());
 
-        // A matching error frame resolves the oldest request with its code.
+        // 匹配的错误帧用其错误码解决最旧的请求。
         let (reply_tx, mut reply_rx) = oneshot::channel();
         pending.push_back(Pending {
             op: "signal",
@@ -1392,7 +1392,7 @@ mod tests {
         assert!(error.to_string().contains("device `bob` is not online"));
         assert!(pending.is_empty());
 
-        // A matching lookup_result resolves the request with the raw JSON value.
+        // 匹配的 lookup_result 用原始 JSON 值解决该请求。
         let (reply_tx, mut reply_rx) = oneshot::channel();
         pending.push_back(Pending {
             op: "lookup",
@@ -1411,7 +1411,7 @@ mod tests {
         assert_eq!(value["online"], json!(true));
         assert!(pending.is_empty());
 
-        // A reply for a different op is a protocol error, not a mis-matched ack.
+        // 对应不同 op 的回复是协议错误，而不是错配的 ack。
         let (reply_tx, mut reply_rx) = oneshot::channel();
         pending.push_back(Pending {
             op: "signal",
@@ -1431,8 +1431,8 @@ mod tests {
             "unexpected error: {error:?}"
         );
 
-        // Error frames without an `op` and with no pending request surface as
-        // an inbound error for `recv_signal`.
+        // 没有 `op` 且没有待处理请求的错误帧，会作为
+        // 入站错误交由 `recv_signal` 抛出。
         dispatch_server_frame(
             r#"{"type":"error","code":"invalid_json","message":"bad frame"}"#,
             &mut pending,
@@ -1443,8 +1443,8 @@ mod tests {
             other => panic!("expected an inbound error, got {other:?}"),
         }
 
-        // Malformed JSON and unknown frame types are reported as protocol
-        // errors when there is no pending request to blame.
+        // 没有待处理请求可以归咎时，非法 JSON 与未知帧类型
+        // 被报告为协议错误。
         dispatch_server_frame("not json", &mut pending, &inbound_tx);
         match inbound_rx.try_recv() {
             Ok(Inbound::Error(LinkError::SignalProtocol(message))) => {

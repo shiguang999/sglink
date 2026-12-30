@@ -1,15 +1,15 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
-//! SgLink device identity, pairing records and trust store.
+//! SgLink 设备身份、配对记录与信任库。
 //!
-//! A device is identified by an Ed25519 key pair. `DeviceId` is a short
-//! display/index id derived from the public key (BLAKE3), not a security
-//! boundary: authentication always uses the full public key.
+//! 设备由一对 Ed25519 密钥标识。`DeviceId` 是由公钥（BLAKE3）派生的
+//! 短显示/索引 ID，不是安全边界：认证始终使用
+//! 完整公钥。
 //!
-//! Key material lives only on the device (OS secure storage integration is
-//! platform-specific; this crate defines the portable model).
+//! 密钥材料只存在于设备上（操作系统安全存储的集成是
+//! 平台相关的；本 crate 定义可移植的模型）。
 //!
-//! Connection-code challenge-response authentication lives in [`auth`] (also
-//! re-exported at the crate root).
+//! 连接码挑战-响应认证位于 [`auth`]（也在 crate 根
+//! 重新导出）。
 
 pub mod auth;
 
@@ -29,29 +29,29 @@ use serde::{Deserialize, Serialize};
 use thiserror::Error;
 use zeroize::Zeroize;
 
-/// Length of a short device id.
+/// 短设备 ID 的长度。
 pub const DEVICE_ID_LEN: usize = 16;
 
-/// Errors from identity operations.
+/// 身份操作的错误。
 #[derive(Debug, Error)]
 pub enum IdentityError {
-    /// The encoded key material is invalid.
+    /// 编码后的密钥材料无效。
     #[error("invalid device key material")]
     InvalidKey,
-    /// Signature verification failed.
+    /// 签名验证失败。
     #[error("signature verification failed")]
     BadSignature,
-    /// The peer was not found in the trust store.
+    /// 在信任库中未找到该对端。
     #[error("unknown peer device")]
     UnknownPeer,
 }
 
-/// Short device identifier shown to users (BLAKE3(public key)[..16]).
+/// 展示给用户的短设备标识（BLAKE3(public key)[..16]）。
 #[derive(Clone, Copy, PartialEq, Eq, Hash, PartialOrd, Ord, Serialize, Deserialize)]
 pub struct DeviceId([u8; DEVICE_ID_LEN]);
 
 impl DeviceId {
-    /// Derive the id from a public key.
+    /// 从公钥派生 ID。
     pub fn from_public_key(key: &VerifyingKey) -> Self {
         let digest = blake3::hash(key.as_bytes());
         let mut id = [0u8; DEVICE_ID_LEN];
@@ -59,23 +59,23 @@ impl DeviceId {
         Self(id)
     }
 
-    /// Derive the id from raw public key bytes.
+    /// 从原始公钥字节派生 ID。
     pub fn from_public_key_bytes(key: &[u8; 32]) -> Result<Self, IdentityError> {
         let vk = VerifyingKey::from_bytes(key).map_err(|_| IdentityError::InvalidKey)?;
         Ok(Self::from_public_key(&vk))
     }
 
-    /// Raw bytes.
+    /// 原始字节。
     pub fn as_bytes(&self) -> &[u8; DEVICE_ID_LEN] {
         &self.0
     }
 
-    /// Lowercase hex form (for logs, address book, tickets).
+    /// 小写十六进制形式（用于日志、地址簿、票据）。
     pub fn to_hex(&self) -> String {
         data_encoding::HEXLOWER.encode(&self.0)
     }
 
-    /// Parse a 32-character lowercase hex device id.
+    /// 解析 32 个小写十六进制字符的设备 ID。
     pub fn from_hex(text: &str) -> Result<Self, IdentityError> {
         let bytes = data_encoding::HEXLOWER_PERMISSIVE
             .decode(text.as_bytes())
@@ -97,7 +97,7 @@ impl fmt::Display for DeviceId {
     }
 }
 
-/// A device's Ed25519 key pair. The seed is zeroized on drop.
+/// 设备的 Ed25519 密钥对。seed 在 Drop 时清零。
 pub struct DeviceKey {
     seed: [u8; 32],
     signing: SigningKey,
@@ -118,43 +118,43 @@ impl Drop for DeviceKey {
 }
 
 impl DeviceKey {
-    /// Generate a new random device key.
+    /// 生成新的随机设备密钥。
     pub fn generate() -> Self {
         let mut seed = [0u8; 32];
         rand::rng().fill_bytes(&mut seed);
         Self::from_seed(seed)
     }
 
-    /// Rebuild a key from a 32-byte seed (e.g. loaded from secure storage).
+    /// 由 32 字节 seed 重建密钥（例如从安全存储加载）。
     pub fn from_seed(seed: [u8; 32]) -> Self {
         let signing = SigningKey::from_bytes(&seed);
         Self { seed, signing }
     }
 
-    /// Current seed (for persisting into OS secure storage).
+    /// 当前 seed（用于持久化到操作系统安全存储）。
     ///
-    /// Callers must not log or transmit it.
+    /// 调用方不得记录或传输它。
     pub fn seed(&self) -> [u8; 32] {
         self.seed
     }
 
-    /// Public key bytes.
+    /// 公钥字节。
     pub fn public_key_bytes(&self) -> [u8; 32] {
         self.signing.verifying_key().to_bytes()
     }
 
-    /// Short device id.
+    /// 短设备 ID。
     pub fn device_id(&self) -> DeviceId {
         DeviceId::from_public_key(&self.signing.verifying_key())
     }
 
-    /// Sign a message.
+    /// 对消息签名。
     pub fn sign(&self, message: &[u8]) -> [u8; 64] {
         self.signing.sign(message).to_bytes()
     }
 }
 
-/// Verify a signature made by `public_key` over `message`.
+/// 验证由 `public_key` 对 `message` 所做的签名。
 pub fn verify(
     public_key: &[u8; 32],
     message: &[u8],
@@ -166,40 +166,40 @@ pub fn verify(
         .map_err(|_| IdentityError::BadSignature)
 }
 
-/// Per-capability permissions granted to a paired peer (default: conservative).
+/// 授予已配对对端的每项能力权限（默认：保守）。
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub struct PeerPermissions {
-    /// Peer may start remote sessions (still needs session approval).
+    /// 对端可发起远程会话（仍需会话审批）。
     pub allow_remote: bool,
-    /// Peer may view the screen in remote sessions.
+    /// 对端可在远程会话中查看屏幕。
     pub allow_screen: bool,
-    /// Peer may inject input in remote sessions.
+    /// 对端可在远程会话中注入输入。
     pub allow_input: bool,
-    /// Peer may use interconnect file transfer.
+    /// 对端可使用 interconnect 文件传输。
     pub allow_files: bool,
-    /// Peer may sync the clipboard.
+    /// 对端可同步剪贴板。
     pub allow_clipboard: bool,
-    /// Peer may forward notifications.
+    /// 对端可转发通知。
     pub allow_notifications: bool,
 }
 
-/// A paired device record, persisted in the trust store.
+/// 持久化在信任库中的已配对设备记录。
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct PairingRecord {
-    /// Peer short id.
+    /// 对端短 ID。
     pub peer: DeviceId,
-    /// Peer long-term public key.
+    /// 对端长期公钥。
     pub public_key: [u8; 32],
-    /// User-visible name (optional).
+    /// 用户可见名称（可选）。
     pub display_name: String,
-    /// Unix seconds when pairing was confirmed.
+    /// 配对确认时的 Unix 秒。
     pub paired_at: u64,
-    /// Granted permissions.
+    /// 已授予的权限。
     pub permissions: PeerPermissions,
 }
 
 impl PairingRecord {
-    /// Create a record for a peer public key with conservative defaults.
+    /// 为对端公钥创建记录，使用保守默认值。
     pub fn new(public_key: [u8; 32], display_name: impl Into<String>, paired_at: u64) -> Self {
         Self {
             peer: DeviceId::from_public_key(
@@ -213,19 +213,19 @@ impl PairingRecord {
     }
 }
 
-/// Trust store abstraction (in-memory default; platform stores add persistence).
+/// 信任库抽象（默认内存实现；平台存储负责持久化）。
 pub trait TrustStore {
-    /// Insert or replace a pairing record.
+    /// 插入或替换配对记录。
     fn upsert(&mut self, record: PairingRecord);
-    /// Remove a record.
+    /// 删除记录。
     fn remove(&mut self, peer: &DeviceId) -> Option<PairingRecord>;
-    /// Look up a peer.
+    /// 查找对端。
     fn get(&self, peer: &DeviceId) -> Result<&PairingRecord, IdentityError>;
-    /// All paired peers.
+    /// 所有已配对的对端。
     fn list(&self) -> Vec<&PairingRecord>;
 }
 
-/// Simple in-memory trust store (tests, portable mode, first boot).
+/// 简单的内存信任库（测试、可移植模式、首次启动）。
 #[derive(Debug, Default)]
 pub struct MemoryTrustStore {
     peers: HashMap<DeviceId, PairingRecord>,

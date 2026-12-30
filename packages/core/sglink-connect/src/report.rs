@@ -71,7 +71,7 @@ pub struct ConnectReport {
 impl ConnectReport {
     /// 序列化为 JSON 字符串（便于写日志或持久化最近一次连接结果）。
     ///
-    /// # Errors
+    /// # 错误
     ///
     /// 序列化失败时返回 [`serde_json::Error`]（本类型为纯数据，正常不会失败）。
     pub fn to_json(&self) -> Result<String, serde_json::Error> {
@@ -80,7 +80,7 @@ impl ConnectReport {
 
     /// 从 JSON 字符串恢复报告（[`ConnectReport::to_json`] 的逆操作）。
     ///
-    /// # Errors
+    /// # 错误
     ///
     /// JSON 非法或字段不匹配时返回 [`serde_json::Error`]。
     pub fn from_json(json: &str) -> Result<Self, serde_json::Error> {

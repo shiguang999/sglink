@@ -46,7 +46,7 @@ pub struct AudioPipe {
 impl AudioPipe {
     /// 按帧格式 `config` 与编码参数 `opus_config` 创建流水线。
     ///
-    /// # Errors
+    /// # 错误
     ///
     /// `config` / `opus_config` 非法，或 libopus 初始化失败。
     pub fn new(config: AudioConfig, opus_config: OpusConfig) -> Result<Self, AudioError> {
@@ -89,7 +89,7 @@ impl AudioPipe {
 
     /// 编码一帧 `PcmFrame` → 一个 Opus 包（校验帧格式与编码器一致）。
     ///
-    /// # Errors
+    /// # 错误
     ///
     /// 帧格式不匹配 → [`AudioError::ConfigMismatch`]；libopus 编码失败 →
     /// [`AudioError::Opus`]。
@@ -102,7 +102,7 @@ impl AudioPipe {
     /// 包内实际帧长不足 `config.frame_duration_ms` 时（例如对端发了更短帧），返回的
     /// 帧会用静音补齐到 `config` 的帧长，保证可直接入队播放。
     ///
-    /// # Errors
+    /// # 错误
     ///
     /// 包损坏 / libopus 解码失败 → [`AudioError::Opus`]。
     pub fn decode(&mut self, packet: Option<&[u8]>) -> Result<PcmFrame, AudioError> {
@@ -113,7 +113,7 @@ impl AudioPipe {
 
     /// 同 [`AudioPipe::decode`]，但显式要求包存在（空包 → [`AudioError::EmptyFecPacket`]）。
     ///
-    /// # Errors
+    /// # 错误
     ///
     /// 空包 → [`AudioError::EmptyFecPacket`]；其它同 [`AudioPipe::decode`]。
     pub fn decode_packet(&mut self, packet: &[u8]) -> Result<PcmFrame, AudioError> {
@@ -125,7 +125,7 @@ impl AudioPipe {
 
     /// 丢包隐藏：生成一帧 PLC 输出（`None` 的便捷入口）。
     ///
-    /// # Errors
+    /// # 错误
     ///
     /// libopus 失败 → [`AudioError::Opus`]。
     pub fn conceal(&mut self) -> Result<PcmFrame, AudioError> {
@@ -137,7 +137,7 @@ impl AudioPipe {
     /// 用法：第 N 帧丢失、第 N+1 帧到达时，先 `decode_fec(&packet_n1)` 得到第 N 帧，
     /// 再 `decode(Some(&packet_n1))` 正常解第 N+1 帧（不能对同一解码器先 PLC 再 FEC）。
     ///
-    /// # Errors
+    /// # 错误
     ///
     /// 空包 → [`AudioError::EmptyFecPacket`]；其它同 [`AudioPipe::decode`]。
     pub fn decode_fec(&mut self, next_packet: &[u8]) -> Result<PcmFrame, AudioError> {
@@ -151,7 +151,7 @@ impl AudioPipe {
 
     /// 运行时修改编码码率（bps）。
     ///
-    /// # Errors
+    /// # 错误
     ///
     /// 同 [`OpusEncoder::set_bitrate`]。
     pub fn set_bitrate(&mut self, bitrate: u32) -> Result<(), AudioError> {
@@ -160,7 +160,7 @@ impl AudioPipe {
 
     /// 编码器是否处于 DTX 静音态（用于决定是否跳过发包）。
     ///
-    /// # Errors
+    /// # 错误
     ///
     /// 同 [`OpusEncoder::in_dtx`]。
     pub fn in_dtx(&mut self) -> Result<bool, AudioError> {
@@ -169,7 +169,7 @@ impl AudioPipe {
 
     /// 重置编码器 / 解码器状态（保留参数）。
     ///
-    /// # Errors
+    /// # 错误
     ///
     /// libopus 重置失败 → [`AudioError::Opus`]。
     pub fn reset(&mut self) -> Result<(), AudioError> {

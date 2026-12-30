@@ -1,10 +1,10 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
-//! TLS end-to-end tests for `sglink-flow`: `Endpoint::new("wss://...")` behind a
-//! TLS-terminating proxy (`tests/common/tls_proxy.rs`) with a self-signed CA
-//! trusted via `FlowConfig::with_tls_extra_ca`.
+//! `sglink-flow` 的 TLS 端到端测试：`Endpoint::new("wss://...")` 经由
+//! TLS 终结代理（`tests/common/tls_proxy.rs`），并以
+//! `FlowConfig::with_tls_extra_ca` 信任自签名 CA。
 //!
-//! - L3: wss signaling + https `/api/relay-token` + wss `/relay` relay.
-//! - L4: wss signaling + https `/api/turn-credentials` + mock TURN relay.
+//! - L3：wss 信令 + https `/api/relay-token` + wss `/relay` 中继。
+//! - L4：wss 信令 + https `/api/turn-credentials` + mock TURN 中继。
 
 mod common;
 
@@ -144,8 +144,8 @@ async fn wss_l4_turn_fetches_https_credentials_through_tls_proxy() {
     let proxy = TlsProxy::start(addr, &pki).await;
     let endpoint = format!("wss://{}", proxy.addr());
 
-    // L4-only: L1 unimplemented, L2/L3 disabled. The default
-    // turn_credentials_url is derived as https://<endpoint>/api/turn-credentials.
+    // 仅 L4：L1 尚未实现，L2/L3 已禁用。默认的
+    // turn_credentials_url 推导为 https://<endpoint>/api/turn-credentials。
     let base = FlowConfig::default()
         .with_relay_proto(RelayProto::Auto)
         .with_tls_extra_ca(&pki.ca_path)
@@ -180,7 +180,7 @@ async fn wss_l4_turn_fetches_https_credentials_through_tls_proxy() {
     assert_eq!(a.transport_label(), "TURN 中继");
     assert_eq!(b.transport_label(), "TURN 中继");
 
-    // Credentials were fetched with POST https://<proxy>/api/turn-credentials.
+    // 凭据是通过 POST https://<proxy>/api/turn-credentials 获取的。
     for (name, client) in [("alice", &alice), ("bob", &bob)] {
         let credentials = client
             .last_turn_credentials()

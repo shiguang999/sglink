@@ -1,33 +1,33 @@
 // SPDX-License-Identifier: MPL-2.0
-//! Video packets on a mirroring stream (docs/dev/protocol/mirror.md §3):
-//! `u32 length (big-endian) || u8 kind || u64 time (µs, big-endian) || data`,
-//! where `length` counts kind, time and data.
+//! 镜像流上的视频包（docs/dev/protocol/mirror.md §3）：
+//! `u32 length (big-endian) || u8 kind || u64 time (µs, big-endian) || data`，
+//! 其中 `length` 计入 kind、time 与 data。
 
 use tokio::io::{AsyncRead, AsyncReadExt};
 
 use crate::{ProtocolError, frame::read_growing};
 
-/// The largest packet accepted (a keyframe at a high bitrate fits easily).
+/// 接受的最大包（高码率的关键帧也轻松放得下）。
 pub const MAX_VIDEO_PACKET: usize = 8 << 20;
 const HEADER: usize = 1 + 8;
-/// The length field and the header, read together.
+/// 长度字段与头部，一起读取。
 const PREFIX: usize = 4 + HEADER;
-/// Room set aside for a packet's data before any of it has arrived. The rest
-/// is reserved once this much is in, so a length field with nothing behind it
-/// can't make us set aside 8 MiB, and a keyframe still gets one allocation
-/// after its first 64 KiB rather than a doubling for every step.
+/// 包数据在任何数据到达前预留的空间。等这么多到达
+/// 后再预留其余部分，这样没有后续内容的长度字段
+/// 无法让我们预留 8 MiB；关键帧在最初的 64 KiB 之后
+/// 也只分配一次，而不是每步翻倍。
 const INITIAL_DATA_ALLOC: usize = 64 * 1024;
 
-/// What a video packet holds.
+/// 视频包所承载的内容。
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 #[repr(u8)]
 pub enum PacketKind {
-    /// The stream's format (a CBOR `MirrorConfig`); comes first, and again
-    /// whenever it changes (the phone turned).
+    /// 流的格式（CBOR 的 `MirrorConfig`）；最先出现，之后每当
+    /// 变化时（手机旋转）再次出现。
     Config = 0,
-    /// Encoded video that depends on earlier packets.
+    /// 依赖先前包的编码视频。
     Frame = 1,
-    /// Encoded video that starts fresh (with its parameter sets).
+    /// 从头开始的编码视频（带其参数集）。
     Keyframe = 2,
 }
 
@@ -42,12 +42,12 @@ impl PacketKind {
     }
 }
 
-/// A packet read from a stream.
+/// 从流中读到的包。
 #[derive(Clone, PartialEq, Eq)]
 pub struct VideoPacket {
     pub kind: PacketKind,
-    /// Capture time on the sender, in microseconds (only differences mean
-    /// anything).
+    /// 发送方的采集时间，微秒（只有差值
+    /// 有意义）。
     pub time_us: u64,
     pub data: Vec<u8>,
 }
@@ -62,7 +62,7 @@ impl std::fmt::Debug for VideoPacket {
     }
 }
 
-/// Encodes a packet's header; the data follows it on the stream.
+/// 编码包的头部；数据随后在流上跟随。
 pub fn video_packet_header(
     kind: PacketKind,
     time_us: u64,
@@ -79,7 +79,7 @@ pub fn video_packet_header(
     Ok(header)
 }
 
-/// Reads one packet; `None` only on a clean end of stream before a packet starts.
+/// 读一个包；只有在包开始前干净地遇到流结束才返回 `None`。
 pub async fn read_video_packet<R: AsyncRead + Unpin>(
     reader: &mut R,
 ) -> Result<Option<VideoPacket>, ProtocolError> {
@@ -102,7 +102,7 @@ pub async fn read_video_packet<R: AsyncRead + Unpin>(
         }
         let checked = filled >= 4;
         filled += n;
-        // The length is checked as soon as its four bytes are in.
+        // 一读到四个字节就立刻校验长度。
         if !checked && filled >= 4 {
             let len = u32::from_be_bytes([prefix[0], prefix[1], prefix[2], prefix[3]]) as usize;
             if !(HEADER..=MAX_VIDEO_PACKET).contains(&len) {
@@ -158,7 +158,7 @@ mod tests {
             .unwrap()
             .to_vec();
         bytes.push(7);
-        // Only an empty stream is a clean EOF. Every partial packet is an error.
+        // 只有空流才是干净的 EOF。任何不完整的包都是错误。
         assert!(
             read_video_packet(&mut [].as_slice())
                 .await
@@ -190,20 +190,20 @@ mod tests {
     #[tokio::test]
     async fn bad_packets_are_rejected() {
         assert!(video_packet_header(PacketKind::Frame, 0, MAX_VIDEO_PACKET).is_err());
-        // An unknown kind.
+        // 未知的 kind。
         let mut bytes = video_packet_header(PacketKind::Frame, 0, 1)
             .unwrap()
             .to_vec();
         bytes[4] = 9;
         bytes.push(0);
         assert!(read_video_packet(&mut bytes.as_slice()).await.is_err());
-        // A length too short for the header.
+        // 比头部还短的长度。
         assert!(
             read_video_packet(&mut [0u8, 0, 0, 3, 1, 2, 3].as_slice())
                 .await
                 .is_err()
         );
-        // A packet that claims 8 MiB and sends 5 bytes fails without setting the 8 MiB aside.
+        // 声称 8 MiB 却只发 5 字节的包会失败，且不会预留那 8 MiB。
         let mut huge = video_packet_header(PacketKind::Keyframe, 42, MAX_VIDEO_PACKET - HEADER)
             .unwrap()
             .to_vec();

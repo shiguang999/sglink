@@ -41,7 +41,7 @@ pub const FLAG_KEYFRAME: u8 = 0b0000_0001;
 /// 被编码器跳过的帧（[`EncodedFrame::is_skipped`]）不应调用本函数发送：
 /// [`crate::StreamSender::send_video`] 会先判断并计入 `frames_skipped`。
 ///
-/// # Errors
+/// # 错误
 ///
 /// 宽/高超出 `u16` 范围时返回 [`StreamError::Protocol`]。
 pub fn media_packet_from_encoded(
@@ -88,7 +88,7 @@ pub fn media_packet_from_encoded(
 /// | `pts_ms` | 发送端时间戳（毫秒，原样透传） |
 /// | `payload` | 原始 Opus 包（一个帧；默认 20 ms） |
 ///
-/// # Errors
+/// # 错误
 ///
 /// `config` 非法（非 48 kHz / 声道不是 1–2 / 不支持帧长）或 `packet` 为空 →
 /// [`StreamError::Protocol`]。

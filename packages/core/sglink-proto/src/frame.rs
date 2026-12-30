@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: MPL-2.0
-//! Length-prefixed framing: `unsigned LEB128 length || payload` (protocol §3).
+//! 长度前缀分帧：`unsigned LEB128 length || payload`（协议 §3）。
 
 use tokio::io::{
     AsyncBufRead, AsyncBufReadExt, AsyncRead, AsyncReadExt, AsyncWrite, AsyncWriteExt,
@@ -7,23 +7,23 @@ use tokio::io::{
 
 use crate::ProtocolError;
 
-/// Maximum payload length of a frame on control and RPC streams (1 MiB).
+/// 控制流与 RPC 流上单帧的最大 payload 长度（1 MiB）。
 pub const MAX_FRAME_LEN: usize = 1 << 20;
 
-/// The longest LEB128 prefix we accept: 4 bytes encodes up to 2^28 - 1.
+/// 我们接受的最长 LEB128 前缀：4 字节可编码至 2^28 - 1。
 pub const MAX_FRAME_PREFIX_LEN: usize = 4;
 
-/// Room set aside for a frame's payload before any of it has arrived. The rest
-/// is reserved once this much is in, so a length prefix with nothing behind
-/// it can't make us set aside a whole frame.
+/// 帧 payload 在任何数据到达前预先留出的空间。等这么多
+/// 到达后再为其余部分预留，这样没有后续内容的长度前缀
+/// 无法让我们为整帧预留空间。
 const INITIAL_READ_CAP: usize = 64 * 1024;
 
-/// Frames up to this size (prefix included) go out in one write.
+/// 不超过此大小（含前缀）的帧一次写出。
 const INLINE_WRITE_BUF: usize = 512;
 
-/// Writes `len` as unsigned LEB128 into `out`, returning the bytes used.
-/// `len` must be below 2^28, which every caller checks against
-/// [`MAX_FRAME_LEN`] first.
+/// 把 `len` 以无符号 LEB128 写入 `out`，返回用掉的字节数。
+/// `len` 必须小于 2^28，每个调用方都会先与
+/// [`MAX_FRAME_LEN`] 比较。
 fn put_len(mut len: usize, out: &mut [u8; MAX_FRAME_PREFIX_LEN]) -> usize {
     let mut n = 0;
     loop {
@@ -38,8 +38,8 @@ fn put_len(mut len: usize, out: &mut [u8; MAX_FRAME_PREFIX_LEN]) -> usize {
     }
 }
 
-/// Encodes a frame's length prefix into `out` and returns how many bytes of it
-/// are used, for writers that build the frame themselves.
+/// 把一帧的长度前缀编码到 `out`，返回用掉多少字节，
+/// 供自己构建帧的写入方使用。
 pub fn encode_frame_prefix(
     len: usize,
     out: &mut [u8; MAX_FRAME_PREFIX_LEN],
@@ -50,7 +50,7 @@ pub fn encode_frame_prefix(
     Ok(put_len(len, out))
 }
 
-/// Encodes one frame into a new buffer.
+/// 把一帧编码到新缓冲区。
 pub fn encode_frame(payload: &[u8]) -> Result<Vec<u8>, ProtocolError> {
     let mut prefix = [0u8; MAX_FRAME_PREFIX_LEN];
     let prefix_len = encode_frame_prefix(payload.len(), &mut prefix)?;
@@ -60,10 +60,10 @@ pub fn encode_frame(payload: &[u8]) -> Result<Vec<u8>, ProtocolError> {
     Ok(out)
 }
 
-/// Decodes one frame from the start of `buf`.
+/// 从 `buf` 开头解码一帧。
 ///
-/// Returns `Ok(None)` if `buf` doesn't yet contain a complete frame, or
-/// `Ok(Some((payload, consumed)))` with the number of bytes consumed.
+/// 若 `buf` 中还没有完整的一帧，返回 `Ok(None)`；否则返回
+/// `Ok(Some((payload, consumed)))`，consumed 为用掉的字节数。
 pub fn decode_frame(buf: &[u8]) -> Result<Option<(&[u8], usize)>, ProtocolError> {
     let mut len = 0usize;
     for (i, &byte) in buf.iter().enumerate().take(MAX_FRAME_PREFIX_LEN) {
@@ -84,8 +84,8 @@ pub fn decode_frame(buf: &[u8]) -> Result<Option<(&[u8], usize)>, ProtocolError>
     }
 }
 
-/// Writes one frame to an async writer. A small frame goes out in one write
-/// rather than two.
+/// 向异步写入器写一帧。小帧一次写出，
+/// 而不是两次。
 pub async fn write_frame<W: AsyncWrite + Unpin>(
     writer: &mut W,
     payload: &[u8],
@@ -105,12 +105,12 @@ pub async fn write_frame<W: AsyncWrite + Unpin>(
     Ok(())
 }
 
-/// Reads until `out` holds `len` bytes, like `read_exact` into a buffer that
-/// grows as data arrives: room for the first `initial` bytes is made up front
-/// and for the rest once those are in. A length with nothing behind it can't
-/// make us set aside all of it, and a real large payload is grown once, not
-/// step by step. The end of the stream first is an `UnexpectedEof` error, as
-/// from `read_exact`.
+/// 读满 `out` 的 `len` 字节，如同 `read_exact`，但缓冲区会
+/// 随数据到达而增长：先为前 `initial` 字节预留空间，
+/// 等它们到达后再为其余部分预留。没有后续内容的长度
+/// 无法让我们一次性留出全部空间，而真正的大 payload 只增长一次，
+/// 而不是逐级增长。若在新帧开始前就遇到流结束，报 `UnexpectedEof`
+/// 错误，与 `read_exact` 一致。
 pub(crate) async fn read_growing<R: AsyncRead + Unpin>(
     reader: &mut R,
     len: usize,
@@ -125,8 +125,8 @@ pub(crate) async fn read_growing<R: AsyncRead + Unpin>(
             wanted
         };
         out.reserve_exact(room);
-        // `take` keeps the read inside this payload; `read_buf` fills spare
-        // capacity without zeroing it first.
+        // `take` 把读取限制在本 payload 内；`read_buf` 填充剩余
+        // 容量而不先清零。
         if (&mut *reader).take(wanted as u64).read_buf(out).await? == 0 {
             return Err(std::io::ErrorKind::UnexpectedEof.into());
         }
@@ -134,7 +134,7 @@ pub(crate) async fn read_growing<R: AsyncRead + Unpin>(
     Ok(())
 }
 
-/// The end of the stream inside a frame is [`ProtocolError::Closed`].
+/// 帧内遇到流结束是 [`ProtocolError::Closed`]。
 fn closed_on_eof(e: std::io::Error) -> ProtocolError {
     if e.kind() == std::io::ErrorKind::UnexpectedEof {
         ProtocolError::Closed
@@ -143,9 +143,9 @@ fn closed_on_eof(e: std::io::Error) -> ProtocolError {
     }
 }
 
-/// Reads one frame from an async reader.
+/// 从异步读取器读一帧。
 ///
-/// Returns `Ok(None)` on a clean end of stream before a new frame starts.
+/// 在帧开始前干净地遇到流结束时返回 `Ok(None)`。
 pub async fn read_frame<R: AsyncRead + Unpin>(
     reader: &mut R,
 ) -> Result<Option<Vec<u8>>, ProtocolError> {
@@ -177,12 +177,12 @@ pub async fn read_frame<R: AsyncRead + Unpin>(
     Err(ProtocolError::BadLength)
 }
 
-/// Reads one frame from a buffered reader into `out`, reusing its allocation,
-/// with the same results as [`read_frame`]: `Ok(false)` on a clean end of
-/// stream before a new frame starts, `Ok(true)` once `out` holds the payload.
+/// 从缓冲读取器读一帧到 `out`，复用其分配，结果与 [`read_frame`] 相同：
+/// 在帧开始前干净地遇到流结束时 `Ok(false)`，
+/// `out` 装好 payload 后 `Ok(true)`。
 ///
-/// The prefix and a payload already in the reader's buffer are taken straight
-/// from it, without a read per byte.
+/// 前缀以及读取器缓冲区中已有的 payload 直接从中取用，
+/// 不用逐字节读取。
 pub async fn read_frame_buf<R: AsyncBufRead + Unpin>(
     reader: &mut R,
     out: &mut Vec<u8>,
@@ -245,7 +245,7 @@ pub async fn read_frame_buf<R: AsyncBufRead + Unpin>(
 mod tests {
     use super::*;
 
-    /// A LEB128 length prefix for any length, past the frame limit too.
+    /// 任意长度的 LEB128 长度前缀，包括超过帧上限的。
     fn prefix_for(len: usize) -> Vec<u8> {
         let mut prefix = [0u8; MAX_FRAME_PREFIX_LEN];
         let n = put_len(len, &mut prefix);
@@ -275,7 +275,7 @@ mod tests {
             encode_frame(&vec![0; MAX_FRAME_LEN + 1]),
             Err(ProtocolError::FrameTooLarge(_))
         ));
-        // Prefix announcing MAX_FRAME_LEN + 1 bytes.
+        // 宣告 MAX_FRAME_LEN + 1 字节的前缀。
         assert!(matches!(
             decode_frame(&prefix_for(MAX_FRAME_LEN + 1)),
             Err(ProtocolError::FrameTooLarge(_))
@@ -327,7 +327,7 @@ mod tests {
 
     #[tokio::test]
     async fn small_frames_go_out_in_one_write() {
-        /// Counts writes.
+        /// 统计写入次数。
         struct Writes(Vec<Vec<u8>>);
         impl AsyncWrite for Writes {
             fn poll_write(
@@ -382,8 +382,8 @@ mod tests {
         for p in &payloads {
             write_frame(&mut wire, p).await.unwrap();
         }
-        // A tiny buffer splits prefixes and payloads across refills; a large
-        // one serves whole frames from the buffer.
+        // 很小的缓冲区会在多次补充之间拆开前缀与 payload；较大的
+        // 缓冲区则能从缓冲区整帧供应。
         for cap in [1usize, 3, 16, 16 * 1024, 64 * 1024] {
             let mut reader = tokio::io::BufReader::with_capacity(cap, wire.as_slice());
             let mut scratch = Vec::new();
@@ -481,7 +481,7 @@ mod tests {
             for _ in 0..len {
                 buf.push((next_u64() & 0xFF) as u8);
             }
-            // Exercise boundary LEB128 prefixes (0, 127, 128, 16383, MAX_FRAME_LEN, MAX_FRAME_LEN + 1, 5-byte varints)
+            // 覆盖边界 LEB128 前缀（0、127、128、16383、MAX_FRAME_LEN、MAX_FRAME_LEN + 1、5 字节变长整数）
             match i % 7 {
                 0 if !buf.is_empty() => buf[0] = (buf.len().saturating_sub(1).min(127)) as u8,
                 1 if buf.len() >= 4 => {
@@ -507,8 +507,8 @@ mod tests {
                 assert_eq!(re_consumed, reencoded.len());
             }
 
-            // Also fuzz read_frame and read_frame_buf on small prefixes / arbitrary slices where
-            // declared length <= buf.len(), so we don't allocate 1 MiB 10,000 times.
+            // 也对小前缀 / 任意切片 fuzz read_frame 与 read_frame_buf，
+            // 条件是声明长度 <= buf.len()，这样就不会 10,000 次分配 1 MiB。
             if buf.first().is_none_or(|&b| b < 0x80) {
                 let plain = read_frame(&mut buf.as_slice()).await;
                 let mut buffered = tokio::io::BufReader::with_capacity(8, buf.as_slice());

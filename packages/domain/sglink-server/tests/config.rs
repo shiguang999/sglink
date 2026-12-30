@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
-//! Pure configuration tests: defaults, env < CLI precedence, role aliases and
-//! validation. No sockets are opened here.
+//! 纯配置测试：默认值、env < CLI 优先级、角色别名与
+//! 校验。这里不打开任何 socket。
 
 use std::net::SocketAddr;
 use std::path::PathBuf;
@@ -51,11 +51,11 @@ fn env_overrides_defaults_and_cli_overrides_env() {
     .map(String::from);
     let config = ServerConfig::from_sources(args, env).expect("valid config");
 
-    // CLI wins where both are present...
+    // 两者都存在时 CLI 优先……
     assert_eq!(config.role, Role::Admin);
     assert_eq!(config.bind_admin, addr("127.0.0.1:4444"));
     assert_eq!(config.relay_token_ttl, Duration::from_secs(9));
-    // ...the environment fills in the rest...
+    // ……其余项由环境变量填充……
     assert_eq!(config.bind_signal, addr("127.0.0.1:1111"));
     assert_eq!(config.bind_web, addr("127.0.0.1:3333"));
     assert_eq!(config.relay_pair_timeout, Duration::from_secs(3));
@@ -180,15 +180,15 @@ fn v2_options_parse_from_env_and_cli_and_validate() {
     ]
     .map(String::from);
     let (config, options) = ServerOptions::from_sources(args, env).expect("valid v2 config");
-    // The v1 surface is unaffected by the v2 flags.
+    // v1 接口不受 v2 参数影响。
     assert_eq!(config, ServerConfig::default());
-    // CLI wins over env for the v2 settings...
+    // 对 v2 配置而言 CLI 优先于环境变量……
     assert_eq!(options.db_path, PathBuf::from("/tmp/from-cli.db"));
     assert_eq!(options.turn_urls, ["turn:c.example:3?transport=udp"]);
     assert_eq!(options.turn_ttl, Duration::from_secs(60));
     assert_eq!(options.session_ttl, Duration::from_secs(45));
-    // ...while env-only values (tokens and secrets, which are never CLI flags)
-    // are trimmed and applied.
+    // ……而只能来自环境变量的值（token 与密钥，这些东西从不是 CLI 参数）
+    // 会经 trim 后应用。
     assert_eq!(options.admin_token.as_deref(), Some("admin-from-env"));
     assert_eq!(options.turn_secret.as_deref(), Some("turn-secret-from-env"));
 
@@ -202,7 +202,7 @@ fn v2_options_parse_from_env_and_cli_and_validate() {
     assert_eq!(defaults.turn_ttl, Duration::from_secs(600));
     assert_eq!(defaults.session_ttl, Duration::from_secs(30 * 24 * 60 * 60));
 
-    // Trimmed/blank env values are treated as unset.
+    // 经 trim 后为空的环境变量值视为未设置。
     let blank_tokens = |key: &str| match key {
         "SGLINK_ADMIN_TOKEN" | "SGLINK_TURN_SECRET" | "SGLINK_DB_PATH" => Some("   ".to_string()),
         _ => None,
@@ -211,7 +211,7 @@ fn v2_options_parse_from_env_and_cli_and_validate() {
         .expect("blank env values are ignored");
     assert_eq!(defaults, ServerOptions::default());
 
-    // Invalid v2 environment values are rejected.
+    // 无效的 v2 环境变量值会被拒绝。
     for (key, value) in [
         ("SGLINK_TURN_URLS", "http://not-a-turn-url"),
         ("SGLINK_TURN_URLS", " , "),
@@ -228,7 +228,7 @@ fn v2_options_parse_from_env_and_cli_and_validate() {
         );
     }
 
-    // Invalid v2 CLI values are rejected too.
+    // 无效的 v2 CLI 参数同样会被拒绝。
     for case in [
         &["--db", ""][..],
         // `stun:` 合法（与 crossdesk 的 ICE 列表一致）；非法 scheme 仍报错。

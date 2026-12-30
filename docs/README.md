@@ -42,6 +42,7 @@ Web 端 L3 增加 `/mxpyrd` WS 载具；flow 修复 `accept_incoming` 并发阻�
 | [adr/0003-融合架构与按能力复制.md](dev/adr/0003-融合架构与按能力复制.md) | ADR-0003：融合架构与按能力复制 |
 | [adr/0004-Android-Rust路线.md](dev/adr/0004-Android-Rust路线.md) | ADR-0004：Android 改 Rust 路线（Slint + android-activity） |
 | [adr/0005-工作区目录与命名规范.md](dev/adr/0005-工作区目录与命名规范.md) | ADR-0005：工作区目录与命名规范（已接受） |
+| [adr/0006-包与模块结构-高内聚低耦合.md](dev/adr/0006-包与模块结构-高内聚低耦合.md) | **ADR-0006（2026-12-30）**：保留 `packages/`（不建 `libs/`、不改 `crates/`）；包内按能力分子目录 `src/<capability>/mod.rs`（ClipboardX `cbx-host/src/host/` 做法）；依赖规则 / 何时拆 / 迁移步骤 |
 | [protocol/v0.md](dev/protocol/v0.md) | SgLink 线协议 v0（帧 / envelope / 媒体包头）；golden 向量 `dev/protocol/golden/v0.json` |
 
 ## 部署文档（deploy/）
@@ -68,6 +69,7 @@ Web 端 L3 增加 `/mxpyrd` WS 载具；flow 修复 `accept_incoming` 并发阻�
 | 文档 | 内容 |
 |---|---|
 | [计划-v9-收口.md](ai/计划-v9-收口.md) | **v0.2.0 收口计划（2026-12-29）**：远程页 v2（复制/刷新/查看/编辑、固定+临时密码、近期连接、仅观看、IP 多网卡/改端口）、局域网 L1 直连、账号登录；目标/验收/分工 |
+| [计划-v10-功能对齐.md](ai/计划-v10-功能对齐.md) | **功能对齐总计划（2026-12-30）**：对标 crossdesk / mxpyrd / rustdesk 的完整功能矩阵（连接/画面/输入/安全/平台）+ 阶段 P0–P6 + WP 验收 + 里程碑 |
 | [计划-v8-实施计划.md](ai/计划-v8-实施计划.md) | **开发计划（实施）**：WP1–WP10 工作流、S0–S24 进展、每轮 owner/写入范围/验收/遗留 + 质量门（当前最新 §45） |
 | [计划-v8-验收报告.md](ai/计划-v8-验收报告.md) | **S0–S17 验收报告**：要求→实现→证据逐项对账；含未完成/未验证清单与下一步 |
 | [计划-v8-安装包.md](ai/计划-v8-安装包.md) | **桌面安装包（2026-12-27，WP18c）**：macOS `.app`/`.dmg`/`.zip` + Windows NSIS `.exe`/portable、release workflow、日志/卸载/未验证项 |
@@ -79,6 +81,7 @@ Web 端 L3 增加 `/mxpyrd` WS 载具；flow 修复 `accept_incoming` 并发阻�
 | 文档 | 内容 |
 |---|---|
 | [调研-管理台与Web改版.md](ai/调研-管理台与Web改版.md) | **管理台与 Web 客户端对标 crossdesk（2026-12-28）**：技术栈、7 页清单、差距、改版设计 v1（IA / API / 登录 / P0–P2）、截图 91–98 |
+| [调研-参考项目架构与我们的结构.md](ai/调研-参考项目架构与我们的结构.md) | **架构调研（2026-12-30）**：rustdesk `libs/` 是做什么的、`rustdesk/src` vs `ClipboardX/crates` 对比、我们为何保留 `packages/` + 包内能力子目录 |
 | [调研-P2P直连与端口对照.md](ai/调研-P2P直连与端口对照.md) | **P2P 直连与端口对照（2026-12-28）**：crossdesk / mxpyrd / SgLink 的 ICE、STUN/TURN、端口与域名分工 |
 | [调研-Web端L3迁移mxpyrd.md](ai/调研-Web端L3迁移mxpyrd.md) | **Web 端 L3 迁到 `/mxpyrd` WS 载具（2026-12-28，WP20b）**：帧序、房间键、回退旧 `/relay`、`?l3proto=` |
 | [调研-真实STUN-TURN-联调.md](ai/调研-真实STUN-TURN-联调.md) | **真实 coturn ↔ webrtc-rs 联调**：L2 STUN / L4 TURN；TURN URL 9585；multiplex-peer 冲突与 v7.1 修订 |

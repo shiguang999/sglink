@@ -1,14 +1,14 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
-//! Admin console authentication: account/password login from the environment,
-//! in-memory cookie sessions bound to a CSRF token, and the login-failure rate
-//! limiter. Everything here lives in process memory; a restart drops sessions
-//! and failure counters (same model as the bearer token, which never expires).
+//! 管理控制台认证：来自环境的账号/密码登录、
+//! 绑定 CSRF token 的内存 Cookie 会话，以及登录失败
+//! 限速器。这里的一切都保存在进程内存中；重启会丢弃会话
+//! 和失败计数（与永不过期的 bearer token 采用同一模型）。
 //!
-//! Credentials are never written to SQLite, returned by an API or logged. The
-//! password is kept as a SHA-256 digest and every comparison uses
-//! [`crate::api::constant_time_eq`]; the username is hashed the same way so
-//! its length is not leaked either. SHA-256 is used here only as a fixed-size
-//! comparison key, not as a password KDF for at-rest storage.
+//! 凭据绝不写入 SQLite、不通过 API 返回，也不记录到日志。
+//! 密码以 SHA-256 摘要保存，每次比较都使用
+//! [`crate::api::constant_time_eq`]；用户名也按同样方式哈希，
+//! 因此其长度也不会泄露。这里 SHA-256 仅作为定长
+//! 比较键使用，而不是用于静态存储的密码 KDF。
 
 use std::collections::{HashMap, VecDeque};
 use std::fmt;
@@ -21,26 +21,26 @@ use sha2::{Digest, Sha256};
 use crate::api;
 use crate::config::{DEFAULT_ADMIN_SESSION_TTL_SECS, ServerOptions};
 
-/// Name of the admin session cookie (`HttpOnly; SameSite=Strict; Path=/`).
+/// 管理会话 Cookie 的名称（`HttpOnly; SameSite=Strict; Path=/`）。
 pub(crate) const ADMIN_SESSION_COOKIE: &str = "sglink_admin_session";
-/// Failed logins allowed per source IP inside [`LOGIN_FAILURE_WINDOW`].
+/// [`LOGIN_FAILURE_WINDOW`] 内每个来源 IP 允许的失败登录次数。
 pub(crate) const LOGIN_FAILURE_LIMIT_PER_IP: usize = 5;
-/// Failed logins allowed across all sources inside [`LOGIN_FAILURE_WINDOW`].
+/// [`LOGIN_FAILURE_WINDOW`] 内所有来源允许的失败登录总次数。
 pub(crate) const LOGIN_FAILURE_LIMIT_GLOBAL: usize = 20;
-/// Sliding window for login failures (and therefore the lockout duration
-/// after the newest failure that keeps the window over its limit).
+/// 登录失败的滑动窗口（因此也是使窗口超过上限的
+/// 最新一次失败之后的锁定持续时间）。
 pub(crate) const LOGIN_FAILURE_WINDOW: Duration = Duration::from_secs(15 * 60);
-/// Upper bound on concurrently stored cookie sessions (oldest-expiring evicted).
+/// 同时存储的 Cookie 会话数上限（最早过期的会被淘汰）。
 const MAX_ADMIN_SESSIONS: usize = 128;
 
-/// One authenticated console session (never includes the cookie token).
+/// 一个已认证的控制台会话（不包含 Cookie token）。
 #[derive(Debug, Clone)]
 pub(crate) struct AdminSession {
-    /// Login name shown in the console.
+    /// 控制台中显示的登录名。
     pub username: String,
-    /// Unix seconds when the session stops being valid.
+    /// 会话失效时的 Unix 秒时间戳。
     pub expires_at: u64,
-    /// Per-session CSRF token (required on cookie-authenticated writes).
+    /// 每个会话的 CSRF token（Cookie 认证的写请求必须携带）。
     pub csrf: String,
 }
 
@@ -51,7 +51,7 @@ struct StoredSession {
     csrf: String,
 }
 
-/// Login-failure counters for the admin console.
+/// 管理控制台的登录失败计数器。
 #[derive(Debug, Default)]
 struct LoginLimiter {
     per_ip: HashMap<IpAddr, VecDeque<Instant>>,
@@ -84,7 +84,7 @@ impl LoginLimiter {
         });
     }
 
-    /// Seconds until the given queue drops below `limit`.
+    /// 直到给定队列降到 `limit` 以下所需的秒数。
     fn retry_for_queue(queue: &VecDeque<Instant>, limit: usize, now: Instant) -> Duration {
         let Some(index) = queue.len().checked_sub(limit) else {
             return Duration::ZERO;
@@ -115,8 +115,8 @@ impl LoginLimiter {
         self.prune_all(now);
         let queue = self.per_ip.entry(ip).or_default();
         queue.push_back(now);
-        // Bound memory: only enough entries to know when we drop below the
-        // limit are useful, but keep a small margin for concurrent attempts.
+        // 限制内存：只需保留足够多的条目来判断何时降到
+        // 上限以下，但为并发尝试留一点余量。
         while queue.len() > LOGIN_FAILURE_LIMIT_PER_IP * 2 {
             queue.pop_front();
         }
@@ -127,16 +127,16 @@ impl LoginLimiter {
     }
 }
 
-/// Snapshot of the login-protection counters for the risk page.
+/// 供风控页面使用的登录保护计数器快照。
 #[derive(Debug, Clone)]
 pub(crate) struct LoginProtection {
-    /// Failures recorded across all sources inside the window.
+    /// 窗口内所有来源记录的失败次数。
     pub failures_in_window: usize,
-    /// Source IPs currently over the per-IP limit.
+    /// 当前超过单 IP 上限的来源 IP。
     pub locked_ips: usize,
 }
 
-/// Admin login/session state for one server process.
+/// 一个服务端进程的管理登录/会话状态。
 pub(crate) struct AdminAuth {
     username: Option<String>,
     password_hash: Option<[u8; 32]>,
@@ -162,8 +162,8 @@ fn sha256(bytes: &[u8]) -> [u8; 32] {
 }
 
 impl AdminAuth {
-    /// Build the login state from the resolved server options. Password login
-    /// is enabled only when both the username and the password are non-empty.
+    /// 根据解析后的服务端配置构建登录状态。仅当用户名和密码
+    /// 都非空时才启用密码登录。
     pub(crate) fn from_options(options: &ServerOptions) -> Self {
         let username = options
             .admin_username
@@ -193,17 +193,17 @@ impl AdminAuth {
         }
     }
 
-    /// Whether account/password login (and cookie sessions) is configured.
+    /// 是否配置了账号/密码登录（以及 Cookie 会话）。
     pub(crate) fn password_login_enabled(&self) -> bool {
         self.username.is_some() && self.password_hash.is_some()
     }
 
-    /// Lifetime of a console cookie session.
+    /// 控制台 Cookie 会话的有效期。
     pub(crate) fn session_ttl(&self) -> Duration {
         self.session_ttl
     }
 
-    /// Check a username/password pair. Both comparisons always run.
+    /// 校验用户名/密码对。两次比较总会全部执行。
     pub(crate) fn authenticate(&self, username: &str, password: &str) -> bool {
         let (Some(expected_username), Some(expected_hash)) = (&self.username, &self.password_hash)
         else {
@@ -217,8 +217,8 @@ impl AdminAuth {
         username_matches & password_matches
     }
 
-    /// Re-check only the password, for elevated actions (export/cleanup).
-    /// Returns `false` when password login is not configured.
+    /// 仅重新校验密码，用于敏感操作（导出/清理）。
+    /// 未配置密码登录时返回 `false`。
     pub(crate) fn verify_password(&self, password: &str) -> bool {
         let Some(expected_hash) = &self.password_hash else {
             return false;
@@ -226,18 +226,18 @@ impl AdminAuth {
         api::constant_time_eq(&sha256(password.as_bytes()), expected_hash)
     }
 
-    /// Whether another login attempt from `ip` is allowed right now, and for
-    /// how long it stays blocked when it is not.
+    /// `ip` 当前的登录尝试是否被允许；若不允许，
+    /// 还要返回会被阻止多久。
     pub(crate) fn login_retry_after(&self, ip: IpAddr, now: Instant) -> Option<Duration> {
         self.limiter().retry_after(ip, now)
     }
 
-    /// Record a failed login attempt from `ip`.
+    /// 记录一次来自 `ip` 的失败登录尝试。
     pub(crate) fn record_login_failure(&self, ip: IpAddr, now: Instant) {
         self.limiter().record_failure(ip, now);
     }
 
-    /// Snapshot of the login-protection counters.
+    /// 登录保护计数器的快照。
     pub(crate) fn login_protection(&self, now: Instant) -> LoginProtection {
         let mut limiter = self.limiter();
         limiter.prune_all(now);
@@ -252,8 +252,8 @@ impl AdminAuth {
         }
     }
 
-    /// Create a session for `username` and return the (opaque cookie token,
-    /// session view). The CSRF token is generated per session.
+    /// 为 `username` 创建会话，返回（不透明的 Cookie token，
+    /// 会话视图）。CSRF token 按会话生成。
     pub(crate) fn create_session(&self, username: &str, now_unix: u64) -> (String, AdminSession) {
         let token = api::random_hex(32);
         let csrf = api::random_hex(32);
@@ -289,8 +289,8 @@ impl AdminAuth {
         )
     }
 
-    /// Resolve a cookie token to an unexpired session. Expired sessions are
-    /// pruned opportunistically.
+    /// 把 Cookie token 解析为未过期的会话。过期的会话会被
+    /// 顺带清理。
     pub(crate) fn session(&self, token: &str, now_unix: u64) -> Option<AdminSession> {
         let mut sessions = self.sessions();
         sessions.retain(|_, session| session.expires_at > now_unix);
@@ -301,7 +301,7 @@ impl AdminAuth {
         })
     }
 
-    /// Remove one session (logout). Returns whether it existed.
+    /// 移除一个会话（登出）。返回其此前是否存在。
     pub(crate) fn remove_session(&self, token: &str) -> bool {
         self.sessions().remove(token).is_some()
     }

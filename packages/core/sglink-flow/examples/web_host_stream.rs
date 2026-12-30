@@ -1,29 +1,29 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
-//! `web_host_stream` — a Rust **HostSession** peer for the 9589 web client
-//! (`apps/web-v7/`) end-to-end video + input demo.
+//! `web_host_stream` — 面向 9589 Web 客户端（`apps/web-v7/`）端到端
+//! 视频 + 输入演示的 Rust **HostSession** 对端。
 //!
-//! The browser page is the controller: it registers with `/ws`, clicks
+//! 浏览器页面是控制端：它向 `/ws` 注册，点击
 //! 「连接」 (it is the offerer when its device id sorts before `--device-id`),
-//! receives `LinkMessage::Media` H.264 Annex-B frames over the `sglink`
-//! DataChannel, decodes them with WebCodecs `VideoDecoder` into `<canvas>`, and
-//! sends `LinkMessage::Input` frames back. This example:
+//! 经 `sglink` DataChannel 接收 `LinkMessage::Media`（H.264 Annex-B）帧，
+//! 用 WebCodecs `VideoDecoder` 解码到 `<canvas>`，并回发
+//! `LinkMessage::Input` 帧。本示例：
 //!
-//! 1. registers `--device-id` and waits passively (`accept_incoming`) for the
-//!    browser's L2 `rtc_offer`, or (with `--l3` / `--l3-only`) for an L3
-//!    `relay_token` offer; L4 TURN stays disabled (local demos have no TURN);
-//! 2. runs `HostSession` with `TestPatternSource` (default 320×240, 15 fps,
-//!    30 frames) + OpenH264 (`StreamSender`) and `MockInjector`;
-//! 3. prints every mapped `DesktopInput` as `[web_host_stream] INPUT <json>`
-//!    plus a `SUMMARY` line (`input_events`, `desktop_events`, frames sent);
-//! 4. closes after the frame source is exhausted and the input grace window
-//!    has passed.
+//! 1. 注册 `--device-id`，被动等待（`accept_incoming`）浏览器的 L2
+//!    `rtc_offer`，或在带 `--l3` / `--l3-only` 时等待 L3 的
+//!    `relay_token` offer；L4 TURN 保持禁用（本地演示没有 TURN）；
+//! 2. 用 `TestPatternSource`（默认 320×240、15 fps、30 帧）+ OpenH264
+//!    （`StreamSender`）和 `MockInjector` 运行 `HostSession`；
+//! 3. 把映射出的每个 `DesktopInput` 打印为 `[web_host_stream] INPUT <json>`，
+//!    并打印一行 `SUMMARY`（`input_events`、`desktop_events`、已发帧数）；
+//! 4. 等到帧源耗尽并且输入宽限
+//!    窗口结束之后，关闭连接。
 //!
-//! Protocol: `uleb128(len) || CBOR(LinkMessage)` on the DataChannel; with L3
-//! the same frames travel inside `/relay` WebSocket frames prefixed with
-//! `0x02` (binary; `0x01` = UTF-8 text, mirroring `Connection::Relay`). Media =
-//! `{"t":"Media","b":{codec:1,flags,width,height,pts_ms,payload:<Annex-B>}}`,
-//! Input = `{"t":"Input","b":{"k":"Tap","x":..,"y":..}}` (also `Swipe`/`Key`/
-//! `Text`). See `apps/web-v7/README.md` §7 for the browser side.
+//! 协议：DataChannel 上用 `uleb128(len) || CBOR(LinkMessage)`；走 L3 时
+//! 同样的帧放在 `/relay` WebSocket 帧内，并加 `0x02` 前缀（二进制；
+//! `0x01` = UTF-8 文本，与 `Connection::Relay` 一致）。Media =
+//! `{"t":"Media","b":{codec:1,flags,width,height,pts_ms,payload:<Annex-B>}}`，
+//! Input = `{"t":"Input","b":{"k":"Tap","x":..,"y":..}}`（也支持 `Swipe`/`Key`/
+//! `Text`）。浏览器侧见 `apps/web-v7/README.md` §7。
 //!
 //! ```text
 //! # 1) sglink-server on 19585/19589 (see apps/web-v7/README.md §2)
@@ -36,10 +36,10 @@
 //! #     use `--l3-only` together with the page's `?l3=1` / 强制走 TCP 中继)
 //! ```
 //!
-//! The browser must be the offerer here because this example is a passive
-//! host (`accept_incoming`); `own_id < peer_id` is the page's own offerer rule.
-//! Use a browser device id that sorts before `--device-id` (e.g. `CTRLWEB01`
-//! vs `RUSTHOST1`), or run the page against a different `--device-id`.
+//! 这里浏览器必须是 offerer，因为本示例是被动 host（`accept_incoming`）；
+//! 页面的 offerer 规则正是 `own_id < peer_id`。
+//! 请使用排在 `--device-id` 之前的浏览器设备 ID（如 `CTRLWEB01` 对比
+//! `RUSTHOST1`），或者给页面换一个 `--device-id`。
 
 use std::time::Duration;
 
@@ -312,7 +312,7 @@ fn parse_args<I: IntoIterator<Item = String>>(args: I) -> Result<Args, String> {
     Ok(parsed)
 }
 
-/// Extract the host part of `host:port` / `http://host:port` for `RtcConfig::l2`.
+/// 从 `host:port` / `http://host:port` 中取出主机部分，供 `RtcConfig::l2` 使用。
 fn host_of(server: &str) -> &str {
     let rest = server
         .split_once("://")
@@ -324,7 +324,7 @@ fn host_of(server: &str) -> &str {
     }
 }
 
-/// Serve one accepted browser connection: `HostSession` → SUMMARY + INPUT lines.
+/// 处理一个已接受的浏览器连接：`HostSession` → SUMMARY + INPUT 行。
 async fn serve_connection(args: &Args, incoming: IncomingConnection) -> Result<(), FlowError> {
     let IncomingConnection {
         peer_id,
@@ -410,10 +410,10 @@ async fn serve_connection(args: &Args, incoming: IncomingConnection) -> Result<(
         summary.connection_closed
     );
 
-    // `MockInjector` records the mapped DesktopInput sequence in arrival order.
-    // A Tap at (0.5, 0.5) on a 320×240 screen maps to MouseMove(160, 120) +
-    // MouseButton(Left, down) + MouseButton(Left, up); Key/Text map to one
-    // DesktopInput each; a Swipe maps to 11 (Move + down + 8 steps + up).
+    // `MockInjector` 按到达顺序记录映射出的 DesktopInput 序列。
+    // 在 320×240 屏幕上点击 (0.5, 0.5) 会映射为 MouseMove(160, 120) +
+    // MouseButton(Left, down) + MouseButton(Left, up)；Key/Text 各映射为
+    // 一个 DesktopInput；Swipe 映射为 11 个（Move + down + 8 步 + up）。
     for event in session.injector().events() {
         match serde_json::to_string(event) {
             Ok(json) => println!("[web_host_stream] INPUT {json}"),
@@ -619,12 +619,12 @@ mod tests {
 
     #[test]
     fn js_encoded_input_frames_deserialize_like_controller_session() {
-        // Frames produced by `encodeLinkFrame` in apps/web-v7/app.js:
-        // uleb128(len) || CBOR({"t":"Input","b":<InputEvent>}); f32 coordinates
-        // are encoded as CBOR float64, u32 as uint, Text as UTF-8 tstr. They
-        // must decode to the same `LinkMessage::Input` that
-        // `ControllerSession::send_input` sends (ciborium, internally tagged
-        // `InputEvent` by "k").
+        // apps/web-v7/app.js 中 `encodeLinkFrame` 生成的帧：
+        // uleb128(len) || CBOR({"t":"Input","b":<InputEvent>})；f32 坐标按
+        // CBOR float64 编码，u32 按 uint 编码，Text 按 UTF-8 tstr 编码。
+        // 它们必须解码为与 `ControllerSession::send_input` 所发相同的
+        // `LinkMessage::Input`（ciborium，以 "k" 内部标记
+        // `InputEvent`）。
         use sglink_interconnect::channel::{InputEvent, LinkMessage};
 
         let cases: [(&str, InputEvent); 5] = [
@@ -669,10 +669,10 @@ mod tests {
             let message = LinkMessage::from_frame(&bytes)
                 .unwrap_or_else(|error| panic!("from_frame({hex}) failed: {error}"));
             assert_eq!(message, LinkMessage::Input(expected.clone()));
-            // The frame prefix length must match the CBOR body length.
+            // 帧前缀长度必须与 CBOR 正文长度一致。
             let decoded = LinkMessage::from_frame(&bytes).expect("second decode");
             assert_eq!(decoded, message);
-            // Round-trip through Rust's encoder as well (format equivalence).
+            // 再用 Rust 的编码器往返一次（验证格式等价）。
             let rust_frame = message.to_frame().expect("to_frame");
             assert_eq!(
                 LinkMessage::from_frame(&rust_frame).expect("from_frame(rust)"),

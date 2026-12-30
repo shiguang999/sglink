@@ -1,11 +1,11 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
-//! Device API: register/update a device, list the caller's devices and fetch
-//! one device. Every device is owned by the authenticated user; another user's
-//! device id behaves as "not found".
+//! 设备 API：注册/更新设备、列出调用方的设备，以及获取
+//! 单个设备。每个设备都属于已认证的用户；其他用户的
+//! 设备 id 视同「未找到」。
 //!
-//! `online` is derived from the in-memory WebSocket signaling directory by
-//! matching `device_id`, not from any authenticated presence statement. WS
-//! `register` remains unauthenticated and does not touch the database.
+//! `online` 通过匹配 `device_id` 从内存中的 WebSocket 信令目录推导，
+//! 而不是来自任何已认证的在线状态声明。WS
+//! `register` 仍不需要认证，也不会碰数据库。
 
 use axum::Router;
 use axum::body::Bytes;
@@ -23,7 +23,7 @@ use crate::db::{DeviceRecord, DeviceUpsert};
 use crate::state::AppState;
 use crate::unix_secs;
 
-/// Build the device routes mounted on the 9585 listener.
+/// 构建挂载在 9585 监听上的设备路由。
 pub(crate) fn routes() -> Router<AppState> {
     Router::new()
         .route("/api/devices", get(list_devices).post(upsert_device))
@@ -42,7 +42,7 @@ struct DeviceRequest {
     app_version: Option<String>,
 }
 
-/// A device row as returned by the user-facing API, with live presence.
+/// 面向用户的 API 返回的设备行，带有实时在线状态。
 #[derive(Debug, Serialize)]
 struct DeviceView {
     #[serde(flatten)]
@@ -165,8 +165,8 @@ async fn get_device(
     }
 }
 
-/// `None` when the field was not supplied; otherwise the trimmed name must be
-/// non-empty, at most 128 characters and control-character free.
+/// 未提供该字段时为 `None`；否则经 trim 的名称必须
+/// 非空、最多 128 个字符且不含控制字符。
 fn validate_optional_name(raw: &str) -> Result<String, &'static str> {
     let name = raw.trim();
     if name.is_empty() {

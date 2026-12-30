@@ -1,19 +1,19 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
-//! `web_peer` — a minimal `sglink-flow` peer for the 9589 web client interop demo.
+//! `web_peer` — 供 9589 Web 客户端互通演示使用的最小 `sglink-flow` 对端。
 //!
-//! The browser page (`apps/web-v7/`) and this example speak the same L2
-//! protocol: `device_id` lexicographic role election, non-trickle
-//! `rtc_offer`/`rtc_answer` inside `signal.data`, DataChannel label `sglink`.
-//! Register with the signaling endpoint, wait for the browser to click
+//! 浏览器页面（`apps/web-v7/`）与本示例遵循同一套 L2 协议：
+//! 按 `device_id` 字典序选举角色、在 `signal.data` 内交换非 trickle 的
+//! `rtc_offer`/`rtc_answer`、DataChannel 标签为 `sglink`。
+//! 先向信令端点注册，等浏览器点击
 //! "连接", then exchange text and binary frames; text is echoed as
-//! `echo: <text>`, binary frames are echoed verbatim.
+//! `echo: <text>`，二进制帧原样回显。
 //!
-//! L3 (self-hosted TCP relay) and L4 (TURN) are disabled on purpose: browsers
-//! cannot speak the self TCP relay, and this example demonstrates the L2 path
-//! that both sides share. Local demo runs have no STUN/UDP listener, so the
-//! default `--rtc lan` uses host candidates only (like `sglink-flow` tests'
-//! loopback override); `--rtc stun` opts into `RtcConfig::l2(<server host>)`
-//! against a real STUN server on UDP 9585.
+//! 故意禁用 L3（自研 TCP 中继）与 L4（TURN）：浏览器无法使用自研 TCP
+//! 中继，而本示例演示两端共有的 L2 路径。本地演示没有 STUN/UDP 监听器，
+//! 因此默认 `--rtc lan` 只使用 host 候选（与 `sglink-flow` 测试的
+//! loopback 覆盖一致）；`--rtc stun` 则改用
+//! `RtcConfig::l2(<server host>)`，对接 UDP 9585 上的
+//! 真实 STUN 服务器。
 //!
 //! ```text
 //! cargo run -p sglink-flow --example web_peer -- \
@@ -169,7 +169,7 @@ fn parse_args<I: IntoIterator<Item = String>>(args: I) -> Result<Args, String> {
     Ok(parsed)
 }
 
-/// Extract the host part of `host:port` / `http://host:port` for `RtcConfig::l2`.
+/// 从 `host:port` / `http://host:port` 中取出主机部分，供 `RtcConfig::l2` 使用。
 fn host_of(server: &str) -> &str {
     let rest = server
         .split_once("://")
@@ -261,7 +261,7 @@ async fn run(args: Args) -> Result<(), FlowError> {
     );
     print_report(&client);
 
-    // Greeting: one text and one binary frame as soon as the DataChannel opens.
+    // 问候：DataChannel 一打开就先发一帧文本和一帧二进制。
     let greeting = "hello from rust web_peer";
     connection.send_text(greeting).await?;
     println!("[web_peer] TX text: {greeting}");

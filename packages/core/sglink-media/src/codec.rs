@@ -159,7 +159,7 @@ impl VideoEncoderConfig {
 
     /// 校验配置（I420 需要偶数宽高；尺寸不超过 OpenH264 上限；fps/码率在合理范围）。
     ///
-    /// # Errors
+    /// # 错误
     ///
     /// 返回 [`MediaError::InvalidConfig`]。
     pub fn validate(&self) -> Result<(), MediaError> {
@@ -217,7 +217,7 @@ pub struct YuvFrame {
 impl YuvFrame {
     /// 从平面数据构造并校验。
     ///
-    /// # Errors
+    /// # 错误
     ///
     /// 尺寸非法或平面长度不匹配时返回 [`MediaError::InvalidFrame`]。
     pub fn new(
@@ -240,7 +240,7 @@ impl YuvFrame {
 
     /// 校验尺寸与各平面长度。
     ///
-    /// # Errors
+    /// # 错误
     ///
     /// 尺寸非法或平面长度不匹配时返回 [`MediaError::InvalidFrame`]。
     pub fn validate(&self) -> Result<(), MediaError> {
@@ -285,7 +285,7 @@ impl YuvFrame {
     ///
     /// 与旧 `sglink-ui/src/video.rs` 的 `test_pattern` 同一思路，用于离线验证链路。
     ///
-    /// # Panics
+    /// # 恐慌
     ///
     /// `width`/`height` 非正或为奇数时 panic（测试辅助函数，不做错误处理）。
     #[must_use]
@@ -314,7 +314,7 @@ impl YuvFrame {
 
     /// 生成确定性伪随机噪声帧（高熵、帧间变化大），用于验证码率设置/编码压力。
     ///
-    /// # Panics
+    /// # 恐慌
     ///
     /// `width`/`height` 非正或为奇数时 panic（测试辅助函数，不做错误处理）。
     #[must_use]
@@ -466,7 +466,7 @@ impl std::fmt::Debug for VideoEncoder {
 impl VideoEncoder {
     /// 创建编码器（OpenH264 源码内置编码器，`source` 特性）。
     ///
-    /// # Errors
+    /// # 错误
     ///
     /// 配置非法或 OpenH264 初始化失败时返回错误。
     pub fn new(config: VideoEncoderConfig) -> Result<Self, MediaError> {
@@ -491,7 +491,7 @@ impl VideoEncoder {
     /// 帧尺寸必须与当前配置一致；尺寸变化请先调用 [`VideoEncoder::set_resolution`]
     /// 或 [`VideoEncoder::reconfigure`]（会重建编码器）。
     ///
-    /// # Errors
+    /// # 错误
     ///
     /// 帧非法、尺寸与配置不一致或 OpenH264 编码失败时返回错误。
     pub fn encode(&mut self, frame: &YuvFrame) -> Result<EncodedFrame, MediaError> {
@@ -532,7 +532,7 @@ impl VideoEncoder {
 
     /// 编码一帧并直接返回 Annex-B 字节（不关心帧类型/序号时使用）。
     ///
-    /// # Errors
+    /// # 错误
     ///
     /// 同 [`VideoEncoder::encode`]。
     pub fn encode_bytes(&mut self, frame: &YuvFrame) -> Result<Vec<u8>, MediaError> {
@@ -553,7 +553,7 @@ impl VideoEncoder {
     ///
     /// 限制见模块文档：`openh264 0.9.10` 没有公开的安全运行时 `SetOption`。
     ///
-    /// # Errors
+    /// # 错误
     ///
     /// 新码率非法或重建失败时返回错误（失败时保留旧编码器与旧配置）。
     pub fn set_bitrate(&mut self, bitrate_bps: u32) -> Result<(), MediaError> {
@@ -568,7 +568,7 @@ impl VideoEncoder {
 
     /// 运行时改帧率：**重建编码器**，下一帧为关键帧。
     ///
-    /// # Errors
+    /// # 错误
     ///
     /// 新帧率非法或重建失败时返回错误（失败时保留旧编码器与旧配置）。
     pub fn set_fps(&mut self, fps: u32) -> Result<(), MediaError> {
@@ -580,7 +580,7 @@ impl VideoEncoder {
 
     /// 运行时改分辨率：**重建编码器**，下一帧为关键帧。
     ///
-    /// # Errors
+    /// # 错误
     ///
     /// 分辨率非法或重建失败时返回错误（失败时保留旧编码器与旧配置）。
     pub fn set_resolution(&mut self, resolution: Resolution) -> Result<(), MediaError> {
@@ -600,7 +600,7 @@ impl VideoEncoder {
     ///
     /// 重建后 `frame_index` 继续递增（保持流内单调），下一帧为关键帧。
     ///
-    /// # Errors
+    /// # 错误
     ///
     /// 配置非法或 OpenH264 初始化失败时返回错误。
     pub fn reconfigure(&mut self, config: VideoEncoderConfig) -> Result<(), MediaError> {
@@ -616,7 +616,7 @@ impl VideoEncoder {
     ///
     /// 返回 `Ok(true)` 表示已重建（下一帧为关键帧），`Ok(false)` 表示无需改动。
     ///
-    /// # Errors
+    /// # 错误
     ///
     /// 目标无法编码或重建失败时返回错误（失败时保留旧编码器）。
     pub fn apply_qos_target(&mut self, target: QosTarget) -> Result<bool, MediaError> {
@@ -673,7 +673,7 @@ impl std::fmt::Debug for VideoDecoder {
 impl VideoDecoder {
     /// 创建解码器。
     ///
-    /// # Errors
+    /// # 错误
     ///
     /// OpenH264 解码器初始化失败时返回错误。
     pub fn new() -> Result<Self, MediaError> {
@@ -688,7 +688,7 @@ impl VideoDecoder {
     /// - 返回 `Ok(None)`：输入为空或需要更多数据（例如只收到 SPS/PPS）；
     /// - 返回 `Err`：码流损坏/解码失败。
     ///
-    /// # Errors
+    /// # 错误
     ///
     /// OpenH264 解码失败时返回 [`MediaError::Decode`]。
     pub fn decode(&mut self, annex_b: &[u8]) -> Result<Option<YuvFrame>, MediaError> {
@@ -704,7 +704,7 @@ impl VideoDecoder {
 
     /// 刷出解码器内部剩余帧（流结束/需要强制输出时调用）。
     ///
-    /// # Errors
+    /// # 错误
     ///
     /// OpenH264 flush 失败时返回 [`MediaError::Decode`]。
     pub fn flush(&mut self) -> Result<Vec<YuvFrame>, MediaError> {

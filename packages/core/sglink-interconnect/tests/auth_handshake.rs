@@ -1,10 +1,10 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
-//! Connection-code-authenticated interconnect handshake over real TCP sockets.
+//! 经真实 TCP socket 的连接码认证 interconnect 握手。
 //!
-//! These tests exercise the complete wire exchange: Hello, AuthChallenge,
-//! AuthResponse. Proof-level edge cases (tampering, replay, constant-time
-//! comparison) live in `sglink-identity::auth`; here we check that the channel
-//! integration uses them correctly on a real stream.
+//! 这些测试覆盖完整的线上交换：Hello、AuthChallenge、AuthResponse。
+//! 证明层面的边界情况（篡改、重放、常量时间比较）在
+//! `sglink-identity::auth` 中测试；这里验证通道集成在真实流上
+//! 正确使用了它们。
 
 use std::net::{TcpListener, TcpStream};
 use std::thread;
@@ -45,7 +45,7 @@ fn tcp_authenticated_handshake_accepts_the_right_code() {
         let (mut stream, _) = listener.accept().expect("accept");
         let link = Link::handshake_responder_with_code(&mut stream, &phone_hello(), CODE)
             .expect("responder accepts the right code");
-        // The stream must stay aligned for ordinary messages after auth.
+        // 认证之后，普通消息在流上仍必须保持对齐。
         write_message(&mut stream, &LinkMessage::Pong("authed".into())).expect("pong");
         link
     });
@@ -97,7 +97,7 @@ fn tcp_tampered_response_is_rejected() {
     });
 
     let mut stream = TcpStream::connect(addr).expect("connect");
-    // Drive the initiator side by hand so we can flip a proof byte.
+    // 手工驱动发起方一侧，以便翻转证明中的一个字节。
     write_message(&mut stream, &LinkMessage::Hello(pc_hello())).expect("hello");
     let hello = read_message(&mut stream)
         .expect("read hello")
@@ -127,7 +127,7 @@ fn tcp_tampered_response_is_rejected() {
 
 #[test]
 fn tcp_replayed_old_response_is_rejected() {
-    // Record a valid response from an earlier handshake with the same code and ids.
+    // 记录一次早先同码同 ID 握手产生的有效响应。
     let mut earlier = ServerAuthState::new(CODE, PC_ID, PHONE_ID, AUTH_CONTEXT).expect("state");
     let earlier_challenge = earlier.challenge().clone();
     let old_response = ClientAuthState::new(CODE, earlier_challenge.clone())
@@ -157,7 +157,7 @@ fn tcp_replayed_old_response_is_rejected() {
         fresh_challenge.nonce, earlier_challenge.nonce,
         "a new handshake must use a fresh nonce"
     );
-    // Replay the response captured from the earlier handshake.
+    // 重放从早先握手中捕获的响应。
     write_message(
         &mut stream,
         &LinkMessage::AuthResponse(old_response.clone()),
@@ -184,7 +184,7 @@ fn tcp_challenge_bound_to_another_handshake_is_rejected() {
             .expect("hello");
         assert!(matches!(hello, LinkMessage::Hello(_)));
         write_message(&mut stream, &LinkMessage::Hello(phone_hello())).expect("our hello");
-        // Valid proof for the code, but bound to a different initiator device id.
+        // 对码而言是有效证明，但绑定的是另一个发起方设备 ID。
         let wrong_server =
             ServerAuthState::new(CODE, PHONE_ID, PHONE_ID, AUTH_CONTEXT).expect("server state");
         write_message(
@@ -220,15 +220,15 @@ fn auth_messages_roundtrip_over_frames() {
         assert_eq!(LinkMessage::from_frame(&frame).expect("decode"), message);
     }
 
-    // A response decoded from the wire still verifies (and is still bound to
-    // the nonce, so a fresh challenge would reject it).
+    // 从线上解码出的响应仍能通过校验（且仍然绑定该 nonce，
+    // 所以新的挑战会拒绝它）。
     server.verify_response(&response).expect("verified");
     assert_eq!(
         server.verify_response(&response),
         Err(AuthError::ChallengeUsed)
     );
 
-    // Sanity: the wire types are exactly the identity auth types.
+    // 基本检查：线上类型正是 identity 的认证类型。
     let challenge: AuthChallenge = challenge;
     let response: AuthResponse = response;
     assert_eq!(challenge.nonce, response.nonce);

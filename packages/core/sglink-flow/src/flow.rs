@@ -8,10 +8,10 @@
 //! |---|---|---|
 //! | L1 LAN 候选请求 | `{"type":"lan_candidate_request"}` | 控制端 → 对端 |
 //! | L1 LAN 候选回复 | `{"type":"lan_candidate","device_id":"<对端>","ips":["192.168.1.20"],"port":9587}` | 对端 → 控制端 |
-//! | L2 SDP offer | `{"type":"rtc_offer","sdp":"<SDP>"}` | offerer → answerer |
-//! | L2 SDP answer | `{"type":"rtc_answer","sdp":"<SDP>"}` | answerer → offerer |
-//! | L4 SDP offer | `{"type":"rtc_offer","sdp":"<SDP>","level":"turn"}` | offerer → answerer |
-//! | L4 SDP answer | `{"type":"rtc_answer","sdp":"<SDP>","level":"turn"}` | answerer → offerer |
+//! | L2 SDP offer | `{"type":"rtc_offer","sdp":"<SDP>"}` | 发起方 → 应答方 |
+//! | L2 SDP answer | `{"type":"rtc_answer","sdp":"<SDP>"}` | 应答方 → 发起方 |
+//! | L4 SDP offer | `{"type":"rtc_offer","sdp":"<SDP>","level":"turn"}` | 发起方 → 应答方 |
+//! | L4 SDP answer | `{"type":"rtc_answer","sdp":"<SDP>","level":"turn"}` | 应答方 → 发起方 |
 //! | L3 relay token | `{"type":"relay_token", ...}`（`RelayTokenOffer`，offerer 取 token 或本地生成后发出） | offerer → answerer |
 //!
 //! - **offerer 由 `device_id` 字典序决定**（较小者 offer，与 `pair_via_signal` 一致），

@@ -203,7 +203,7 @@ fn device_info(
 /// 无设备时返回空 `Vec`；主机不可用 / 枚举失败返回 [`AudioError::AudioIo`]。
 /// 调用方应容错（无设备 / 无权限的机器上跳过 UI 或提示）。
 ///
-/// # Errors
+/// # 错误
 ///
 /// `cpal::HostTrait::input_devices` 失败 → [`AudioError::AudioIo`]。
 pub fn enumerate_inputs() -> Result<Vec<AudioDeviceInfo>, AudioError> {
@@ -223,7 +223,7 @@ pub fn enumerate_inputs() -> Result<Vec<AudioDeviceInfo>, AudioError> {
 
 /// 枚举系统输出设备（扬声器 / 耳机等）。语义同 [`enumerate_inputs`]。
 ///
-/// # Errors
+/// # 错误
 ///
 /// `cpal::HostTrait::output_devices` 失败 → [`AudioError::AudioIo`]。
 pub fn enumerate_outputs() -> Result<Vec<AudioDeviceInfo>, AudioError> {
@@ -559,7 +559,7 @@ impl fmt::Debug for MicCapture {
 impl MicCapture {
     /// 打开系统默认输入设备，目标格式 `AudioConfig::default()`（48 kHz / 2ch / 20 ms）。
     ///
-    /// # Errors
+    /// # 错误
     ///
     /// 无默认输入设备、设备不可用、权限被拒、无可用配置、采样格式不支持等。
     pub fn new() -> Result<Self, AudioError> {
@@ -568,7 +568,7 @@ impl MicCapture {
 
     /// 按 [`CaptureConfig`] 打开输入设备并建流（未启动；调用 [`MicCapture::start`]）。
     ///
-    /// # Errors
+    /// # 错误
     ///
     /// `target` 非法、设备不存在 / 无默认设备、配置选择失败、采样格式不支持、
     /// 或 `build_input_stream` / `build_stream.play` 失败（权限 / 设备忙等）。
@@ -606,7 +606,7 @@ impl MicCapture {
 
     /// 开始采集（等价于 cpal `Stream::play`；cpal 0.18 建流后默认是停止状态）。
     ///
-    /// # Errors
+    /// # 错误
     ///
     /// 流启动失败（设备掉线 / 流失效）→ [`AudioError::AudioIo`]。
     pub fn start(&mut self) -> Result<(), AudioError> {
@@ -620,7 +620,7 @@ impl MicCapture {
 
     /// 暂停采集（cpal `Stream::pause`）。暂停期间不产生新帧；通道里已排队的帧仍可读取。
     ///
-    /// # Errors
+    /// # 错误
     ///
     /// 后端不支持暂停或设备掉线 → [`AudioError::AudioIo`]。失败时 `is_running` 保持 true。
     pub fn stop(&mut self) -> Result<(), AudioError> {
@@ -700,7 +700,7 @@ impl MicCapture {
     /// 阻塞等待一帧；采集被停止且通道排空（或接收端被丢弃）时返回
     /// [`AudioError::CaptureClosed`]。
     ///
-    /// # Errors
+    /// # 错误
     ///
     /// 接收端已被取走 → [`AudioError::ReceiverTaken`]；通道关闭 → [`AudioError::CaptureClosed`]。
     pub fn recv_frame(&mut self) -> Result<PcmFrame, AudioError> {
@@ -713,7 +713,7 @@ impl MicCapture {
 
     /// 等待一帧，最多 `timeout`；超时返回 [`AudioError::CaptureTimeout`]。
     ///
-    /// # Errors
+    /// # 错误
     ///
     /// 同 [`MicCapture::recv_frame`]，超时 → [`AudioError::CaptureTimeout`]。
     pub fn recv_frame_timeout(&mut self, timeout: Duration) -> Result<PcmFrame, AudioError> {
@@ -743,7 +743,7 @@ impl MicCapture {
     /// （`stream` 随之释放、回调里的 `SyncSender` 被丢弃）后通道断开，线程退出。
     /// 接收端已被取走时返回 [`AudioError::ReceiverTaken`]。
     ///
-    /// # Errors
+    /// # 错误
     ///
     /// 接收端已被 `take_receiver` / 之前调用过 `spawn_reader` → [`AudioError::ReceiverTaken`]。
     pub fn spawn_reader(
@@ -1005,7 +1005,7 @@ impl fmt::Debug for SpeakerPlayback {
 impl SpeakerPlayback {
     /// 打开系统默认输出设备，目标格式 `AudioConfig::default()`（48 kHz / 2ch / 20 ms）。
     ///
-    /// # Errors
+    /// # 错误
     ///
     /// 无默认输出设备、设备不可用、权限被拒、无可用配置、采样格式不支持等。
     pub fn new() -> Result<Self, AudioError> {
@@ -1014,7 +1014,7 @@ impl SpeakerPlayback {
 
     /// 按 [`PlaybackConfig`] 打开输出设备并建流（未启动；调用 [`SpeakerPlayback::start`]）。
     ///
-    /// # Errors
+    /// # 错误
     ///
     /// `target` 非法、容量为 0、设备不存在 / 无默认设备、配置选择失败、采样格式
     /// 不支持、或 `build_output_stream` 失败。
@@ -1064,7 +1064,7 @@ impl SpeakerPlayback {
 
     /// 开始播放（cpal `Stream::play`）。
     ///
-    /// # Errors
+    /// # 错误
     ///
     /// 流启动失败（设备掉线 / 流失效）→ [`AudioError::AudioIo`]。
     pub fn start(&mut self) -> Result<(), AudioError> {
@@ -1078,7 +1078,7 @@ impl SpeakerPlayback {
 
     /// 暂停播放（cpal `Stream::pause`）；队列内容保留，重新 `start` 后继续。
     ///
-    /// # Errors
+    /// # 错误
     ///
     /// 后端不支持暂停或设备掉线 → [`AudioError::AudioIo`]。
     pub fn stop(&mut self) -> Result<(), AudioError> {
@@ -1160,7 +1160,7 @@ impl SpeakerPlayback {
     ///
     /// 队列满时按 [`PlaybackConfig::overflow`] 丢帧；返回本次 `pushed/dropped` 帧数。
     ///
-    /// # Errors
+    /// # 错误
     ///
     /// 帧格式不匹配 → [`AudioError::ConfigMismatch`]。
     pub fn enqueue_frame(&self, frame: &PcmFrame) -> Result<crate::queue::PushReport, AudioError> {
@@ -1176,7 +1176,7 @@ impl SpeakerPlayback {
     /// 入队交错 `i16` PCM（必须是 **48 kHz、`target.channels`** 交错，且为
     /// `target.samples_per_frame_interleaved()` 的整数倍；即一个或多个整 20 ms 帧）。
     ///
-    /// # Errors
+    /// # 错误
     ///
     /// 长度不是整帧整数倍 → [`AudioError::InvalidFrameAlignment`]。
     pub fn enqueue_pcm(&self, samples: &[i16]) -> Result<crate::queue::PushReport, AudioError> {

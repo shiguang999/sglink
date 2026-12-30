@@ -42,7 +42,7 @@ use sglink_media::{VideoDecoder, YuvFrame};
 use videotoolbox::encoder_list::available_video_encoder_details;
 use videotoolbox::prelude::*;
 
-/// `FourCC('4','2','0','v')`：kCVPixelFormatType_420YpCbCr8BiPlanarVideoRange（NV12，8bit video range）。
+/// `FourCC('4','2','0','v')`：kCVPixelFormatType_420YpCbCr8BiPlanarVideoRange（NV12，8 位 video range）。
 const PIXEL_FORMAT_420V: u32 = 0x3432_3076;
 const WIDTH: usize = 1280;
 const HEIGHT: usize = 720;

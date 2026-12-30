@@ -372,7 +372,7 @@ impl<S: FrameSource, I: InputInjector> HostSession<S, I> {
     ///   （`Tap`/`Swipe` 归一化坐标映射到 `0..=w-1` / `0..=h-1`；与采集尺寸一致，
     ///   不要传 0 以外的随意值；0 会让 Tap/Swipe 映射为空，Key/Text 仍可用）。
     ///
-    /// # Errors
+    /// # 错误
     ///
     /// 为读输入创建 [`StreamReceiver`]（OpenH264 解码器）失败时返回
     /// [`StreamError::Media`]；其余参数不在此处校验（帧尺寸与编码器不一致会在
@@ -434,7 +434,7 @@ impl<S: FrameSource, I: InputInjector> HostSession<S, I> {
     /// `tokio::select!` 包住它并在取消时 drop future。取消后会话仍持有连接与统计
     /// （`stats()` 可读），可继续 `next_message*` 或显式 `close().await`。
     ///
-    /// # Errors
+    /// # 错误
     ///
     /// 帧源 / 音频源错误、音频编解码错误（[`StreamError::Audio`]）、视频编码/帧过大
     /// 错误、输入注入错误（[`StreamError::Input`]）、flow 读/发送错误（连接已关闭导致
@@ -828,7 +828,7 @@ impl<S, I> HostSession<S, I> {
 
     /// 关闭底层连接（幂等；`run` 返回后或取消后调用）。
     ///
-    /// # Errors
+    /// # 错误
     ///
     /// flow 关闭失败时返回 [`StreamError::Flow`]。
     pub async fn close(&mut self) -> Result<(), StreamError> {
@@ -841,7 +841,7 @@ impl<S, I> HostSession<S, I> {
     /// `run` 期间读到的非 Input 消息被 [`StreamReceiver`] 缓存，可在 `run` 结束后用
     /// 本方法取回；`run` 借用 `&mut self`，两者不能同时调用。
     ///
-    /// # Errors
+    /// # 错误
     ///
     /// 同 [`StreamReceiver::next_message`]。
     pub async fn next_message(&mut self) -> Result<Option<Incoming>, StreamError> {
@@ -850,7 +850,7 @@ impl<S, I> HostSession<S, I> {
 
     /// 同 [`HostSession::next_message`]，带整个调用的超时上限。
     ///
-    /// # Errors
+    /// # 错误
     ///
     /// 超时返回 [`StreamError::Timeout`]；其它同 [`HostSession::next_message`]。
     pub async fn next_message_timeout(
@@ -864,7 +864,7 @@ impl<S, I> HostSession<S, I> {
 
     /// 发送任意 [`LinkMessage`]（例如 `Chat`）；返回整帧字节数。
     ///
-    /// # Errors
+    /// # 错误
     ///
     /// 同 [`crate::send_link_message`]。
     pub async fn send_link_message(&mut self, message: &LinkMessage) -> Result<usize, StreamError> {
@@ -923,7 +923,7 @@ impl ControllerSession {
     ///
     /// `conn` 归会话所有；建连（`connect_peer` / `accept_incoming`）由调用方完成。
     ///
-    /// # Errors
+    /// # 错误
     ///
     /// 解码器初始化失败时返回 [`StreamError::Media`]。
     pub fn new(conn: Connection) -> Result<Self, StreamError> {
@@ -958,7 +958,7 @@ impl ControllerSession {
 
     /// 关闭底层连接（幂等）。
     ///
-    /// # Errors
+    /// # 错误
     ///
     /// flow 关闭失败时返回 [`StreamError::Flow`]。
     pub async fn close(&mut self) -> Result<(), StreamError> {
@@ -982,7 +982,7 @@ impl ControllerSession {
     ///
     /// 期间读到的 `Input` / `Other` 进入内部缓存，不会丢。
     ///
-    /// # Errors
+    /// # 错误
     ///
     /// 同 [`StreamReceiver::recv_video`]。
     pub async fn recv_frame(&mut self) -> Result<Option<DecodedFrame>, StreamError> {
@@ -994,7 +994,7 @@ impl ControllerSession {
     /// 这是 UI 的主循环入口：每帧用 10–15s 超时，避免对端消失时永久挂起。
     /// 超时返回 [`StreamError::Timeout`]（`recv` 是取消安全的，不会丢已到达消息）。
     ///
-    /// # Errors
+    /// # 错误
     ///
     /// 超时返回 [`StreamError::Timeout`]；其它同 [`StreamReceiver::recv_video_timeout`]。
     pub async fn recv_frame_timeout(
@@ -1013,7 +1013,7 @@ impl ControllerSession {
     /// 时间戳 + 帧格式）；需要 PCM 时用 [`ControllerSession::recv_audio_pcm`] /
     /// [`ControllerSession::recv_audio_pcm_timeout`] 或自行 `OpusDecoder::decode`。
     ///
-    /// # Errors
+    /// # 错误
     ///
     /// 同 [`StreamReceiver::recv_audio`]。
     pub async fn recv_audio(&mut self) -> Result<Option<OpusFrame>, StreamError> {
@@ -1022,7 +1022,7 @@ impl ControllerSession {
 
     /// 同 [`ControllerSession::recv_audio`] 的别名（会话风格 `next_*`）。
     ///
-    /// # Errors
+    /// # 错误
     ///
     /// 同 [`StreamReceiver::recv_audio`]。
     pub async fn next_audio(&mut self) -> Result<Option<OpusFrame>, StreamError> {
@@ -1033,7 +1033,7 @@ impl ControllerSession {
     ///
     /// 超时返回 [`StreamError::Timeout`]；其它同 [`StreamReceiver::recv_audio_timeout`]。
     ///
-    /// # Errors
+    /// # 错误
     ///
     /// 超时返回 [`StreamError::Timeout`]；其它同 [`StreamReceiver::recv_audio_timeout`]。
     pub async fn recv_audio_timeout(
@@ -1052,7 +1052,7 @@ impl ControllerSession {
     /// [`StreamError::Audio`]。需要 PLC / FEC 等高级解码时用 `recv_audio` 取原始包
     /// 后自行驱动 `sglink_audio::OpusDecoder`。
     ///
-    /// # Errors
+    /// # 错误
     ///
     /// 同 [`ControllerSession::recv_audio`]；解码失败 → [`StreamError::Audio`]；
     /// 帧格式与 `pipe` 不一致 → [`StreamError::Protocol`]。
@@ -1068,7 +1068,7 @@ impl ControllerSession {
 
     /// 同 [`ControllerSession::recv_audio_pcm`]，但整个等待过程最多 `timeout`。
     ///
-    /// # Errors
+    /// # 错误
     ///
     /// 超时返回 [`StreamError::Timeout`]；其它同 [`ControllerSession::recv_audio_pcm`]。
     pub async fn recv_audio_pcm_timeout(
@@ -1092,7 +1092,7 @@ impl ControllerSession {
     ///
     /// 与 `recv_frame*` 二选一使用；适合要严格按到达顺序处理所有消息的调用方。
     ///
-    /// # Errors
+    /// # 错误
     ///
     /// 同 [`StreamReceiver::next_message`]。
     pub async fn next_message(&mut self) -> Result<Option<Incoming>, StreamError> {
@@ -1101,7 +1101,7 @@ impl ControllerSession {
 
     /// 同 [`ControllerSession::next_message`]，带整个调用的超时上限。
     ///
-    /// # Errors
+    /// # 错误
     ///
     /// 超时返回 [`StreamError::Timeout`]；其它同 [`StreamReceiver::next_message_timeout`]。
     pub async fn next_message_timeout(
@@ -1117,7 +1117,7 @@ impl ControllerSession {
     ///
     /// 控制端通常只发输入、不收输入；此方法用于双向/调试场景。
     ///
-    /// # Errors
+    /// # 错误
     ///
     /// 同 [`StreamReceiver::recv_input`]。
     pub async fn recv_input(&mut self) -> Result<Option<InputEvent>, StreamError> {
@@ -1126,7 +1126,7 @@ impl ControllerSession {
 
     /// 同 [`ControllerSession::recv_input`]，带整个调用的超时上限。
     ///
-    /// # Errors
+    /// # 错误
     ///
     /// 超时返回 [`StreamError::Timeout`]；其它同 [`StreamReceiver::recv_input_timeout`]。
     pub async fn recv_input_timeout(
@@ -1143,7 +1143,7 @@ impl ControllerSession {
     /// 返回整帧字节数。`Tap`/`Swipe` 坐标是归一化 `0.0–1.0`；对端 Host 的
     /// `HostSession` 用 `map_interconnect_event(event, screen_w, screen_h)` 映射后注入。
     ///
-    /// # Errors
+    /// # 错误
     ///
     /// 同 [`crate::send_input`]。
     pub async fn send_input(&mut self, event: &InputEvent) -> Result<usize, StreamError> {
@@ -1152,7 +1152,7 @@ impl ControllerSession {
 
     /// 发送任意 [`LinkMessage`]（例如 `Chat`）；返回整帧字节数。
     ///
-    /// # Errors
+    /// # 错误
     ///
     /// 同 [`crate::send_link_message`]。
     pub async fn send_link_message(&mut self, message: &LinkMessage) -> Result<usize, StreamError> {

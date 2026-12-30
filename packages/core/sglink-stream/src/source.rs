@@ -34,7 +34,7 @@ use crate::error::StreamError;
 pub trait FrameSource: Send {
     /// 取下一帧；`Ok(None)` 表示没有更多帧（会话将进入结束流程）。
     ///
-    /// # Errors
+    /// # 错误
     ///
     /// 帧源自身失败时返回 [`StreamError`]（例如 [`StreamError::Capture`] /
     /// [`StreamError::Source`]）。
@@ -97,7 +97,7 @@ impl TestPatternSource {
     ///
     /// `frames == 0` 合法：帧源立即耗尽（`next_frame` 第一次就返回 `Ok(None)`）。
     ///
-    /// # Errors
+    /// # 错误
     ///
     /// `width` / `height` 为 0 或奇数时返回 [`StreamError::Source`]（与
     /// [`YuvFrame::test_pattern`] 的断言条件一致，不 panic）。
@@ -293,7 +293,7 @@ impl XcapFrameSource {
 
     /// 绑定显示器下标并缩放到 `width × height`（宽高必须为正偶数）。
     ///
-    /// # Errors
+    /// # 错误
     ///
     /// 目标尺寸非法时返回 [`StreamError::Capture`]（`CaptureError::InvalidTargetSize`）。
     pub fn with_target_size(

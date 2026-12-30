@@ -1,10 +1,10 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
-//! SgLink interconnect mode (long-lived, low-disturbance peer link).
+//! SgLink interconnect 模式（长连接、低打扰的对端链路）。
 //!
-//! Unlike remote mode, interconnect mode does not take over the peer: it
-//! forwards notifications, messages, clipboard content, files and media
-//! between paired devices. Every capability is opt-in and defaults to off
-//! for sensitive items.
+//! 与远程控制模式不同，interconnect 模式不会接管对端：它在已配对的
+//! 设备之间转发通知、消息、剪贴板内容、文件和媒体。
+//! 每项能力都需显式开启，敏感项
+//! 默认关闭。
 
 use serde::{Deserialize, Serialize};
 pub mod channel;
@@ -12,28 +12,28 @@ pub mod channel;
 use sglink_identity::DeviceId;
 use thiserror::Error;
 
-/// Per-peer capability switches (defaults are deliberately conservative).
+/// 每个对端的能力开关（默认值刻意保守）。
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 pub struct InterconnectSettings {
-    /// Clipboard text/image sync.
+    /// 剪贴板文本/图片同步。
     pub clipboard: bool,
-    /// File transfer.
+    /// 文件传输。
     pub files: bool,
-    /// Notification forwarding.
+    /// 通知转发。
     pub notifications: bool,
-    /// SMS/message sync.
+    /// 短信/消息同步。
     pub messages: bool,
-    /// Call state forwarding.
+    /// 通话状态转发。
     pub calls: bool,
-    /// Photo gallery access.
+    /// 相册访问。
     pub photos: bool,
-    /// Camera sharing.
+    /// 摄像头共享。
     pub camera: bool,
 }
 
 impl Default for InterconnectSettings {
     fn default() -> Self {
-        // Only the least sensitive capabilities are on by default.
+        // 默认只开启敏感度最低的能力。
         Self {
             clipboard: true,
             files: true,
@@ -46,99 +46,99 @@ impl Default for InterconnectSettings {
     }
 }
 
-/// A file offered by the peer.
+/// 对端提供的文件。
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct FileOffer {
-    /// File name (already sanitized by the sender).
+    /// 文件名（发送方已做净化处理）。
     pub name: String,
-    /// Size in bytes.
+    /// 大小（字节）。
     pub size: u64,
-    /// BLAKE3 hash of the content, hex encoded, when known.
+    /// 内容的 BLAKE3 哈希，十六进制编码，已知时给出。
     pub blake3: Option<String>,
 }
 
-/// Notification payload forwarded to the peer.
+/// 转发给对端的通知 payload。
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct NotificationEvent {
-    /// Application package/name.
+    /// 应用包名/名称。
     pub app: String,
-    /// Title text.
+    /// 标题文本。
     pub title: String,
-    /// Body text.
+    /// 正文文本。
     pub body: String,
-    /// Unix milliseconds.
+    /// Unix 毫秒时间戳。
     pub posted_at_ms: u64,
 }
 
-/// Events exchanged in interconnect mode.
+/// interconnect 模式中交换的事件。
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub enum InterconnectEvent {
-    /// Clipboard text.
+    /// 剪贴板文本。
     ClipboardText(String),
-    /// A file is being offered.
+    /// 有文件待提供。
     FileOffer(FileOffer),
-    /// Notification forwarded from the phone.
+    /// 从手机转发的通知。
     Notification(NotificationEvent),
-    /// A short message (SMS/chat) forwarded from the phone.
+    /// 从手机转发的短消息（短信/聊天）。
     Message {
         sender: String,
         body: String,
         received_at_ms: u64,
     },
-    /// Call state changed.
+    /// 通话状态变化。
     Call { number: String, state: CallState },
-    /// The peer toggled one of its capabilities.
+    /// 对端切换了某项能力。
     Capabilities(InterconnectSettings),
-    /// Battery level report from the phone.
+    /// 来自手机的电量报告。
     Battery { level_percent: u8, charging: bool },
-    /// Connectivity report from the phone.
+    /// 来自手机的网络连接报告。
     Connectivity {
         online: bool,
         network: Option<String>,
     },
-    /// Media control request (PC -> phone).
+    /// 媒体控制请求（PC -> 手机）。
     MediaControl(MediaAction),
-    /// Ring the phone.
+    /// 让手机响铃。
     FindPhone,
-    /// Share a URL/file link from PC to phone.
+    /// 从 PC 向手机分享 URL/文件链接。
     ShareUrl(String),
-    /// Ask the phone to dismiss a mirrored notification.
+    /// 请求手机关闭一条已镜像的通知。
     DismissNotification { id: String },
-    /// Simple reachability ping (both directions).
+    /// 简单的可达性 ping（双向）。
     Ping { message: String },
-    /// Start of a file transfer: name/size/hash.
+    /// 文件传输开始：名称/大小/哈希。
     FileStart {
-        /// Sender-assigned transfer id.
+        /// 发送方指定的传输 ID。
         transfer_id: u32,
-        /// Sanitized file name.
+        /// 经过净化的文件名。
         name: String,
-        /// Total size in bytes.
+        /// 总大小（字节）。
         size: u64,
-        /// BLAKE3 hash of the whole file, hex (optional for small streams).
+        /// 整个文件的 BLAKE3 哈希，十六进制（小流可省略）。
         blake3: Option<String>,
     },
-    /// One chunk of a file transfer.
+    /// 文件传输的一个分块。
     FileChunk {
-        /// Transfer id from FileStart.
+        /// 来自 FileStart 的传输 ID。
         transfer_id: u32,
-        /// Byte offset of this chunk.
+        /// 本分块的字节偏移。
         offset: u64,
-        /// Chunk payload (<= 64 KiB in practice).
+        /// 分块 payload（实际不超过 64 KiB）。
         data: Vec<u8>,
     },
-    /// End of a file transfer.
+    /// 文件传输结束。
     FileEnd {
-        /// Transfer id from FileStart.
+        /// 来自 FileStart 的传输 ID。
         transfer_id: u32,
     },
-    /// Cancel a transfer.
+    /// 取消传输。
     FileCancel {
-        /// Transfer id to cancel.
+        /// 要取消的传输 ID。
         transfer_id: u32,
     },
 }
 
-/// Incremental BLAKE3 hasher state for a single incoming transfer.
+/// 单个入站传输的增量 BLAKE3 哈希状态。
 #[derive(Debug)]
 pub struct FileReceiver {
     name: String,
@@ -149,27 +149,27 @@ pub struct FileReceiver {
     bytes: Vec<u8>,
 }
 
-/// Errors while receiving a file.
+/// 接收文件时的错误。
 #[derive(Debug, thiserror::Error)]
 pub enum FileError {
-    /// A chunk arrived out of order or for the wrong transfer.
+    /// 分块乱序到达，或属于错误的传输。
     #[error("unexpected file chunk")]
     UnexpectedChunk,
-    /// Final size does not match FileStart.
+    /// 最终大小与 FileStart 不一致。
     #[error("size mismatch: expected {expected}, got {received}")]
     SizeMismatch {
-        /// Declared size.
+        /// 声明的大小。
         expected: u64,
-        /// Received bytes.
+        /// 已接收的字节数。
         received: u64,
     },
-    /// Hash does not match FileStart.
+    /// 哈希与 FileStart 不一致。
     #[error("hash mismatch")]
     HashMismatch,
 }
 
 impl FileReceiver {
-    /// Start receiving a transfer.
+    /// 开始接收一个传输。
     pub fn new(name: String, size: u64, blake3: Option<String>) -> Self {
         Self {
             name,
@@ -181,7 +181,7 @@ impl FileReceiver {
         }
     }
 
-    /// Feed one chunk; chunks must arrive in increasing offset order.
+    /// 喂入一个分块；分块必须按偏移递增的顺序到达。
     pub fn push(&mut self, transfer_id: u32, offset: u64, data: &[u8]) -> Result<(), FileError> {
         let _ = transfer_id;
         if offset != self.received {
@@ -193,7 +193,7 @@ impl FileReceiver {
         Ok(())
     }
 
-    /// Finish and verify; returns the complete file bytes.
+    /// 完成并校验；返回完整的文件字节。
     pub fn finish(mut self) -> Result<(String, Vec<u8>), FileError> {
         if self.received != self.expected_size {
             return Err(FileError::SizeMismatch {
@@ -213,54 +213,54 @@ impl FileReceiver {
         Ok((name, bytes))
     }
 
-    /// Bytes received so far.
+    /// 目前已接收的字节数。
     pub fn received(&self) -> u64 {
         self.received
     }
 }
 
-/// Which side of a PC <-> phone interconnect link this device is.
+/// 本设备在 PC <-> 手机 interconnect 链路中属于哪一侧。
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 pub enum LinkRole {
-    /// Desktop/laptop (Windows, Linux, macOS).
+    /// 桌面/笔记本（Windows、Linux、macOS）。
     Pc,
-    /// Phone/tablet (Android, iOS, HarmonyOS).
+    /// 手机/平板（Android、iOS、HarmonyOS）。
     Phone,
 }
 
-/// Capabilities a phone link may expose to the PC side.
+/// 手机链路可以暴露给 PC 侧的能力。
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 pub struct PhoneCapabilities {
-    /// Notification mirroring (phone -> PC).
+    /// 通知镜像（手机 -> PC）。
     pub notifications: bool,
-    /// Clipboard text/image sync (both ways).
+    /// 剪贴板文本/图片同步（双向）。
     pub clipboard: bool,
-    /// File transfer (both ways).
+    /// 文件传输（双向）。
     pub files: bool,
-    /// SMS read/send (Android).
+    /// 短信读取/发送（Android）。
     pub sms: bool,
-    /// Call state mirroring (Android).
+    /// 通话状态镜像（Android）。
     pub calls: bool,
-    /// Contacts search (Android).
+    /// 联系人搜索（Android）。
     pub contacts: bool,
-    /// Photo gallery browsing.
+    /// 相册浏览。
     pub photos: bool,
-    /// Camera sharing.
+    /// 摄像头共享。
     pub camera: bool,
-    /// Media playback control (MPRIS-like).
+    /// 媒体播放控制（类 MPRIS）。
     pub media_control: bool,
-    /// Remote input (PC keyboard/mouse -> phone).
+    /// 远程输入（PC 键盘/鼠标 -> 手机）。
     pub remote_input: bool,
-    /// Ring my phone.
+    /// 让我的手机响铃。
     pub find_phone: bool,
-    /// Battery level reporting.
+    /// 电量上报。
     pub battery: bool,
-    /// Network connectivity reporting.
+    /// 网络连接状态上报。
     pub connectivity: bool,
 }
 
 impl PhoneCapabilities {
-    /// Conservative defaults for a fresh phone link (sensitive channels off).
+    /// 新手机链路的保守默认值（敏感通道关闭）。
     pub fn safe_defaults() -> Self {
         Self {
             notifications: true,
@@ -279,8 +279,8 @@ impl PhoneCapabilities {
         }
     }
 
-    /// Android exposes the richest set (SMS/calls/contacts/camera subject to
-    /// runtime permissions).
+    /// Android 暴露最完整的能力集（短信/通话/联系人/摄像头需
+    /// 运行时权限）。
     pub fn android() -> Self {
         Self {
             sms: true,
@@ -293,7 +293,7 @@ impl PhoneCapabilities {
         }
     }
 
-    /// iOS limits background channels; notifications and files are the core.
+    /// iOS 限制后台通道；通知和文件是核心。
     pub fn ios() -> Self {
         Self {
             sms: false,
@@ -306,7 +306,7 @@ impl PhoneCapabilities {
         }
     }
 
-    /// HarmonyOS NAPI shell: notifications, files, clipboard, media, battery.
+    /// HarmonyOS NAPI 外壳：通知、文件、剪贴板、媒体、电量。
     pub fn harmony() -> Self {
         Self {
             sms: false,
@@ -320,9 +320,9 @@ impl PhoneCapabilities {
     }
 }
 
-/// Render the capability list for a discovered phone as the event stream PCs consume.
+/// 把发现到的手机的能力列表渲染成 PC 消费的事件流。
 impl PhoneCapabilities {
-    /// Convert to the advertised event (sent once after pairing).
+    /// 转换为对外通告的事件（配对后发送一次）。
     pub fn to_event(self) -> InterconnectEvent {
         InterconnectEvent::Capabilities(InterconnectSettings {
             clipboard: self.clipboard,
@@ -336,46 +336,46 @@ impl PhoneCapabilities {
     }
 }
 
-/// Media control actions sent from the PC to the phone.
+/// 从 PC 发往手机的媒体控制动作。
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 pub enum MediaAction {
-    /// Toggle play/pause.
+    /// 切换播放/暂停。
     PlayPause,
-    /// Next track.
+    /// 下一曲。
     Next,
-    /// Previous track.
+    /// 上一曲。
     Previous,
-    /// Volume up.
+    /// 音量加。
     VolumeUp,
-    /// Volume down.
+    /// 音量减。
     VolumeDown,
 }
 
-/// Handshake payload for an interconnect link (`t = "interconnect.hello"`).
+/// interconnect 链路的握手 payload（`t = "interconnect.hello"`）。
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct InterconnectHello {
-    /// Protocol version of the interconnect channel.
+    /// interconnect 通道的协议版本。
     pub version: u16,
-    /// Which side this device is.
+    /// 本设备是哪一侧。
     pub role: LinkRole,
-    /// Short device id (32 hex chars in string form for readability).
+    /// 短设备 ID（字符串形式 32 个十六进制字符，便于阅读）。
     pub device_id: String,
-    /// Display name.
+    /// 显示名称。
     pub name: String,
-    /// Basic link switches.
+    /// 基础链路开关。
     pub settings: InterconnectSettings,
-    /// Phone-specific capabilities (PC side may use defaults).
+    /// 手机特有的能力（PC 侧可使用默认值）。
     pub phone: PhoneCapabilities,
 }
 
 impl InterconnectHello {
-    /// Envelope message type.
+    /// 信封消息类型。
     pub const TYPE: &'static str = "interconnect.hello";
 
-    /// Current protocol version.
+    /// 当前协议版本。
     pub const VERSION: u16 = 1;
 
-    /// Build a hello for this device.
+    /// 为本设备构造 hello。
     pub fn new(role: LinkRole, device_id: impl Into<String>, name: impl Into<String>) -> Self {
         Self {
             version: Self::VERSION,
@@ -387,56 +387,56 @@ impl InterconnectHello {
         }
     }
 
-    /// Whether the advertises `capability` via the settings/phone model.
+    /// 是否通过 settings/phone 模型声明了 `capability`。
     pub fn supports_notifications(&self) -> bool {
         self.settings.notifications
     }
 }
 
-/// Capability update (`t = "interconnect.capabilities"`).
+/// 能力更新（`t = "interconnect.capabilities"`）。
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct CapabilityUpdate {
-    /// Basic link switches.
+    /// 基础链路开关。
     pub settings: InterconnectSettings,
-    /// Phone-specific capabilities.
+    /// 手机特有的能力。
     pub phone: PhoneCapabilities,
 }
 
 impl CapabilityUpdate {
-    /// Envelope message type.
+    /// 信封消息类型。
     pub const TYPE: &'static str = "interconnect.capabilities";
 }
 
-/// LAN discovery announcement (`t = "interconnect.discovery"`).
+/// 局域网发现公告（`t = "interconnect.discovery"`）。
 ///
-/// Sent over UDP broadcast/multicast (and mDNS TXT for `_sglink._udp`).
+/// 通过 UDP 广播/组播发送（以及 `_sglink._udp` 的 mDNS TXT）。
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct DiscoveryAnnouncement {
-    /// Discovery format version.
+    /// 发现格式版本。
     pub version: u16,
-    /// Short device id (hex).
+    /// 短设备 ID（十六进制）。
     pub device_id: String,
-    /// Display name.
+    /// 显示名称。
     pub name: String,
-    /// Which side this device is.
+    /// 本设备是哪一侧。
     pub role: LinkRole,
-    /// TCP/QUIC listening port for the interconnect transport (0 = unknown).
+    /// interconnect 传输的 TCP/QUIC 监听端口（0 = 未知）。
     pub port: u16,
-    /// Basic link switches advertised.
+    /// 对外声明的基础链路开关。
     pub settings: InterconnectSettings,
-    /// Phone-specific capabilities advertised.
+    /// 对外声明的手机特有的能力。
     pub phone: PhoneCapabilities,
 }
 
 impl DiscoveryAnnouncement {
-    /// Current discovery format version.
+    /// 当前发现格式版本。
     pub const VERSION: u16 = 1;
-    /// UDP port used for broadcast discovery (KDE-Connect compatible style).
+    /// 用于广播发现的 UDP 端口（KDE-Connect 兼容风格）。
     pub const UDP_PORT: u16 = 1716;
-    /// mDNS service type.
+    /// mDNS 服务类型。
     pub const MDNS_SERVICE: &'static str = "_sglink._udp";
 
-    /// Build an announcement for this device.
+    /// 为本设备构造一条公告。
     pub fn new(
         role: LinkRole,
         device_id: impl Into<String>,
@@ -454,23 +454,23 @@ impl DiscoveryAnnouncement {
         }
     }
 
-    /// Whether this announcement speaks a version we understand.
+    /// 这条公告使用的版本是否为我们理解的版本。
     pub fn is_compatible(&self) -> bool {
         self.version == Self::VERSION
     }
 }
 
-/// Minimal UDP discovery socket (sync std; usable from PC shell and Android via FFI).
+/// 最小的 UDP 发现 socket（同步 std；PC 外壳与 Android 可经 FFI 使用）。
 ///
-/// The caller owns the policy (broadcast interval, multicast group); this type
-/// only encodes/decodes `DiscoveryAnnouncement` frames.
+/// 策略由调用方负责（广播间隔、组播组）；本类型
+/// 只负责编码/解码 `DiscoveryAnnouncement` 帧。
 #[derive(Debug)]
 pub struct DiscoverySocket {
     socket: std::net::UdpSocket,
 }
 
 impl DiscoverySocket {
-    /// Bind on `0.0.0.0:port` (port 0 = ephemeral) with broadcast enabled.
+    /// 绑定 `0.0.0.0:port`（port 0 = 临时端口），并启用广播。
     pub fn bind(port: u16) -> std::io::Result<Self> {
         let socket = std::net::UdpSocket::bind(("0.0.0.0", port))?;
         socket.set_broadcast(true)?;
@@ -478,12 +478,12 @@ impl DiscoverySocket {
         Ok(Self { socket })
     }
 
-    /// Local port actually bound.
+    /// 实际绑定的本地端口。
     pub fn local_port(&self) -> std::io::Result<u16> {
         Ok(self.socket.local_addr()?.port())
     }
 
-    /// Send an announcement to `target` (e.g. `255.255.255.255:1716`).
+    /// 向 `target` 发送一条公告（如 `255.255.255.255:1716`）。
     pub fn announce(
         &self,
         announcement: &DiscoveryAnnouncement,
@@ -495,7 +495,7 @@ impl DiscoverySocket {
         self.socket.send_to(&cbor, target)
     }
 
-    /// Non-blocking receive of one announcement.
+    /// 非阻塞地接收一条公告。
     pub fn poll(&self) -> std::io::Result<Option<(DiscoveryAnnouncement, std::net::SocketAddr)>> {
         let mut buf = [0u8; 2048];
         match self.socket.recv_from(&mut buf) {
@@ -511,34 +511,34 @@ impl DiscoverySocket {
     }
 }
 
-/// Call state exposed to the peer.
+/// 暴露给对端的通话状态。
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 pub enum CallState {
-    /// Incoming call ringing.
+    /// 来电响铃。
     Ringing,
-    /// Call answered.
+    /// 通话已接听。
     Active,
-    /// Call ended.
+    /// 通话已结束。
     Ended,
-    /// Call missed.
+    /// 未接来电。
     Missed,
 }
 
-/// Interconnect errors.
+/// interconnect 错误。
 #[derive(Debug, Error)]
 pub enum InterconnectError {
-    /// The capability is disabled by the peer or locally.
+    /// 该能力被对端或本地禁用。
     #[error("capability disabled: {0}")]
     Disabled(&'static str),
-    /// The peer is not paired.
+    /// 对端未配对。
     #[error("peer not paired")]
     UnknownPeer,
-    /// Encoding failed.
+    /// 编码失败。
     #[error("encoding failed")]
     Encode,
 }
 
-/// One interconnect link to a paired peer.
+/// 一条通往已配对对端的 interconnect 链路。
 #[derive(Debug)]
 pub struct InterconnectLink {
     peer: DeviceId,
@@ -546,27 +546,27 @@ pub struct InterconnectLink {
 }
 
 impl InterconnectLink {
-    /// Create a link with the given settings.
+    /// 用给定设置创建链路。
     pub fn new(peer: DeviceId, settings: InterconnectSettings) -> Self {
         Self { peer, settings }
     }
 
-    /// The peer this link belongs to.
+    /// 此链路所属的对端。
     pub fn peer(&self) -> DeviceId {
         self.peer
     }
 
-    /// Current settings.
+    /// 当前设置。
     pub fn settings(&self) -> InterconnectSettings {
         self.settings
     }
 
-    /// Update settings (host policy may override later).
+    /// 更新设置（宿主策略之后可能覆盖）。
     pub fn set_settings(&mut self, settings: InterconnectSettings) {
         self.settings = settings;
     }
 
-    /// Check that the capability required by `event` is enabled.
+    /// 检查 `event` 所需的能力是否已启用。
     pub fn check(&self, event: &InterconnectEvent) -> Result<(), InterconnectError> {
         let ok = match event {
             InterconnectEvent::ClipboardText(_) => self.settings.clipboard,

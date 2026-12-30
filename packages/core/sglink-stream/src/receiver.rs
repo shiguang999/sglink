@@ -59,7 +59,7 @@ pub struct StreamReceiver {
 impl StreamReceiver {
     /// 创建接收端（初始化 OpenH264 解码器）。
     ///
-    /// # Errors
+    /// # 错误
     ///
     /// 解码器初始化失败时返回 [`StreamError::Media`]。
     pub fn new() -> Result<Self, StreamError> {
@@ -87,7 +87,7 @@ impl StreamReceiver {
     /// 返回 `Ok(None)` 表示对端关闭/连接结束。媒体帧会先经 `VideoDecoder` 解码；
     /// 若解码器返回 `Ok(None)`（例如只收到 SPS/PPS）则继续读下一条。
     ///
-    /// # Errors
+    /// # 错误
     ///
     /// flow 错误、帧解码错误、未知 codec、文本消息（协议只使用二进制帧）等。
     pub async fn next_message(
@@ -99,7 +99,7 @@ impl StreamReceiver {
 
     /// 同 [`StreamReceiver::next_message`]，但整个等待过程有 `timeout` 上限。
     ///
-    /// # Errors
+    /// # 错误
     ///
     /// 超时返回 [`StreamError::Timeout`]；其它同 [`StreamReceiver::next_message`]。
     pub async fn next_message_timeout(
@@ -115,7 +115,7 @@ impl StreamReceiver {
     ///
     /// 返回 `Ok(None)` 表示对端关闭。若缓存里已有视频帧则立即返回。
     ///
-    /// # Errors
+    /// # 错误
     ///
     /// 同 [`StreamReceiver::next_message`]。
     pub async fn recv_video(
@@ -127,7 +127,7 @@ impl StreamReceiver {
 
     /// 同 [`StreamReceiver::recv_video`]，但整个等待过程有 `timeout` 上限。
     ///
-    /// # Errors
+    /// # 错误
     ///
     /// 超时返回 [`StreamError::Timeout`]；其它同 [`StreamReceiver::next_message`]。
     pub async fn recv_video_timeout(
@@ -144,7 +144,7 @@ impl StreamReceiver {
     ///
     /// 返回 `Ok(None)` 表示对端关闭；若缓存里已有音频帧则立即返回。
     ///
-    /// # Errors
+    /// # 错误
     ///
     /// 同 [`StreamReceiver::next_message`]。
     pub async fn recv_audio(
@@ -156,7 +156,7 @@ impl StreamReceiver {
 
     /// 同 [`StreamReceiver::recv_audio`]，但整个等待过程有 `timeout` 上限。
     ///
-    /// # Errors
+    /// # 错误
     ///
     /// 超时返回 [`StreamError::Timeout`]；其它同 [`StreamReceiver::next_message`]。
     pub async fn recv_audio_timeout(
@@ -172,7 +172,7 @@ impl StreamReceiver {
     ///
     /// 返回 `Ok(None)` 表示对端关闭。
     ///
-    /// # Errors
+    /// # 错误
     ///
     /// 同 [`StreamReceiver::next_message`]。
     pub async fn recv_input(
@@ -184,7 +184,7 @@ impl StreamReceiver {
 
     /// 同 [`StreamReceiver::recv_input`]，但整个等待过程有 `timeout` 上限。
     ///
-    /// # Errors
+    /// # 错误
     ///
     /// 超时返回 [`StreamError::Timeout`]；其它同 [`StreamReceiver::next_message`]。
     pub async fn recv_input_timeout(

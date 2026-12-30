@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
-//! `sglink` command line: identity, invite tickets.
+//! `sglink` 命令行：身份、邀请票据。
 //!
-//! Usage:
+//! 用法：
 //!   sglink identity <seed-file>
 //!   sglink issue <seed-file> <peer-device-id-hex> <scope> <ttl-seconds> [label]
 //!   sglink verify <host-public-key-hex> <peer-device-id-hex> <ticket-cbor-file>

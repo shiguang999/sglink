@@ -1,32 +1,32 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
-//! `nginx_tls_e2e` — `FlowClient` against a **real nginx TLS-terminating
-//! reverse proxy** in front of the host `sglink-server`.
+//! `nginx_tls_e2e` — 让 `FlowClient` 经由 **真实 nginx TLS 终结反向代理**
+//! 访问宿主机的 `sglink-server`。
 //!
-//! Unlike `tests/tls_e2e.rs` (rcgen CA + tokio-rustls byte proxy) this drives
-//! the production topology: openssl CA/server cert → nginx `listen … ssl` →
-//! `location /ws|/relay|/api/|/health` with WebSocket `Upgrade` headers →
-//! plaintext `sglink-server` on 127.0.0.1:9585.
+//! 与 `tests/tls_e2e.rs`（rcgen CA + tokio-rustls 字节代理）不同，本示例走
+//! 生产拓扑：openssl 生成 CA/服务器证书 → nginx `listen … ssl` →
+//! `location /ws|/relay|/api/|/health` 并带 WebSocket `Upgrade` 头 →
+//! 127.0.0.1:9585 上的明文 `sglink-server`。
 //!
-//! What is exercised (all over TLS to nginx):
-//!   * `Endpoint::new("wss://127.0.0.1:<port>", "alice"|"bob")` — `/ws` signup;
-//!   * `FlowConfig` with L2/L4 disabled → `connect_peer` settles on L3
-//!     (`Level::TcpRelay`) — relay token from `POST https://…/api/relay-token`
-//!     via nginx, exchanged over wss `/ws`, then `wss://…/relay?token=…`;
-//!   * text + binary round trip both ways over the relayed flow;
-//!   * `GET https://…/health` through nginx;
-//!   * `POST https://…/api/turn-credentials` when `SGLINK_TURN_SECRET` is set
-//!     on the server;
-//!   * negative control (opt-in `--require-untrusted-reject`): with a different
-//!     or absent CA the TLS handshake must fail — verification is never skipped.
+//! 覆盖的内容（全部经由 TLS 到 nginx）：
+//!   * `Endpoint::new("wss://127.0.0.1:<port>", "alice"|"bob")` — `/ws` 注册；
+//!   * 禁用 L2/L4 的 `FlowConfig` → `connect_peer` 落到 L3
+//!     （`Level::TcpRelay`）—— 经 nginx 从 `POST https://…/api/relay-token`
+//!     取 relay token，经 wss `/ws` 交换，再连 `wss://…/relay?token=…`；
+//!   * 中继链路上文本 + 二进制双向往返；
+//!   * 经 nginx 访问 `GET https://…/health`；
+//!   * 服务端设置了 `SGLINK_TURN_SECRET` 时，
+//!     `POST https://…/api/turn-credentials` 也会被覆盖；
+//!   * 反向验证（需显式开启 `--require-untrusted-reject`）：使用其它 CA
+//!     或没有 CA 时 TLS 握手必须失败——证书校验永不跳过。
 //!
-//! Usage:
+//! 用法：
 //! ```text
 //! cargo run -p sglink-flow --example nginx_tls_e2e -- \
 //!     --endpoint wss://127.0.0.1:9443 --ca /tmp/sglink-nginx-tls/certs/ca.crt
 //! ```
 //!
-//! Exit code 0 prints `RESULT mode=NGINX-TLS ok=true …`; 1 on any failure; 2 on
-//! usage error.
+//! 退出码 0 会打印 `RESULT mode=NGINX-TLS ok=true …`；任何失败为 1；用法
+//! 错误为 2。
 
 use std::path::{Path, PathBuf};
 use std::time::Duration;
@@ -110,7 +110,7 @@ fn authority_of(endpoint: &str) -> Result<String, String> {
         .ok_or_else(|| format!("expected wss://host:port (no path), got {endpoint:?}"))
 }
 
-/// Minimal TLS HTTP/1.1 GET/POST over `sglink_link::tls::connect_stream`.
+/// 基于 `sglink_link::tls::connect_stream` 的最小 TLS HTTP/1.1 GET/POST 实现。
 async fn https_request(
     authority: &str,
     method: &str,
@@ -159,7 +159,7 @@ async fn https_request(
     let body = if lower.contains("transfer-encoding: chunked") {
         decode_chunked(rest).map_err(|e| format!("{path}: chunked decode: {e}"))?
     } else {
-        // Content-Length: take exactly that many bytes.
+        // Content-Length：精确读取这么多字节。
         let len = head.lines().find_map(|line| {
             let (name, value) = line.split_once(':')?;
             if name.eq_ignore_ascii_case("content-length") {
@@ -291,11 +291,11 @@ async fn run(args: &Args) -> Result<(), String> {
         args.ca.display()
     );
 
-    // Endpoint::new + with_config + connect → ws(s)://…/ws register.
-    // Both trust paths are exercised: the explicit FlowConfig::with_tls_extra_ca
-    // (alice) and SGLINK_TLS_EXTRA_CA exported by the run script (bob).
-    // When SGLINK_TLS_EXTRA_CA is exported, FlowConfig still carries the explicit
-    // CA path; the env-only raw SignalClient check below proves the env path too.
+    // Endpoint::new + with_config + connect → ws(s)://…/ws 注册。
+    // 两条信任路径都会验证：显式的 FlowConfig::with_tls_extra_ca（alice）
+    // 和由运行脚本导出的 SGLINK_TLS_EXTRA_CA（bob）。
+    // 导出 SGLINK_TLS_EXTRA_CA 时 FlowConfig 仍携带显式 CA 路径；
+    // 下面仅靠环境变量的原始 SignalClient 检查也会验证该路径。
     let env_ca = false;
     let mut alice = if env_ca {
         tokio::time::timeout(
@@ -346,7 +346,7 @@ async fn run(args: &Args) -> Result<(), String> {
     if !lookup.online {
         return Err("bob not online after register".to_owned());
     }
-    // Raw wss client (SignalClient::connect honors SGLINK_TLS_EXTRA_CA env).
+    // 原始 wss 客户端（SignalClient::connect 会读取 SGLINK_TLS_EXTRA_CA 环境变量）。
     let mut env_signal = tokio::time::timeout(
         args.timeout,
         sglink_link::SignalClient::connect(args.endpoint.clone()),
@@ -463,9 +463,9 @@ async fn run(args: &Args) -> Result<(), String> {
     }
     println!("[nginx-tls-e2e] binary both ways ok");
 
-    // Negative control (inside this binary, new process is not needed because
-    // an explicit wrong root overrides the env for the relay/token client):
-    // trusting only an unrelated self-signed cert must fail TLS.
+    // 反向验证（在本进程内即可，不需要新进程，因为显式的错误根证书
+    // 会覆盖中继/token 客户端读到的环境变量）：
+    // 只信任一个无关的自签名证书时，TLS 必须失败。
     let wrong = std::env::var_os("SGLINK_E2E_WRONG_CA").map(PathBuf::from);
     if let Some(wrong) = wrong {
         let wrong_relay = sglink_link::RelayClient::new(args.endpoint.clone())

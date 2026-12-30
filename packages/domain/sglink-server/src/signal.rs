@@ -1,16 +1,16 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
-//! 9585/TCP listener: WebSocket signaling (`GET /ws`), the self-hosted relay
-//! upgrade (`GET /relay?token=...`), relay token issuance
-//! (`POST /api/relay-token`), account/device/TURN APIs and `/health`.
+//! 9585/TCP 监听：WebSocket 信令（`GET /ws`）、自托管中继
+//! 升级（`GET /relay?token=...`）、中继 token 签发
+//! （`POST /api/relay-token`）、账号/设备/TURN API 以及 `/health`。
 //!
-//! Every `/api/*` response carries permissive CORS headers so the 9589 web
-//! client (same host, different port) can call the 9585 API from the browser;
-//! `OPTIONS` preflights under `/api/*` are answered with 204 before routing.
-//! WebSocket endpoints (`/ws`, `/relay`) are not CORS-protected and stay
-//! untouched.
+//! 每个 `/api/*` 响应都带有宽松的 CORS 头，使 9589 的 Web
+//! 客户端（同主机、不同端口）能在浏览器中调用 9585 API；
+//! `/api/*` 下的 `OPTIONS` 预检会在路由之前以 204 应答。
+//! WebSocket 端点（`/ws`、`/relay`）不受 CORS 保护，保持
+//! 原样。
 //!
-//! Signaling messages are JSON text frames (see `README.md` for the protocol
-//! table). The online-device directory lives in memory only.
+//! 信令消息是 JSON 文本帧（协议对照表见 `README.md`）。
+//! 在线设备目录只存在于内存中。
 
 use std::collections::HashMap;
 use std::sync::atomic::{AtomicU64, Ordering};
@@ -41,7 +41,7 @@ use crate::unix_secs;
 
 type DeviceConnections = HashMap<u64, mpsc::UnboundedSender<String>>;
 
-/// Build the router served on the 9585/TCP listener.
+/// 构建在 9585/TCP 监听上提供的路由。
 pub(crate) fn router(state: AppState) -> Router {
     Router::new()
         .route("/", get(root))
@@ -57,15 +57,15 @@ pub(crate) fn router(state: AppState) -> Router {
         .with_state(state)
 }
 
-/// CORS for `/api/*` only. The 9589 web client calls the 9585 API cross-origin
-/// (same host, different port); `Access-Control-Allow-Origin: *` is safe here
-/// because the API authenticates with an explicit `Authorization: Bearer`
-/// header, never with cookies/ambient credentials.
+/// 仅对 `/api/*` 启用 CORS。9589 的 Web 客户端跨源调用 9585 API
+/// （同主机、不同端口）；这里 `Access-Control-Allow-Origin: *` 是安全的，
+/// 因为 API 使用显式的 `Authorization: Bearer`
+/// 头认证，从不使用 Cookie/环境凭据。
 ///
-/// Preflights (`OPTIONS /api/...`) are answered with 204 and the allowed
-/// methods/headers. Note that axum's `Router::layer` wraps the whole router,
-/// so this runs before route matching and can short-circuit preflights even
-/// though no `OPTIONS` route is registered.
+/// 预检（`OPTIONS /api/...`）以 204 以及允许的
+/// 方法/头应答。注意 axum 的 `Router::layer` 包裹整个路由，
+/// 因此这会在路由匹配之前运行，即使没有注册 `OPTIONS` 路由，
+/// 也能先短路处理预检。
 async fn api_cors(request: Request, next: Next) -> Response {
     if !request.uri().path().starts_with("/api/") {
         return next.run(request).await;
@@ -120,11 +120,11 @@ async fn health(State(state): State<AppState>) -> Json<Value> {
 }
 
 // ---------------------------------------------------------------------------
-// Signaling: GET /ws
+// 信令：GET /ws
 // ---------------------------------------------------------------------------
 
-/// Online-device directory: `device_id` → the live connections registered as
-/// that device. A device is online while at least one connection is present.
+/// 在线设备目录：`device_id` → 注册为该设备的实时连接。
+/// 只要还存在至少一个连接，设备就处于在线状态。
 #[derive(Debug, Default)]
 pub(crate) struct SignalHub {
     devices: Mutex<HashMap<String, DeviceConnections>>,
@@ -136,7 +136,7 @@ impl SignalHub {
         self.next_conn_id.fetch_add(1, Ordering::Relaxed) + 1
     }
 
-    /// Register `device_id` for `conn_id`; returns the device's connection count.
+    /// 为 `conn_id` 注册 `device_id`；返回该设备的连接数。
     pub(crate) fn register(
         &self,
         device_id: &str,
@@ -149,7 +149,7 @@ impl SignalHub {
         connections.len()
     }
 
-    /// Remove one connection from a device; returns whether it was present.
+    /// 从设备移除一个连接；返回该连接此前是否存在。
     pub(crate) fn unregister(&self, device_id: &str, conn_id: u64) -> bool {
         let mut devices = self.lock();
         let Some(connections) = devices.get_mut(device_id) else {
@@ -162,7 +162,7 @@ impl SignalHub {
         removed
     }
 
-    /// Number of online connections for `device_id`, or `None` if offline.
+    /// `device_id` 的在线连接数，离线时为 `None`。
     pub(crate) fn lookup(&self, device_id: &str) -> Option<usize> {
         let devices = self.lock();
         devices
@@ -171,8 +171,8 @@ impl SignalHub {
             .filter(|count| *count > 0)
     }
 
-    /// Send `message` to every online connection of `device_id`; returns how
-    /// many connections accepted it (0 means the device is offline).
+    /// 向 `device_id` 的每个在线连接发送 `message`；返回
+    /// 成功接收的连接数（0 表示设备离线）。
     pub(crate) fn send_to(&self, device_id: &str, message: &str) -> usize {
         let devices = self.lock();
         let Some(connections) = devices.get(device_id) else {
@@ -191,13 +191,13 @@ impl SignalHub {
         self.lock().len()
     }
 
-    /// Total number of live `/ws` connections across all devices.
+    /// 所有设备的实时 `/ws` 连接总数。
     pub(crate) fn online_connections(&self) -> usize {
         self.lock().values().map(HashMap::len).sum()
     }
 
-    /// Per-device connection counts (device id → live connections), sorted by
-    /// device id so pages and tests are deterministic.
+    /// 每台设备的连接数（设备 id → 实时连接数），按设备 id
+    /// 排序，保证页面和测试结果确定。
     pub(crate) fn snapshot(&self) -> Vec<(String, usize)> {
         let mut entries: Vec<(String, usize)> = self
             .lock()
@@ -281,7 +281,7 @@ async fn signal_session(mut ws: WebSocket, state: AppState) {
                     Some(text) => {
                         if ws.send(Message::Text(text.into())).await.is_err() { break; }
                     }
-                    // The hub dropped our sender (should not happen while registered).
+                    // hub 丢弃了我们的发送端（注册期间不应发生）。
                     None => subscribed = false,
                 }
             }
@@ -293,8 +293,8 @@ async fn signal_session(mut ws: WebSocket, state: AppState) {
     }
 }
 
-/// Handle one client text frame and produce the single reply sent back to that
-/// client. Forwarded signals are pushed into target connections via `tx`/hub.
+/// 处理一帧客户端文本消息，并生成回送给该客户端的
+/// 单条应答。转发的信令通过 `tx`/hub 推送到目标连接。
 fn handle_text(
     text: &str,
     hub: &SignalHub,
@@ -353,8 +353,8 @@ fn handle_text(
             if let Err(reason) = api::validate_device_id(&device_id) {
                 return error_message("invalid_request", reason, Some("register")).to_string();
             }
-            // Manual risk rules: a restricted device cannot register until the
-            // rule is cleared or expires (see the admin console's risk page).
+            // 手动风控规则：被限制的设备在规则解除或过期之前
+            // 不能注册（见管理台的风控页面）。
             match store.device_is_restricted(&device_id, unix_secs()) {
                 Ok(true) => {
                     return error_message(
@@ -497,7 +497,7 @@ fn error_message(code: &str, message: &str, op: Option<&str>) -> Value {
 }
 
 // ---------------------------------------------------------------------------
-// Relay token issuance: POST /api/relay-token
+// 中继 token 签发：POST /api/relay-token
 // ---------------------------------------------------------------------------
 
 #[derive(Debug, Deserialize)]
@@ -543,7 +543,7 @@ async fn issue_relay_token(State(state): State<AppState>, body: Bytes) -> Respon
 }
 
 // ---------------------------------------------------------------------------
-// Relay pairing: GET /relay?token=...
+// 中继配对：GET /relay?token=...
 // ---------------------------------------------------------------------------
 
 #[derive(Debug, Deserialize)]
@@ -622,9 +622,9 @@ async fn relay_session(
             }
         }
         Ok(RelayClaim::Join(waiter)) => {
-            // Hand our socket to the waiting first client; it forwards between
-            // the two sockets. If the first client already gave up we get the
-            // socket back and report the timeout to this client as well.
+            // 把我们的 socket 交给等待中的第一个客户端；它会在两个 socket
+            // 之间转发。如果第一个客户端已经放弃，我们会拿回
+            // socket，并同样向这个客户端报告超时。
             if let Err(mut socket) = waiter.send(socket) {
                 close_with_error(
                     &mut socket,
@@ -652,8 +652,8 @@ fn relay_action(message: Message) -> RelayAction {
     }
 }
 
-/// Pipe frames between the two paired relay sockets until either side closes
-/// or errors; the other side then receives a Close frame and both are dropped.
+/// 在两个已配对的中继 socket 之间转发帧，直到任一侧关闭
+/// 或出错；此时另一侧会收到 Close 帧，两者都被丢弃。
 async fn forward_pair(mut first: WebSocket, mut second: WebSocket) {
     loop {
         tokio::select! {
@@ -693,9 +693,9 @@ async fn forward_pair(mut first: WebSocket, mut second: WebSocket) {
     }
 }
 
-/// Send one JSON error text frame, then a Close frame, then give the peer a
-/// brief moment to acknowledge the close (so the error text is not lost to a
-/// TCP reset when the socket is dropped).
+/// 发送一帧 JSON 错误文本，然后发送 Close 帧，再给对端
+/// 短暂时间确认关闭（以免错误文本在 socket 被丢弃时
+/// 因 TCP reset 而丢失）。
 async fn close_with_error(socket: &mut WebSocket, code: &str, message: &str) {
     let payload = error_message(code, message, None).to_string();
     let _ = socket.send(Message::Text(payload.into())).await;

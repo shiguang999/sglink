@@ -378,7 +378,7 @@ mod tests {
     }
 
     // -----------------------------------------------------------------------
-    // https:// TURN credentials with a self-signed CA (rcgen + tokio-rustls)
+    // HTTPS TURN 凭据：自签名 CA（rcgen + tokio-rustls）
     // -----------------------------------------------------------------------
 
     struct TestPki {
@@ -432,7 +432,7 @@ mod tests {
         }
     }
 
-    /// Start a one-shot HTTPS server that answers `POST /api/turn-credentials`.
+    /// 启动一次性 HTTPS 服务，应答 `POST /api/turn-credentials`。
     async fn serve_turn_credentials_once(server_config: rustls::ServerConfig) -> SocketAddr {
         let listener = tokio::net::TcpListener::bind("127.0.0.1:0")
             .await

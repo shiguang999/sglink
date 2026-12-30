@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: MPL-2.0
-//! Pairing primitives (protocol §9): the QR pairing URI, the pairing proof,
-//! and the numeric-comparison commitment and short authentication string.
+//! 配对原语（协议 §9）：配对的 QR URI、配对证明，
+//! 以及数字比较的承诺与短认证字符串。
 
 use std::net::SocketAddr;
 
@@ -13,15 +13,15 @@ use crate::DeviceId;
 
 type HmacSha256 = Hmac<Sha256>;
 
-/// Length of the one-time pairing secret in the QR code (128 bits).
+/// QR 码中一次性配对密钥的长度（128 位）。
 pub const SECRET_LEN: usize = 16;
-/// Length of the nonces used in the nearby (numeric comparison) flow.
+/// 邻近（数字比较）流程中使用的 nonce 长度。
 pub const NONCE_LEN: usize = 16;
 
 const PROOF_LABEL: &[u8] = b"sglink-pair-v0";
 const SAS_LABEL: &[u8] = b"sglink-sas-v0";
 
-/// Contents of the pairing QR code shown by the PC.
+/// PC 显示的配对 QR 码内容。
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct PairingUri {
     pub id: DeviceId,
@@ -114,8 +114,8 @@ fn proof_mac(secret: &[u8; SECRET_LEN], joining: &DeviceId, host: &DeviceId) -> 
     mac
 }
 
-/// Proof that the joining device (phone) scanned the host's (PC's) QR code:
-/// `HMAC-SHA256(S, "sglink-pair-v0" || joining_id || host_id)`.
+/// 加入设备（手机）扫描了宿主（PC）QR 码的证明：
+/// `HMAC-SHA256(S, "sglink-pair-v0" || joining_id || host_id)`。
 pub fn pair_proof(secret: &[u8; SECRET_LEN], joining: &DeviceId, host: &DeviceId) -> [u8; 32] {
     proof_mac(secret, joining, host)
         .finalize()
@@ -123,7 +123,7 @@ pub fn pair_proof(secret: &[u8; SECRET_LEN], joining: &DeviceId, host: &DeviceId
         .into()
 }
 
-/// Verifies a pairing proof in constant time.
+/// 以常量时间验证配对证明。
 pub fn verify_pair_proof(
     secret: &[u8; SECRET_LEN],
     joining: &DeviceId,
@@ -133,15 +133,15 @@ pub fn verify_pair_proof(
     proof_mac(secret, joining, host).verify_slice(proof).is_ok()
 }
 
-/// Commitment to the initiator's nonce: `SHA-256(nA)`.
+/// 对发起方 nonce 的承诺：`SHA-256(nA)`。
 pub fn commitment(n_a: &[u8]) -> [u8; 32] {
     Sha256::digest(n_a).into()
 }
 
-/// Checks a revealed nonce against its commitment.
+/// 检查公开的 nonce 是否与其承诺一致。
 pub fn verify_commitment(commitment_bytes: &[u8], n_a: &[u8]) -> bool {
     let expected = commitment(n_a);
-    // Not secret, but compare without early exit anyway.
+    // 不是秘密，但仍不做提前退出。
     commitment_bytes.len() == expected.len()
         && commitment_bytes
             .iter()
@@ -150,9 +150,9 @@ pub fn verify_commitment(commitment_bytes: &[u8], n_a: &[u8]) -> bool {
             == 0
 }
 
-/// The 6-digit short authentication string both screens show:
-/// `uint32(HMAC-SHA256(nA || nB, "sglink-sas-v0" || idA || idB)[0..4]) mod 1,000,000`,
-/// where A is the initiator and B the responder.
+/// 两块屏幕都显示的 6 位短认证字符串：
+/// `uint32(HMAC-SHA256(nA || nB, "sglink-sas-v0" || idA || idB)[0..4]) mod 1,000,000`，
+/// 其中 A 是发起方，B 是应答方。
 pub fn sas_code(n_a: &[u8], n_b: &[u8], id_a: &DeviceId, id_b: &DeviceId) -> String {
     let mut key = Vec::with_capacity(n_a.len() + n_b.len());
     key.extend_from_slice(n_a);
@@ -268,7 +268,7 @@ mod tests {
         assert_eq!(code.len(), 6);
         assert!(code.chars().all(|c| c.is_ascii_digit()));
         assert_eq!(code, sas_code(&n_a, &n_b, &id(1), &id(2)), "deterministic");
-        // A man in the middle presents a different identity on one side.
+        // 中间人在一侧呈现不同的身份。
         assert_ne!(code, sas_code(&n_a, &n_b, &id(1), &id(3)));
         assert_ne!(code, sas_code(&n_b, &n_a, &id(1), &id(2)));
     }

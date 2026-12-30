@@ -1,8 +1,8 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
-//! Fake phone peer for local discovery tests: broadcasts announcements and
-//! prints any PC announcement it hears.
+//! 用于本地发现测试的伪手机对端：广播公告，并打印它听到的
+//! 任何 PC 公告。
 //!
-//! Usage: discovery_peer [device-id-hex] [seconds]
+//! 用法：discovery_peer [device-id-hex] [seconds]
 
 use std::net::SocketAddr;
 use std::time::{Duration, Instant};
@@ -17,8 +17,8 @@ fn main() {
         .unwrap_or_else(|| "ffeeddccbbaa99887766554433221100".to_string());
     let seconds: u64 = args.get(2).and_then(|v| v.parse().ok()).unwrap_or(30);
 
-    // The PC side owns the discovery port; the phone side uses an ephemeral port
-    // and replies to whoever it hears (broadcast reaches both).
+    // 发现端口由 PC 侧占用；手机侧使用临时端口，
+    // 并回应它听到的任何对端（广播会同时到达两边）。
     let socket = DiscoverySocket::bind(0).expect("bind discovery socket");
     let target: SocketAddr = "255.255.255.255:1716".parse().unwrap();
     let announce =

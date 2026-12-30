@@ -1,19 +1,19 @@
 // SPDX-License-Identifier: MPL-2.0
-//! Wire compatibility checks: the envelope, framing and video packets read and
-//! write exactly the bytes older releases do.
+//! 线格式兼容性检查：信封、分帧与视频包读写出的字节，
+//! 与旧版本发出的完全一致。
 //!
-//! [`legacy`] is a frozen copy of the envelope as every release up to 0.1.6
-//! encodes and decodes it (the body held as a `ciborium::Value` tree). The
-//! checks here run the current code and that copy side by side:
+//! [`legacy`] 是信封至 0.1.6 为止每个版本所编码与解码形式的冻结副本
+//! （body 以 `ciborium::Value` 树保存）。这里的检查让当前代码
+//! 与那份副本并排运行：
 //!
-//! - every message type in this crate, built at random, encodes to the same
-//!   bytes both ways, and each side reads the other's output to the same value;
-//! - on valid, truncated, mutated and hostile input, both decoders accept the
-//!   same envelopes with the same contents and refuse the same ones;
-//! - frames and video packets round-trip at their size limits and are refused
-//!   one byte past them.
+//! - 本 crate 的每种消息类型随机构造后，两边都编码成同样的
+//!   字节，并且双方读取对方的输出得到相同的值；
+//! - 对合法、截断、变异以及恶意输入，两个解码器接受
+//!   相同的信封（内容一致），拒绝的也一致；
+//! - 帧与视频包在大小上限处可往返，超出
+//!   一个字节则被拒绝。
 //!
-//! It stays (test-only) for as long as older phones and PCs can connect.
+//! 只要旧手机和 PC 还能连接，它（仅测试用）就会保留。
 
 use std::{
     collections::BTreeSet,
@@ -41,8 +41,8 @@ use crate::{
     read_frame, read_frame_buf, read_video_packet, video_packet_header, write_frame,
 };
 
-/// The envelope exactly as releases up to 0.1.6 encode and decode it. Frozen:
-/// never change it to match new code; it is what older peers do.
+/// 信封恰为 0.1.6 及之前版本的编码与解码形式。已冻结：
+/// 绝不要为了匹配新代码而修改它；它代表旧对端的行为。
 mod legacy {
     use ciborium::Value;
     use serde::{Deserialize, Serialize, de::DeserializeOwned};
@@ -119,10 +119,10 @@ mod legacy {
     }
 }
 
-// ---- A seeded generator ----
+// ---- 带种子的生成器 ----
 
-/// xorshift64*: the same inputs on every run, so a failure names a case that
-/// reproduces.
+/// xorshift64*：每次运行的输入相同，因此失败会指向一个可复现的
+/// 用例。
 #[derive(Debug, Clone)]
 struct Rng(u64);
 
@@ -156,7 +156,7 @@ impl Rng {
         self.next_u64() as u8
     }
 
-    /// Mostly values at the CBOR length boundaries, sometimes anything up to `max`.
+    /// 多数是 CBOR 长度边界处的值，有时是直到 `max` 的任意值。
     fn unsigned(&mut self, max: u64) -> u64 {
         const EDGES: [u64; 11] = [
             0,
@@ -203,7 +203,7 @@ impl Rng {
         }
     }
 
-    /// Finite floats only: a NaN never equals itself, which would hide real mismatches.
+    /// 仅限有限浮点数：NaN 永不等于自身，会掩盖真正的差异。
     fn f32(&mut self) -> f32 {
         const EDGES: [f32; 10] = [
             0.0,
@@ -262,7 +262,7 @@ impl Rng {
         }
     }
 
-    /// Half of all byte strings are 32 bytes long: device IDs and nonces need it.
+    /// 所有字节串中有一半是 32 字节长：设备 ID 和 nonce 需要。
     fn bytes(&mut self) -> Vec<u8> {
         let len = if self.one_in(2) {
             32
@@ -273,20 +273,20 @@ impl Rng {
     }
 }
 
-// ---- Random values of any message type ----
+// ---- 任意消息类型的随机值 ----
 
 type GenError = de::value::Error;
 
-/// Builds a random value of a `Deserialize` type by answering serde's questions
-/// with random data. Every struct field, enum variant and option arm the type
-/// declares gets visited, so a new field or variant is covered without anyone
-/// writing a sample for it. Types that describe themselves on the wire
-/// (internally tagged and untagged enums) ask `deserialize_any`, which can't be
-/// answered blind: those have hand-written samples below.
+/// 通过用随机数据回答 serde 的提问，构造一个 `Deserialize` 类型的随机值。
+/// 类型声明的每个结构体字段、枚举变体和 option 分支都会被访问，
+/// 因此新增字段或变体无需任何人
+/// 编写样本就被覆盖。在线上自描述的类型
+/// （内部标记和未标记枚举）会调用 `deserialize_any`，它无法
+/// 盲答：这些类型在下面有手写样本。
 #[derive(Debug)]
 struct Arb<'r> {
     rng: &'r mut Rng,
-    /// Elements left for sequences and maps, so samples stay small.
+    /// 留给序列和 map 的剩余元素数，好让样本保持小巧。
     budget: usize,
 }
 
@@ -528,7 +528,7 @@ impl<'de> de::MapAccess<'de> for Entries<'_, '_> {
     }
 }
 
-/// Every field a struct declares, each with a random value.
+/// 结构体声明的每个字段，各配一个随机值。
 struct Fields<'a, 'r> {
     arb: &'a mut Arb<'r>,
     fields: &'static [&'static str],
@@ -627,15 +627,15 @@ fn generated<T: DeserializeOwned>(rng: &mut Rng) -> Result<Vec<T>, String> {
     }
 }
 
-// ---- Hand-written samples for self-describing types ----
+// ---- 自描述类型的手写样本 ----
 //
-// Each ends with an exhaustive match, so a new variant doesn't compile until it
-// has samples here.
+// 每个都以穷尽式 match 结尾，因此新增变体若没有
+// 对应样本就无法编译。
 
 fn mirror_inputs(rng: &mut Rng) -> Result<Vec<MirrorInput>, String> {
     let mut out = Vec::new();
     for _ in 0..3 {
-        // `pointer` 0 is left off the wire (#739); any other finger is written.
+        // `pointer` 0 不写入线路（#739）；其它手指会写入。
         out.push(MirrorInput::Touch {
             action: arb::<TouchAction>(rng)?,
             x: rng.f32(),
@@ -764,8 +764,8 @@ fn toggle_values(rng: &mut Rng) -> Result<Vec<PhoneToggleValue>, String> {
     Ok(out)
 }
 
-/// Calls with and without `quiet` (#1058): a phone from before it sends
-/// none, a newer one `true` or `false`, and both kinds of PC read either.
+/// 带与不带 `quiet` 的调用（#1058）：此前版本的手机都不发送
+/// 它，较新的发送 `true` 或 `false`，两种 PC 都能读取。
 fn call_states(rng: &mut Rng) -> Result<Vec<crate::messages::CallState>, String> {
     let mut out = generated::<crate::messages::CallState>(rng)?;
     for (i, call) in out.iter_mut().enumerate() {
@@ -789,12 +789,12 @@ fn toggle_sets(rng: &mut Rng) -> Result<Vec<PhoneToggleSet>, String> {
         .collect())
 }
 
-// ---- Every message type ----
+// ---- 所有消息类型 ----
 
-/// Builds samples of one type, checks them, and returns their bodies as an
-/// older peer encodes them.
+/// 构造某个类型的样本、检查它们，并返回旧对端所编码的
+/// body。
 type Check = fn(&mut Rng, &mut Vec<String>) -> Vec<Vec<u8>>;
-/// Decodes a body as one type through both decoders and compares.
+/// 通过两个解码器把 body 解码为某类型并比较。
 type Typed = fn(&legacy::Envelope, &Envelope) -> Result<(), String>;
 
 macro_rules! message_types {
@@ -820,9 +820,9 @@ macro_rules! message_types {
     (@samples $rng:ident $ty:ident, $samples:path) => { $samples($rng) };
 }
 
-/// Every type in this crate that goes on the wire. The
-/// `every_wire_type_in_the_crate_is_listed` test compares this list with the
-/// source, so a new type can't be left out.
+/// 本 crate 中所有上线传输的类型。
+/// `every_wire_type_in_the_crate_is_listed` 测试会把该列表与
+/// 源码比对，因此新类型不会被漏掉。
 fn registry() -> Vec<(&'static str, Check, Typed)> {
     use crate::{DeviceId, messages::*};
 
@@ -865,8 +865,8 @@ fn registry() -> Vec<(&'static str, Check, Typed)> {
     ]
 }
 
-/// Headers the same body is sent with: plain, as a request, as a reply, with
-/// ids at the CBOR length boundaries, and long or non-ASCII type names.
+/// 同一个 body 可搭配的头部：普通、作为请求、作为回复，以及
+/// 位于 CBOR 长度边界的 id，以及很长或非 ASCII 的类型名。
 const HEADERS: [(&str, Option<u64>, Option<u64>); 6] = [
     ("x", None, None),
     ("ping", Some(1), None),
@@ -982,7 +982,7 @@ fn expect_outcome(result: Result<(), ProtocolError>) -> String {
     }
 }
 
-/// Both decoders on the same bytes: the same envelope or both refusing it.
+/// 两个解码器处理相同字节：得到相同的信封，或都拒绝。
 fn decoders_agree(input: &[u8], typed: Option<Typed>) -> Result<(), String> {
     let (old, new) = match (
         legacy::Envelope::from_cbor(input),
@@ -1007,8 +1007,8 @@ fn decoders_agree(input: &[u8], typed: Option<Typed>) -> Result<(), String> {
             old.t, old.id, old.re, new.t, new.id, new.re
         ));
     }
-    // Written back out, both give the same bytes. This pins the body: whether
-    // there is one, and every value in it.
+    // 再写出去，两者给出相同字节。这固定了 body：是否存在，
+    // 以及其中的每个值。
     let (old_out, new_out) = (old.to_cbor(), new.to_cbor());
     if old_out != new_out {
         return Err(format!(
@@ -1055,9 +1055,9 @@ fn hex(bytes: &[u8]) -> String {
     out
 }
 
-// ---- Hostile CBOR ----
+// ---- 恶意 CBOR ----
 
-/// A CBOR head with the shortest argument, as every encoder we ship writes it.
+/// CBOR 头使用最短参数，正如我们发布的每个编码器所写。
 fn head(out: &mut Vec<u8>, major: u8, arg: u64) {
     let m = major << 5;
     match arg {
@@ -1078,8 +1078,8 @@ fn head(out: &mut Vec<u8>, major: u8, arg: u64) {
     }
 }
 
-/// A head that sometimes spends more bytes on its argument than it needs:
-/// legal CBOR that nothing we ship writes.
+/// 有时在参数上多花字节的头：合法 CBOR，
+/// 但我们发布的任何代码都不会写。
 fn any_head(rng: &mut Rng, out: &mut Vec<u8>, major: u8, arg: u64) {
     if !rng.one_in(5) {
         head(out, major, arg);
@@ -1148,8 +1148,8 @@ const BAD_UTF8: [&[u8]; 6] = [
     &[0xc0, 0xaf],
     &[0xf4, 0x90, 0x80, 0x80],
 ];
-/// false, true, null, undefined, unassigned simple values, two-byte simple
-/// values below and above 32, and reserved additional info.
+/// false、true、null、undefined、未分配的简单值、32 以下与以上的
+/// 两字节简单值，以及保留的附加信息。
 const SIMPLES: [&[u8]; 12] = [
     &[0xf4],
     &[0xf5],
@@ -1168,10 +1168,10 @@ const INTERESTING: [u8; 16] = [
     0x00, 0x17, 0x18, 0x1b, 0x1c, 0x1f, 0x40, 0x5f, 0x60, 0x7f, 0x9f, 0xbf, 0xc2, 0xf6, 0xf7, 0xff,
 ];
 
-/// Any CBOR item, well-formed or not: every major type, non-shortest heads,
-/// indefinite strings with bad chunks, invalid UTF-8, simple values, floats,
-/// stray breaks, reserved additional info, lengths far past the input, and
-/// tags (bignums included).
+/// 任意 CBOR 项，无论格式是否正确：每种 major 类型、非最短头、
+/// 带坏块的定长字符串、非法 UTF-8、简单值、浮点数、
+/// 游离的 break、保留的附加信息、远超输入的长度，
+/// 以及标签（包括 bignum）。
 fn hostile_item(rng: &mut Rng, out: &mut Vec<u8>, depth: usize) {
     let kinds = if depth >= 5 { 12 } else { 17 };
     match rng.below(kinds) {
@@ -1258,9 +1258,9 @@ fn hostile_item(rng: &mut Rng, out: &mut Vec<u8>, depth: usize) {
     }
 }
 
-/// An indefinite-length string: good chunks, a chunk of the other string type,
-/// a nested indefinite chunk, a character split across two chunks, maybe no
-/// closing break.
+/// 不定长字符串：正常分块、另一种字符串类型的分块、
+/// 嵌套的不定长分块、跨两个分块拆开的字符，可能没有
+/// 结束 break。
 fn chunked(rng: &mut Rng, out: &mut Vec<u8>, major: u8) {
     out.push((major << 5) | 31);
     for _ in 0..rng.below(4) {
@@ -1306,8 +1306,8 @@ fn hostile_tag(rng: &mut Rng, out: &mut Vec<u8>, depth: usize) {
     let tag = rng.pick(&[0u64, 1, 2, 3, 24, 32, 55_799, 4_294_967_296]);
     any_head(rng, out, 6, tag);
     if (tag == 2 || tag == 3) && !rng.one_in(4) {
-        // A bignum: a byte string, maybe longer than the 16 bytes a u128 holds,
-        // maybe chunked, often with leading zeros.
+        // bignum：字节串，可能比 u128 能容纳的 16 字节更长，
+        // 可能分块，通常带前导零。
         if rng.one_in(4) {
             chunked(rng, out, 2);
         } else {
@@ -1322,8 +1322,8 @@ fn hostile_tag(rng: &mut Rng, out: &mut Vec<u8>, depth: usize) {
     }
 }
 
-/// `levels` containers inside each other (arrays, maps, tags, indefinite
-/// arrays) around one integer: for the recursion limit.
+/// 每层容器内部再套 `levels` 个容器（数组、map、标签、不定长
+/// 数组），包围一个整数：用于递归深度限制。
 fn nested(out: &mut Vec<u8>, levels: usize, mut kind: impl FnMut(usize) -> usize) {
     let mut breaks = 0usize;
     for level in 0..levels {
@@ -1399,9 +1399,9 @@ fn envelope_body(rng: &mut Rng, out: &mut Vec<u8>, bodies: &[Vec<u8>]) {
     }
 }
 
-/// Something shaped like an envelope, with hostile parts: tags in front, the
-/// wrong map length, missing breaks, odd forms of `t`/`id`/`re`/`b`, unknown
-/// and duplicate keys, trailing bytes.
+/// 形似信封且含恶意部分：前置标签、
+/// map 长度错误、缺少 break、`t`/`id`/`re`/`b` 的怪异形式、
+/// 未知与重复的键、尾随字节。
 fn hostile_envelope(rng: &mut Rng, bodies: &[Vec<u8>]) -> Vec<u8> {
     let mut out = Vec::new();
     match rng.below(24) {
@@ -1501,8 +1501,8 @@ fn cat(parts: &[&[u8]]) -> Vec<u8> {
     parts.concat()
 }
 
-/// Inputs picked by hand: every way an envelope can be odd that the decoders
-/// might treat differently.
+/// 手工挑选的输入：信封可能出现的、两个解码器
+/// 处理不一致的每种怪异情况。
 fn fixed_cases() -> Vec<Vec<u8>> {
     const T_X: &[u8] = &[0x61, b't', 0x61, b'x'];
     let ff8: &[u8] = &[0xff; 8];
@@ -1513,7 +1513,7 @@ fn fixed_cases() -> Vec<Vec<u8>> {
         vec![0x00],
         vec![0xf6],
         vec![0xff, 0x00, 0x13],
-        // `t` in forms no encoder of ours writes.
+        // 我们任何编码器都不会写出的 `t` 形式。
         vec![0xa1, 0x61, b't', 0x60],
         vec![
             0xa1, 0x61, b't', 0x7f, 0x62, b'p', b'i', 0x62, b'n', b'g', 0xff,
@@ -1527,7 +1527,7 @@ fn fixed_cases() -> Vec<Vec<u8>> {
         vec![0xa1, 0x61, b't', 0x62, 0xc3, 0x28],
         vec![0xa1, 0x61, b't', 0xf6],
         vec![0xa1, 0x61, b't', 0xff],
-        // Keys: a byte string, an integer, a tag, an indefinite string, invalid UTF-8, null.
+        // 键：字节串、整数、标签、不定长字符串、非法 UTF-8、null。
         vec![0xa1, 0x41, b't', 0x64, b'p', b'i', b'n', b'g'],
         vec![0xa2, 0x61, b't', 0x61, b'x', 0x00, 0x00],
         vec![0xa1, 0xd8, 0x20, 0x61, b't', 0x61, b'x'],
@@ -1535,7 +1535,7 @@ fn fixed_cases() -> Vec<Vec<u8>> {
         vec![0xa2, 0x61, b't', 0x61, b'x', 0x61, 0xff, 0x00],
         vec![0xa2, 0x61, b't', 0x61, b'x', 0xf6, 0x00],
         vec![0xa2, 0x61, b't', 0x61, b'x', 0x42, b'i', b'd', 0x05],
-        // Duplicates.
+        // 重复键。
         cat(&[&[0xa2], T_X, &[0x61, b't', 0x61, b'y']]),
         cat(&[
             &[0xa3],
@@ -1548,22 +1548,22 @@ fn fixed_cases() -> Vec<Vec<u8>> {
             &[0x62, b'r', b'e', 0x01, 0x62, b'r', b'e', 0x01],
         ]),
         cat(&[&[0xa3], T_X, &[0x61, b'b', 0xf6, 0x61, b'b', 0xa0]]),
-        // Map lengths and breaks.
+        // map 长度与 break。
         cat(&[&[0xbf], T_X]),
         cat(&[&[0xbf], T_X, &[0xff]]),
         cat(&[&[0xa2], T_X]),
         cat(&[&[0xa1], T_X, &[0xff]]),
         cat(&[&[0xbb], ff8, T_X]),
-        // Tags in front of the envelope.
+        // 信封前面的标签。
         cat(&[&[0xd9, 0xd9, 0xf7, 0xa1], T_X]),
         cat(&[&[0xc2, 0xa1], T_X]),
-        // Trailing bytes.
+        // 尾随字节。
         cat(&[&[0xa1], T_X, &[0x00]]),
         cat(&[&[0xa1], T_X, &[0xff]]),
         cat(&[&[0xa1], T_X, &[0xa1], T_X]),
-        // A long `t`.
+        // 很长的 `t`。
         cat(&[&[0xa1, 0x61, b't', 0x79, 0x13, 0x88], &[b'a'; 5000]]),
-        // Crafted lengths near u32::MAX and u64::MAX.
+        // 精心构造的 u32::MAX 与 u64::MAX 附近的长度。
         vec![0xa1, 0x7b, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff],
         vec![0xa1, 0x7a, 0xff, 0xff, 0xff, 0xff],
         vec![
@@ -1573,7 +1573,7 @@ fn fixed_cases() -> Vec<Vec<u8>> {
             0xa1, 0x61, b't', 0x7b, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff,
         ],
     ];
-    // `id` and `re` in every odd form.
+    // 每种怪异形式的 `id` 与 `re`。
     let numbers: [&[u8]; 18] = [
         &[0xf7],
         &[0xf6],
@@ -1600,7 +1600,7 @@ fn fixed_cases() -> Vec<Vec<u8>> {
         cases.push(cat(&[&[0xa2], T_X, &[0x62, b'i', b'd'], number]));
         cases.push(cat(&[&[0xa2], T_X, &[0x62, b'r', b'e'], number]));
     }
-    // Bodies in every odd form.
+    // 每种怪异形式的 body。
     let mut bodies: Vec<Vec<u8>> = vec![
         vec![0xf7],
         vec![0xf6],
@@ -1627,7 +1627,7 @@ fn fixed_cases() -> Vec<Vec<u8>> {
         cat(&[&[0xc2, 0x51], &[0x01; 17]]),
         cat(&[&[0xc2, 0x51, 0x00], &[0x01; 16]]),
         vec![0xc2, 0x7f, 0xff],
-        // Bodies a typed decode reads: an odd field name, a duplicate field, a byte-string key.
+        // 带类型解码时读的 body：怪异字段名、重复字段、字节串键。
         vec![0xa1, 0x62, b't', b's', 0x05],
         vec![0xa1, 0x7f, 0x62, b't', b's', 0xff, 0x05],
         vec![0xa1, 0x42, b't', b's', 0x05],
@@ -1641,7 +1641,7 @@ fn fixed_cases() -> Vec<Vec<u8>> {
             &[b'k'; 5000],
             &[0x01, 0x62, b't', b's', 0x05],
         ]),
-        // An error body with odd forms of its code.
+        // error body，带各种怪异形式的 code。
         vec![
             0xa1, 0x64, b'c', b'o', b'd', b'e', 0x66, b'D', b'E', b'N', b'I', b'E', b'D',
         ],
@@ -1652,7 +1652,7 @@ fn fixed_cases() -> Vec<Vec<u8>> {
             0xa2, 0x64, b'c', b'o', b'd', b'e', 0x61, b'X', 0x63, b'm', b's', b'g', 0xf7,
         ],
     ];
-    // The recursion limit, from both sides, with every kind of container.
+    // 递归深度限制，两侧都用每种容器验证。
     for levels in [126usize, 127, 128, 129, 254, 255, 256, 257] {
         for kind in 0..5usize {
             let mut body = Vec::new();
@@ -1674,7 +1674,7 @@ fn fixed_cases() -> Vec<Vec<u8>> {
         ]));
         cases.push(cat(&[&[0xa2], T_X, &[0x61, b'z'], body]));
     }
-    // Tags in front of the envelope, past the recursion limit.
+    // 信封前面的标签，越过递归深度限制。
     let mut tagged = Vec::new();
     for _ in 0..300 {
         tagged.extend_from_slice(&[0xd8, 0x2a]);
@@ -1683,10 +1683,10 @@ fn fixed_cases() -> Vec<Vec<u8>> {
     cases
 }
 
-// ---- Readers that deliver data in pieces ----
+// ---- 分片交付数据的读取器 ----
 
-/// Hands out at most `step` bytes per read, the way a QUIC stream delivers
-/// data in pieces.
+/// 每次读取最多交出 `step` 字节，模拟 QUIC 流
+/// 分片交付数据。
 struct Trickle<'a> {
     data: &'a [u8],
     step: usize,
@@ -1707,8 +1707,8 @@ impl AsyncRead for Trickle<'_> {
     }
 }
 
-/// Where to cut a stream of `len` bytes short: nothing, inside the prefix or
-/// header, the middle, one byte short.
+/// 把 `len` 字节的流裁短的位置：不裁、在前缀或
+/// 头部内、中间、只差一字节。
 fn cut_points(len: usize, header: usize) -> Vec<usize> {
     let mut cuts: Vec<usize> = (0..=header)
         .chain([header + 1, len / 2, len.saturating_sub(1)])
@@ -1746,8 +1746,8 @@ fn leb128(mut len: usize) -> Vec<u8> {
     }
 }
 
-/// Finds the names of all types with a derived or hand-written `Serialize` in
-/// one source file, leaving out its test module.
+/// 找一个源文件中所有带派生或手写 `Serialize` 的类型名，
+/// 排除它的测试模块。
 fn serializable_types(src: &str) -> Vec<String> {
     let src = src.replace("\r\n", "\n");
     let src = src
@@ -1821,7 +1821,7 @@ fn rust_sources(dir: &Path, out: &mut Vec<std::path::PathBuf>) {
     }
 }
 
-// ---- The checks ----
+// ---- 检查项 ----
 
 #[test]
 fn every_wire_type_in_the_crate_is_listed() {
@@ -1836,8 +1836,8 @@ fn every_wire_type_in_the_crate_is_listed() {
             .file_name()
             .and_then(|n| n.to_str())
             .unwrap_or_default();
-        // The envelope is the container every type travels in, and this file
-        // only holds test types.
+        // 信封是所有类型共同承载的容器，而本文件
+        // 只放测试类型。
         if file == "envelope.rs" || file == "wire_compat.rs" {
             continue;
         }
@@ -1978,8 +1978,8 @@ fn old_and_new_decoders_agree_on_hostile_input() {
         check(case.as_slice(), None, format!("fixed case {i}"));
     }
 
-    // Real bodies of every message type, as an older peer sends them, under
-    // varied headers, then cut short and mutated.
+    // 每种消息类型的真实 body（如旧对端发送的那样），配上
+    // 各种头部，然后裁短并变异。
     let mut rng = Rng::new(0xD1FF_E2E2_7155_0001);
     let mut unused = Vec::new();
     let mut all_bodies = Vec::new();
@@ -2013,7 +2013,7 @@ fn old_and_new_decoders_agree_on_hostile_input() {
         all_bodies.extend(bodies);
     }
 
-    // Envelopes built to be odd.
+    // 构造为怪异的信封。
     for i in 0..12_000 {
         let mut env = hostile_envelope(&mut rng, &all_bodies);
         check(env.as_slice(), None, format!("hostile envelope {i}"));
@@ -2025,7 +2025,7 @@ fn old_and_new_decoders_agree_on_hostile_input() {
         );
     }
 
-    // Noise.
+    // 噪声。
     for i in 0..4_000 {
         let len = rng.below(64);
         let noise: Vec<u8> = (0..len).map(|_| rng.byte()).collect();
@@ -2091,7 +2091,7 @@ async fn frames_round_trip_at_the_size_limits() {
             );
         }
 
-        // Cut short anywhere: an error, never a frame. Only an empty stream is a clean end.
+        // 任意位置裁短：总是错误，绝不会是帧。只有空流才是干净结束。
         for cut in cut_points(framed.len(), prefix) {
             let got = read_frame(&mut Trickle {
                 data: &framed[..cut],
@@ -2109,7 +2109,7 @@ async fn frames_round_trip_at_the_size_limits() {
         }
     }
 
-    // One byte past the limit is refused by every writer and reader.
+    // 超过上限一个字节会被每个写入器和读取器拒绝。
     let over = vec![0u8; MAX_FRAME_LEN + 1];
     assert!(matches!(
         encode_frame(&over),
@@ -2138,7 +2138,7 @@ async fn frames_round_trip_at_the_size_limits() {
         matches!(got, Err(ProtocolError::FrameTooLarge(len)) if len == MAX_FRAME_LEN + 1),
         "{got:?}"
     );
-    // The widest prefix (4 bytes, 2^28 - 1) announces too much; a fifth prefix byte is malformed.
+    // 最宽前缀（4 字节，2^28 - 1）宣告得太多；第五个前缀字节是非法格式。
     let widest = [0xff, 0xff, 0xff, 0x7f];
     assert!(matches!(
         decode_frame(&widest),
@@ -2180,8 +2180,8 @@ async fn buffered_frames_match_read_frame_at_the_size_limits() {
     for payload in &payloads {
         stream.extend_from_slice(&encode_frame(payload).unwrap());
     }
-    // Buffers smaller than a prefix, and the sizes the session and streams use,
-    // over a stream that delivers 1,000 bytes or everything at a time.
+    // 小于前缀的缓冲区，以及会话与流使用的尺寸，
+    // 在一个每次交付 1,000 字节或一次交付全部的流上测试。
     for cap in [1usize, 2, 7, 16 * 1024, 64 * 1024] {
         for step in [1000usize, usize::MAX] {
             let mut reader = tokio::io::BufReader::with_capacity(
@@ -2210,7 +2210,7 @@ async fn buffered_frames_match_read_frame_at_the_size_limits() {
         }
     }
 
-    // Whatever read_frame refuses, read_frame_buf refuses the same way.
+    // read_frame 拒绝的，read_frame_buf 用同样的方式拒绝。
     let mut cases = vec![
         leb128(MAX_FRAME_LEN + 1),
         vec![0xff, 0xff, 0xff, 0x7f],
@@ -2261,7 +2261,7 @@ async fn buffered_frames_match_read_frame_at_the_size_limits() {
 #[tokio::test]
 async fn video_packets_round_trip_at_the_size_limits() {
     let header = video_packet_header(PacketKind::Frame, 0, 0).unwrap().len();
-    // The length field counts the kind and time, not itself.
+    // 长度字段只计 kind 与 time，不含自身。
     let counted = header - 4;
     let max_data = MAX_VIDEO_PACKET - counted;
     for (n, &len) in [0usize, 1, 4096, 65_535, 65_536, 65_537, 1 << 20, max_data]
@@ -2317,7 +2317,7 @@ async fn video_packets_round_trip_at_the_size_limits() {
         }
     }
 
-    // One byte past the limit, and lengths too short for the kind and time.
+    // 超过上限一个字节，以及比 kind 与 time 还短的长度。
     assert!(matches!(
         video_packet_header(PacketKind::Frame, 0, max_data + 1),
         Err(ProtocolError::FrameTooLarge(_))
@@ -2337,7 +2337,7 @@ async fn video_packets_round_trip_at_the_size_limits() {
             "length {bad}: {got:?}"
         );
     }
-    // An unknown kind.
+    // 未知的 kind。
     let mut bytes = video_packet_header(PacketKind::Frame, 0, 1)
         .unwrap()
         .to_vec();

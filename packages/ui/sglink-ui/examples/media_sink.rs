@@ -97,7 +97,7 @@ fn write_png(path: &str, rgba: &[u8], width: u32, height: u32) -> std::io::Resul
     let h = height as usize;
     let mut raw = Vec::with_capacity(h * (w * 3 + 1));
     for row in 0..h {
-        raw.push(0); // filter: none
+        raw.push(0); // 滤镜：无
         for col in 0..w {
             let index = (row * w + col) * 4;
             raw.push(rgba[index]);

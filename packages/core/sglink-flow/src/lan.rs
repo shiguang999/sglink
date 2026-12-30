@@ -294,8 +294,8 @@ fn collect_unix_ipv4_addresses() -> Vec<Ipv4Addr> {
     use std::ptr;
 
     let mut head: *mut libc::ifaddrs = ptr::null_mut();
-    // SAFETY: `getifaddrs` writes a linked-list head into `head` on success. On failure it
-    // leaves `head` unspecified, so it is only read when the return value is 0.
+    // SAFETY: `getifaddrs` 成功时会把链表头写入 `head`；失败时 `head`
+    // 未定义，因此只在返回值为 0 时读取。
     if unsafe { libc::getifaddrs(&mut head) } != 0 || head.is_null() {
         return Vec::new();
     }
@@ -303,18 +303,18 @@ fn collect_unix_ipv4_addresses() -> Vec<Ipv4Addr> {
     let mut addresses = Vec::new();
     let mut current = head;
     while !current.is_null() {
-        // SAFETY: `current` is a node of the list returned by `getifaddrs`, valid until
-        // `freeifaddrs`; `ifa_next` is either null or another such node.
+        // SAFETY: `current` 是 `getifaddrs` 返回链表中的节点，在调用
+        // `freeifaddrs` 前一直有效；`ifa_next` 要么为 null，要么也是这样的节点。
         let interface = unsafe { &*current };
         let flags = interface.ifa_flags as u32;
         let is_up = flags & (libc::IFF_UP as u32) != 0;
         let is_loopback = flags & (libc::IFF_LOOPBACK as u32) != 0;
-        // SAFETY: `ifa_addr` is null or points to a valid `sockaddr` for this entry.
+        // SAFETY: `ifa_addr` 为 null，或指向本条目有效的 `sockaddr`。
         if is_up && !is_loopback && !interface.ifa_addr.is_null() {
-            // SAFETY: non-null `ifa_addr` points to a valid `sockaddr`.
+            // SAFETY: 非空的 `ifa_addr` 指向有效的 `sockaddr`。
             let address = unsafe { &*interface.ifa_addr };
             if i32::from(address.sa_family) == libc::AF_INET {
-                // SAFETY: the family is `AF_INET`, so the pointer is a `sockaddr_in`.
+                // SAFETY: 地址族为 `AF_INET`，因此该指针是 `sockaddr_in`。
                 let socket_address = unsafe { &*(interface.ifa_addr as *const libc::sockaddr_in) };
                 let octets = socket_address.sin_addr.s_addr.to_ne_bytes();
                 addresses.push(Ipv4Addr::new(octets[0], octets[1], octets[2], octets[3]));
@@ -322,7 +322,7 @@ fn collect_unix_ipv4_addresses() -> Vec<Ipv4Addr> {
         }
         current = interface.ifa_next;
     }
-    // SAFETY: `head` is the list returned by a successful `getifaddrs` call.
+    // SAFETY: `head` 是成功调用 `getifaddrs` 返回的链表。
     unsafe { libc::freeifaddrs(head) };
     addresses
 }

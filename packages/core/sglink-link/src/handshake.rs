@@ -1,13 +1,13 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
-//! Optional connection-code handshake over a paired relay connection.
+//! 在已配对的中继连接上进行可选的连接码握手。
 //!
-//! The L3 relay is a byte pipe: after pairing, the peers can speak whatever
-//! protocol they like. These helpers run the same `Hello` → `AuthChallenge` →
-//! `AuthResponse` exchange that `sglink-interconnect`'s
-//! `Link::handshake_with_code` / `Link::handshake_responder_with_code` run over
-//! a synchronous stream, but as [`LinkMessage`] frames over the async relay
-//! connection. On success the returned [`Link`] carries the peer's hello; the
-//! connection is then ready for `Media` / `Input` / `Chat` messages.
+//! L3 中继是一条字节管道：配对之后，双方可以任意通信。
+//! 这些辅助函数运行与 `sglink-interconnect` 的
+//! `Link::handshake_with_code` / `Link::handshake_responder_with_code`
+//! 相同的 `Hello` → `AuthChallenge` → `AuthResponse` 交换——只是
+//! 它在同步流上运行，这里则是通过异步中继连接传递的 [`LinkMessage`] 帧。
+//! 成功时返回的 [`Link`] 携带对端的 hello；此后连接
+//! 就可以收发 `Media` / `Input` / `Chat` 消息了。
 
 use sglink_identity::{ClientAuthState, ServerAuthState};
 use sglink_interconnect::InterconnectHello;
@@ -17,22 +17,22 @@ use crate::error::LinkError;
 use crate::relay::RelayConnection;
 
 impl RelayConnection {
-    /// Initiator side of the connection-code-authenticated handshake.
+    /// 连接码认证握手的发起方一侧。
     ///
-    /// Sends our `Hello`, reads the peer's `Hello`, waits for the responder's
-    /// `AuthChallenge`, checks that it binds these two device ids and
-    /// [`AUTH_CONTEXT`] and proves knowledge of `connection_code`, then sends
-    /// our `AuthResponse`.
+    /// 发送我们的 `Hello`，读取对端的 `Hello`，等待应答方的
+    /// `AuthChallenge`，检查它绑定了这两个设备 ID 与
+    /// [`AUTH_CONTEXT`] 并证明知道 `connection_code`，然后发送
+    /// 我们的 `AuthResponse`。
     ///
-    /// A wrong code fails with [`LinkError::Auth`] (specifically
-    /// `AuthError::InvalidChallengeProof`) before any response is sent.
+    /// 连接码错误时会以 [`LinkError::Auth`] 失败（具体为
+    /// `AuthError::InvalidChallengeProof`），此时尚未发送任何响应。
     ///
-    /// # Errors
+    /// # 错误
     ///
-    /// [`LinkError::Protocol`] for an unexpected message order or a version
-    /// mismatch, [`LinkError::Auth`] when the code is invalid or the responder
-    /// cannot prove it knows the code, plus the transport errors of
-    /// [`RelayConnection::send_message`] / [`RelayConnection::recv_message`].
+    /// 消息顺序意外或版本不匹配时为 [`LinkError::Protocol`]；
+    /// 连接码无效、或应答方无法证明知道连接码时为
+    /// [`LinkError::Auth`]；此外还有
+    /// [`RelayConnection::send_message`] / [`RelayConnection::recv_message`] 的传输错误。
     pub async fn handshake_initiator_with_code(
         &mut self,
         local_hello: &InterconnectHello,
@@ -65,18 +65,18 @@ impl RelayConnection {
         })
     }
 
-    /// Responder side of the connection-code-authenticated handshake.
+    /// 连接码认证握手的应答方一侧。
     ///
-    /// Reads the initiator's `Hello`, sends ours, issues a fresh single-use
-    /// `AuthChallenge` bound to both hello device ids and [`AUTH_CONTEXT`],
-    /// then verifies the initiator's `AuthResponse` in constant time.
+    /// 读取发起方的 `Hello`，发送我们的 `Hello`，签发一个绑定双方 hello
+    /// 设备 ID 与 [`AUTH_CONTEXT`] 的新的一次性 `AuthChallenge`，
+    /// 然后以常量时间校验发起方的 `AuthResponse`。
     ///
-    /// # Errors
+    /// # 错误
     ///
-    /// [`LinkError::Protocol`] for an unexpected message order or a version
-    /// mismatch, [`LinkError::Auth`] for an invalid code or a bad / replayed
-    /// response, plus the transport errors of
-    /// [`RelayConnection::send_message`] / [`RelayConnection::recv_message`].
+    /// 消息顺序意外或版本不匹配时为 [`LinkError::Protocol`]；
+    /// 连接码无效或响应有问题/重放时为
+    /// [`LinkError::Auth`]；此外还有
+    /// [`RelayConnection::send_message`] / [`RelayConnection::recv_message`] 的传输错误。
     pub async fn handshake_responder_with_code(
         &mut self,
         local_hello: &InterconnectHello,
@@ -110,7 +110,7 @@ impl RelayConnection {
         })
     }
 
-    /// Read and validate the peer's `Hello` frame.
+    /// 读取并校验对端的 `Hello` 帧。
     async fn read_hello(&mut self) -> Result<InterconnectHello, LinkError> {
         match self.recv_message().await? {
             Some(LinkMessage::Hello(hello)) => {
