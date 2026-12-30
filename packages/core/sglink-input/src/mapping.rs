@@ -127,6 +127,63 @@ pub mod android {
 /// 不映射的典型 keycode：`POWER(26)`（避免误关机）、`MENU(82)`、`SEARCH(84)`、
 /// `MEDIA_STOP(86)`、`MEDIA_REWIND(89)`、`MEDIA_FAST_FORWARD(90)`、字母/数字键
 /// （文本走 `InputEvent::Text`；若需快捷键可由 controller 直接发 `DesktopInput::Key`）。
+/// 把桌面键盘的 **DOM 风格键名**（`KeyA`、`Digit1`、`Enter`、`ArrowUp`、`ControlLeft`…）映射为 [`NamedKey`]。
+///
+/// 用于控制端（桌面/Web）发来的 `InputEvent::KeyName`：被控端不需要知道对方的键码表，只认这套名字。
+/// 未知键名返回 `None`（调用方忽略该事件）。
+pub fn named_key_from_name(name: &str) -> Option<NamedKey> {
+    let key = match name {
+        "Enter" | "NumpadEnter" => NamedKey::Enter,
+        "Escape" => NamedKey::Esc,
+        "Tab" => NamedKey::Tab,
+        "Backspace" => NamedKey::Backspace,
+        "Delete" => NamedKey::Delete,
+        "Space" => NamedKey::Space,
+        "ArrowUp" => NamedKey::ArrowUp,
+        "ArrowDown" => NamedKey::ArrowDown,
+        "ArrowLeft" => NamedKey::ArrowLeft,
+        "ArrowRight" => NamedKey::ArrowRight,
+        "Home" => NamedKey::Home,
+        "End" => NamedKey::End,
+        "PageUp" => NamedKey::PageUp,
+        "PageDown" => NamedKey::PageDown,
+        "ControlLeft" | "ControlRight" => NamedKey::Ctrl,
+        "ShiftLeft" | "ShiftRight" => NamedKey::Shift,
+        "AltLeft" | "AltRight" => NamedKey::Alt,
+        "MetaLeft" | "MetaRight" => NamedKey::Meta,
+        "Minus" => NamedKey::Char('-'),
+        "Equal" => NamedKey::Char('='),
+        "BracketLeft" => NamedKey::Char('['),
+        "BracketRight" => NamedKey::Char(']'),
+        "Backslash" => NamedKey::Char('\\'),
+        "Semicolon" => NamedKey::Char(';'),
+        "Quote" => NamedKey::Char('\''),
+        "Backquote" => NamedKey::Char('`'),
+        "Comma" => NamedKey::Char(','),
+        "Period" => NamedKey::Char('.'),
+        "Slash" => NamedKey::Char('/'),
+        other => {
+            if let Some(rest) = other.strip_prefix("Key") {
+                let mut chars = rest.chars();
+                let ch = chars.next()?;
+                if chars.next().is_some() || !ch.is_ascii_alphabetic() {
+                    return None;
+                }
+                NamedKey::Char(ch.to_ascii_lowercase())
+            } else {
+                let rest = other.strip_prefix("Digit")?;
+                let mut chars = rest.chars();
+                let ch = chars.next()?;
+                if chars.next().is_some() || !ch.is_ascii_digit() {
+                    return None;
+                }
+                NamedKey::Char(ch)
+            }
+        }
+    };
+    Some(key)
+}
+
 pub fn android_keycode_to_named_key(code: u32) -> Option<NamedKey> {
     use android as k;
     let key = match code {
@@ -265,6 +322,19 @@ pub fn map_interconnect_event(
                 down: *down,
             }]
         }
+        InputEvent::Wheel { delta_x, delta_y } => {
+            if *delta_x == 0 && *delta_y == 0 {
+                return Vec::new();
+            }
+            vec![DesktopInput::Wheel {
+                delta_x: *delta_x,
+                delta_y: *delta_y,
+            }]
+        }
+        InputEvent::KeyName { name, down } => match named_key_from_name(name) {
+            Some(key) => vec![DesktopInput::Key { key, down: *down }],
+            None => Vec::new(),
+        },
         InputEvent::Text { text } => vec![DesktopInput::Text { text: text.clone() }],
         InputEvent::Key { code, down } => match android_keycode_to_named_key(*code) {
             Some(key) => vec![DesktopInput::Key { key, down: *down }],
@@ -409,6 +479,77 @@ mod tests {
             out,
             vec![mv(20, 20), left_down(), mv(50, 50), mv(79, 79), left_up(),]
         );
+    }
+
+    #[test]
+    fn wheel_and_named_keys_map_to_desktop_inputs() {
+        assert_eq!(
+            map_event(
+                &InputEvent::Wheel {
+                    delta_x: 0,
+                    delta_y: -3
+                },
+                100,
+                100
+            ),
+            vec![DesktopInput::Wheel {
+                delta_x: 0,
+                delta_y: -3
+            }]
+        );
+        assert!(
+            map_event(
+                &InputEvent::Wheel {
+                    delta_x: 0,
+                    delta_y: 0
+                },
+                100,
+                100
+            )
+            .is_empty()
+        );
+        assert_eq!(
+            map_event(
+                &InputEvent::KeyName {
+                    name: "KeyA".into(),
+                    down: true
+                },
+                100,
+                100
+            ),
+            vec![DesktopInput::Key {
+                key: NamedKey::Char('a'),
+                down: true
+            }]
+        );
+        assert_eq!(
+            map_event(
+                &InputEvent::KeyName {
+                    name: "ControlLeft".into(),
+                    down: true
+                },
+                100,
+                100
+            ),
+            vec![DesktopInput::Key {
+                key: NamedKey::Ctrl,
+                down: true
+            }]
+        );
+        assert!(
+            map_event(
+                &InputEvent::KeyName {
+                    name: "Nope".into(),
+                    down: true
+                },
+                100,
+                100
+            )
+            .is_empty()
+        );
+        assert_eq!(named_key_from_name("Digit7"), Some(NamedKey::Char('7')));
+        assert_eq!(named_key_from_name("ArrowUp"), Some(NamedKey::ArrowUp));
+        assert_eq!(named_key_from_name("Enter"), Some(NamedKey::Enter));
     }
 
     #[test]

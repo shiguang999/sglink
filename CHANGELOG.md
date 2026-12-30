@@ -1,3 +1,15 @@
+## [Unreleased] — 2026-12-30：v0.3.0 输入完整性（P1）
+
+### Added
+- **鼠标右键 / 中键**：远程画面窗口 `pointer-event` 支持 right/middle → `InputEvent::Button { button: 1|2 }`（被控端右键菜单/中键可用）。
+- **滚轮**：`InputEvent::Wheel { delta_x, delta_y }`（刻度）；Slint `scroll-event` 像素增量按 40px≈1 刻度换算 → 被控端 enigo 滚动。
+- **键盘**：`InputEvent::KeyName { name, down }`（DOM 风格键名 `KeyA`/`Digit1`/`Enter`/`Escape`/`ArrowUp`/`ControlLeft`…）+
+  `sglink-input::named_key_from_name`；远程画面窗口 `FocusScope`（`key-pressed`/`key-released`）→
+  - 可打印字符 → `InputEvent::Text`（支持中文/输入法）；
+  - 控制字符（`\n` `\t` `\u{8}` `\u{1b}` …）→ KeyName；
+  - Ctrl/Alt/Meta 快捷键 → 合成「修饰键 down → 键 down/up → 修饰键 up」（如 Ctrl+C）。
+- 计划-v10 状态：P1-1（右键/中键/滚轮）、P1-2（键盘基础）、P1-4（文本）首版完成。
+
 ## [Unreleased] — 2026-12-30：架构规范（ADR-0006）+ 功能对齐计划 v10 + 注释中文化
 
 ### Added

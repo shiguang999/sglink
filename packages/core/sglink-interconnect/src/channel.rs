@@ -66,6 +66,10 @@ pub enum InputEvent {
     Move { x: f32, y: f32 },
     /// 鼠标按键按下/抬起（`button`：0 = 左键，1 = 右键，2 = 中键）。
     Button { button: u8, down: bool },
+    /// 滚轮（正 `delta_y` 向下、正 `delta_x` 向右；单位是刻度/notch）。
+    Wheel { delta_x: i32, delta_y: i32 },
+    /// 桌面键盘按键（`name` 为 DOM 风格的键名：`KeyA`/`Digit1`/`Enter`/`Escape`/`ArrowUp`/`ControlLeft`…）。
+    KeyName { name: String, down: bool },
 }
 
 impl InputEvent {

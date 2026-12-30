@@ -124,6 +124,79 @@ pub fn button_event(button: u8, down: bool) -> InputEvent {
     InputEvent::Button { button, down }
 }
 
+/// 滚轮：Slint 的像素增量 → enigo 的滚轮刻度（一次 15° 刻度；这里按 40px ≈ 1 刻度换算，
+/// 非零但不足一格的按 ±1 处理）。两轴都为 0 时返回 `None`。
+pub fn wheel_event(delta_x: f32, delta_y: f32) -> Option<InputEvent> {
+    fn notches(delta: f32) -> i32 {
+        if delta == 0.0 || delta.is_nan() {
+            return 0;
+        }
+        let n = (delta / 40.0).round() as i32;
+        if n == 0 {
+            if delta > 0.0 { 1 } else { -1 }
+        } else {
+            n
+        }
+    }
+    let delta_x = notches(delta_x);
+    let delta_y = notches(delta_y);
+    if delta_x == 0 && delta_y == 0 {
+        None
+    } else {
+        Some(InputEvent::Wheel { delta_x, delta_y })
+    }
+}
+
+/// 键盘按键名 → `InputEvent::KeyName`（`name` 见 [`key_name_from_text`]）。
+pub fn key_name_event(name: &str, down: bool) -> InputEvent {
+    InputEvent::KeyName {
+        name: name.to_string(),
+        down,
+    }
+}
+
+/// 把 Slint `KeyEvent.text` 映射为 DOM 风格键名：`KeyA`/`Digit1`/`Enter`/`Tab`/`Backspace`/`Escape`/
+/// `Delete`/`Space`/标点键；控制字符 0x01–0x1A 视为 Ctrl+字母（`KeyA`…`KeyZ`）。非单字符返回 `None`。
+pub fn key_name_from_text(text: &str) -> Option<String> {
+    let mut chars = text.chars();
+    let c = chars.next()?;
+    if chars.next().is_some() {
+        return None;
+    }
+    let name = match c {
+        '\n' | '\r' => "Enter".to_string(),
+        '\t' => "Tab".to_string(),
+        '\u{8}' => "Backspace".to_string(),
+        '\u{7f}' => "Delete".to_string(),
+        '\u{1b}' => "Escape".to_string(),
+        c if c.is_control() => {
+            let n = c as u32;
+            if (1..=26).contains(&n) {
+                format!("Key{}", (b'A' + (n as u8 - 1)) as char)
+            } else {
+                return None;
+            }
+        }
+        c if c.is_ascii_lowercase() => format!("Key{}", c.to_ascii_uppercase()),
+        c if c.is_ascii_uppercase() => format!("Key{c}"),
+        c if c.is_ascii_digit() => format!("Digit{c}"),
+        ' ' => "Space".to_string(),
+        '-' => "Minus".to_string(),
+        '=' => "Equal".to_string(),
+        '[' => "BracketLeft".to_string(),
+        ']' => "BracketRight".to_string(),
+        '\\' => "Backslash".to_string(),
+        ';' => "Semicolon".to_string(),
+        '\'' => "Quote".to_string(),
+        '`' => "Backquote".to_string(),
+        ',' => "Comma".to_string(),
+        '.' => "Period".to_string(),
+        '/' => "Slash".to_string(),
+        _ => return None,
+    };
+    Some(name)
+}
+
 /// 镜像窗口系统按键 → 按下 + 抬起两条 `InputEvent::Key`。
 ///
 /// 只发 `down: true` 会让对端 `HostSession`（enigo）一直按住该键；这里成对发送。
@@ -352,6 +425,47 @@ mod tests {
 
         // 默认不是仅观看。
         assert!(!FlowInputChannel::new().only_view());
+    }
+
+    #[test]
+    fn wheel_pixels_convert_to_notches() {
+        assert_eq!(
+            wheel_event(0.0, 40.0),
+            Some(InputEvent::Wheel {
+                delta_x: 0,
+                delta_y: 1
+            })
+        );
+        assert_eq!(
+            wheel_event(0.0, -80.0),
+            Some(InputEvent::Wheel {
+                delta_x: 0,
+                delta_y: -2
+            })
+        );
+        assert_eq!(
+            wheel_event(5.0, 0.0),
+            Some(InputEvent::Wheel {
+                delta_x: 1,
+                delta_y: 0
+            })
+        );
+        assert_eq!(wheel_event(0.0, 0.0), None);
+        assert_eq!(wheel_event(f32::NAN, 0.0), None);
+    }
+
+    #[test]
+    fn key_text_maps_to_dom_style_key_names() {
+        assert_eq!(key_name_from_text("a"), Some("KeyA".to_string()));
+        assert_eq!(key_name_from_text("Z"), Some("KeyZ".to_string()));
+        assert_eq!(key_name_from_text("7"), Some("Digit7".to_string()));
+        assert_eq!(key_name_from_text("\n"), Some("Enter".to_string()));
+        assert_eq!(key_name_from_text("\t"), Some("Tab".to_string()));
+        assert_eq!(key_name_from_text("\u{1b}"), Some("Escape".to_string()));
+        assert_eq!(key_name_from_text("\u{3}"), Some("KeyC".to_string()));
+        assert_eq!(key_name_from_text("-"), Some("Minus".to_string()));
+        assert_eq!(key_name_from_text("ab"), None);
+        assert_eq!(key_name_from_text("中"), None);
     }
 
     #[test]

@@ -1469,36 +1469,126 @@ fn main() -> Result<(), slint::PlatformError> {
         let service = service.clone();
         let flow_input = flow_input.clone();
         let mirror_weak = mirror.as_weak();
-        mirror.on_frame_pointer(move |fx: f32, fy: f32, aw: f32, ah: f32, phase: i32| {
-            let (fw, fh) = mirror_weak
-                .upgrade()
-                .map(|m| {
-                    (
-                        m.get_frame_width().max(0) as f32,
-                        m.get_frame_height().max(0) as f32,
-                    )
-                })
-                .unwrap_or((0.0, 0.0));
-            let (x, y) = contain_to_unit(fx, fy, aw, ah, fw, fh);
-            if flow_input.is_active() {
-                match phase {
-                    0 => {
-                        let _ = flow_input.send(sglink_ui::remote_session::move_event(x, y));
-                        let _ = flow_input.send(sglink_ui::remote_session::button_event(0, true));
+        mirror.on_frame_pointer(
+            move |fx: f32, fy: f32, aw: f32, ah: f32, phase: i32, button: i32| {
+                let (fw, fh) = mirror_weak
+                    .upgrade()
+                    .map(|m| {
+                        (
+                            m.get_frame_width().max(0) as f32,
+                            m.get_frame_height().max(0) as f32,
+                        )
+                    })
+                    .unwrap_or((0.0, 0.0));
+                let (x, y) = contain_to_unit(fx, fy, aw, ah, fw, fh);
+                let button = u8::try_from(button).unwrap_or(0);
+                if flow_input.is_active() {
+                    match phase {
+                        0 => {
+                            let _ = flow_input.send(sglink_ui::remote_session::move_event(x, y));
+                            let _ = flow_input
+                                .send(sglink_ui::remote_session::button_event(button, true));
+                        }
+                        1 => {
+                            let _ = flow_input.send(sglink_ui::remote_session::move_event(x, y));
+                        }
+                        2 => {
+                            let _ = flow_input.send(sglink_ui::remote_session::move_event(x, y));
+                            let _ = flow_input
+                                .send(sglink_ui::remote_session::button_event(button, false));
+                        }
+                        _ => {}
                     }
-                    1 => {
-                        let _ = flow_input.send(sglink_ui::remote_session::move_event(x, y));
-                    }
-                    2 => {
-                        let _ = flow_input.send(sglink_ui::remote_session::move_event(x, y));
-                        let _ = flow_input.send(sglink_ui::remote_session::button_event(0, false));
-                    }
-                    _ => {}
+                } else if phase == 2
+                    && button == 0
+                    && !service.send_input_tap(x, y)
+                    && !flow_input.only_view()
+                {
+                    log_warn!("[远程] 点击未发送：当前没有可用的远程连接");
                 }
-            } else if phase == 2 && !service.send_input_tap(x, y) && !flow_input.only_view() {
-                log_warn!("[远程] 点击未发送：当前没有可用的远程连接");
+            },
+        );
+    }
+
+    // 滚轮：Slint 像素增量 → 刻度 → InputEvent::Wheel（被控端 enigo 滚动）。
+    {
+        let flow_input = flow_input.clone();
+        mirror.on_frame_scroll(move |delta_x: f32, delta_y: f32| {
+            if let Some(event) = sglink_ui::remote_session::wheel_event(delta_x, delta_y) {
+                let _ = flow_input.send(event);
             }
         });
+    }
+
+    // 键盘：FocusScope 的 key-pressed / key-released → 远端。
+    // - 可打印字符（无 Ctrl/Alt/Meta）→ InputEvent::Text（支持中文/输入法）；
+    // - 控制字符（\n \t \u{8} \u{1b} …）或带修饰键的快捷键 → InputEvent::KeyName；
+    // - 快捷键（Ctrl+C 等）在按下时合成：修饰键 down → 键 down/up → 修饰键 up。
+    {
+        let flow_input = flow_input.clone();
+        let service = service.clone();
+        mirror.on_frame_key(
+            move |text: slint::SharedString,
+                  _shift: bool,
+                  ctrl: bool,
+                  alt: bool,
+                  meta: bool,
+                  down: bool| {
+                let text = text.to_string();
+                if text.is_empty() {
+                    return;
+                }
+                let chord = ctrl || alt || meta;
+                let name = sglink_ui::remote_session::key_name_from_text(&text);
+                let printable =
+                    text.chars().count() == 1 && !text.chars().next().is_some_and(char::is_control);
+                if !flow_input.is_active() {
+                    // 旧链路（无 flow 会话）：只支持系统按键的 Key 事件（Android keycode），不在这里发。
+                    let _ = &service;
+                    return;
+                }
+                if chord {
+                    if down {
+                        for (flag, modifier) in
+                            [(ctrl, "ControlLeft"), (alt, "AltLeft"), (meta, "MetaLeft")]
+                        {
+                            if flag {
+                                let _ = flow_input.send(sglink_ui::remote_session::key_name_event(
+                                    modifier, true,
+                                ));
+                            }
+                        }
+                        if let Some(name) = &name {
+                            let _ = flow_input
+                                .send(sglink_ui::remote_session::key_name_event(name, true));
+                            let _ = flow_input
+                                .send(sglink_ui::remote_session::key_name_event(name, false));
+                        }
+                        for (flag, modifier) in
+                            [(ctrl, "ControlLeft"), (alt, "AltLeft"), (meta, "MetaLeft")]
+                        {
+                            if flag {
+                                let _ = flow_input.send(sglink_ui::remote_session::key_name_event(
+                                    modifier, false,
+                                ));
+                            }
+                        }
+                    }
+                } else if printable {
+                    if down {
+                        let _ = flow_input.send(sglink_interconnect::channel::InputEvent::Text {
+                            text: text.clone(),
+                        });
+                    }
+                } else if let Some(name) = &name {
+                    let _ = flow_input.send(sglink_ui::remote_session::key_name_event(name, down));
+                } else if down {
+                    let _ = flow_input.send(sglink_interconnect::channel::InputEvent::Text {
+                        text: text.clone(),
+                    });
+                }
+            },
+        );
     }
 
     // 自动化/联调用：SGLINK_OPEN_MIRROR=1 启动即打开镜像窗口并开始接收帧
