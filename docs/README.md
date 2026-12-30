@@ -82,6 +82,7 @@ Web 端 L3 增加 `/mxpyrd` WS 载具；flow 修复 `accept_incoming` 并发阻�
 |---|---|
 | [调研-管理台与Web改版.md](ai/调研-管理台与Web改版.md) | **管理台与 Web 客户端对标 crossdesk（2026-12-28）**：技术栈、7 页清单、差距、改版设计 v1（IA / API / 登录 / P0–P2）、截图 91–98 |
 | [调研-参考项目架构与我们的结构.md](ai/调研-参考项目架构与我们的结构.md) | **架构调研（2026-12-30）**：rustdesk `libs/` 是做什么的、`rustdesk/src` vs `ClipboardX/crates` 对比、我们为何保留 `packages/` + 包内能力子目录 |
+| [调研-TURN-401-Docker端口转发.md](ai/调研-TURN-401-Docker端口转发.md) | **TURN 401 排查（2026-12-30）**：凭据/secret/realm/coturn 参数已排除；容器内认证通过、经 Docker 端口发布 401 → 疑为 UDP userland proxy 源地址/端口问题；未修，列下一步候选 |
 | [调研-P2P直连与端口对照.md](ai/调研-P2P直连与端口对照.md) | **P2P 直连与端口对照（2026-12-28）**：crossdesk / mxpyrd / SgLink 的 ICE、STUN/TURN、端口与域名分工 |
 | [调研-Web端L3迁移mxpyrd.md](ai/调研-Web端L3迁移mxpyrd.md) | **Web 端 L3 迁到 `/mxpyrd` WS 载具（2026-12-28，WP20b）**：帧序、房间键、回退旧 `/relay`、`?l3proto=` |
 | [调研-真实STUN-TURN-联调.md](ai/调研-真实STUN-TURN-联调.md) | **真实 coturn ↔ webrtc-rs 联调**：L2 STUN / L4 TURN；TURN URL 9585；multiplex-peer 冲突与 v7.1 修订 |

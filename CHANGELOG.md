@@ -1,3 +1,8 @@
+## [Unreleased] — 2026-12-30：TURN 401 排查（未修）
+
+- `docs/ai/调研-TURN-401-Docker端口转发.md`：排除凭据/secret/realm/coturn 参数；`--stateless-nonce=false` 无效（已撤回）；
+  容器内认证通过、经 Docker 端口发布 401 → 疑 UDP userland proxy 源地址/端口问题。L4 TURN 仍不可用。
+
 ## [Unreleased] — 2026-12-30：v0.3.0 输入完整性（P1）
 
 ### Added
