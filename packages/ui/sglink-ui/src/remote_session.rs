@@ -385,6 +385,13 @@ impl sglink_stream::ClipboardBridge for ArboardClipboard {
             None => crate::log_warn!("[被控] 剪贴板不可用，未写入控制端发来的文本"),
         }
     }
+
+    fn get_text(&mut self) -> Option<String> {
+        if self.clipboard.is_none() {
+            self.clipboard = arboard::Clipboard::new().ok();
+        }
+        self.clipboard.as_mut()?.get_text().ok()
+    }
 }
 
 /// 被控会话配置：默认 `HostSessionConfig`（`max_frames = None`、`input_grace = 500ms`）。

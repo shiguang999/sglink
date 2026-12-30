@@ -2352,9 +2352,14 @@ async fn run_controller_session(
         if input_failed {
             break;
         }
-        // 500ms 超时轮询：超时继续（以便检查取消 / 发送输入）。
-        match session.recv_frame_timeout(Duration::from_millis(500)).await {
-            Ok(Some(frame)) => {
+        // 500ms 超时轮询：超时继续（以便检查取消 / 发送输入 / 剪贴板）。
+        // 用 next_message_timeout 而不是 recv_frame_timeout：需要同时看到「其它消息」——
+        // 被控端发来的 LinkMessage::Event(ClipboardText) 就是剪贴板反向同步（P1-5）。
+        match session
+            .next_message_timeout(Duration::from_millis(500))
+            .await
+        {
+            Ok(Some(sglink_stream::Incoming::Video(frame))) => {
                 frames_received = frames_received.saturating_add(1);
                 if !shown {
                     log_info!(
@@ -2397,6 +2402,23 @@ async fn run_controller_session(
                     }
                 });
             }
+            Ok(Some(sglink_stream::Incoming::Other(
+                sglink_interconnect::channel::LinkMessage::Event(
+                    sglink_interconnect::InterconnectEvent::ClipboardText(text),
+                ),
+            ))) => {
+                // 被控端 → 控制端 剪贴板文本同步：写入本机剪贴板；记下 last_clipboard 防回声。
+                if clipboard.is_none() {
+                    clipboard = arboard::Clipboard::new().ok();
+                }
+                if let Some(cb) = clipboard.as_mut()
+                    && let Err(error) = cb.set_text(text.clone())
+                {
+                    log_warn!("[远程] 写入本机剪贴板失败：{error}");
+                }
+                last_clipboard = Some(text);
+            }
+            Ok(Some(_)) => continue,
             Ok(None) => {
                 disconnect_reason = Some("对端已关闭连接".to_string());
                 break;

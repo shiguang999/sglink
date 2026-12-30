@@ -870,7 +870,17 @@ packages/core/sglink-flow/
 │   ├── config.rs     # FlowConfig / ResolvedFlowConfig / Endpoint / host 与 TURN URL 解析
 │   ├── connection.rs # Connection / RtcConnection / Message / 中继帧标记与编解码
 │   ├── error.rs      # FlowError + ConnectReport 汇总
-│   ├── flow.rs       # FlowClient / Shared / 探针（L1 候选交换、L2、L3、L4）/ 信令谓词与 backlog
+│   ├── flow/         # FlowClient / Shared / 探针 / 信令（按能力拆分，ADR-0006）
+│   │   ├── mod.rs    # 模块文档 + mod 声明 + pub use
+│   │   ├── types.rs  # FlowClient / Shared / IncomingConnection / 角色与候选类型
+│   │   ├── client.rs # FlowClient 构造、访问器、信令收发与 close
+│   │   ├── connect.rs # connect_peer* / 四级回落探针
+│   │   ├── accept.rs # accept_incoming / 入站候选并发应答
+│   │   ├── lan.rs    # L1：establish_lan / dial_lan_candidates
+│   │   ├── rtc.rs    # L2/L4：RtcPeer、SDP 交换、DataChannel 等待
+│   │   ├── relay.rs  # L3：relay token、mxpyrd / legacy WS 回退
+│   │   ├── signals.rs # 信令 backlog、LAN 候选交换、信令谓词与分类
+│   │   └── tests.rs  # flow 信令单测
 │   ├── lan.rs        # L1：LanListener / lan_connect / LanCandidate 信令 / lan_local_ipv4_addresses（getifaddrs）
 │   ├── http.rs       # 手写 HTTP POST + TurnCredentials + chunked 解析
 │   └── mxpyrd.rs     # L3 mxpyrd 原生帧客户端：房间键、viewer/host 握手、阻塞 Pipe 线程、MxpyrdConnection

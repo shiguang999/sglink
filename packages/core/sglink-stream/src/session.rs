@@ -344,8 +344,13 @@ pub struct HostSession<S, I> {
     audio_source: Option<Box<dyn AudioSource>>,
     /// 音频运行时（首次 `run` 时由 `audio_source` + 配置创建；取消后可继续）。
     audio: Option<HostAudioRuntime>,
-    /// 剪贴板桥（可选；见 [`ClipboardBridge`]）：收到 `InputEvent::Clipboard` 时写本机剪贴板。
+    /// 剪贴板桥（可选；见 [`ClipboardBridge`]）：收到 `InputEvent::Clipboard` 时写本机剪贴板；
+    /// 同时每 500ms 读一次本机剪贴板，变化时把 `LinkMessage::Event(ClipboardText)` 发给控制端（反向同步）。
     clipboard: Option<Box<dyn ClipboardBridge>>,
+    /// 下一次轮询本机剪贴板的时间（`None` = 还没轮询过）。
+    clipboard_poll_at: Option<Instant>,
+    /// 最近一次「已同步」的剪贴板文本（收到控制端文本 / 已发给控制端），用于防回声。
+    last_clipboard: Option<String>,
 }
 
 /// 剪贴板桥（被控端）：`set_text` 写入本机剪贴板（收到控制端 `InputEvent::Clipboard` 时调用）。
@@ -355,6 +360,11 @@ pub struct HostSession<S, I> {
 pub trait ClipboardBridge: Send {
     /// 把 `text` 写入本机剪贴板（失败可忽略，不能 panic）。
     fn set_text(&mut self, text: &str);
+
+    /// 读本机剪贴板文本（`None` = 读不到/不可用）。默认 `None` = 不做「被控端 → 控制端」反向同步。
+    fn get_text(&mut self) -> Option<String> {
+        None
+    }
 }
 
 impl<S, I> fmt::Debug for HostSession<S, I> {
@@ -407,6 +417,8 @@ impl<S: FrameSource, I: InputInjector> HostSession<S, I> {
             audio_source: None,
             audio: None,
             clipboard: None,
+            clipboard_poll_at: None,
+            last_clipboard: None,
         })
     }
 
@@ -490,6 +502,25 @@ impl<S: FrameSource, I: InputInjector> HostSession<S, I> {
             }
 
             let now = Instant::now();
+            // 剪贴板反向同步（被控端 → 控制端）：每 500ms 读一次本机剪贴板，文本变化就发 ClipboardText。
+            if self.clipboard.is_some() && self.clipboard_poll_at.is_none_or(|at| now >= at) {
+                self.clipboard_poll_at = Some(now + Duration::from_millis(500));
+                let mut changed: Option<String> = None;
+                if let Some(bridge) = self.clipboard.as_mut()
+                    && let Some(text) = bridge.get_text()
+                    && !text.is_empty()
+                    && self.last_clipboard.as_deref() != Some(text.as_str())
+                {
+                    changed = Some(text);
+                }
+                if let Some(text) = changed {
+                    self.last_clipboard = Some(text.clone());
+                    let message = LinkMessage::Event(
+                        sglink_interconnect::InterconnectEvent::ClipboardText(text),
+                    );
+                    let _ = send_link_message(&mut self.conn, &message).await;
+                }
+            }
             let video_due = !video_done && now >= next_video_at;
             let audio_due = !audio_done && now >= next_audio_at;
 
@@ -686,6 +717,7 @@ impl<S: FrameSource, I: InputInjector> HostSession<S, I> {
             self.stats.input_events += 1;
             if let Some(bridge) = self.clipboard.as_mut() {
                 bridge.set_text(text);
+                self.last_clipboard = Some(text.clone());
             }
             return Ok(());
         }

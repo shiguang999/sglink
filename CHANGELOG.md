@@ -1,3 +1,15 @@
+## [Unreleased] — 2026-12-30：v0.3.2 反向剪贴板 + flow.rs 拆分（P0-2 第一项）
+
+### Added
+- **P1-5 反向剪贴板（被控端 → 控制端）**：`ClipboardBridge::get_text`（默认 `None`）；`HostSession::run` 每 500ms 读本机剪贴板，
+  文本变化 → `LinkMessage::Event(InterconnectEvent::ClipboardText)`；`last_clipboard` 防回声（收到控制端文本时也记下）。
+  `sglink-ui` 的 `ArboardClipboard::get_text`（arboard）；控制端 `run_controller_session` 改用 `next_message_timeout` 处理
+  `Incoming::Other(LinkMessage::Event(ClipboardText))` → 写本机剪贴板。剪贴板文本同步现为**双向**。
+
+### Changed
+- **P0-2 大文件拆分（第一项）**：`sglink-flow/src/flow.rs`（1859 行）→ `src/flow/` 目录模块（mod.rs / types / client / connect / accept /
+  lan / rtc / relay / signals / tests）；对外 API 与行为不变；`cargo test -p sglink-flow` 全绿（58 unit + 各 e2e）。
+
 ## [Unreleased] — 2026-12-30：v0.3.1 剪贴板文本同步（P1-5，控制端 → 被控端）
 
 ### Added
