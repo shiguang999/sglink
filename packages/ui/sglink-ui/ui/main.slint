@@ -3293,6 +3293,8 @@ export component MirrorWindow inherits Window {
     // 相对鼠标（P1-6）：开启后指针移动发相对位移（画面区像素增量），而不是绝对坐标。
     in-out property <bool> relative-mouse: false;
     callback frame-pointer-rel(length, length, length, length);
+    // 截图到剪贴板（P2-6）：把当前画面（RGBA）写入本机剪贴板。
+    callback frame-screenshot();
     title: "SgLink 远程画面";
     width: 1280px;
     height: 800px;
@@ -3360,6 +3362,12 @@ export component MirrorWindow inherits Window {
                                 root.frame-quality(root.quality-level);
                             }
                         }
+                    }
+                    Rectangle {
+                        width: 56px; height: 30px; border-radius: 8px; background: #1E293B;
+                        Text { text: "截图"; font-size: 12px; color: #CBD5E1;
+                               horizontal-alignment: center; vertical-alignment: center; }
+                        TouchArea { mouse-cursor: pointer; clicked => { root.frame-screenshot(); } }
                     }
                     Rectangle {
                         width: 66px; height: 30px; border-radius: 8px; background: #1E293B;

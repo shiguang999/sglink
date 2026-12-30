@@ -1510,6 +1510,35 @@ fn main() -> Result<(), slint::PlatformError> {
         );
     }
 
+    // 截图到剪贴板（P2-6）：把画面窗口当前的图（Slint Image，RGB8）转成 RGBA8 → arboard 写入本机剪贴板。
+    {
+        let mirror_weak = mirror.as_weak();
+        mirror.on_frame_screenshot(move || {
+            let Some(m) = mirror_weak.upgrade() else {
+                return;
+            };
+            let Some(buffer) = m.get_frame().to_rgba8() else {
+                log_warn!("[远程] 截图：当前没有可用的画面");
+                return;
+            };
+            let (width, height) = (buffer.width() as usize, buffer.height() as usize);
+            if width == 0 || height == 0 {
+                log_warn!("[远程] 截图：画面为空");
+                return;
+            }
+            let data = arboard::ImageData {
+                width,
+                height,
+                bytes: std::borrow::Cow::Owned(buffer.as_bytes().to_vec()),
+            };
+            let result = arboard::Clipboard::new().and_then(|mut cb| cb.set_image(data));
+            match result {
+                Ok(()) => log_info!("[远程] 已截图到剪贴板（{width}x{height}）"),
+                Err(error) => log_warn!("[远程] 截图写入剪贴板失败：{error}"),
+            }
+        });
+    }
+
     // 相对鼠标（P1-6）：画面窗口「相对鼠标」开关打开时，指针移动发相对位移 → InputEvent::MoveRel
     // （归一化到远端屏幕宽高；被控端 enigo Coordinate::Rel 注入）。
     {

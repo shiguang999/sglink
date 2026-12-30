@@ -1,3 +1,9 @@
+## [Unreleased] — 2026-12-30：v0.3.5 截图到剪贴板（P2-6 首版）
+
+### Added
+- **截图到剪贴板**：远程画面窗口顶栏「截图」按钮 → 取当前画面（Slint Image → `to_rgba8()`）→ `arboard::Clipboard::set_image`
+  写入本机剪贴板（日志 `[远程] 已截图到剪贴板（WxH）`）。无画面时打日志提示。
+
 ## [Unreleased] — 2026-12-30：v0.3.4 相对鼠标（P1-6）
 
 ### Added
