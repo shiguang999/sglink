@@ -70,6 +70,8 @@ pub enum InputEvent {
     Wheel { delta_x: i32, delta_y: i32 },
     /// 桌面键盘按键（`name` 为 DOM 风格的键名：`KeyA`/`Digit1`/`Enter`/`Escape`/`ArrowUp`/`ControlLeft`…）。
     KeyName { name: String, down: bool },
+    /// 剪贴板文本（控制端 → 被控端：被控端把它写入本机剪贴板；不参与 `to_pixels`）。
+    Clipboard { text: String },
 }
 
 impl InputEvent {

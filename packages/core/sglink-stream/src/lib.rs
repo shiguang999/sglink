@@ -141,7 +141,7 @@ pub use sender::{
     AudioStats, MediaStats, StreamSender, send_input, send_link_message, send_opus_frame,
 };
 pub use session::{
-    ControllerSession, HostAudioConfig, HostSession, HostSessionConfig, HostStats, HostStopReason,
-    HostSummary,
+    ClipboardBridge, ControllerSession, HostAudioConfig, HostSession, HostSessionConfig, HostStats,
+    HostStopReason, HostSummary,
 };
 pub use source::{FrameSource, TestPatternSource, XcapFrameSource};

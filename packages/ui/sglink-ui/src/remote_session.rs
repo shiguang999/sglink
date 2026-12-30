@@ -282,7 +282,9 @@ pub async fn run_host_session<F: Fn(String)>(connection: Connection, peer: &str,
     };
     let (injector, screen_size) = build_injector(log);
     let mut session = match HostSession::new(connection, sender, source, injector, screen_size) {
-        Ok(session) => session.with_config(host_session_config()),
+        Ok(session) => session
+            .with_config(host_session_config())
+            .with_clipboard(Box::new(ArboardClipboard::new())),
         Err(error) => {
             log(format!("[被控] 会话初始化失败（{peer}）：{error}"));
             return;
@@ -356,6 +358,33 @@ fn fallback_desktop_size<F: Fn(String)>(log: &F) -> (u32, u32) {
         )),
     }
     (HOST_CAPTURE_WIDTH, HOST_CAPTURE_HEIGHT)
+}
+
+/// 被控端的剪贴板桥：控制端发来的 `InputEvent::Clipboard` → 写本机剪贴板（`arboard`）。
+struct ArboardClipboard {
+    clipboard: Option<arboard::Clipboard>,
+}
+
+impl ArboardClipboard {
+    fn new() -> Self {
+        Self { clipboard: None }
+    }
+}
+
+impl sglink_stream::ClipboardBridge for ArboardClipboard {
+    fn set_text(&mut self, text: &str) {
+        if self.clipboard.is_none() {
+            self.clipboard = arboard::Clipboard::new().ok();
+        }
+        match self.clipboard.as_mut() {
+            Some(clipboard) => {
+                if let Err(error) = clipboard.set_text(text.to_string()) {
+                    crate::log_warn!("[被控] 写入剪贴板失败：{error}");
+                }
+            }
+            None => crate::log_warn!("[被控] 剪贴板不可用，未写入控制端发来的文本"),
+        }
+    }
 }
 
 /// 被控会话配置：默认 `HostSessionConfig`（`max_frames = None`、`input_grace = 500ms`）。

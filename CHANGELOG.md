@@ -1,3 +1,13 @@
+## [Unreleased] — 2026-12-30：v0.3.1 剪贴板文本同步（P1-5，控制端 → 被控端）
+
+### Added
+- `InputEvent::Clipboard { text }`（sglink-interconnect）；`sglink-input` 映射不产生桌面输入。
+- `sglink-stream`：`ClipboardBridge` trait（`set_text`）+ `HostSession::with_clipboard(Box<dyn ClipboardBridge>)`；
+  `HostSession::handle_input` 收到 `Clipboard` 时写本机剪贴板（不注入输入）。
+- `sglink-ui`：`ArboardClipboard`（arboard）接进被控端 `HostSession`；控制端 `run_controller_session` 每 500ms 轮询本机剪贴板，
+  文本变化 → `InputEvent::Clipboard`（走 input 通道，「仅观看」自动丢弃）。
+- 方向：**控制端 → 被控端**（本机复制 → 远端可直接粘贴）。反向（被控端 → 控制端）尚未做（需控制端处理 `LinkMessage::Event`）。
+
 ## [Unreleased] — 2026-12-30：TURN 401 排查（未修）
 
 - `docs/ai/调研-TURN-401-Docker端口转发.md`：排除凭据/secret/realm/coturn 参数；`--stateless-nonce=false` 无效（已撤回）；

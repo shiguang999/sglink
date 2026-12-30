@@ -344,6 +344,17 @@ pub struct HostSession<S, I> {
     audio_source: Option<Box<dyn AudioSource>>,
     /// 音频运行时（首次 `run` 时由 `audio_source` + 配置创建；取消后可继续）。
     audio: Option<HostAudioRuntime>,
+    /// 剪贴板桥（可选；见 [`ClipboardBridge`]）：收到 `InputEvent::Clipboard` 时写本机剪贴板。
+    clipboard: Option<Box<dyn ClipboardBridge>>,
+}
+
+/// 剪贴板桥（被控端）：`set_text` 写入本机剪贴板（收到控制端 `InputEvent::Clipboard` 时调用）。
+///
+/// 由 UI 层实现（例如 `arboard`）；`sglink-stream` 本身不依赖系统剪贴板库。
+/// 目前只做「控制端 → 被控端」单向同步（见 `计划-v10` P1-5）。
+pub trait ClipboardBridge: Send {
+    /// 把 `text` 写入本机剪贴板（失败可忽略，不能 panic）。
+    fn set_text(&mut self, text: &str);
 }
 
 impl<S, I> fmt::Debug for HostSession<S, I> {
@@ -395,6 +406,7 @@ impl<S: FrameSource, I: InputInjector> HostSession<S, I> {
             stats: HostStats::default(),
             audio_source: None,
             audio: None,
+            clipboard: None,
         })
     }
 
@@ -420,6 +432,13 @@ impl<S: FrameSource, I: InputInjector> HostSession<S, I> {
         A: AudioSource + 'static,
     {
         self.audio_source = Some(Box::new(source));
+        self
+    }
+
+    /// 设置剪贴板桥（链式；需在 `run` 之前）：收到控制端 `InputEvent::Clipboard` 时写本机剪贴板。
+    #[must_use]
+    pub fn with_clipboard(mut self, bridge: Box<dyn ClipboardBridge>) -> Self {
+        self.clipboard = Some(bridge);
         self
     }
 
@@ -660,7 +679,16 @@ impl<S: FrameSource, I: InputInjector> HostSession<S, I> {
     }
 
     /// `InputEvent` → `map_interconnect_event(screen_w, screen_h)` → `inject_all`。
+    ///
+    /// `InputEvent::Clipboard` 不注入桌面输入，而是交给 [`ClipboardBridge`] 写本机剪贴板。
     fn handle_input(&mut self, event: &InputEvent) -> Result<(), StreamError> {
+        if let InputEvent::Clipboard { text } = event {
+            self.stats.input_events += 1;
+            if let Some(bridge) = self.clipboard.as_mut() {
+                bridge.set_text(text);
+            }
+            return Ok(());
+        }
         self.stats.input_events += 1;
         let mapped = map_interconnect_event(event, self.screen_size.0, self.screen_size.1);
         // `inject_all` 遇错即停不回滚；错误原样上抛为 StreamError::Input。

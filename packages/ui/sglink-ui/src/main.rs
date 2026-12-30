@@ -2308,6 +2308,10 @@ async fn run_controller_session(
     let mut disconnect_reason = None;
     let mut fps_counter = frame::FpsCounter::new();
     let mut shown = false;
+    // 剪贴板文本同步（控制端 → 被控端）：每 500ms 读一次本机剪贴板，文本变了就发 InputEvent::Clipboard。
+    let mut clipboard_poll_at = Instant::now() + Duration::from_millis(500);
+    let mut clipboard: Option<arboard::Clipboard> = None;
+    let mut last_clipboard: Option<String> = None;
     log_info!("[远程] 会话已就绪，开始等待首帧（对端 {device_name_for_log}，{transport_for_log}）");
     // 观测：会话时长与收帧数只写日志（不参与任何会话决策）。
     let session_started = Instant::now();
@@ -2315,6 +2319,22 @@ async fn run_controller_session(
     loop {
         if token.is_cancelled() {
             break;
+        }
+        // 剪贴板文本同步（控制端 → 被控端）：本机剪贴板文本变化 → InputEvent::Clipboard（走 input 通道，
+        // 「仅观看」时自动被丢弃；500ms 轮询，避免频繁读系统剪贴板）。
+        if !input.only_view() && Instant::now() >= clipboard_poll_at {
+            clipboard_poll_at = Instant::now() + Duration::from_millis(500);
+            if clipboard.is_none() {
+                clipboard = arboard::Clipboard::new().ok();
+            }
+            if let Some(cb) = clipboard.as_mut()
+                && let Ok(text) = cb.get_text()
+                && !text.is_empty()
+                && last_clipboard.as_deref() != Some(text.as_str())
+            {
+                last_clipboard = Some(text.clone());
+                let _ = input.send(sglink_interconnect::channel::InputEvent::Clipboard { text });
+            }
         }
         // 先发送积压的输入；Connection 由 ControllerSession 串行使用。
         let mut input_failed = false;
