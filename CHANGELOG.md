@@ -1,3 +1,17 @@
+## [Unreleased] — 2026-12-31：v0.4.3 L2 P2P 打通率（ICE gathering 超时降级 + L2 gather 预算 2.5s）
+
+### Fixed
+- **L2 P2P 打不通（`create_offer` 10s 超时 `timed out waiting for ICE gathering to complete after 10s`）**：
+  实测 webrtc-rs 0.21.5 的 gathering 只在「所有 STUN 事务都有结果（响应或超时）」后才 Complete；多网卡 / VPN TUN 下
+  只有部分接口能收到 STUN 响应（本机：198.18.0.1 收到 srflx；10.37.129.2 / 192.168.1.238 / 10.211.55.2 无响应）→ 等满 10s 被 sglink-rtc 的
+  `gather_timeout` 判失败 → L2 必失败、落 L3。**修复**：`wait_for_gathering` 超时不再返回 `GatherTimeout` 错误，而是 log::warn 后
+  **带着已收集到的候选（host + 可达接口的 srflx）继续**；`RtcConfig::l2` / `l2_url` 的 `gather_timeout` 10s → **2.5s**（L2 预算 12s 内）。
+- 实测（真实 STUN `api.sglink.jdouzi.net:9585`，本机两 peer）：`gather_timeout=2.5s` 时 offer 2.09s / answer 2.16s →
+  connected 0.29s → DataChannel open → text received；总 4.76s（改前：10s 超时直接失败）。SDP 含 host + srflx。
+- 新增 `sglink-rtc/examples/stun_probe.rs`（真实 STUN 探针：gather 用时 / SDP 候选 / connected / 文本收发；`SGLINK_RUST_LOG=webrtc|rtc_ice` 可看 webrtc-rs 日志，
+  `SGLINK_GATHER_SECS` 调超时）与 `tests/gather_fallback.rs`（STUN 不可达 → 降级 host 候选仍连通）；`sglink-rtc` 增加 `log` 依赖。
+- 说明：STUN 本身已正常（此前 TURN 401 是测试脚本 txid bug）；L2 失败是 gathering 超时处理问题。
+
 ## [Unreleased] — 2026-12-31：TURN 401 修复（测试脚本 txid 匹配 bug）+ TURN 公网中继地址
 
 ### Fixed

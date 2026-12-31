@@ -20,6 +20,11 @@ tokio = { workspace = true, features = ["net", "rt-multi-thread", "macros", "syn
 bytes = "1"
 async-trait = "0.1"
 thiserror = { workspace = true }
+# 日志（gather 超时降级告警等）
+log = "0.4"
 
 [lints]
 workspace = true
+
+[dev-dependencies]
+# stun_probe 示例用：打印 webrtc-rs 的 ICE/STUN 日志（log 已在 dependencies）

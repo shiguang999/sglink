@@ -163,6 +163,9 @@ impl RtcConfig {
         Self {
             ice_servers: vec![IceServer::stun(stun_host)],
             ice_transport_policy: RTCIceTransportPolicy::All,
+            // L2 预算 12s：gathering 超时按「已收集到的候选」继续（见 `wait_for_gathering`），
+            // 2.5s 足够拿到 host + 可达接口的 srflx（多网卡/VPN 时个别接口 STUN 无响应不再拖满 10s）。
+            gather_timeout: Duration::from_millis(2500),
             ..Self::lan()
         }
     }
@@ -172,6 +175,7 @@ impl RtcConfig {
         Self {
             ice_servers: vec![IceServer::stun_url(stun_url)],
             ice_transport_policy: RTCIceTransportPolicy::All,
+            gather_timeout: Duration::from_millis(2500),
             ..Self::lan()
         }
     }

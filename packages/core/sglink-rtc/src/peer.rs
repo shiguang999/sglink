@@ -581,7 +581,14 @@ impl RtcPeer {
         };
         match tokio::time::timeout(self.config.gather_timeout, wait).await {
             Ok(()) => Ok(()),
-            Err(_) => Err(PeerError::GatherTimeout(self.config.gather_timeout)),
+            Err(_) => {
+                // 超时降级：不直接失败，带着「已收集到的候选」继续（host 候选一般早已有，srflx 有更好）。
+                log::warn!(
+                    "ICE gathering 超时（{:?}），使用已收集到的候选继续",
+                    self.config.gather_timeout
+                );
+                Ok(())
+            }
         }
     }
 }
