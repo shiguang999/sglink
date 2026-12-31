@@ -80,6 +80,16 @@ pub(super) async fn run_controller_session(
     let mut clipboard_poll_at = Instant::now() + Duration::from_millis(500);
     let mut clipboard: Option<arboard::Clipboard> = None;
     let mut last_clipboard: Option<String> = None;
+    // P2-4 音频：被控端麦克风 → Opus → 控制端扬声器播放（扬声器不可用时跳过）。
+    let playback: Option<sglink_audio::SpeakerPlayback> = match sglink_audio::SpeakerPlayback::new()
+    {
+        Ok(playback) => Some(playback),
+        Err(error) => {
+            log_warn!("[远程] 扬声器不可用，跳过音频播放：{error}");
+            None
+        }
+    };
+    let mut opus_decoder: Option<sglink_audio::OpusDecoder> = None;
     log_info!("[远程] 会话已就绪，开始等待首帧（对端 {device_name_for_log}，{transport_for_log}）");
     // 观测：会话时长与收帧数只写日志（不参与任何会话决策）。
     let session_started = Instant::now();
@@ -199,6 +209,28 @@ pub(super) async fn run_controller_session(
                     log_warn!("[远程] 写入本机剪贴板失败：{error}");
                 }
                 last_clipboard = Some(text);
+            }
+            Ok(Some(sglink_stream::Incoming::Audio(frame))) => {
+                // P2-4 音频：Opus 包 → 解码 PCM → 入队扬声器。
+                if opus_decoder.is_none() {
+                    opus_decoder = sglink_audio::OpusDecoder::new(frame.config).ok();
+                }
+                if let Some(decoder) = opus_decoder.as_mut() {
+                    let out_len = frame.config.samples_per_frame();
+                    match decoder.decode(Some(&frame.packet), out_len) {
+                        Ok(samples) => match sglink_audio::PcmFrame::new(frame.config, samples) {
+                            Ok(pcm) => {
+                                if let Some(playback) = playback.as_ref()
+                                    && let Err(error) = playback.enqueue_frame(&pcm)
+                                {
+                                    log_warn!("[远程] 音频入队失败：{error}");
+                                }
+                            }
+                            Err(error) => log_warn!("[远程] 音频帧尺寸不符：{error}"),
+                        },
+                        Err(error) => log_warn!("[远程] 音频解码失败：{error}"),
+                    }
+                }
             }
             Ok(Some(_)) => continue,
             Ok(None) => {

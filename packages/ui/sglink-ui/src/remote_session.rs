@@ -281,7 +281,7 @@ pub async fn run_host_session<F: Fn(String)>(connection: Connection, peer: &str,
         }
     };
     let (injector, screen_size) = build_injector(log);
-    let mut session = match HostSession::new(connection, sender, source, injector, screen_size) {
+    let session = match HostSession::new(connection, sender, source, injector, screen_size) {
         Ok(session) => session
             .with_config(host_session_config())
             .with_clipboard(Box::new(ArboardClipboard::new())),
@@ -290,6 +290,22 @@ pub async fn run_host_session<F: Fn(String)>(connection: Connection, peer: &str,
             return;
         }
     };
+    // P2-4 音频（对讲）：被控端麦克风采集 → Opus → 控制端播放。无麦克风/无权限时跳过（不影响画面）。
+    let mut session = session;
+    match sglink_audio::MicCapture::new().and_then(|mut capture| {
+        let name = capture.device_name().to_string();
+        capture.start().map(|()| (capture, name))
+    }) {
+        Ok((capture, name)) => {
+            let mut audio_config = host_session_config();
+            audio_config.audio = Some(sglink_stream::HostAudioConfig::default());
+            session = session
+                .with_config(audio_config)
+                .with_audio_source(Box::new(MicAudioSource { capture }));
+            log(format!("[被控] 已启用麦克风音频（对讲）：{name}"));
+        }
+        Err(error) => log(format!("[被控] 麦克风不可用，跳过音频：{error}")),
+    }
     log(format!(
         "[被控] 开始向 {peer} 发送画面（{transport}，{HOST_CAPTURE_WIDTH}×{HOST_CAPTURE_HEIGHT}@{HOST_FPS}，输入映射 {}×{}）",
         screen_size.0, screen_size.1
@@ -358,6 +374,21 @@ fn fallback_desktop_size<F: Fn(String)>(log: &F) -> (u32, u32) {
         )),
     }
     (HOST_CAPTURE_WIDTH, HOST_CAPTURE_HEIGHT)
+}
+
+/// 被控端的麦克风音频源（P2-4）：`sglink_audio::MicCapture` 适配成 `sglink_stream::AudioSource`。
+struct MicAudioSource {
+    capture: sglink_audio::MicCapture,
+}
+
+impl sglink_stream::AudioSource for MicAudioSource {
+    fn next_audio(&mut self) -> Result<Option<sglink_audio::PcmFrame>, sglink_stream::StreamError> {
+        // 阻塞到下一帧（默认 20ms 一帧）；采集错误按 StreamError::Audio 上抛，HostSession 会结束音频。
+        match self.capture.recv_frame() {
+            Ok(frame) => Ok(Some(frame)),
+            Err(error) => Err(sglink_stream::StreamError::Audio(error)),
+        }
+    }
 }
 
 /// 被控端的剪贴板桥：控制端发来的 `InputEvent::Clipboard` → 写本机剪贴板（`arboard`）。

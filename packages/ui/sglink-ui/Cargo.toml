@@ -23,6 +23,7 @@ sglink-flow = { path = "../../core/sglink-flow" }
 sglink-connect = { path = "../../core/sglink-connect" }
 # WP19g：信令服务器地址校验（复用 SignalClient::new 的解析/规范化规则）
 sglink-link = { path = "../../core/sglink-link" }
+sglink-audio = { path = "../../core/sglink-audio" }
 sglink-stream = { path = "../../core/sglink-stream" }
 sglink-media = { path = "../../core/sglink-media" }
 sglink-input = { path = "../../core/sglink-input" }

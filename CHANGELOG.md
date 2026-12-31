@@ -1,3 +1,12 @@
+## [Unreleased] — 2026-12-31：v0.4.1 音频对讲（P2-4 首版，麦克风 → 扬声器）
+
+### Added
+- **P2-4 音频（对讲）**：被控端 `MicAudioSource`（`sglink_audio::MicCapture` 适配 `sglink_stream::AudioSource`）→
+  `HostSession::with_audio_source` + `HostSessionConfig.audio = Some(HostAudioConfig::default())`（默认 48kHz 立体声 20ms Opus）；
+  控制端 `Incoming::Audio` → `OpusDecoder::decode` → `PcmFrame::new` → `SpeakerPlayback::enqueue_frame`。
+  麦克风/扬声器不可用时自动跳过并写日志（不影响画面）；`sglink-ui` 新增 `sglink-audio` 依赖。
+- 说明：这是**麦克风对讲**（被控端麦克风 → 控制端扬声器）；「被控端系统声音（loopback）」仍未做（缺平台采集源）。
+
 ## [Unreleased] — 2026-12-30：v0.4.0 多显示器切换（P2-2）
 
 ### Added
