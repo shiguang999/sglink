@@ -290,9 +290,12 @@ pub async fn run_host_session<F: Fn(String)>(connection: Connection, peer: &str,
             return;
         }
     };
-    // P2-4 音频（对讲）：被控端麦克风采集 → Opus → 控制端播放。无麦克风/无权限时跳过（不影响画面）。
+    // P2-4 音频（对讲 / 系统声音）：被控端输入设备采集 → Opus → 控制端播放。
+    // 系统声音 loopback：`SGLINK_AUDIO_INPUT` 指定虚拟声卡（macOS BlackHole / Windows VB-CABLE / Linux monitor）
+    // 作为输入设备即可（不依赖平台 loopback API）；未设置 = 系统默认输入（麦克风）。
     let mut session = session;
-    match sglink_audio::MicCapture::new().and_then(|mut capture| {
+    let selected = audio_input_device();
+    match open_audio_input().and_then(|mut capture| {
         let name = capture.device_name().to_string();
         capture.start().map(|()| (capture, name))
     }) {
@@ -302,9 +305,20 @@ pub async fn run_host_session<F: Fn(String)>(connection: Connection, peer: &str,
             session = session
                 .with_config(audio_config)
                 .with_audio_source(Box::new(MicAudioSource { capture }));
-            log(format!("[被控] 已启用麦克风音频（对讲）：{name}"));
+            let source = if selected.is_some() {
+                "SGLINK_AUDIO_INPUT 指定"
+            } else {
+                "默认输入设备"
+            };
+            log(format!("[被控] 已启用音频输入：{name}（{source}）"));
         }
-        Err(error) => log(format!("[被控] 麦克风不可用，跳过音频：{error}")),
+        Err(error) => {
+            log(format!("[被控] 音频输入不可用，跳过音频：{error}"));
+            log(format!(
+                "[被控] 可用输入设备：{}",
+                audio_input_device_names()
+            ));
+        }
     }
     log(format!(
         "[被控] 开始向 {peer} 发送画面（{transport}，{HOST_CAPTURE_WIDTH}×{HOST_CAPTURE_HEIGHT}@{HOST_FPS}，输入映射 {}×{}）",
@@ -374,6 +388,50 @@ fn fallback_desktop_size<F: Fn(String)>(log: &F) -> (u32, u32) {
         )),
     }
     (HOST_CAPTURE_WIDTH, HOST_CAPTURE_HEIGHT)
+}
+
+/// 被控端音频输入设备（环境变量 `SGLINK_AUDIO_INPUT`：设备名或设备 ID；未设置 = 系统默认输入）。
+///
+/// 系统声音 loopback 走虚拟声卡：macOS 用 BlackHole 2ch（系统输出 → BlackHole，多输出设备），
+/// Windows 用 VB-CABLE（播放设备设为 CABLE Input），Linux 用 PulseAudio/PipeWire 的 monitor 源。
+fn audio_input_device() -> Option<String> {
+    audio_input_device_from(std::env::var("SGLINK_AUDIO_INPUT").ok())
+}
+
+/// [`audio_input_device`] 的纯函数部分（可单测）：空串/纯空白 → `None`。
+fn audio_input_device_from(value: Option<String>) -> Option<String> {
+    value
+        .map(|value| value.trim().to_string())
+        .filter(|value| !value.is_empty())
+}
+
+/// 打开被控端音频输入（默认输入设备，或 `SGLINK_AUDIO_INPUT` 指定的设备）。
+fn open_audio_input() -> Result<sglink_audio::MicCapture, sglink_audio::AudioError> {
+    match audio_input_device() {
+        Some(device) => sglink_audio::MicCapture::with_config(sglink_audio::CaptureConfig {
+            device: Some(device),
+            ..Default::default()
+        }),
+        None => sglink_audio::MicCapture::new(),
+    }
+}
+
+/// 输入设备列表摘要（打日志用，帮助用户选 `SGLINK_AUDIO_INPUT`）。
+fn audio_input_device_names() -> String {
+    match sglink_audio::enumerate_inputs() {
+        Ok(devices) => devices
+            .iter()
+            .map(|device| {
+                if device.is_default {
+                    format!("{}（默认）", device.name)
+                } else {
+                    device.name.clone()
+                }
+            })
+            .collect::<Vec<_>>()
+            .join("、"),
+        Err(_) => "（枚举失败）".to_string(),
+    }
 }
 
 /// 被控端的麦克风音频源（P2-4）：`sglink_audio::MicCapture` 适配成 `sglink_stream::AudioSource`。
@@ -609,5 +667,16 @@ mod tests {
         let config = host_session_config();
         assert_eq!(config.max_frames, None);
         assert_eq!(config.input_grace, std::time::Duration::from_millis(500));
+    }
+
+    #[test]
+    fn audio_input_device_env_is_trimmed_and_blank_means_default() {
+        assert_eq!(audio_input_device_from(None), None);
+        assert_eq!(audio_input_device_from(Some(String::new())), None);
+        assert_eq!(audio_input_device_from(Some("   ".to_string())), None);
+        assert_eq!(
+            audio_input_device_from(Some("  BlackHole 2ch ".to_string())),
+            Some("BlackHole 2ch".to_string())
+        );
     }
 }

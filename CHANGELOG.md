@@ -1,3 +1,15 @@
+## [Unreleased] — 2026-12-31：v0.4.4 被控端系统声音 loopback（虚拟声卡设备选择 `SGLINK_AUDIO_INPUT`）
+
+### Added
+- **系统声音 loopback（经虚拟声卡）**：被控端音频输入支持 `SGLINK_AUDIO_INPUT=<设备名或 ID>`（`sglink-audio::CaptureConfig.device`）：
+  把系统输出路由到虚拟声卡（macOS BlackHole 2ch / Windows VB-CABLE / Linux PulseAudio/PipeWire monitor 源），
+  再让被控端以该设备为输入 → 声音经 Opus 发给控制端播放。未设置 = 系统默认输入（麦克风，原对讲行为）。
+- 打开失败时日志列出**可用输入设备**（`enumerate_inputs`）帮助选择；成功时日志写设备名与来源（`SGLINK_AUDIO_INPUT 指定` / `默认输入设备`）。
+- 单测：`audio_input_device_from`（trim / 空串 → 默认）。
+
+### Not done
+- **原生 loopback API**（Windows WASAPI loopback、macOS ScreenCaptureKit audio）未实现 —— 现在靠虚拟声卡设备（不依赖平台 API，三平台一致）。
+
 ## [Unreleased] — 2026-12-31：v0.4.3 L2 P2P 打通率（ICE gathering 超时降级 + L2 gather 预算 2.5s）
 
 ### Fixed
