@@ -63,9 +63,19 @@ else:
     user, pw = issued['username'], issued['password']
     print(f"[0] credentials from /api/turn-credentials: user={user} ttl={issued.get('ttl')}")
 sock = socket.socket(socket.AF_INET, socket.SOCK_DGRAM); sock.settimeout(6)
+
+def recv_matching(txid, tries=8):
+    """收响应并按事务 ID（bytes[8:20]）匹配：coturn 会重传 401 challenge / 成功响应，
+    不匹配会把重复的旧 401 误当成第二次请求的结果（曾误报 Allocate 401）。"""
+    for _ in range(tries):
+        data, _src = sock.recvfrom(2048)
+        if len(data) >= 20 and data[8:20] == txid:
+            return data
+    raise TimeoutError("no TURN response matched the transaction id")
+
 txid = os.urandom(12)
 sock.sendto(msg(txid, 0x0003, attr(0x0019, bytes([17]) + b'\x00'*3)), (server, port))
-data, src = sock.recvfrom(2048)
+data = recv_matching(txid)
 typ, ln = struct.unpack('!HH', data[0:4])
 attrs = parse_attrs(data[20:20+ln])
 realm = next((v.decode() for t, v in attrs if t == 0x0014), None)
@@ -82,7 +92,7 @@ txid2 = os.urandom(12)
 attrs2 = (attr(0x0019, bytes([17]) + b'\x00'*3) + attr(0x0006, user.encode())
           + attr(0x0014, realm.encode()) + attr(0x0015, nonce))
 sock.sendto(with_mi(txid2, 0x0003, attrs2, key), (server, port))
-data, src = sock.recvfrom(2048)
+data = recv_matching(txid2)
 typ, ln = struct.unpack('!HH', data[0:4]); attrs = parse_attrs(data[20:20+ln])
 err = next((v for t, v in attrs if t == 0x0009), None)
 if err:

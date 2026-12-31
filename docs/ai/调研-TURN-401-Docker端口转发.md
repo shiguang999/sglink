@@ -54,3 +54,22 @@ $ SGLINK_HOST=124.126.140.176 SGLINK_PORT=9585 python3 scripts/check-turn-alloc.
   可能 Windows 防火墙未放行 9595/UDP，或 Docker Desktop(Windows) 的 host 网络不把端口暴露到 LAN。
 - 已删除测试容器 `turn-host-test`（远端恢复原状：只有 `sglink-server` v0.7.0 + `sglink-web`）。
 - 结论不变：TURN 401 仍未修；下一步需要在**宿主机侧**操作（放行/转发 UDP 9585+9586、路由器直接 DNAT 到容器 IP 绕过 docker-proxy、或把 coturn 移到 host 网络并确认防火墙），这些超出本机可改范围。
+
+## 2026-12-31 最终结论：**是测试脚本的 bug，不是服务器/TURN 的问题**（已修复并验证通过）
+
+用户放开 9585 后复测：仍然 401。但给 coturn 加 `--verbose` 看到日志里其实 **ALLOCATE processed, success**！
+用带 txid 打印的调试脚本抓包发现：coturn 会对无认证的 Allocate **重传 401 challenge**（同一个 txid 的两条 401），
+而 `scripts/check-turn-alloc.py` 的第二次 `recvfrom` **没有按事务 ID（bytes[8:20]）匹配**，把重复的旧 401 当成第二次请求的响应 →
+误报 `Allocate FAILED code=401`。本地 coturn 因为时延小/不重传所以没暴露。
+
+- 修复：`scripts/check-turn-alloc.py` 增加 `recv_matching(txid)`（循环 `recvfrom` 直到 `data[8:20] == txid`），两次请求都按 txid 匹配。
+- 验证（2026-12-31，服务端仍是 v0.7.0 镜像；entrypoint 已恢复为仓库原样，`stateless-nonce` 默认开，nonce 24 字符）：
+  - `SGLINK_HOST=192.168.1.100 SGLINK_PORT=9585 python3 scripts/check-turn-alloc.py` → **`Allocate OK type=0x0103 relayed=192.168.1.100:9586 lifetime=600s`**（当时 external-ip 还是 LAN IP）
+  - `SGLINK_HOST=api.sglink.jdouzi.net SGLINK_PORT=9585` → 同上 OK；`124.126.140.176:9585` → OK
+  - STUN：LAN `192.168.1.100:9585` 40 字节回复；`api.sglink.jdouzi.net:9585` 40 字节回复
+- 顺带修正：`SGLINK_TURN_EXTERNAL_IP` 由 `192.168.1.100` 改为公网 `124.126.140.176`（`.env.remote`，gitignored）→ 重新 `docker compose up -d`：
+  - 公网/域名/LAN 三条路径 Allocate → **`relayed=124.126.140.176:9586`**（公网客户端可用的中继地址）。
+  - coturn 运行参数确认 `--external-ip=124.126.140.176`。
+- 之前尝试过又撤回的：`--stateless-nonce=false`（无效）、host 网络 9595 试验（9595 未放行 → 超时）、容器内 docker cp 改 entrypoint（已恢复原样）。
+- 结论：**L4 TURN 中继可用**（至少 Allocate 成功、relay 地址公网可达）；`--stateless-nonce` 无需修改。
+  未验证：真实两端经 TURN 建立媒体/数据的端到端链路（需跨网两端实测）。

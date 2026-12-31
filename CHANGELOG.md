@@ -1,3 +1,12 @@
+## [Unreleased] — 2026-12-31：TURN 401 修复（测试脚本 txid 匹配 bug）+ TURN 公网中继地址
+
+### Fixed
+- `scripts/check-turn-alloc.py`：两次 `recvfrom` 改为按事务 ID（`data[8:20] == txid`）匹配 —— coturn 会重传 401 challenge，
+  旧脚本把重传的 401 当成第二次响应 → 长期误报 `Allocate FAILED code=401`。修后 `Allocate OK type=0x0103 relayed=… lifetime=600s`
+  （LAN / 域名 / 公网三条路径均通过）；coturn `--verbose` 日志也显示 `ALLOCATE processed, success`。
+- `SGLINK_TURN_EXTERNAL_IP`（`.env.remote`）由 `192.168.1.100` 改为公网 `124.126.140.176` 并重新部署 → relayed 地址为
+  `124.126.140.176:9586`（公网客户端可用）。服务端镜像仍 v0.7.0，entrypoint 未改（`stateless-nonce` 默认开即可）。
+
 ## [Unreleased] — 2026-12-31：v0.4.2 录制 MP4（P2-6 完成）
 
 ### Added
