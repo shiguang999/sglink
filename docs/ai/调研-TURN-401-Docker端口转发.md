@@ -90,3 +90,13 @@ $ SGLINK_HOST=124.126.140.176 SGLINK_PORT=9585 python3 scripts/check-turn-alloc.
   → 该在线 UDP 端口检测法无效，不能据此判断 9586 是否放行。
 - 目前仍无法在本机确认 9586/UDP 是否通；`turn_probe` 仍是 `connected: false（15.05s）`。本机与服务器同在 192.168.1.0/24，
   即便 9586 已放行也可能受**路由器 hairpin NAT** 影响 → 需要在**外网机器**上跑 `turn_probe`（或用户确认路由器 9586 转发 + hairpin）才能定论。
+
+## 2026-12-31 最终：multiplex-peer 不支持两端 relay-only → 改端口段 9586–9686
+
+- 外网 Windows 机器跑 `turn_probe.exe`（用户放开 9585/9586 + 路由器 UDP 9585/9586 映射后）：offer 0.11s / answer 0.05s 含 relay 候选，
+  但 `connected: false（15.34s）` —— 与 my Mac 相同 → 不是 hairpin、也不是 9586 没开。
+- 根因（项目文档 `docs/deploy/连接与端口方案-v7-四级回落.md` 早有记载）：`--multiplex-peer` 下所有 allocation 共用同一中继地址
+  （124.126.140.176:9586）→ **两端都 Relay-only 时 relay 候选相同**，coturn `400 Peer address already used by another multiplex-peer allocation`。
+- 修：`deploy/docker-entrypoint.server.sh` 去 `--multiplex-peer`/`--multiplex-peer-port=9586`，改 `--min-port=9586 --max-port=9686`；
+  `deploy/compose.remote.yaml` 发布 `9586-9686:9586-9686/udp`。远端已重建容器（healthy，9586–9686/UDP 已发布，coturn 参数确认 --min-port/--max-port）。
+- 待用户：**路由器/防火墙放行 UDP 9586–9686**（原只有 9586）→ 再跑 turn_probe.exe（同机两 peer，现在应拿到不同 relay 端口）应 `RESULT: OK`。

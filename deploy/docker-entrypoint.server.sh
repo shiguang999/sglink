@@ -78,8 +78,10 @@ fi
 
 # --- coturn（STUN + TURN，可选）--------------------------------------------
 # 与 sglink-server 同容器：9585/TCP 归 sglink-server（信令/中继/API），
-# coturn 只监听 UDP（--no-tcp）→ 9585/UDP 控制 + 9586/UDP 中继（multiplex-peer），
-# 同号不冲突。参数对齐旧 compose.coturn.yaml 的 multiplex profile。
+# coturn 只监听 UDP（--no-tcp）→ 9585/UDP 控制 + 9586–9686/UDP 中继端口段。
+# **不用 --multiplex-peer**：multiplex-peer 下所有 TURN 会话共用同一个中继地址（124.126.140.176:9586），
+# 两端都走 TURN（L4 Relay-only）时两边的 relay 候选完全相同、按 peer 地址 demux 会撞车 → 连不上；
+# 改成端口段后每个 allocation 有自己的 relay 端口（SGLINK 的 L4 需要）。
 rm -f "$COTURN_READY_FILE" 2>/dev/null || true
 
 launch_coturn() {
@@ -97,8 +99,8 @@ launch_coturn() {
             --realm="$TURN_REALM" \
             --external-ip="$SGLINK_TURN_EXTERNAL_IP" \
             --listening-port=9585 \
-            --multiplex-peer \
-            --multiplex-peer-port=9586 \
+            --min-port=9586 \
+            --max-port=9686 \
             --relay-threads="$TURN_RELAY_THREADS" \
             --pidfile=/tmp/turnserver.pid
     fi
@@ -114,8 +116,8 @@ launch_coturn() {
         --realm="$TURN_REALM" \
         --external-ip="$SGLINK_TURN_EXTERNAL_IP" \
         --listening-port=9585 \
-        --multiplex-peer \
-        --multiplex-peer-port=9586 \
+        --min-port=9586 \
+        --max-port=9686 \
         --relay-threads="$TURN_RELAY_THREADS" \
         --pidfile=/tmp/turnserver.pid
 }

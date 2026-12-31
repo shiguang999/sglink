@@ -1,3 +1,13 @@
+## [Unreleased] — 2026-12-31：TURN 中继改端口段（去 multiplex-peer）
+
+### Fixed
+- **L4 TURN relay-only 两端不通的根因**：`--multiplex-peer` 让所有 TURN allocation 共用同一个中继地址（公网 IP:9586）→
+  两端都走 TURN 时 relay 候选相同（文档早有记载：coturn `400 Peer address already used by another multiplex-peer allocation`）。
+  `deploy/docker-entrypoint.server.sh` 去掉 `--multiplex-peer/--multiplex-peer-port`，改 `--min-port=9586 --max-port=9686`；
+  `deploy/compose.remote.yaml` 端口发布改 `9586-9686:9586-9686/udp`。远端容器已用新 entrypoint 重建（healthy，已发布 9586–9686/UDP）。
+  **路由器/防火墙还需放行 UDP 9586–9686**（原来只放 9586）。
+- 说明：本次用 `docker compose up -d` 重建 + `docker cp` 新 entrypoint 生效；镜像里 entrypoint 仍是旧的，下次构建镜像（v0.8.0）会带上。
+
 ## [Unreleased] — 2026-12-31：v0.4.4 被控端系统声音 loopback（虚拟声卡设备选择 `SGLINK_AUDIO_INPUT`）
 
 ### Added
