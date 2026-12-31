@@ -83,3 +83,10 @@ $ SGLINK_HOST=124.126.140.176 SGLINK_PORT=9585 python3 scripts/check-turn-alloc.
 - 可能原因（未证实）：**9586/UDP 未放行**（relayed 地址 `124.126.140.176:9586`，用户只确认放开了 9585）；或本机在 LAN 内访问公网 relay 地址
   需要路由器 hairpin NAT。→ 需在宿主机/路由器放行 **UDP 9586**（以及 9586–9587 端口段）后再测。
 - 另：`stun_probe` 实测 L2 gather 在真实 STUN 下可用（见 v0.4.3 changelog）。
+
+## 2026-12-31 追加：9586/UDP 外部可达性探测（check-host.net，结论不确定）
+
+- `check-host.net/check-udp?host=124.126.140.176:9586` → 62 个节点全部 `timeout`；但**对照 9585 也一样全 timeout**（UDP 探测没有应用层回应，区分不了「开放」与「无回应」）。
+  → 该在线 UDP 端口检测法无效，不能据此判断 9586 是否放行。
+- 目前仍无法在本机确认 9586/UDP 是否通；`turn_probe` 仍是 `connected: false（15.05s）`。本机与服务器同在 192.168.1.0/24，
+  即便 9586 已放行也可能受**路由器 hairpin NAT** 影响 → 需要在**外网机器**上跑 `turn_probe`（或用户确认路由器 9586 转发 + hairpin）才能定论。
