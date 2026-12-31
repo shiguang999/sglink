@@ -73,3 +73,13 @@ $ SGLINK_HOST=124.126.140.176 SGLINK_PORT=9585 python3 scripts/check-turn-alloc.
 - 之前尝试过又撤回的：`--stateless-nonce=false`（无效）、host 网络 9595 试验（9595 未放行 → 超时）、容器内 docker cp 改 entrypoint（已恢复原样）。
 - 结论：**L4 TURN 中继可用**（至少 Allocate 成功、relay 地址公网可达）；`--stateless-nonce` 无需修改。
   未验证：真实两端经 TURN 建立媒体/数据的端到端链路（需跨网两端实测）。
+
+## 2026-12-31 追加：真实 TURN 中继端到端探针（`turn_probe`，未打通）
+
+- 新示例 `packages/core/sglink-rtc/examples/turn_probe.rs`：两个 `RtcPeer` 都设 `RTCIceTransportPolicy::Relay` +
+  `IceServer::turn(host, user, pass)`（凭据取自 `POST /api/turn-credentials`）→ 仅用中继候选互连。
+- 实测（本机两 peer，公网 coturn `api.sglink.jdouzi.net:9585`）：`offer 完成：7.87s，含 relay 候选: true`；
+  `answer 完成：7.91s，含 relay 候选: true`；但 `connected: false（15.06s）` → **TURN Allocate 成功但中继数据没通**。
+- 可能原因（未证实）：**9586/UDP 未放行**（relayed 地址 `124.126.140.176:9586`，用户只确认放开了 9585）；或本机在 LAN 内访问公网 relay 地址
+  需要路由器 hairpin NAT。→ 需在宿主机/路由器放行 **UDP 9586**（以及 9586–9587 端口段）后再测。
+- 另：`stun_probe` 实测 L2 gather 在真实 STUN 下可用（见 v0.4.3 changelog）。
