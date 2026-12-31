@@ -97,6 +97,6 @@ $ SGLINK_HOST=124.126.140.176 SGLINK_PORT=9585 python3 scripts/check-turn-alloc.
   但 `connected: false（15.34s）` —— 与 my Mac 相同 → 不是 hairpin、也不是 9586 没开。
 - 根因（项目文档 `docs/deploy/连接与端口方案-v7-四级回落.md` 早有记载）：`--multiplex-peer` 下所有 allocation 共用同一中继地址
   （124.126.140.176:9586）→ **两端都 Relay-only 时 relay 候选相同**，coturn `400 Peer address already used by another multiplex-peer allocation`。
-- 修：`deploy/docker-entrypoint.server.sh` 去 `--multiplex-peer`/`--multiplex-peer-port=9586`，改 `--min-port=9586 --max-port=9686`；
-  `deploy/compose.remote.yaml` 发布 `9586-9686:9586-9686/udp`。远端已重建容器（healthy，9586–9686/UDP 已发布，coturn 参数确认 --min-port/--max-port）。
-- 待用户：**路由器/防火墙放行 UDP 9586–9686**（原只有 9586）→ 再跑 turn_probe.exe（同机两 peer，现在应拿到不同 relay 端口）应 `RESULT: OK`。
+- 修：`deploy/docker-entrypoint.server.sh` 去 `--multiplex-peer`/`--multiplex-peer-port=9586`，改 `--min-port=9586 --max-port=9596`（11 个端口，够 ~5 路 L4 并发；按需调大）；
+  `deploy/compose.remote.yaml` 发布 `9586-9596:9586-9596/udp`。远端已重建容器（healthy，9586–9686/UDP 已发布，coturn 参数确认 --min-port/--max-port）。
+- 待用户：**路由器/防火墙放行 UDP 9586–9596**（原只有 9586）→ 再跑 turn_probe.exe（同机两 peer，现在应拿到不同 relay 端口）应 `RESULT: OK`。
