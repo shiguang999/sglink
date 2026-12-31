@@ -161,6 +161,12 @@ pub(super) fn register_callbacks(
         });
     }
 
+    // 录制 MP4（P2-6）：画面窗口「录制/停止录制」→ 置位录制请求（run_controller_session 每帧检查）。
+    mirror.on_frame_record(move |on: bool| {
+        sglink_ui::record::set_record_request(on);
+        log_info!("[远程] 录制请求：{}", if on { "开始" } else { "停止" });
+    });
+
     // 多显示器（P2-2）：点「显示器 n/N」→ InputEvent::SelectDisplay（被控端切换采集显示器）。
     {
         let flow_input = flow_input.clone();

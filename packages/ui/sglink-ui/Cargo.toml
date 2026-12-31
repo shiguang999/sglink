@@ -48,6 +48,10 @@ chrono = "0.4"
 ureq = { version = "2", features = ["json"] }
 # WB：复制本机 ID / 固定密码 / 临时密码。arboard 与 Slint winit 后端同一版本（已在依赖图里）。
 arboard = "3.7"
+# P2-6 录制 MP4：纯 Rust 的 mp4 读写库（Mp4Writer）
+mp4 = "0.14"
+# mp4 的 Mp4Sample.bytes 类型（Bytes）
+bytes = "1"
 
 [lints]
 workspace = true

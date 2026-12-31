@@ -1,3 +1,13 @@
+## [Unreleased] — 2026-12-31：v0.4.2 录制 MP4（P2-6 完成）
+
+### Added
+- **P2-6 录制 MP4**：新 `sglink-ui/src/record.rs`（`mp4` crate `Mp4Writer`）：
+  `split_annexb` / `annexb_to_avcc` / `find_sps_pps`（SPS=7/PPS=8）/ `contains_idr`；`Mp4Recorder::create/push_annexb/finish`
+  （timescale 1000，样本时长 1000/fps，is_sync=IDR）。
+- 控制端 `run_controller_session`：录制请求（`record::is_record_requested()`）时用 OpenH264 重编码当前解码帧 →
+  `Mp4Recorder`（默认写系统临时目录 `sglink-record-<unix秒>.mp4`，日志 `[远程] 开始录制：<path>` / `录制结束：N 帧`）；停止或会话断开收尾。
+- 远程画面窗口顶栏新增「录制 / 停止录制」按钮（`recording` 属性 + `frame-record(bool)` 回调）。
+
 ## [Unreleased] — 2026-12-31：v0.4.1 音频对讲（P2-4 首版，麦克风 → 扬声器）
 
 ### Added

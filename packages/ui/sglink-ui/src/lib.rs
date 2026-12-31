@@ -9,6 +9,7 @@ pub mod identity_store;
 pub mod lan_ifaces;
 pub mod link_service;
 pub mod logging;
+pub mod record;
 pub mod remote_flow;
 pub mod remote_session;
 pub mod settings;

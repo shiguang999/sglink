@@ -90,6 +90,9 @@ pub(super) async fn run_controller_session(
         }
     };
     let mut opus_decoder: Option<sglink_audio::OpusDecoder> = None;
+    // P2-6 录制 MP4：按钮请求录制时，把当前帧用 OpenH264 重编码为 Annex-B → Mp4Recorder。
+    let mut record_encoder: Option<openh264::encoder::Encoder> = None;
+    let mut recorder: Option<sglink_ui::record::Mp4Recorder> = None;
     log_info!("[远程] 会话已就绪，开始等待首帧（对端 {device_name_for_log}，{transport_for_log}）");
     // 观测：会话时长与收帧数只写日志（不参与任何会话决策）。
     let session_started = Instant::now();
@@ -147,6 +150,55 @@ pub(super) async fn run_controller_session(
                         transport_for_log,
                         session_started.elapsed().as_secs_f64()
                     );
+                }
+                // P2-6 录制 MP4：录制中 → 重编码当前帧并写入；停止 → 收尾。
+                if sglink_ui::record::is_record_requested() {
+                    if record_encoder.is_none() {
+                        record_encoder = openh264::encoder::Encoder::new().ok();
+                    }
+                    if let Some(encoder) = record_encoder.as_mut() {
+                        let yuv = sglink_ui::video::YuvFrame {
+                            width: frame.yuv.width,
+                            height: frame.yuv.height,
+                            y: frame.yuv.y.clone(),
+                            u: frame.yuv.u.clone(),
+                            v: frame.yuv.v.clone(),
+                        };
+                        if let Ok(annexb) = sglink_ui::video::encode_frame(encoder, &yuv) {
+                            if recorder.is_none()
+                                && let Some((sps, pps)) = sglink_ui::record::find_sps_pps(&annexb)
+                            {
+                                let path = sglink_ui::record::default_record_path();
+                                match sglink_ui::record::Mp4Recorder::create(
+                                    &path,
+                                    u16::try_from(frame.width).unwrap_or(0),
+                                    u16::try_from(frame.height).unwrap_or(0),
+                                    30,
+                                    &sps,
+                                    &pps,
+                                ) {
+                                    Ok(created) => {
+                                        log_info!("[远程] 开始录制：{}", path.display());
+                                        recorder = Some(created);
+                                    }
+                                    Err(error) => {
+                                        log_warn!("[远程] 录制启动失败：{error}");
+                                        sglink_ui::record::set_record_request(false);
+                                    }
+                                }
+                            }
+                            if let Some(active) = recorder.as_mut() {
+                                let _ = active
+                                    .push_annexb(&annexb, sglink_ui::record::contains_idr(&annexb));
+                            }
+                        }
+                    }
+                } else if let Some(active) = recorder.take() {
+                    match active.finish() {
+                        Ok(frames) => log_info!("[远程] 录制结束：{frames} 帧"),
+                        Err(error) => log_warn!("[远程] 录制收尾失败：{error}"),
+                    }
+                    record_encoder = None;
                 }
                 let render_start = Instant::now();
                 let rgba = frame::yuv420_to_rgba(&frame.yuv);
@@ -243,6 +295,14 @@ pub(super) async fn run_controller_session(
                 break;
             }
         }
+    }
+    // 会话结束：录制中则收尾。
+    if let Some(active) = recorder.take() {
+        match active.finish() {
+            Ok(frames) => log_info!("[远程] 录制结束（会话断开）：{frames} 帧"),
+            Err(error) => log_warn!("[远程] 录制收尾失败：{error}"),
+        }
+        sglink_ui::record::set_record_request(false);
     }
     // 取消/断开：清理输入通道（仅清本会话登记的发送端）。
     input.clear_if_current(&input_tx);
