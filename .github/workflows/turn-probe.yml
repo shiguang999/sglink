@@ -1,0 +1,68 @@
+# SPDX-License-Identifier: AGPL-3.0-or-later
+#
+# 构建 turn_probe.exe（TURN 中继端到端探针，`sglink-rtc` 的 example）：
+# 外网 Windows 机器没有 Rust 工具链时，直接下载 release 附件 `probe-latest/turn_probe.exe` 即可验证 TURN。
+#
+# 触发：workflow_dispatch。
+# 产物：artifact `turn_probe-windows-x64` + GitHub Release（tag `probe-latest`，附件 turn_probe.exe）。
+name: turn-probe
+
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+env:
+  CARGO_TERM_COLOR: always
+  RUST_BACKTRACE: 1
+
+jobs:
+  windows-turn-probe:
+    name: windows turn_probe (x64)
+    runs-on: windows-latest
+    timeout-minutes: 60
+    defaults:
+      run:
+        shell: pwsh
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Rust toolchain (rust-toolchain.toml)
+        run: |
+          rustup show
+          rustc --version
+          cargo --version
+
+      - name: Cache cargo
+        uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: ". -> target"
+          cache-on-failure: false
+
+      - name: Build turn_probe (release)
+        run: cargo build -p sglink-rtc --example turn_probe --release
+
+      - name: Upload artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: turn_probe-windows-x64
+          path: target/release/examples/turn_probe.exe
+          if-no-files-found: error
+
+      - name: Publish GitHub Release (probe-latest)
+        uses: softprops/action-gh-release@v2
+        with:
+          tag_name: probe-latest
+          name: turn_probe (Windows x64)
+          body: |
+            TURN 中继端到端探针（`sglink-rtc` example `turn_probe`），用于外网机器验证 TURN 中继是否通。
+
+            PowerShell：
+            ```
+            $c = Invoke-RestMethod -Method Post -Uri "http://api.sglink.jdouzi.net:9585/api/turn-credentials" -ContentType "application/json" -Body "{}"
+            .\turn_probe.exe api.sglink.jdouzi.net $c.username $c.password
+            ```
+          files: target/release/examples/turn_probe.exe
+          prerelease: true
+          overwrite_files: true
