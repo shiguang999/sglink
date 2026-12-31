@@ -45,3 +45,12 @@ $ SGLINK_HOST=124.126.140.176 SGLINK_PORT=9585 python3 scripts/check-turn-alloc.
 - L4 TURN 目前**不可用**；L1 局域网直连 / L2 P2P / L3 TCP 中继不受影响。
 - 本轮实验做过又撤回：`deploy/docker-entrypoint.server.sh` 加 `--stateless-nonce=false`（无效）、镜像 tag 试升 v0.8.0（rustup 下载卡住未构建成功）、
   容器内 `docker cp` 替换 entrypoint（已恢复原脚本并重启）。仓库与远端容器现与实验前一致（镜像 v0.7.0）。
+
+## 2026-12-31 追加：host 网络试验（未成功）
+
+- 在远端 `docker run --network host coturn/coturn:4.19.2 turnserver … --listening-port=9595`（`--stateless-nonce=false`，relay-threads=1）：
+  容器启动、日志显示 relay 初始化完成（仅见 IPv6 relay 行 `fdc4:f303:9324::*`，无 IPv4 relay 行；warning "NO EXPLICIT LISTENER ADDRESS(ES) ARE CONFIGURED"）。
+- 从 Mac 对 `192.168.1.100:9595` 发 TURN Allocate（`TURN_USER/TURN_PASS` 手工算 HMAC）：**超时无响应**（不是 401）→ 说明 host 网络下该端口从局域网不可达：
+  可能 Windows 防火墙未放行 9595/UDP，或 Docker Desktop(Windows) 的 host 网络不把端口暴露到 LAN。
+- 已删除测试容器 `turn-host-test`（远端恢复原状：只有 `sglink-server` v0.7.0 + `sglink-web`）。
+- 结论不变：TURN 401 仍未修；下一步需要在**宿主机侧**操作（放行/转发 UDP 9585+9586、路由器直接 DNAT 到容器 IP 绕过 docker-proxy、或把 coturn 移到 host 网络并确认防火墙），这些超出本机可改范围。
