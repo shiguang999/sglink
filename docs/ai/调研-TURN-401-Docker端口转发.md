@@ -100,3 +100,11 @@ $ SGLINK_HOST=124.126.140.176 SGLINK_PORT=9585 python3 scripts/check-turn-alloc.
 - 修：`deploy/docker-entrypoint.server.sh` 去 `--multiplex-peer`/`--multiplex-peer-port=9586`，改 `--min-port=9586 --max-port=9596`（11 个端口，够 ~5 路 L4 并发；按需调大）；
   `deploy/compose.remote.yaml` 发布 `9586-9596:9586-9596/udp`。远端已重建容器（healthy，9586–9686/UDP 已发布，coturn 参数确认 --min-port/--max-port）。
 - 待用户：**路由器/防火墙放行 UDP 9586–9596**（原只有 9586）→ 再跑 turn_probe.exe（同机两 peer，现在应拿到不同 relay 端口）应 `RESULT: OK`。
+
+## 2026-12-31 回退：不开 TURN 端口段，主路径回到「9585/UDP STUN 打洞 + 9585/TCP 中继」
+
+- 用户指出：按 [调研-端口对比-三家与SgLink.md](调研-端口对比-三家与SgLink.md)，三家只有 CrossDesk（WebRTC）要 TURN 端口段；
+  RustDesk / mxpyrd 都是「一个 UDP 打洞（STUN）+ TCP 中继」。SgLink 已有同样的两级：**L2 = 9585/UDP STUN 打洞**、**L3 = 9585/TCP 自研中继**。
+- 已回退端口段改动：`--multiplex-peer --multiplex-peer-port=9586` + `9586:9586/udp` 单端口恢复；远端容器重建 healthy。
+  用户不需要再放行 9586–9596；只要 9585/UDP + 9585/TCP。
+- L4 TURN 作为可选兜底：multiplex-peer 单端口不支持两端 relay-only（已记载），要启用 L4 才需改端口段。

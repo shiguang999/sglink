@@ -12,8 +12,8 @@
 #   - 容器内是否启动 coturn 由 SGLINK_TURN_SECRET + SGLINK_TURN_EXTERNAL_IP 决定：
 #       两个都非空 → 启动；SGLINK_TURN_SECRET 为空 → 不启动（只有 L3，/api/turn-credentials 503）。
 #   - 9585/TCP（sglink-server）与 9585/UDP（coturn --no-tcp）同号不冲突，必须都发布；
-#     9586–9596/UDP 是 coturn 中继端口段（--min-port=9586 --max-port=9596，11 个端口）。**不用 --multiplex-peer**：
-#     它让所有 TURN 会话共用同一个中继地址（公网 IP:9586），L4 Relay-only 两端 relay 候选相同会撞车。
+#     9586/UDP 是 multiplex-peer 的单端口中继（L4 TURN 可选兜底）。主路径是 9585/UDP STUN 打洞（L2）+ 9585/TCP 自研中继（L3），
+#     参考 RustDesk/mxpyrd：**不需要开 TURN 端口段**。multiplex-peer 不支持「两端 relay-only」（要用 L4 才改端口段）。
 #
 # 用法（在本机，通过远端 docker daemon）：
 #   export DOCKER_HOST=tcp://192.168.1.100:2375
@@ -48,7 +48,7 @@ services:
     ports:
       - "9585:9585"            # TCP: 信令 /ws + WS /relay + /api/* + 原生 mxpyrd 中继（同端口首字节 0x00 分流）
       - "9585:9585/udp"        # UDP: 内置 coturn STUN + TURN 控制（--no-tcp，与上面 TCP 同号不冲突）
-      - "9586-9596:9586-9596/udp"  # UDP: 内置 coturn TURN 中继端口段（--min-port/--max-port；不用 multiplex-peer）
+      - "9586:9586/udp"        # UDP: 内置 coturn TURN 中继（--multiplex-peer 单端口；L4 可选兜底）
       - "127.0.0.1:9588:9588"  # 管理台（仅宿主机本机）
     volumes:
       - sglink-data:/data

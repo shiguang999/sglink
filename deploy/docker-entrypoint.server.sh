@@ -78,10 +78,10 @@ fi
 
 # --- coturn（STUN + TURN，可选）--------------------------------------------
 # 与 sglink-server 同容器：9585/TCP 归 sglink-server（信令/中继/API），
-# coturn 只监听 UDP（--no-tcp）→ 9585/UDP 控制 + 9586–9596/UDP 中继端口段（11 个，够 ~5 路 L4 会话；按需调大）。
-# **不用 --multiplex-peer**：multiplex-peer 下所有 TURN 会话共用同一个中继地址（124.126.140.176:9586），
-# 两端都走 TURN（L4 Relay-only）时两边的 relay 候选完全相同、按 peer 地址 demux 会撞车 → 连不上；
-# 改成端口段后每个 allocation 有自己的 relay 端口（SGLINK 的 L4 需要）。
+# coturn 只监听 UDP（--no-tcp）→ 9585/UDP 控制 + 9586/UDP 中继（multiplex-peer，单端口）。
+# 参考三家（RustDesk/mxpyrd/crossdesk）：主路径是 **9585/UDP STUN 打洞（L2）+ 9585/TCP 自研中继（L3）**，
+# 不需要 TURN 端口段；L4 TURN 只是可选兜底。multiplex-peer 单端口不支持「两端 relay-only」（L4 两端都是
+# Relay-only 时 relay 候选相同 → 撞车），要启用 L4 才需改标准端口段（--min-port/--max-port + 路由器放行）。
 rm -f "$COTURN_READY_FILE" 2>/dev/null || true
 
 launch_coturn() {
@@ -99,8 +99,8 @@ launch_coturn() {
             --realm="$TURN_REALM" \
             --external-ip="$SGLINK_TURN_EXTERNAL_IP" \
             --listening-port=9585 \
-            --min-port=9586 \
-            --max-port=9596 \
+            --multiplex-peer \
+            --multiplex-peer-port=9586 \
             --relay-threads="$TURN_RELAY_THREADS" \
             --pidfile=/tmp/turnserver.pid
     fi
@@ -116,8 +116,8 @@ launch_coturn() {
         --realm="$TURN_REALM" \
         --external-ip="$SGLINK_TURN_EXTERNAL_IP" \
         --listening-port=9585 \
-        --min-port=9586 \
-        --max-port=9596 \
+        --multiplex-peer \
+        --multiplex-peer-port=9586 \
         --relay-threads="$TURN_RELAY_THREADS" \
         --pidfile=/tmp/turnserver.pid
 }

@@ -1,3 +1,14 @@
+## [Unreleased] — 2026-12-31：按三家对比回退 TURN 端口段（回到单端口；主路径 = STUN 打洞 + TCP 中继）
+
+### Changed
+- **不需要 TURN 端口段**（按 [调研-端口对比-三家与SgLink.md](docs/ai/调研-端口对比-三家与SgLink.md)：只有 CrossDesk(WebRTC) 要 TURN 段；
+  RustDesk 21116/UDP 打洞 + 21117/TCP 中继、mxpyrd 9528/UDP STUN 打洞 + 9528/TCP 中继 —— 都是「**一个 UDP 打洞 + TCP 中继**」）。
+  SgLink 对应：**L2 = 9585/UDP STUN 打洞**（v0.4.3 gather 修复后可用）+ **L3 = 9585/TCP 自研中继**；L4 TURN 仅可选兜底。
+- 回退 `deploy/docker-entrypoint.server.sh` / `deploy/compose.remote.yaml` 的端口段改动：恢复 `--multiplex-peer --multiplex-peer-port=9586`
+  与 `9586:9586/udp`（单端口）。远端容器已重建（healthy，coturn 参数确认 --multiplex-peer）。
+  （`--multiplex-peer` 不支持两端 relay-only → L4 在单端口下不可用，文档已写明；要 L4 才需端口段。）
+- 用户只需放开：**9585/UDP（STUN/TURN 控制 + 打洞）+ 9585/TCP（信令/自研中继）**（9586/UDP 单端口保留为可选）。
+
 ## [Unreleased] — 2026-12-31：TURN 中继改端口段（去 multiplex-peer）
 
 ### Fixed
