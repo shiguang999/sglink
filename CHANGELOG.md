@@ -19,6 +19,22 @@
   **路由器/防火墙还需放行 UDP 9586–9596**（原来只放 9586）。
 - 说明：本次用 `docker compose up -d` 重建 + `docker cp` 新 entrypoint 生效；镜像里 entrypoint 仍是旧的，下次构建镜像（v0.8.0）会带上。
 
+## [Unreleased] — 2027-01-02：v0.4.6 远程页精简 + 顶部固定 + LAN 流错位修复（卡顿/花屏根因）+ 1080p
+
+### Fixed
+- **局域网远程卡顿 / 花屏的根因**：`Connection::recv_timeout` 用 `tokio::time::timeout(conn.recv())` 包 LAN 的 `read_exact` 逐字段读——
+  超时打断会丢掉已读的帧头字节 → 后续把 payload 当长度解析 → `LAN frame length 27418996 exceeds max 16777216`
+  （实机日志，25.5s 后断流；另有「收到 0 帧」的 9s 会话）。**修复**：`LanConnection` 的读端改为 `LanReader { stream, buf }`：
+  只通过取消安全的 `read` 往 `buf` 追加（读成功后才 extend，超时不会留下 0 填充）、从缓冲解析完整帧 →
+  `recv_timeout` 超时不再丢半帧。新增回归测试 `lan_recv_timeout_is_cancel_safe`（200 KB 帧 + 5ms 超时轮询 + 后续文本帧）。
+- **清晰度**：被控端采集/编码分辨率按主显示器宽度选择 —— ≥1920 用 **1920×1080@30**（预算 8.5 Mbps / 上限 10 Mbps），
+  否则 1280×720@30；`choose_capture_resolution` + 单测。
+
+### Changed
+- **远程页精简（参考 mxpyrd）**：删除冗长说明——连接设备卡的长描述、固定密码说明、「连接提示」三行块、连接按钮下的默认提示
+  （`remote-connect-result` 只在非空时显示）。
+- **顶部固定 / 下方滚动**：页头（标题 + 连接状态）与 Tab 栏移出 `Flickable`，只有内容滚动。
+
 ## [Unreleased] — 2027-01-02：v0.4.5 界面改造（远程页对称 / 公网连接开关 / IP 下拉 / toast / 可缩放窗口）
 
 ### Changed

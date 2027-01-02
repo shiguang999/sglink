@@ -249,10 +249,13 @@ impl InputInjector for HostInjector {
 /// 顺序处理：会话运行期间不再 `accept_incoming`，结束后由 presence 循环继续等待。
 pub async fn run_host_session<F: Fn(String)>(connection: Connection, peer: &str, log: &F) {
     let transport = connection.transport_label();
+    // 清晰度：屏幕宽度 ≥ 1920 时采集/编码 1080p（码率预算 8.5 Mbps），否则 720p。
+    let monitors = list_monitors().unwrap_or_default();
+    let (capture_width, capture_height, resolution) = choose_capture_resolution(&monitors);
     let source = match XcapFrameSource::with_target_size(
         HOST_MONITOR_INDEX,
-        HOST_CAPTURE_WIDTH,
-        HOST_CAPTURE_HEIGHT,
+        capture_width,
+        capture_height,
     ) {
         Ok(source) => source,
         Err(error) => {
@@ -264,9 +267,9 @@ pub async fn run_host_session<F: Fn(String)>(connection: Connection, peer: &str,
             return;
         }
     };
-    // 720p30：预算 4 Mbps（目标）/ 5 Mbps（上限），与采集目标尺寸一致。
+    // 1080p30：预算 8.5 Mbps（目标）/ 10 Mbps（上限）；720p30：4 / 5 Mbps —— 与采集目标尺寸一致。
     let resolved = VideoSettings::default()
-        .with_resolution(Resolution::R1280x720)
+        .with_resolution(resolution)
         .with_fps(HOST_FPS)
         .resolve();
     let sender = match StreamSender::from_config(VideoEncoderConfig::from_resolved(&resolved)) {
@@ -321,7 +324,7 @@ pub async fn run_host_session<F: Fn(String)>(connection: Connection, peer: &str,
         }
     }
     log(format!(
-        "[被控] 开始向 {peer} 发送画面（{transport}，{HOST_CAPTURE_WIDTH}×{HOST_CAPTURE_HEIGHT}@{HOST_FPS}，输入映射 {}×{}）",
+        "[被控] 开始向 {peer} 发送画面（{transport}，{capture_width}×{capture_height}@{HOST_FPS}，输入映射 {}×{}）",
         screen_size.0, screen_size.1
     ));
     match session.run().await {
@@ -343,6 +346,28 @@ pub async fn run_host_session<F: Fn(String)>(connection: Connection, peer: &str,
 /// `EnigoInjector::new()` 成功就用（macOS 缺权限时可能弹系统授权提示）；失败只记日志
 /// 并降级 [`NoopInjector`]，不放弃画面传输。输入映射尺寸优先取 enigo 报告的主屏像素
 /// 尺寸（输入坐标系），失败时回退 xcap 显示器枚举，再回退采集目标尺寸。
+/// 采集分辨率选择（按主显示器宽度）：≥ 1920 → 1080p（更清晰），否则 720p。
+///
+/// 返回 `(宽, 高, Resolution)`：前两者给 `XcapFrameSource::with_target_size`，
+/// `Resolution` 给 `VideoSettings`（决定编码分辨率与码率预算）。
+fn choose_capture_resolution(
+    monitors: &[sglink_media::capture::MonitorInfo],
+) -> (u32, u32, Resolution) {
+    let width = monitors
+        .get(HOST_MONITOR_INDEX)
+        .map(|monitor| monitor.width)
+        .unwrap_or(0);
+    if width >= 1920 {
+        (1920, 1080, Resolution::R1920x1080)
+    } else {
+        (
+            HOST_CAPTURE_WIDTH,
+            HOST_CAPTURE_HEIGHT,
+            Resolution::R1280x720,
+        )
+    }
+}
+
 fn build_injector<F: Fn(String)>(log: &F) -> (HostInjector, (u32, u32)) {
     match EnigoInjector::new() {
         Ok(injector) => {
@@ -667,6 +692,43 @@ mod tests {
         let config = host_session_config();
         assert_eq!(config.max_frames, None);
         assert_eq!(config.input_grace, std::time::Duration::from_millis(500));
+    }
+
+    #[test]
+    fn capture_resolution_uses_1080p_for_wide_monitors() {
+        let monitor = |width: u32, height: u32| sglink_media::capture::MonitorInfo {
+            id: 0,
+            name: "m".to_string(),
+            width,
+            height,
+            x: None,
+            y: None,
+            scale_factor: None,
+            rotation: None,
+            is_primary: Some(true),
+            is_builtin: None,
+        };
+        assert_eq!(
+            choose_capture_resolution(&[monitor(2560, 1440)]),
+            (1920, 1080, Resolution::R1920x1080)
+        );
+        assert_eq!(
+            choose_capture_resolution(&[monitor(1280, 720)]),
+            (
+                HOST_CAPTURE_WIDTH,
+                HOST_CAPTURE_HEIGHT,
+                Resolution::R1280x720
+            )
+        );
+        // 没有显示器枚举信息 → 回退 720p。
+        assert_eq!(
+            choose_capture_resolution(&[]),
+            (
+                HOST_CAPTURE_WIDTH,
+                HOST_CAPTURE_HEIGHT,
+                Resolution::R1280x720
+            )
+        );
     }
 
     #[test]

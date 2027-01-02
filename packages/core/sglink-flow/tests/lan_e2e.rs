@@ -548,3 +548,78 @@ async fn lan_candidate_unreachable_falls_back_to_l2() {
     drop(silent);
     server.shutdown().await;
 }
+
+/// L1 的 `recv_timeout` 必须取消安全：短超时反复轮询不能丢掉半帧 / 让流错位。
+///
+/// 回归：旧实现 `read_exact` 逐字段读，被 `tokio::time::timeout` 打断时会丢掉
+/// 已读的帧头字节 → 后续把 payload 当长度解析 → `LAN frame length … exceeds max`
+/// （被控端读输入 / 控制端 500ms 轮询都走 `recv_timeout`，实机日志里出现过 27 MB 假长度）。
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn lan_recv_timeout_is_cancel_safe() {
+    let listener = LanListener::bind("127.0.0.1:0", CODE, "bob", "Bob")
+        .await
+        .expect("bind LAN listener");
+    let addr = listener.local_addr().expect("lan local addr");
+    let accept_task = tokio::spawn(async move { listener.accept().await });
+    let mut client = tokio::time::timeout(
+        Duration::from_secs(5),
+        lan_connect(&addr.to_string(), CODE, "alice", "Alice"),
+    )
+    .await
+    .expect("lan_connect timeout")
+    .expect("lan_connect");
+    let accepted = tokio::time::timeout(Duration::from_secs(5), accept_task)
+        .await
+        .expect("accept timeout")
+        .expect("accept join")
+        .expect("accept");
+    let mut server = accepted.connection;
+
+    // 大帧（200 KB，> LAN_READ_CHUNK）+ 后续小帧；延迟发送制造「超时时字节已在缓冲里」。
+    let big: Vec<u8> = (0..200_000u32).map(|i| (i % 251) as u8).collect();
+    let big_for_send = big.clone();
+    let sender = tokio::spawn(async move {
+        tokio::time::sleep(Duration::from_millis(150)).await;
+        client.send_bytes(&big_for_send).await.expect("send big");
+        client.send_text("after big").await.expect("send text");
+        tokio::time::sleep(Duration::from_millis(200)).await;
+        client.close().await.expect("close");
+    });
+
+    let deadline = tokio::time::Instant::now() + Duration::from_secs(15);
+    let mut received_big: Option<Vec<u8>> = None;
+    while tokio::time::Instant::now() < deadline {
+        match server.recv_timeout(Duration::from_millis(5)).await {
+            Ok(Some(Message::Bytes(bytes))) => {
+                received_big = Some(bytes);
+                break;
+            }
+            Ok(Some(other)) => panic!("unexpected message before big frame: {other:?}"),
+            Ok(None) => panic!("unexpected EOF before big frame"),
+            Err(FlowError::Timeout { .. }) => continue,
+            Err(error) => panic!("recv_timeout must not desync the LAN stream: {error}"),
+        }
+    }
+    assert_eq!(
+        received_big.as_deref(),
+        Some(big.as_slice()),
+        "200 KB 帧必须完整收到"
+    );
+
+    let mut next_text: Option<String> = None;
+    while tokio::time::Instant::now() < deadline {
+        match server.recv_timeout(Duration::from_millis(5)).await {
+            Ok(Some(Message::Text(text))) => {
+                next_text = Some(text);
+                break;
+            }
+            Ok(Some(other)) => panic!("unexpected message after big frame: {other:?}"),
+            Ok(None) => break,
+            Err(FlowError::Timeout { .. }) => continue,
+            Err(error) => panic!("stream desynced after big frame: {error}"),
+        }
+    }
+    assert_eq!(next_text.as_deref(), Some("after big"));
+    sender.await.expect("sender task");
+    let _ = server.close().await;
+}

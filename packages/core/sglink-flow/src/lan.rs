@@ -327,10 +327,28 @@ fn collect_unix_ipv4_addresses() -> Vec<Ipv4Addr> {
     addresses
 }
 
+/// LAN 读端：TCP 读半部 + 未解析字节缓冲。
+///
+/// **取消安全**：`recv` 只通过 `AsyncReadExt::read`（tokio TcpStream 的 `read` 取消安全：
+/// 超时丢弃 future 时不会吞掉已读字节）往 `buf` 追加数据、从 `buf` 解析完整帧；
+/// 被 `tokio::time::timeout` 打断后，已读到但还没凑成整帧的字节仍留在 `buf` 里。
+///
+/// 旧实现用 `read_exact` 逐字段读，`Connection::recv_timeout`（被控端读输入、
+/// 控制端 500ms 轮询都走它）超时打断时会丢掉半个帧头 → 后续字节错位 →
+/// `LAN frame length … exceeds max`（实机日志里见过 27 MB 的假长度）。
+#[derive(Debug)]
+struct LanReader {
+    stream: OwnedReadHalf,
+    buf: Vec<u8>,
+}
+
+/// 每次从 socket 读的块大小（LAN 单帧可达几百 KB；64 KiB 的块避免太多小读）。
+const LAN_READ_CHUNK: usize = 64 * 1024;
+
 /// 一条已认证的 L1 局域网直连（`Connection::Lan` 的载荷）。
 #[derive(Debug)]
 pub struct LanConnection {
-    reader: Mutex<OwnedReadHalf>,
+    reader: Mutex<LanReader>,
     writer: Mutex<OwnedWriteHalf>,
     peer_id: String,
     peer_name: String,
@@ -341,7 +359,10 @@ impl LanConnection {
     fn from_handshake(stream: TcpStream, link: Link) -> Self {
         let (reader, writer) = stream.into_split();
         Self {
-            reader: Mutex::new(reader),
+            reader: Mutex::new(LanReader {
+                stream: reader,
+                buf: Vec::new(),
+            }),
             writer: Mutex::new(writer),
             peer_id: link.peer.device_id,
             peer_name: link.peer.name,
@@ -405,44 +426,57 @@ impl LanConnection {
     /// 读取下一条消息；`Ok(None)` = 对端正常关闭（EOF）。
     ///
     /// 单消费者语义：内部用 `Mutex` 串行化读取；多任务不应并发调用。
+    ///
+    /// **取消安全**：可以安全地包在 `tokio::time::timeout` 里（超时不会丢半帧，见 [`LanReader`]）。
     pub async fn recv(&self) -> Result<Option<Message>, FlowError> {
         let mut reader = self.reader.lock().await;
-        let mut tag = [0u8; 1];
-        match reader.read_exact(&mut tag).await {
-            Ok(_) => {}
-            Err(error) if error.kind() == std::io::ErrorKind::UnexpectedEof => {
-                self.closed.store(true, Ordering::SeqCst);
-                return Ok(None);
+        loop {
+            // 1) 缓冲里是否已有完整帧：tag(1) + len(4 BE) + payload。
+            if reader.buf.len() >= 5 {
+                let tag = reader.buf[0];
+                let len = u32::from_be_bytes([
+                    reader.buf[1],
+                    reader.buf[2],
+                    reader.buf[3],
+                    reader.buf[4],
+                ]) as usize;
+                if len > LAN_MAX_FRAME {
+                    return Err(FlowError::Protocol(format!(
+                        "LAN frame length {len} exceeds max {LAN_MAX_FRAME}"
+                    )));
+                }
+                if reader.buf.len() >= 5 + len {
+                    let payload = reader.buf[5..5 + len].to_vec();
+                    reader.buf.drain(..5 + len);
+                    return match tag {
+                        LAN_TEXT_TAG => {
+                            let text = String::from_utf8(payload).map_err(|error| {
+                                FlowError::Protocol(format!(
+                                    "LAN text frame is not valid UTF-8: {error}"
+                                ))
+                            })?;
+                            Ok(Some(Message::Text(text)))
+                        }
+                        LAN_BYTES_TAG => Ok(Some(Message::Bytes(payload))),
+                        other => Err(FlowError::Protocol(format!(
+                            "unknown LAN frame tag 0x{other:02x}"
+                        ))),
+                    };
+                }
             }
-            Err(error) => return Err(FlowError::Io(error)),
-        }
-        let mut len_bytes = [0u8; 4];
-        reader
-            .read_exact(&mut len_bytes)
-            .await
-            .map_err(FlowError::Io)?;
-        let len = u32::from_be_bytes(len_bytes) as usize;
-        if len > LAN_MAX_FRAME {
-            return Err(FlowError::Protocol(format!(
-                "LAN frame length {len} exceeds max {LAN_MAX_FRAME}"
-            )));
-        }
-        let mut payload = vec![0u8; len];
-        reader
-            .read_exact(&mut payload)
-            .await
-            .map_err(FlowError::Io)?;
-        match tag[0] {
-            LAN_TEXT_TAG => {
-                let text = String::from_utf8(payload).map_err(|error| {
-                    FlowError::Protocol(format!("LAN text frame is not valid UTF-8: {error}"))
-                })?;
-                Ok(Some(Message::Text(text)))
+            // 2) 需要更多数据：read 到临时块、成功后才追加到缓冲。
+            //    **取消安全**：被 timeout 打断时 `buf` 完全没动过（不能先 resize 再 read ——
+            //    那样被打断会在 buf 里留下 0 填充字节 → 后续解析读到 tag 0x00 → 流错位）。
+            let LanReader { stream, buf } = &mut *reader;
+            let mut chunk = vec![0u8; LAN_READ_CHUNK];
+            match stream.read(&mut chunk).await {
+                Ok(0) => {
+                    self.closed.store(true, Ordering::SeqCst);
+                    return Ok(None);
+                }
+                Ok(n) => buf.extend_from_slice(&chunk[..n]),
+                Err(error) => return Err(FlowError::Io(error)),
             }
-            LAN_BYTES_TAG => Ok(Some(Message::Bytes(payload))),
-            other => Err(FlowError::Protocol(format!(
-                "unknown LAN frame tag 0x{other:02x}"
-            ))),
         }
     }
 

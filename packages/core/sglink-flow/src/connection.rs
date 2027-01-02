@@ -307,8 +307,8 @@ impl Connection {
 
     /// 带超时的 [`Connection::recv`]；超时返回 [`FlowError::Timeout`]。
     ///
-    /// 对 RTC 的 `mpsc` 与中继的 WebSocket 读取都是取消安全的：超时不会丢掉
-    /// 已到达但尚未返回的消息。
+    /// 对 RTC 的 `mpsc`、中继的 WebSocket 与 LAN 连接都是取消安全的：超时不会丢掉
+    /// 已到达但尚未返回的消息（LAN 用内部缓冲 + 取消安全的 `read`，不会丢半帧）。
     pub async fn recv_timeout(&mut self, timeout: Duration) -> Result<Option<Message>, FlowError> {
         tokio::time::timeout(timeout, self.recv())
             .await

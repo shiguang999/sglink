@@ -432,6 +432,19 @@ pub(crate) fn run() -> Result<(), slint::PlatformError> {
 
     window.set_battery("86%".into());
     window.set_transport("局域网 · 5 GHz".into());
+    // 初始窗口大小：1180×740（逻辑像素）。show 时 Slint 按布局 preferred 设大小（精简文案后布局 preferred 变小 →
+    // 会被 min-width 900 压窄），所以在事件循环启动后（首次 tick）显式设一次；之后用户仍可自由拖拽缩放。
+    {
+        let window_weak = window.as_weak();
+        slint::Timer::single_shot(std::time::Duration::from_millis(80), move || {
+            if let Some(ui) = window_weak.upgrade() {
+                ui.window()
+                    .set_size(slint::WindowSize::Logical(slint::LogicalSize::new(
+                        1180.0, 740.0,
+                    )));
+            }
+        });
+    }
     window.run()
 }
 

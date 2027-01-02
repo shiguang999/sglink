@@ -748,7 +748,7 @@ export component MainWindow inherits Window {
     // IP 连接：本机 IP 下拉列表是否展开（参考 CrossDesk 的 IP 下拉）。
     in-out property <bool> ip-dropdown-open: false;
     // 应用版本（Rust 侧用 CARGO_PKG_VERSION 填；侧栏/设置页显示，不再硬编码 0.2.0）。
-    in-out property <string> app-version: "0.4.5";
+    in-out property <string> app-version: "0.4.6";
     in-out property <bool> code-edit-open: false;
     in-out property <string> code-edit-draft: "";
     in-out property <string> code-edit-error: "";
@@ -958,16 +958,10 @@ export component MainWindow inherits Window {
             // 不再用 `min-width: parent.width - 216px`：那是固定窗口时代的 hack，会让窗口最小宽度
             // 跟着当前宽度走（无法缩小）。现在页面靠 horizontal-stretch 铺满即可。
             background: transparent;
-            // 远程页可滚动：窗口缩小后内容仍可滚到（配合自由缩放窗口，不再被内容最小高度卡死）。
-            page-scroll := Flickable {
-                width: parent.width;
-                height: parent.height;
-                content-width: self.width;
-                VerticalLayout {
-                    width: parent.width;
-                    padding: 18px;
-                    spacing: 8px;
-
+            // 页面结构：页头 + Tab 栏固定不动；只有下面的内容在 Flickable 里滚动（参考 mxpyrd）。
+            VerticalLayout {
+                padding: 18px;
+                spacing: 8px;
                 // ---------- 页头：标题 + 连接状态 ----------
                 HorizontalLayout {
                     spacing: 10px;
@@ -1062,6 +1056,16 @@ export component MainWindow inherits Window {
                         }
                     }
                 }
+
+                // ---------- 可滚动内容（只有这部分滚动；页头 / Tab 固定） ----------
+                page-scroll := Flickable {
+                    // （在 VerticalLayout 里不能再写 width: parent.width —— 会和布局设的宽度互相绑定 → Recursion detected）
+                    vertical-stretch: 1;
+                    content-width: self.width;
+                    VerticalLayout {
+                        width: parent.width;
+                        spacing: 8px;
+                        padding-bottom: 18px;
 
                 // ============================================================ ID / IP 连接 ============================================================
                 if root.remote-tab == 0 || root.remote-tab == 1: VerticalLayout {
@@ -1180,10 +1184,6 @@ export component MainWindow inherits Window {
                                                     }
                                                 }
                                             }
-                                        }
-                                        Text {
-                                            text: "固定密码可自定义并长期有效；临时密码点「刷新」即换新（旧码立即失效）。对方填任一密码都能连。";
-                                            font-size: 10.5px; color: Theme.faint; wrap: word-wrap;
                                         }
                                     }
                                     if root.remote-tab == 1: VerticalLayout {
@@ -1354,12 +1354,6 @@ export component MainWindow inherits Window {
                                     }
                                 }
                                 Text {
-                                    text: root.remote-tab == 0
-                                        ? "输入对方 9 位设备 ID（字母或数字）与 6 位连接码；自动尝试 局域网 → P2P → TCP 中继 → TURN 中继。"
-                                        : "输入远端 IP 或域名（可带端口），例如 192.168.1.20:9587 · home.example.net:9587；需填写对方的 6 位连接码。";
-                                    font-size: 11.5px; color: Theme.muted; wrap: word-wrap;
-                                }
-                                Text {
                                     text: root.remote-tab == 0 ? "对端 ID" : "远端 IP / 域名";
                                     font-size: 11.5px; color: Theme.faint;
                                 }
@@ -1431,31 +1425,11 @@ export component MainWindow inherits Window {
                                     }
                                     TouchArea { mouse-cursor: pointer; clicked => { root.connect-remote(); } }
                                 }
-                                Text {
-                                    text: root.remote-connect-result == ""
-                                        ? (root.remote-tab == 0
-                                            ? "输入后按回车 / 点连接 · 自动尝试 局域网 → P2P → TCP 中继 → TURN 中继"
-                                            : "不经过信令服务器 · 局域网 / 已知公网地址可用")
-                                        : root.remote-connect-result;
+                                if root.remote-connect-result != "": Text {
+                                    text: root.remote-connect-result;
                                     font-size: 11px; color: Theme.muted; wrap: word-wrap;
                                 }
                                 Rectangle { vertical-stretch: 1; }
-                                // 连接提示（填满卡片底部，替代空白占位）
-                                Rectangle {
-                                    border-radius: 12px; background: #F8FAFC;
-                                    border-width: 1px; border-color: Theme.border;
-                                    VerticalLayout {
-                                        padding: 12px; spacing: 6px;
-                                        Text { text: "连接提示"; font-size: 11.5px; font-weight: 700; color: Theme.text; }
-                                        for tip in [
-                                            "① 让对方打开 SgLink →「远程」，把本机 ID 与连接码发给你",
-                                            "② 填好对端 ID 与连接码，点「连接」（或按回车）",
-                                            "③ 自动选最快链路：局域网直连 → P2P → TCP 中继 → TURN 中继"
-                                        ]: Text {
-                                            text: tip; font-size: 11px; color: Theme.muted; wrap: word-wrap;
-                                        }
-                                    }
-                                }
                             }
                         }
                     }
@@ -2015,6 +1989,7 @@ export component MainWindow inherits Window {
                     }
                     Rectangle { vertical-stretch: 1; }
                 }
+            }
             }
             }
         
