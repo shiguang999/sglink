@@ -277,6 +277,7 @@ pub(crate) fn run() -> Result<(), slint::PlatformError> {
     let code_seed = u32::from_str_radix(&code_source[..8.min(code_source.len())], 16).unwrap_or(0);
     window.set_relay_room(format!("{:06}", code_seed % 1_000_000).into());
     // 信令服务器 = 启动时生效值（SGLINK_SERVER_ADDRESS 或 settings.json；默认 api.sglink.jdouzi.net:9585）。
+    window.set_app_version(env!("CARGO_PKG_VERSION").into());
     window.set_relay_address(startup_server.as_str().into());
     // 设置 → 网络 表单初值（已保存值 / 当前生效服务器）。
     {
@@ -325,7 +326,12 @@ pub(crate) fn run() -> Result<(), slint::PlatformError> {
         network_settings: network_settings.clone(),
         settings_path: network_settings_path.clone(),
     };
-    remote::register_callbacks(&window, connect_context.clone(), remote_state.clone());
+    remote::register_callbacks(
+        &window,
+        connect_context.clone(),
+        remote_state.clone(),
+        presence.clone(),
+    );
     devices::register_callbacks(&window, device_archive.clone(), connect_context.clone());
 
     // 定时刷新（Slint 属性只能在 UI 线程写，后台线程只更新内部状态）
@@ -384,6 +390,13 @@ pub(crate) fn run() -> Result<(), slint::PlatformError> {
         flow_input.clone(),
     );
 
+    // 自动化/截图用：SGLINK_OPEN_REMOTE_TAB=1 启动即打开「远程 → IP 连接」。
+    if let Ok(tab) = std::env::var("SGLINK_OPEN_REMOTE_TAB")
+        && let Ok(tab) = tab.parse::<i32>()
+    {
+        window.set_remote_tab(tab);
+    }
+
     if std::env::var("SGLINK_OPEN_CHAT").as_deref() == Ok("1") {
         window.set_page(1);
         window.set_ic_tab(6);
@@ -432,6 +445,8 @@ fn refresh(
     ui.set_listening(snapshot.listening);
     let remote_snapshot = remote.snapshot();
     ui.set_host_controlled(remote_snapshot.host_peer.is_some());
+    ui.set_public_enabled(remote_snapshot.presence_enabled);
+    ui.set_public_online(remote_snapshot.presence_online);
     if remote_snapshot.active {
         // flow 连接（连接中 / 已连接）优先于旧的 LinkService 状态。
         ui.set_transport(remote_snapshot.transport.as_str().into());

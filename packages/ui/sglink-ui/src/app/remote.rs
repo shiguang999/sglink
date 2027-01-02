@@ -4,7 +4,7 @@
 use crate::{MainWindow, MirrorWindow};
 use sglink_ui::devices::{self, DeviceArchive};
 use sglink_ui::link_service::LinkService;
-use sglink_ui::remote_flow::{self, FlowPrefs, FlowSessionToken, RemoteFlowState};
+use sglink_ui::remote_flow::{self, FlowPrefs, FlowSessionToken, PresenceHandle, RemoteFlowState};
 use sglink_ui::remote_session::FlowInputChannel;
 use sglink_ui::settings::{self, NetworkSettings};
 use sglink_ui::{log_error, log_info, log_warn};
@@ -76,6 +76,7 @@ pub(super) fn register_callbacks(
     window: &MainWindow,
     connect_context: ConnectContext,
     remote_state: RemoteFlowState,
+    presence: PresenceHandle,
 ) {
     // 远程页：ID/IP 模式切换与连接（P1 先做校验与提示，真实会话在 P2 接远程控制）
     {
@@ -201,6 +202,25 @@ pub(super) fn register_callbacks(
                 if let Some(ui) = window_weak.upgrade() {
                     ui.set_remote_connect_result("正在断开被控会话…".into());
                 }
+            }
+        });
+    }
+    // 公网连接「启动 / 停止」：停止后不注册信令、不接受 ID 入站（局域网 / IP 直连不受影响）。
+    {
+        let window_weak = window.as_weak();
+        let remote_state = remote_state.clone();
+        window.on_toggle_public(move || {
+            let next = !presence.is_enabled();
+            presence.set_enabled(next);
+            remote_state.set_presence_enabled(next);
+            if next {
+                log_info!("[信令] 用户点击「启动」公网连接");
+            } else {
+                log_info!("[信令] 用户点击「停止」公网连接（ID 连接不可用）");
+            }
+            if let Some(ui) = window_weak.upgrade() {
+                ui.set_public_enabled(next);
+                ui.set_public_online(false);
             }
         });
     }

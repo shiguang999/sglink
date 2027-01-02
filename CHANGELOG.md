@@ -19,6 +19,27 @@
   **路由器/防火墙还需放行 UDP 9586–9596**（原来只放 9586）。
 - 说明：本次用 `docker compose up -d` 重建 + `docker cp` 新 entrypoint 生效；镜像里 entrypoint 仍是旧的，下次构建镜像（v0.8.0）会带上。
 
+## [Unreleased] — 2027-01-02：v0.4.5 界面改造（远程页对称 / 公网连接开关 / IP 下拉 / toast / 可缩放窗口）
+
+### Changed
+- **远程页左右对称、不留空白**：左列 `本机` 卡改为 `horizontal-stretch: 1`（与右列等宽，各 50%）；
+  左列新增 **`公网连接` 卡**（启动/停止 + 在线状态胶囊 + 服务器地址 + 网络设置入口），与右列上下对齐；
+  右列 `连接设备` 卡底部用 **「连接提示」** 三行替代空占位。远程页内容放进 `Flickable`（窗口变小时可滚动）。
+- **公网连接 = 启动/停止（判断本机 ID 连接是否可用）**：`PresenceHandle` 新增 `enabled` watch 通道 +
+  `set_enabled/is_enabled`；`run_presence` 在停止时退出本轮、外层循环等待重新启动（不注册信令、不接受 ID 入站；
+  局域网 / IP 直连不受影响）。`RemoteFlowState` 增 `presence_enabled/presence_online`；UI `public-enabled/public-online`
+  + `toggle-public` 回调 + 每 400ms 刷新状态（已在线 / 连接中 / 未启动）。
+- **IP 连接：本机 IP 下拉选择**（参考 CrossDesk）：原来的网卡单选列表改为下拉框（显示已选 IP，点开列出本机所有网卡 IP，
+  点选 → `lan-select-ip` 并收起）；`ip-dropdown-open` 状态。
+- **提示改 toast（tips）**：`copy-notice` / `lan-save-result` 不再内联显示（去掉占版面的内联 Text），
+  改由 `changed` 处理器写入 `toast-text`，底部居中的浮层显示，`Timer` 2.6 秒自动消失。
+- **窗口缩小 + 自由缩放**：`MainWindow` `width/height` → `preferred-width: 1180px / preferred-height: 740px`
+  （Slint 用 width/height 会把窗口锁死），`min-width: 900px / min-height: 560px`；`MirrorWindow` 同样改 `preferred-*`
+  （min 640×400）可自由缩放。移除远程页 `min-width: parent.width - 216px` 的固定窗口 hack；屏幕墙网格列数随窗口宽度自适应
+  （`screen-wall-columns`，1–3 列），空态 `EmptyWallState` 也改自适应宽度。
+- **版本号动态显示**：侧栏 / 设置页不再硬编码 `SgLink 0.2.0`，改 `app-version`（Rust 用 `CARGO_PKG_VERSION` 填）。
+- 自动化：`SGLINK_OPEN_REMOTE_TAB=1` 启动即打开「远程 → IP 连接」（截图用）。
+
 ## [Unreleased] — 2026-12-31：v0.4.4 被控端系统声音 loopback（虚拟声卡设备选择 `SGLINK_AUDIO_INPUT`）
 
 ### Added

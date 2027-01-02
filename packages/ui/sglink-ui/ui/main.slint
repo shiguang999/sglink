@@ -559,13 +559,13 @@ component EmptyWallState inherits Rectangle {
     in property <string> store-path: "";
     callback add-device();
 
-    width: 992px;
+    width: 100%;
     height: 442px;
     background: transparent;
 
-    // 左卡：空态说明
+    // 左卡：空态说明（宽度随窗口自适应；右侧 322 留给添加入口）
     Rectangle {
-        x: 0px; y: 0px; width: 658px; height: 442px;
+        x: 0px; y: 0px; width: parent.width - 334px; height: 442px;
         border-radius: 14px; background: white;
         border-width: 1px; border-color: Theme.border;
         // 图标：2×2 小方格组成的屏幕墙符号（纯 Rectangle，不依赖特殊字形）
@@ -599,9 +599,9 @@ component EmptyWallState inherits Rectangle {
         }
     }
 
-    // 右卡：添加入口（与网格里的 AddWallTileCard 同款）
+    // 右卡：添加入口（与网格里的 AddWallTileCard 同款；贴右）
     Rectangle {
-        x: 670px; y: 0px; width: 322px; height: 196px;
+        x: parent.width - 322px; y: 0px; width: 322px; height: 196px;
         border-radius: 14px; background: #F8FAFC;
         border-width: 1px; border-color: #CBD5E1;
         AddWallTileCard {
@@ -671,8 +671,13 @@ component DialogAction inherits Rectangle {
 
 export component MainWindow inherits Window {
     title: "SgLink";
-    width: 1280px;
-    height: 800px;
+    // 用 preferred-* 给初始大小（width/height 会把窗口锁成固定大小、不能拖动缩放）；
+    // 默认缩小到 1180×740（Windows 150% 缩放下不再过大），可自由拖拽缩放，最小 960×620。
+    preferred-width: 1180px;
+    preferred-height: 740px;
+    // 窗口可自由缩放（拖边）；最小 900×560。远程页可滚动，窗口缩小时内容不丢。
+    min-width: 900px;
+    min-height: 560px;
     background: Theme.canvas;
     default-font-family: "Noto Sans CJK SC";
 
@@ -700,6 +705,10 @@ export component MainWindow inherits Window {
     // 被控端：正在被远程控制（由 Rust 侧 refresh 置位）；「断开被控」→ 结束当前入站会话。
     in-out property <bool> host-controlled: false;
     callback host-disconnect();
+    // 公网连接（ID 连接的信令注册）：用户可「启动 / 停止」；public-online = 已注册在线（能否被 ID 连接）。
+    in-out property <bool> public-enabled: true;
+    in-out property <bool> public-online: false;
+    callback toggle-public();
     in-out property <string> account-name: "未登录";
     in-out property <string> account-server: "点此登录";
     in-out property <string> account-id: "621 359 144";
@@ -725,6 +734,21 @@ export component MainWindow inherits Window {
     in-out property <int> password-kind: 0;         // 0 = 固定密码, 1 = 临时密码
     in-out property <bool> password-visible: true;
     in-out property <string> copy-notice: "";
+    // 轻提示（toast）：copy-notice / lan-save-result 变化时显示在底部中间，几秒后自动消失（不再内联占版面）。
+    in-out property <string> toast-text: "";
+    // 任何 copy-notice / lan-save-result 赋值 → 弹出 toast（不再内联显示占版面）。
+    changed copy-notice => { if (root.copy-notice != "") { root.toast-text = root.copy-notice; } }
+    changed lan-save-result => { if (root.lan-save-result != "") { root.toast-text = root.lan-save-result; } }
+    // 轻提示计时器：toast-text 非空时开始计时，到点清空。
+    Timer {
+        interval: 2600ms;
+        running: root.toast-text != "";
+        triggered => { root.toast-text = ""; }
+    }
+    // IP 连接：本机 IP 下拉列表是否展开（参考 CrossDesk 的 IP 下拉）。
+    in-out property <bool> ip-dropdown-open: false;
+    // 应用版本（Rust 侧用 CARGO_PKG_VERSION 填；侧栏/设置页显示，不再硬编码 0.2.0）。
+    in-out property <string> app-version: "0.4.5";
     in-out property <bool> code-edit-open: false;
     in-out property <string> code-edit-draft: "";
     in-out property <string> code-edit-error: "";
@@ -781,6 +805,8 @@ export component MainWindow inherits Window {
     in-out property <string> screen-wall-status: "0 台档案 · 0 台已信任";
     in-out property <string> screen-wall-metrics: "0 台档案 · 0 台已信任 · 0 台从未连接";
     in-out property <string> screen-wall-notice: "";
+    // 屏幕墙列数随窗口宽度自适应（主区 = 窗口宽 − 侧栏 216 − 页面 padding 48；每列 322 + 间距 12 = 334）
+    property <int> screen-wall-columns: Math.max(1, Math.min(3, Math.floor((root.width - 216px - 48px + 12px) / 334px)));
     // 真实档案数据：device-records 只含当前过滤/搜索命中的设备（Rust 计算）；
     // device-total-count / trusted-device-count 是档案总数/已信任数，不受过滤影响。
     // 空档案由 Rust 清空为 [] → 页面显示空态（不注入 demo 数据）。
@@ -921,7 +947,7 @@ export component MainWindow inherits Window {
                         clicked => { root.open-account-page(); }
                     }
                 }
-                Text { text: "SgLink 0.2.0"; color: #475569; font-size: 11px; }
+                Text { text: "SgLink " + root.app-version; color: #475569; font-size: 11px; }
             }
         }
 
@@ -929,13 +955,18 @@ export component MainWindow inherits Window {
         // ---------------- remote page（v4：ID 连接 / IP 连接 / 屏幕墙 / 我的设备） ----------------
         if root.page == 0: Rectangle {
             horizontal-stretch: 1;
-            // 远程页内容需占满右侧主区（窗口 1280 − 侧栏 216）；内容自然最大宽度较小，
-            // 用 min-width 避免页面被内容宽度收窄。
-            min-width: parent.width - 216px;
+            // 不再用 `min-width: parent.width - 216px`：那是固定窗口时代的 hack，会让窗口最小宽度
+            // 跟着当前宽度走（无法缩小）。现在页面靠 horizontal-stretch 铺满即可。
             background: transparent;
-            VerticalLayout {
-                padding: 24px;
-                spacing: 12px;
+            // 远程页可滚动：窗口缩小后内容仍可滚到（配合自由缩放窗口，不再被内容最小高度卡死）。
+            page-scroll := Flickable {
+                width: parent.width;
+                height: parent.height;
+                content-width: self.width;
+                VerticalLayout {
+                    width: parent.width;
+                    padding: 18px;
+                    spacing: 8px;
 
                 // ---------- 页头：标题 + 连接状态 ----------
                 HorizontalLayout {
@@ -1040,191 +1071,269 @@ export component MainWindow inherits Window {
                     HorizontalLayout {
                         spacing: 16px;
 
-                        // ---- 本机（ID：本机 ID + 固定/临时密码；IP：选中的本机 IP/端口 + 网卡切换） ----
-                        Rectangle {
-                            width: 430px; border-radius: 18px; background: Theme.card;
-                            VerticalLayout {
-                                padding: 22px; spacing: 6px;
-                                HorizontalLayout {
-                                    cross-axis-alignment: center;
-                                    Text {
-                                        text: root.remote-tab == 0 ? "本机" : "本机 IP / 端口";
-                                        font-size: 17px; font-weight: 700; color: Theme.text;
-                                    }
-                                    Rectangle { horizontal-stretch: 1; }
-                                    Text {
-                                        text: root.remote-tab == 0 ? "让别人连接这台电脑" : "同一局域网可直接连接";
-                                        font-size: 11px; color: Theme.faint;
-                                    }
-                                }
-                                if root.remote-tab == 0: VerticalLayout {
-                                    spacing: 6px;
-                                    Text { text: "本机 ID"; font-size: 11.5px; color: Theme.faint; }
+                        // ---- 左列：本机 + 公网连接（与右列等宽、上下对齐，不留空白） ----
+                        VerticalLayout {
+                            horizontal-stretch: 1;
+                            spacing: 16px;
+                            // ---- 本机（ID：本机 ID + 固定/临时密码；IP：选中的本机 IP/端口 + 网卡切换） ----
+                            Rectangle {
+                                border-radius: 18px; background: Theme.card;
+                                VerticalLayout {
+                                    padding: 22px; spacing: 6px;
                                     HorizontalLayout {
-                                        spacing: 8px;
-                                        Rectangle {
-                                            horizontal-stretch: 1; height: 42px; border-radius: 12px; background: Theme.field;
-                                            Text {
-                                                x: 14px; text: root.local-id; font-size: 21px; font-weight: 700;
-                                                color: Theme.text; vertical-alignment: TextVerticalAlignment.center;
-                                            }
-                                        }
-                                        Rectangle {
-                                            width: 42px; height: 42px; border-radius: 10px; background: #EFF6FF;
-                                            Image { x: 13px; y: 13px; width: 16px; height: 16px; source: @image-url("icons/copy.svg"); }
-                                            TouchArea { mouse-cursor: pointer; clicked => { root.copy-local-id(); } }
-                                        }
-                                    }
-                                    // 密码类型：固定密码（可编辑/长期有效） / 临时密码（刷新即换）
-                                    HorizontalLayout {
-                                        spacing: 6px; cross-axis-alignment: center;
-                                        Text { text: "连接密码"; font-size: 11.5px; color: Theme.faint; }
-                                        Rectangle { horizontal-stretch: 1; }
-                                        for kind[index] in [0, 1]: Rectangle {
-                                            width: 78px; height: 24px; border-radius: 8px;
-                                            background: root.password-kind == index ? Theme.accent-soft : transparent;
-                                            border-width: 1px;
-                                            border-color: root.password-kind == index ? Theme.accent : Theme.border;
-                                            Text {
-                                                text: index == 0 ? "固定密码" : "临时密码"; font-size: 10.5px;
-                                                color: root.password-kind == index ? Theme.accent : Theme.muted;
-                                                horizontal-alignment: center; vertical-alignment: center;
-                                            }
-                                            TouchArea { mouse-cursor: pointer; clicked => { root.password-kind = index; } }
-                                        }
-                                    }
-                                    Rectangle {
-                                        height: 42px; border-radius: 12px; background: Theme.field;
+                                        cross-axis-alignment: center;
                                         Text {
-                                            x: 14px;
-                                            text: root.password-visible
-                                                ? (root.password-kind == 0 ? root.local-password : root.local-temp-password)
-                                                : "••••••";
-                                            font-size: 20px; font-weight: 700; color: Theme.text;
-                                            vertical-alignment: TextVerticalAlignment.center;
+                                            text: root.remote-tab == 0 ? "本机" : "本机 IP / 端口";
+                                            font-size: 17px; font-weight: 700; color: Theme.text;
                                         }
-                                        // 图标按钮：复制 / 隐藏-查看 / 刷新 / 编辑（固定密码可编辑）
+                                        Rectangle { horizontal-stretch: 1; }
+                                        Text {
+                                            text: root.remote-tab == 0 ? "让别人连接这台电脑" : "同一局域网可直接连接";
+                                            font-size: 11px; color: Theme.faint;
+                                        }
+                                    }
+                                    if root.remote-tab == 0: VerticalLayout {
+                                        spacing: 6px;
+                                        Text { text: "本机 ID"; font-size: 11.5px; color: Theme.faint; }
                                         HorizontalLayout {
-                                            x: parent.width - 184px; width: 176px; height: parent.height;
-                                            spacing: 4px; alignment: end; cross-axis-alignment: center;
+                                            spacing: 8px;
                                             Rectangle {
-                                                width: 40px; height: 30px; border-radius: 8px; background: #EFF6FF;
-                                                Image { x: 12px; y: 7px; width: 16px; height: 16px; source: @image-url("icons/copy.svg"); }
-                                                TouchArea { mouse-cursor: pointer; clicked => { root.copy-password(); } }
-                                            }
-                                            Rectangle {
-                                                width: 40px; height: 30px; border-radius: 8px; background: #F1F5F9;
-                                                Image {
-                                                    x: 12px; y: 7px; width: 16px; height: 16px;
-                                                    source: root.password-visible ? @image-url("icons/eye.svg") : @image-url("icons/eye-off.svg");
+                                                horizontal-stretch: 1; height: 42px; border-radius: 12px; background: Theme.field;
+                                                Text {
+                                                    x: 14px; text: root.local-id; font-size: 21px; font-weight: 700;
+                                                    color: Theme.text; vertical-alignment: TextVerticalAlignment.center;
                                                 }
-                                                TouchArea { mouse-cursor: pointer; clicked => { root.password-visible = !root.password-visible; } }
                                             }
                                             Rectangle {
-                                                width: 40px; height: 30px; border-radius: 8px; background: #F1F5F9;
-                                                Image { x: 12px; y: 7px; width: 16px; height: 16px; source: @image-url("icons/refresh.svg"); }
-                                                TouchArea {
-                                                    mouse-cursor: pointer;
-                                                    clicked => {
-                                                        if (root.password-kind == 1) { root.refresh-temp-code(); }
-                                                        else { root.regenerate-code(); }
+                                                width: 42px; height: 42px; border-radius: 10px; background: #EFF6FF;
+                                                Image { x: 13px; y: 13px; width: 16px; height: 16px; source: @image-url("icons/copy.svg"); }
+                                                TouchArea { mouse-cursor: pointer; clicked => { root.copy-local-id(); } }
+                                            }
+                                        }
+                                        // 密码类型：固定密码（可编辑/长期有效） / 临时密码（刷新即换）
+                                        HorizontalLayout {
+                                            spacing: 6px; cross-axis-alignment: center;
+                                            Text { text: "连接密码"; font-size: 11.5px; color: Theme.faint; }
+                                            Rectangle { horizontal-stretch: 1; }
+                                            for kind[index] in [0, 1]: Rectangle {
+                                                width: 78px; height: 24px; border-radius: 8px;
+                                                background: root.password-kind == index ? Theme.accent-soft : transparent;
+                                                border-width: 1px;
+                                                border-color: root.password-kind == index ? Theme.accent : Theme.border;
+                                                Text {
+                                                    text: index == 0 ? "固定密码" : "临时密码"; font-size: 10.5px;
+                                                    color: root.password-kind == index ? Theme.accent : Theme.muted;
+                                                    horizontal-alignment: center; vertical-alignment: center;
+                                                }
+                                                TouchArea { mouse-cursor: pointer; clicked => { root.password-kind = index; } }
+                                            }
+                                        }
+                                        Rectangle {
+                                            height: 42px; border-radius: 12px; background: Theme.field;
+                                            Text {
+                                                x: 14px;
+                                                text: root.password-visible
+                                                    ? (root.password-kind == 0 ? root.local-password : root.local-temp-password)
+                                                    : "••••••";
+                                                font-size: 20px; font-weight: 700; color: Theme.text;
+                                                vertical-alignment: TextVerticalAlignment.center;
+                                            }
+                                            // 图标按钮：复制 / 隐藏-查看 / 刷新 / 编辑（固定密码可编辑）
+                                            HorizontalLayout {
+                                                x: parent.width - 184px; width: 176px; height: parent.height;
+                                                spacing: 4px; alignment: end; cross-axis-alignment: center;
+                                                Rectangle {
+                                                    width: 40px; height: 30px; border-radius: 8px; background: #EFF6FF;
+                                                    Image { x: 12px; y: 7px; width: 16px; height: 16px; source: @image-url("icons/copy.svg"); }
+                                                    TouchArea { mouse-cursor: pointer; clicked => { root.copy-password(); } }
+                                                }
+                                                Rectangle {
+                                                    width: 40px; height: 30px; border-radius: 8px; background: #F1F5F9;
+                                                    Image {
+                                                        x: 12px; y: 7px; width: 16px; height: 16px;
+                                                        source: root.password-visible ? @image-url("icons/eye.svg") : @image-url("icons/eye-off.svg");
+                                                    }
+                                                    TouchArea { mouse-cursor: pointer; clicked => { root.password-visible = !root.password-visible; } }
+                                                }
+                                                Rectangle {
+                                                    width: 40px; height: 30px; border-radius: 8px; background: #F1F5F9;
+                                                    Image { x: 12px; y: 7px; width: 16px; height: 16px; source: @image-url("icons/refresh.svg"); }
+                                                    TouchArea {
+                                                        mouse-cursor: pointer;
+                                                        clicked => {
+                                                            if (root.password-kind == 1) { root.refresh-temp-code(); }
+                                                            else { root.regenerate-code(); }
+                                                        }
+                                                    }
+                                                }
+                                                Rectangle {
+                                                    width: 40px; height: 30px; border-radius: 8px;
+                                                    background: root.password-kind == 0 ? #F1F5F9 : #F8FAFC;
+                                                    Image {
+                                                        x: 12px; y: 7px; width: 16px; height: 16px;
+                                                        source: @image-url("icons/edit.svg");
+                                                        opacity: root.password-kind == 0 ? 1 : 0.35;
+                                                    }
+                                                    TouchArea {
+                                                        mouse-cursor: pointer;
+                                                        clicked => { if (root.password-kind == 0) { root.open-code-edit(); } }
                                                     }
                                                 }
                                             }
+                                        }
+                                        Text {
+                                            text: "固定密码可自定义并长期有效；临时密码点「刷新」即换新（旧码立即失效）。对方填任一密码都能连。";
+                                            font-size: 10.5px; color: Theme.faint; wrap: word-wrap;
+                                        }
+                                    }
+                                    if root.remote-tab == 1: VerticalLayout {
+                                        spacing: 6px;
+                                        HorizontalLayout {
+                                            spacing: 8px;
                                             Rectangle {
-                                                width: 40px; height: 30px; border-radius: 8px;
-                                                background: root.password-kind == 0 ? #F1F5F9 : #F8FAFC;
-                                                Image {
-                                                    x: 12px; y: 7px; width: 16px; height: 16px;
-                                                    source: @image-url("icons/edit.svg");
-                                                    opacity: root.password-kind == 0 ? 1 : 0.35;
+                                                horizontal-stretch: 1; height: 44px; border-radius: 12px; background: Theme.field;
+                                                Text {
+                                                    x: 14px; text: root.local-address; font-size: 20px; font-weight: 700;
+                                                    color: Theme.text; vertical-alignment: TextVerticalAlignment.center;
                                                 }
-                                                TouchArea {
-                                                    mouse-cursor: pointer;
-                                                    clicked => { if (root.password-kind == 0) { root.open-code-edit(); } }
+                                            }
+                                            Rectangle {
+                                                width: 42px; height: 44px; border-radius: 10px; background: #EFF6FF;
+                                                Image { x: 13px; y: 14px; width: 16px; height: 16px; source: @image-url("icons/copy.svg"); }
+                                                TouchArea { mouse-cursor: pointer; clicked => { root.copy-local-address(); } }
+                                            }
+                                        }
+                                        // 本机 IP 下拉（参考 CrossDesk：点开列出本机所有网卡 IP，选一个即只监听它）
+                                        Text { text: "本机 IP（下拉选择要监听的网卡）"; font-size: 11.5px; color: Theme.faint; }
+                                        if root.lan-interfaces.length == 0: Text {
+                                            text: "未找到可用网卡（只有回环地址）"; font-size: 11px; color: Theme.faint;
+                                        }
+                                        if root.lan-interfaces.length > 0: VerticalLayout {
+                                            spacing: 4px;
+                                            Rectangle {
+                                                height: 38px; border-radius: 10px; background: Theme.field;
+                                                border-width: 1px;
+                                                border-color: root.ip-dropdown-open ? Theme.accent : Theme.border;
+                                                Text {
+                                                    x: 12px; width: parent.width - 40px; height: parent.height;
+                                                    text: root.lan-selected-ip == "" ? "请选择本机 IP" : root.lan-selected-ip;
+                                                    font-size: 13px; font-weight: 600; color: Theme.text;
+                                                    vertical-alignment: TextVerticalAlignment.center; overflow: elide;
+                                                }
+                                                Text {
+                                                    x: parent.width - 28px; height: parent.height;
+                                                    text: root.ip-dropdown-open ? "▴" : "▾";
+                                                    font-size: 12px; color: Theme.muted;
+                                                    vertical-alignment: TextVerticalAlignment.center;
+                                                }
+                                                TouchArea { mouse-cursor: pointer; clicked => { root.ip-dropdown-open = !root.ip-dropdown-open; } }
+                                            }
+                                            if root.ip-dropdown-open: VerticalLayout {
+                                                spacing: 4px;
+                                                for iface in root.lan-interfaces: Rectangle {
+                                                    height: 34px; border-radius: 9px;
+                                                    background: root.lan-selected-ip == iface.ip ? Theme.accent-soft : white;
+                                                    border-width: 1px;
+                                                    border-color: root.lan-selected-ip == iface.ip ? Theme.accent : Theme.border;
+                                                    HorizontalLayout {
+                                                        padding-left: 10px; padding-right: 10px; spacing: 8px;
+                                                        cross-axis-alignment: center;
+                                                        Text { text: iface.ip; font-size: 12.5px; font-weight: 600; color: Theme.text; }
+                                                        Text { horizontal-stretch: 1; text: iface.name; font-size: 10.5px; color: Theme.faint; overflow: elide; }
+                                                        Text { text: root.lan-selected-ip == iface.ip ? "已选" : ""; font-size: 10.5px; color: Theme.accent; }
+                                                    }
+                                                    TouchArea {
+                                                        mouse-cursor: pointer;
+                                                        clicked => { root.lan-select-ip(iface.ip); root.ip-dropdown-open = false; }
+                                                    }
+                                                }
+                                            }
+                                        }
+                                        HorizontalLayout {
+                                            spacing: 8px; cross-axis-alignment: center;
+                                            Text { text: "修改端口"; font-size: 11.5px; color: Theme.faint; }
+                                            Rectangle {
+                                                width: 92px; height: 32px; border-radius: 9px; background: Theme.field;
+                                                TextInput {
+                                                    vertical-alignment: TextVerticalAlignment.center;
+                                                    height: parent.height; y: 0;
+                                                    x: 8px; width: parent.width - 16px; text: root.lan-port-input;
+                                                    font-size: 13px; color: Theme.text; single-line: true;
+                                                    edited => { root.lan-port-input = self.text; }
+                                                    accepted => { root.lan-apply-port(root.lan-port-input); }
+                                                }
+                                            }
+                                            Rectangle {
+                                                width: 76px; height: 32px; border-radius: 9px; background: Theme.accent;
+                                                Text { text: "应用端口"; font-size: 11.5px; color: white;
+                                                       horizontal-alignment: center; vertical-alignment: center; }
+                                                TouchArea { mouse-cursor: pointer; clicked => { root.lan-apply-port(root.lan-port-input); } }
+                                            }
+                                        }
+                                        Text {
+                                            text: "改端口 / 切换网卡后，被控端的 LAN 监听会按新设置重启；对方 IP 连接填上面的地址。";
+                                            font-size: 10.5px; color: Theme.faint; wrap: word-wrap;
+                                        }
+                                    }
+                                }
+                            }
+
+                            // ---- 公网连接：启动 / 停止（一眼判断本机 ID 连接是否可用；参考 mxpyrd 的启动/停止） ----
+                            Rectangle {
+                                vertical-stretch: 1; border-radius: 18px; background: Theme.card;
+                                VerticalLayout {
+                                    padding: 18px; spacing: 8px;
+                                    HorizontalLayout {
+                                        cross-axis-alignment: center;
+                                        Text { text: "公网连接"; font-size: 17px; font-weight: 700; color: Theme.text; }
+                                        Rectangle { horizontal-stretch: 1; }
+                                        Rectangle {
+                                            width: 78px; height: 26px; border-radius: 13px;
+                                            background: !root.public-enabled ? #F1F5F9 : (root.public-online ? #ECFDF5 : #FEF9C3);
+                                            HorizontalLayout {
+                                                padding-left: 10px; padding-right: 10px; spacing: 6px;
+                                                alignment: center; cross-axis-alignment: center;
+                                                Rectangle {
+                                                    width: 7px; height: 7px; border-radius: 3.5px;
+                                                    background: !root.public-enabled ? #94A3B8 : (root.public-online ? Theme.success : #CA8A04);
+                                                }
+                                                Text {
+                                                    text: !root.public-enabled ? "未启动" : (root.public-online ? "已在线" : "连接中");
+                                                    font-size: 11.5px;
+                                                    color: !root.public-enabled ? #64748B : (root.public-online ? #15803D : #A16207);
                                                 }
                                             }
                                         }
                                     }
                                     Text {
-                                        text: "固定密码可自定义并长期有效；临时密码点「刷新」即换新（旧码立即失效）。对方填任一密码都能连。";
-                                        font-size: 10.5px; color: Theme.faint; wrap: word-wrap;
-                                    }
-                                    if root.copy-notice != "": Text {
-                                        text: root.copy-notice; font-size: 10.5px; color: Theme.accent; wrap: word-wrap;
-                                    }
-                                }
-                                if root.remote-tab == 1: VerticalLayout {
-                                    spacing: 6px;
-                                    HorizontalLayout {
-                                        spacing: 8px;
-                                        Rectangle {
-                                            horizontal-stretch: 1; height: 44px; border-radius: 12px; background: Theme.field;
-                                            Text {
-                                                x: 14px; text: root.local-address; font-size: 20px; font-weight: 700;
-                                                color: Theme.text; vertical-alignment: TextVerticalAlignment.center;
-                                            }
-                                        }
-                                        Rectangle {
-                                            width: 42px; height: 44px; border-radius: 10px; background: #EFF6FF;
-                                            Image { x: 13px; y: 14px; width: 16px; height: 16px; source: @image-url("icons/copy.svg"); }
-                                            TouchArea { mouse-cursor: pointer; clicked => { root.copy-local-address(); } }
-                                        }
-                                    }
-                                    Text { text: "切换 IP（点选本机网卡；只监听选中的 IP）"; font-size: 11.5px; color: Theme.faint; }
-                                    if root.lan-interfaces.length == 0: Text {
-                                        text: "未找到可用网卡（只有回环地址）"; font-size: 11px; color: Theme.faint;
-                                    }
-                                    for iface in root.lan-interfaces: Rectangle {
-                                        height: 30px; border-radius: 8px;
-                                        background: root.lan-selected-ip == iface.ip ? Theme.accent-soft : Theme.field;
-                                        border-width: 1px;
-                                        border-color: root.lan-selected-ip == iface.ip ? Theme.accent : transparent;
-                                        HorizontalLayout {
-                                            padding-left: 10px; padding-right: 10px; spacing: 8px;
-                                            cross-axis-alignment: center;
-                                            Rectangle {
-                                                width: 12px; height: 12px; border-radius: 6px;
-                                                background: root.lan-selected-ip == iface.ip ? Theme.accent : white;
-                                                border-width: 1px; border-color: #94A3B8;
-                                            }
-                                            Text { text: iface.ip; font-size: 13px; font-weight: 600; color: Theme.text; }
-                                            Text { text: iface.name; font-size: 10.5px; color: Theme.faint; overflow: elide; }
-                                            Rectangle { horizontal-stretch: 1; }
-                                            Text { text: root.lan-selected-ip == iface.ip ? "已选" : ""; font-size: 10.5px; color: Theme.accent; }
-                                        }
-                                        TouchArea { mouse-cursor: pointer; clicked => { root.lan-select-ip(iface.ip); } }
+                                        text: !root.public-enabled ? "未启动：其他设备无法通过本机 ID 连接（局域网 / IP 直连仍可用）"
+                                            : root.public-online ? "已在线：其他设备可用本机 ID 连接这台电脑"
+                                            : "已启动：正在注册到信令服务器…";
+                                        font-size: 11.5px; color: Theme.muted; wrap: word-wrap;
                                     }
                                     HorizontalLayout {
                                         spacing: 8px; cross-axis-alignment: center;
-                                        Text { text: "修改端口"; font-size: 11.5px; color: Theme.faint; }
+                                        Text { width: 52px; text: "服务器"; font-size: 11.5px; color: Theme.faint; }
+                                        Text { horizontal-stretch: 1; text: root.relay-address; font-size: 12.5px; font-weight: 600; color: Theme.text; overflow: elide; }
+                                    }
+                                    Rectangle { vertical-stretch: 1; }
+                                    HorizontalLayout {
+                                        spacing: 8px;
                                         Rectangle {
-                                            width: 92px; height: 32px; border-radius: 9px; background: Theme.field;
-                                            TextInput {
-                                                vertical-alignment: TextVerticalAlignment.center;
-                                                height: parent.height; y: 0;
-                                                x: 8px; width: parent.width - 16px; text: root.lan-port-input;
-                                                font-size: 13px; color: Theme.text; single-line: true;
-                                                edited => { root.lan-port-input = self.text; }
-                                                accepted => { root.lan-apply-port(root.lan-port-input); }
-                                            }
-                                        }
-                                        Rectangle {
-                                            width: 76px; height: 32px; border-radius: 9px; background: Theme.accent;
-                                            Text { text: "应用端口"; font-size: 11.5px; color: white;
+                                            horizontal-stretch: 1; height: 34px; border-radius: 10px; background: #EFF6FF;
+                                            Text { text: "网络设置"; font-size: 12px; color: Theme.accent;
                                                    horizontal-alignment: center; vertical-alignment: center; }
-                                            TouchArea { mouse-cursor: pointer; clicked => { root.lan-apply-port(root.lan-port-input); } }
+                                            TouchArea { mouse-cursor: pointer; clicked => { root.page = 3; root.settings-tab = 0; } }
                                         }
-                                    }
-                                    if root.lan-save-result != "": Text {
-                                        text: root.lan-save-result; font-size: 10.5px; color: Theme.accent; wrap: word-wrap;
-                                    }
-                                    if root.copy-notice != "": Text {
-                                        text: root.copy-notice; font-size: 10.5px; color: Theme.accent; wrap: word-wrap;
-                                    }
-                                    Text {
-                                        text: "改端口 / 切换网卡后，被控端的 LAN 监听会按新设置重启；对方 IP 连接填上面的地址。";
-                                        font-size: 10.5px; color: Theme.faint; wrap: word-wrap;
+                                        Rectangle {
+                                            width: 96px; height: 34px; border-radius: 10px;
+                                            background: root.public-enabled ? #FEF2F2 : Theme.accent;
+                                            border-width: 1px; border-color: root.public-enabled ? #FCA5A5 : Theme.accent;
+                                            Text { text: root.public-enabled ? "停止" : "启动"; font-size: 12px;
+                                                   color: root.public-enabled ? #B91C1C : white;
+                                                   horizontal-alignment: center; vertical-alignment: center; }
+                                            TouchArea { mouse-cursor: pointer; clicked => { root.toggle-public(); } }
+                                        }
                                     }
                                 }
                             }
@@ -1234,7 +1343,7 @@ export component MainWindow inherits Window {
                         Rectangle {
                             horizontal-stretch: 1; border-radius: 18px; background: Theme.card;
                             VerticalLayout {
-                                padding: 22px; spacing: 7px;
+                                padding: 18px; spacing: 7px;
                                 HorizontalLayout {
                                     cross-axis-alignment: center;
                                     Text { text: "连接设备"; font-size: 17px; font-weight: 700; color: Theme.text; }
@@ -1331,13 +1440,29 @@ export component MainWindow inherits Window {
                                     font-size: 11px; color: Theme.muted; wrap: word-wrap;
                                 }
                                 Rectangle { vertical-stretch: 1; }
+                                // 连接提示（填满卡片底部，替代空白占位）
+                                Rectangle {
+                                    border-radius: 12px; background: #F8FAFC;
+                                    border-width: 1px; border-color: Theme.border;
+                                    VerticalLayout {
+                                        padding: 12px; spacing: 6px;
+                                        Text { text: "连接提示"; font-size: 11.5px; font-weight: 700; color: Theme.text; }
+                                        for tip in [
+                                            "① 让对方打开 SgLink →「远程」，把本机 ID 与连接码发给你",
+                                            "② 填好对端 ID 与连接码，点「连接」（或按回车）",
+                                            "③ 自动选最快链路：局域网直连 → P2P → TCP 中继 → TURN 中继"
+                                        ]: Text {
+                                            text: tip; font-size: 11px; color: Theme.muted; wrap: word-wrap;
+                                        }
+                                    }
+                                }
                             }
                         }
                     }
 
                     // ---------- 近期连接：ID = 会话缩略图；IP = IP 记录 ----------
                     Rectangle {
-                        height: 214px; background: transparent;
+                        height: 190px; background: transparent;
                         VerticalLayout {
                             spacing: 10px;
                             HorizontalLayout {
@@ -1370,11 +1495,11 @@ export component MainWindow inherits Window {
                             if root.remote-tab == 0: HorizontalLayout {
                                 spacing: 12px;
                                 for card[index] in root.recent-cards: Rectangle {
-                                    horizontal-stretch: 1; height: 176px; border-radius: 14px; background: Theme.card;
+                                    horizontal-stretch: 1; height: 152px; border-radius: 14px; background: Theme.card;
                                     VerticalLayout {
                                         padding: 10px; spacing: 8px;
                                         Rectangle {
-                                            height: 96px; border-radius: 10px;
+                                            height: 76px; border-radius: 10px;
                                             background: card.has-thumb ? #0F172A : #E2E8F0;
                                             clip: true;
                                             if card.has-thumb: Image {
@@ -1453,11 +1578,11 @@ export component MainWindow inherits Window {
                             if root.remote-tab == 1: HorizontalLayout {
                                 spacing: 12px;
                                 for record[index] in root.ip-recent-cards: Rectangle {
-                                    horizontal-stretch: 1; height: 176px; border-radius: 14px; background: Theme.card;
+                                    horizontal-stretch: 1; height: 152px; border-radius: 14px; background: Theme.card;
                                     VerticalLayout {
                                         padding: 10px; spacing: 8px;
                                         Rectangle {
-                                            height: 96px; border-radius: 10px; background: #0F172A; clip: true;
+                                            height: 76px; border-radius: 10px; background: #0F172A; clip: true;
                                             Text {
                                                 text: "IP 直连"; font-size: 12px; font-weight: 700; color: #93C5FD;
                                                 horizontal-alignment: center; vertical-alignment: center;
@@ -1480,7 +1605,7 @@ export component MainWindow inherits Window {
                                     TouchArea { mouse-cursor: pointer; width: parent.width; height: parent.height; clicked => { root.recent-ip-connect(index); } }
                                 }
                                 if root.ip-recent-cards.length < 3: Rectangle {
-                                    horizontal-stretch: 1; height: 176px; border-radius: 14px;
+                                    horizontal-stretch: 1; height: 152px; border-radius: 14px;
                                     background: #F8FAFC; border-width: 1px; border-color: #CBD5E1;
                                     Text {
                                         text: "连接过的 IP 会出现在这里";
@@ -1579,11 +1704,11 @@ export component MainWindow inherits Window {
                         spacing: 0px;
                         Rectangle {
                             width: 100%;
-                            height: 404px;
+                            height: Math.ceil(Math.min(6, root.screen-wall-tiles.length) / root.screen-wall-columns) * 208px;
                             background: transparent;
                             for index in Math.min(6, root.screen-wall-tiles.length): ScreenWallTileCard {
-                                x: Math.mod(index, 3) * 334px;
-                                y: Math.floor(index / 3) * 208px;
+                                x: Math.mod(index, root.screen-wall-columns) * 334px;
+                                y: Math.floor(index / root.screen-wall-columns) * 208px;
                                 width: 322px;
                                 tile: root.screen-wall-tiles[index];
                                 clicked => { root.screen-wall-tile-open(index); }
@@ -1891,6 +2016,7 @@ export component MainWindow inherits Window {
                     Rectangle { vertical-stretch: 1; }
                 }
             }
+            }
         
             // ---------------- 固定密码编辑弹层（code-edit-open） ----------------
             if root.code-edit-open: Rectangle {
@@ -1940,6 +2066,18 @@ export component MainWindow inherits Window {
                 }
             }
 
+            // ---------------- 轻提示（toast）：copy-notice / lan-save-result 等操作结果 ----------------
+            if root.toast-text != "": Rectangle {
+                width: 420px; height: 40px; border-radius: 12px;
+                x: (parent.width - 420px) / 2; y: parent.height - 64px;
+                background: rgba(15, 23, 42, 0.92);
+                Text {
+                    x: 14px; width: parent.width - 28px; height: parent.height;
+                    text: root.toast-text; font-size: 12.5px; color: white;
+                    horizontal-alignment: center; vertical-alignment: center;
+                    overflow: elide;
+                }
+            }
 }
 
         // ---------------- 互联页 ----------------
@@ -2836,7 +2974,7 @@ export component MainWindow inherits Window {
                         text: "反馈问题时请把该目录整体打包发给开发（日志不含连接码 / 密码）。";
                         font-size: 10.5px; color: Theme.faint;
                     }
-                    Text { text: "SgLink 0.2.0 · Rust 核心 + Slint 界面"; font-size: 11px; color: Theme.faint; }
+                    Text { text: "SgLink " + root.app-version + " · Rust 核心 + Slint 界面"; font-size: 11px; color: Theme.faint; }
                 }
             }
         }
@@ -3303,8 +3441,11 @@ export component MirrorWindow inherits Window {
     in-out property <bool> recording: false;
     callback frame-record(bool);
     title: "SgLink 远程画面";
-    width: 1280px;
-    height: 800px;
+    // 可自由缩放（preferred-*；width/height 会把窗口锁死）。
+    preferred-width: 1280px;
+    preferred-height: 800px;
+    min-width: 640px;
+    min-height: 400px;
     background: #0B1220;
     default-font-family: "Noto Sans CJK SC";
 

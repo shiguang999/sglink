@@ -505,9 +505,13 @@ pub struct RemoteFlowSnapshot {
     /// 被控端：当前入站会话的发起方设备 ID（`None` = 当前没有被控会话）。
     /// 与 `active` / `connected`（本地发起的连接）互相独立。
     pub host_peer: Option<String>,
+    /// 公网连接（ID 连接的信令注册）是否已启动（用户可「启动/停止」）。
+    pub presence_enabled: bool,
+    /// 公网连接是否已注册在线（能接受 ID 连接）。
+    pub presence_online: bool,
 }
 
-#[derive(Debug, Default)]
+#[derive(Debug)]
 struct RemoteFlowInner {
     generation: u64,
     cancel: Option<Arc<AtomicBool>>,
@@ -517,6 +521,27 @@ struct RemoteFlowInner {
     host_peer: Option<String>,
     /// 当前被控会话的「停止」标志（UI 点「断开被控」时置位，run_presence 里 select 出）。
     host_stop: Option<Arc<AtomicBool>>,
+    /// 公网连接（ID 连接信令注册）是否已启动。
+    presence_enabled: bool,
+    /// 公网连接是否已注册在线。
+    presence_online: bool,
+}
+
+impl Default for RemoteFlowInner {
+    fn default() -> Self {
+        Self {
+            generation: 0,
+            cancel: None,
+            active: false,
+            connected: false,
+            transport: String::new(),
+            host_peer: None,
+            host_stop: None,
+            // 公网连接默认启动（与旧行为一致：启动即注册信令）。
+            presence_enabled: true,
+            presence_online: false,
+        }
+    }
 }
 
 /// 远程 flow 连接状态（线程安全；`main.rs` 的连接线程写、UI 定时刷新读）。
@@ -608,7 +633,24 @@ impl RemoteFlowState {
             connected: inner.connected,
             transport: inner.transport.clone(),
             host_peer: inner.host_peer.clone(),
+            presence_enabled: inner.presence_enabled,
+            presence_online: inner.presence_online,
         }
+    }
+
+    /// 公网连接（ID 连接信令注册）启动/停止状态（UI 读）。
+    pub fn presence_enabled(&self) -> bool {
+        self.lock().presence_enabled
+    }
+
+    /// 设置公网连接是否启动（UI 点「启动/停止」时调用）。
+    pub fn set_presence_enabled(&self, enabled: bool) {
+        self.lock().presence_enabled = enabled;
+    }
+
+    /// 公网连接是否已注册在线（presence 线程连上/断开时调用）。
+    pub fn mark_presence_online(&self, online: bool) {
+        self.lock().presence_online = online;
     }
 
     /// 被控端开始服务一条入站会话（记录发起方 `peer`；不影响本地连接的
@@ -661,6 +703,8 @@ pub struct PresenceHandle {
     fixed_tx: tokio::sync::watch::Sender<String>,
     temp_tx: tokio::sync::watch::Sender<String>,
     port_tx: tokio::sync::watch::Sender<u16>,
+    /// 公网连接（ID 连接信令注册）启动/停止开关；`false` = 不注册、不接受 ID 入站。
+    enabled_tx: tokio::sync::watch::Sender<bool>,
 }
 
 impl PresenceHandle {
@@ -678,6 +722,17 @@ impl PresenceHandle {
     pub fn update_lan_port(&self, port: u16) {
         let _ = self.port_tx.send_replace(port);
     }
+
+    /// 启动/停止公网连接（ID 连接的信令注册）。停止后不注册、不接受 ID 入站；
+    /// 局域网 / IP 直连不受影响。
+    pub fn set_enabled(&self, enabled: bool) {
+        let _ = self.enabled_tx.send_replace(enabled);
+    }
+
+    /// 公网连接当前是否已启动（UI 读）。
+    pub fn is_enabled(&self) -> bool {
+        *self.enabled_tx.borrow()
+    }
 }
 
 pub fn spawn_presence(
@@ -692,10 +747,12 @@ pub fn spawn_presence(
     let (fixed_tx, mut fixed_rx) = tokio::sync::watch::channel(connection_code.clone());
     let (temp_tx, mut temp_rx) = tokio::sync::watch::channel(temp_code.clone());
     let (port_tx, mut port_rx) = tokio::sync::watch::channel(lan_port);
+    let (enabled_tx, enabled_rx) = tokio::sync::watch::channel(true);
     let handle = PresenceHandle {
         fixed_tx,
         temp_tx,
         port_tx,
+        enabled_tx,
     };
     let spawned = std::thread::Builder::new()
         .name("sglink-presence".to_string())
@@ -711,6 +768,18 @@ pub fn spawn_presence(
                 }
             };
             loop {
+                // 公网连接被用户停止：不注册信令 / 不接受 ID 入站，等重新「启动」。
+                if !*enabled_rx.borrow() {
+                    state.mark_presence_online(false);
+                    log(
+                        "[信令] 公网连接已停止（ID 连接不可用；局域网 / IP 直连不受影响）"
+                            .to_string(),
+                    );
+                    while !*enabled_rx.borrow() {
+                        std::thread::sleep(Duration::from_millis(200));
+                    }
+                    log("[信令] 公网连接已启动，重新注册信令".to_string());
+                }
                 // 每次重连都取最新配置（用户可能在设置里改了端口 / 刷新了密码）。
                 let fixed_code = fixed_rx.borrow_and_update().clone();
                 let temp_code = temp_rx.borrow_and_update().clone();
@@ -722,6 +791,7 @@ pub fn spawn_presence(
                     fixed_rx: &fixed_rx,
                     temp_rx: &temp_rx,
                     port_rx: &port_rx,
+                    enabled_rx: &enabled_rx,
                 };
                 match runtime.block_on(run_presence(&server, &device_id, &live, &state, &log)) {
                     Ok(()) => {}
@@ -729,6 +799,11 @@ pub fn spawn_presence(
                         "[信令] 注册/保持在线失败（{server}）：{error}；{} 秒后重试",
                         PRESENCE_RETRY.as_secs()
                     )),
+                }
+                state.mark_presence_online(false);
+                // 公网连接被停止：直接回到循环顶部（等待重新「启动」，不再打「重试」日志 / 等 5 秒）。
+                if !*enabled_rx.borrow() {
+                    continue;
                 }
                 // 配置在本次连接期间被改过：立即用新配置重连（不额外等 5 秒）。
                 let config_changed = fixed_rx.has_changed().unwrap_or(false)
@@ -761,6 +836,7 @@ struct PresenceLive<'a> {
     fixed_rx: &'a tokio::sync::watch::Receiver<String>,
     temp_rx: &'a tokio::sync::watch::Receiver<String>,
     port_rx: &'a tokio::sync::watch::Receiver<u16>,
+    enabled_rx: &'a tokio::sync::watch::Receiver<bool>,
 }
 
 async fn run_presence<F: Fn(String)>(
@@ -780,6 +856,7 @@ async fn run_presence<F: Fn(String)>(
         .connect()
         .await?;
     log(format!("[信令] 已注册在线：{device_id} @ {server}"));
+    state.mark_presence_online(true);
     let mut last_ping = Instant::now();
     // 配置（固定密码 / 临时密码 / LAN 端口）在本次连接期间被改过 → 结束本轮，
     // 让外层用新的 `FlowConfig` 立即重连 / 重新注册。
@@ -789,6 +866,11 @@ async fn run_presence<F: Fn(String)>(
             || live.port_rx.has_changed().unwrap_or(false)
     };
     loop {
+        // 公网连接被停止：结束本轮（外层会等待重新启动）。
+        if !*live.enabled_rx.borrow() {
+            state.mark_presence_online(false);
+            return Ok(());
+        }
         match client.accept_incoming(INCOMING_POLL).await {
             Ok(Some(incoming)) => {
                 // 被控端：顺序处理一条入站会话（会话期间不再 accept）。
@@ -1057,6 +1139,22 @@ mod tests {
         state.mark_host_disconnected();
         assert!(!state.request_host_disconnect());
         assert!(state.snapshot().host_peer.is_none());
+    }
+
+    #[test]
+    fn presence_enabled_defaults_true_and_can_be_toggled() {
+        let state = RemoteFlowState::new();
+        let snapshot = state.snapshot();
+        assert!(snapshot.presence_enabled, "公网连接默认启动");
+        assert!(!snapshot.presence_online, "还没注册在线");
+        state.set_presence_enabled(false);
+        assert!(!state.presence_enabled());
+        state.mark_presence_online(true);
+        assert!(state.snapshot().presence_online);
+        state.set_presence_enabled(true);
+        assert!(state.presence_enabled());
+        state.mark_presence_online(false);
+        assert!(!state.snapshot().presence_online);
     }
 
     #[test]
