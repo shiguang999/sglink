@@ -19,6 +19,26 @@
   **路由器/防火墙还需放行 UDP 9586–9596**（原来只放 9586）。
 - 说明：本次用 `docker compose up -d` 重建 + `docker cp` 新 entrypoint 生效；镜像里 entrypoint 仍是旧的，下次构建镜像（v0.8.0）会带上。
 
+## [Unreleased] — 2027-01-02：v0.4.7 WebRTC 大消息分片（连不上修复）+ Windows 界面修正
+
+### Fixed
+- **WebRTC（L2/L4）大消息发送失败 → 会话异常结束**：`flow error: webrtc error: outbound packet larger than maximum message size`
+  （SCTP DataChannel 单条消息上限 64 KiB；v0.4.6 升 1080p 后 H.264 关键帧经常超过）。新增 `sglink-flow/src/rtc_frag.rs`：
+  二进制消息按 **32 KiB 分片**（`0x00||整条` / `0x01||total(u32 BE)||offset(u32 BE)||payload`），`RtcConnection` 发送分片、
+  接收端 `RtcReassembler` 重组（收满 total 才交付 `Message::Bytes`）；单测 3 个（小消息整条 / 200 KiB 分 7 片重组 / 乱序报协议错）。
+- **Windows 启动多弹一个黑色控制台窗口**：`sglink-ui/src/main.rs` 加 `#![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]`
+  （debug 构建仍保留控制台）。
+- **Windows 页面右侧/底部大片空白**：两列加 `vertical-stretch` 等高；内容 VerticalLayout `height: max(视口高, preferred)` +
+  各 tab `vertical-stretch: 1` + 页脚前 spacer（页脚压到最底）。
+
+### Changed
+- **公网连接卡压缩为两行**：`公网连接 ● 已在线 … [网络设置] [停止/启动]` + 服务器地址一行。
+- **右上角状态**：原来是「未连接」；现在显示 `已连接（+传输）` / **已在线 · 局域网** / 连接中… / 仅局域网。
+- **本机 IP 下拉新增「所有网卡（0.0.0.0）」**：选它 = `lan_select_ip("-")` → 监听全部网卡。原因：Mac 的 `settings.json`
+  里 `lan_listen_ip` 之前被设成了 `10.37.129.2`（虚拟网卡）→ 只监听那个 IP → Windows 连不到 → 日志
+  `L1 局域网直连=超时（2000 ms）` → 回落 L2。默认/推荐选「所有网卡」。
+- **密码图标按钮收紧**：4 个 40×30 → **26×26**、间距 4 → 2、图标 16 → 14（x 偏移 6）。
+
 ## [Unreleased] — 2027-01-02：v0.4.6 远程页精简 + 顶部固定 + LAN 流错位修复（卡顿/花屏根因）+ 1080p
 
 ### Fixed

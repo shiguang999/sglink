@@ -748,7 +748,7 @@ export component MainWindow inherits Window {
     // IP 连接：本机 IP 下拉列表是否展开（参考 CrossDesk 的 IP 下拉）。
     in-out property <bool> ip-dropdown-open: false;
     // 应用版本（Rust 侧用 CARGO_PKG_VERSION 填；侧栏/设置页显示，不再硬编码 0.2.0）。
-    in-out property <string> app-version: "0.4.6";
+    in-out property <string> app-version: "0.4.7";
     in-out property <bool> code-edit-open: false;
     in-out property <string> code-edit-draft: "";
     in-out property <string> code-edit-error: "";
@@ -953,15 +953,19 @@ export component MainWindow inherits Window {
 
         // ---------------- 内容 ----------------
         // ---------------- remote page（v4：ID 连接 / IP 连接 / 屏幕墙 / 我的设备） ----------------
-        if root.page == 0: Rectangle {
+        if root.page == 0: page0 := Rectangle {
             horizontal-stretch: 1;
             // 不再用 `min-width: parent.width - 216px`：那是固定窗口时代的 hack，会让窗口最小宽度
             // 跟着当前宽度走（无法缩小）。现在页面靠 horizontal-stretch 铺满即可。
             background: transparent;
-            // 页面结构：页头 + Tab 栏固定不动；只有下面的内容在 Flickable 里滚动（参考 mxpyrd）。
-            VerticalLayout {
-                padding: 18px;
-                spacing: 8px;
+            // 页面结构：页头 + Tab 栏固定（顶部 Rectangle，高度 98 = 18 + 30 + 8 + 42）；
+            // 只有下面的 Flickable 滚动。Flickable 是页面 Rectangle 的直接子元素（不在布局里）→ 才能用
+            // `width: parent.width` 铺满（在 VerticalLayout 里 Flickable 会被 content 的 preferred 宽卡住 → 右侧空白）。
+            Rectangle {
+                x: 0; y: 0; width: parent.width; height: 98px;
+                VerticalLayout {
+                    padding-left: 18px; padding-right: 18px; padding-top: 18px;
+                    spacing: 8px;
                 // ---------- 页头：标题 + 连接状态 ----------
                 HorizontalLayout {
                     spacing: 10px;
@@ -973,26 +977,30 @@ export component MainWindow inherits Window {
                         text: "连接另一台设备 · 自动选择最快链路"; font-size: 12.5px; color: Theme.muted;
                     }
                     Rectangle { horizontal-stretch: 1; }
+                    // 右上角状态：有远程会话 → 已连接（+ 传输名）；否则公网在线 → 已在线 · 局域网（参考 mxpyrd 的「已就绪 · 局域网」）。
                     Rectangle {
-                        width: 86px; height: 30px; border-radius: 15px;
-                        background: root.connected ? #ECFDF5 : #F1F5F9;
+                        height: 30px; border-radius: 15px;
+                        background: (root.connected || root.public-online) ? #ECFDF5 : #F1F5F9;
                         HorizontalLayout {
                             padding-left: 10px; padding-right: 10px; spacing: 6px;
                             alignment: center;
                             cross-axis-alignment: center;
                             Rectangle {
                                 width: 8px; height: 8px; border-radius: 4px;
-                                background: root.connected ? Theme.success : #94A3B8;
+                                background: (root.connected || root.public-online) ? Theme.success : #94A3B8;
                             }
                             Text {
-                                text: root.connected ? "已连接" : "未连接"; font-size: 12px;
-                                color: root.connected ? Theme.success : #64748B;
+                                text: root.connected ? "已连接"
+                                    : root.public-online ? "已在线"
+                                    : root.public-enabled ? "连接中…" : "仅局域网";
+                                font-size: 12px;
+                                color: (root.connected || root.public-online) ? Theme.success : #64748B;
                                 vertical-alignment: TextVerticalAlignment.center;
                             }
                         }
                     }
                     Text {
-                        text: root.connected ? root.transport : "";
+                        text: root.connected ? root.transport : (root.public-online ? "局域网" : "");
                         font-size: 12px; color: Theme.muted;
                     }
                     if root.host-controlled: Rectangle {
@@ -1057,18 +1065,25 @@ export component MainWindow inherits Window {
                     }
                 }
 
-                // ---------- 可滚动内容（只有这部分滚动；页头 / Tab 固定） ----------
-                page-scroll := Flickable {
-                    // （在 VerticalLayout 里不能再写 width: parent.width —— 会和布局设的宽度互相绑定 → Recursion detected）
-                    vertical-stretch: 1;
-                    content-width: self.width;
-                    VerticalLayout {
-                        width: parent.width;
-                        spacing: 8px;
-                        padding-bottom: 18px;
+                }
+            }
+
+            // ---------- 可滚动内容（只有这部分滚动；页头 / Tab 固定） ----------
+            page-scroll := Flickable {
+                x: 0; y: 98px;
+                width: parent.width;
+                height: parent.height - 98px;
+                content-width: self.width;
+                VerticalLayout {
+                    width: parent.width;
+                    // 内容比视口矮时也铺满视口高度（配合 tab 布局的 vertical-stretch + 底部 spacer，页脚压到最底）。
+                    height: Math.max(parent.height, self.preferred-height);
+                    padding-left: 18px; padding-right: 18px; padding-bottom: 18px;
+                    spacing: 8px;
 
                 // ============================================================ ID / IP 连接 ============================================================
                 if root.remote-tab == 0 || root.remote-tab == 1: VerticalLayout {
+                    vertical-stretch: 1;
                     spacing: 12px;
 
                     // ---------- 主区：本机 ｜ 连接设备 ----------
@@ -1078,6 +1093,7 @@ export component MainWindow inherits Window {
                         // ---- 左列：本机 + 公网连接（与右列等宽、上下对齐，不留空白） ----
                         VerticalLayout {
                             horizontal-stretch: 1;
+                            vertical-stretch: 1;
                             spacing: 16px;
                             // ---- 本机（ID：本机 ID + 固定/临时密码；IP：选中的本机 IP/端口 + 网卡切换） ----
                             Rectangle {
@@ -1142,26 +1158,26 @@ export component MainWindow inherits Window {
                                                 font-size: 20px; font-weight: 700; color: Theme.text;
                                                 vertical-alignment: TextVerticalAlignment.center;
                                             }
-                                            // 图标按钮：复制 / 隐藏-查看 / 刷新 / 编辑（固定密码可编辑）
+                                            // 图标按钮：复制 / 隐藏-查看 / 刷新 / 编辑（固定密码可编辑）——缩小 + 收紧间距（参考 mxpyrd）
                                             HorizontalLayout {
-                                                x: parent.width - 184px; width: 176px; height: parent.height;
-                                                spacing: 4px; alignment: end; cross-axis-alignment: center;
+                                                x: parent.width - 118px; width: 112px; height: parent.height;
+                                                spacing: 2px; alignment: end; cross-axis-alignment: center;
                                                 Rectangle {
-                                                    width: 40px; height: 30px; border-radius: 8px; background: #EFF6FF;
-                                                    Image { x: 12px; y: 7px; width: 16px; height: 16px; source: @image-url("icons/copy.svg"); }
+                                                    width: 26px; height: 26px; border-radius: 7px; background: #EFF6FF;
+                                                    Image { x: 6px; y: 6px; width: 14px; height: 14px; source: @image-url("icons/copy.svg"); }
                                                     TouchArea { mouse-cursor: pointer; clicked => { root.copy-password(); } }
                                                 }
                                                 Rectangle {
-                                                    width: 40px; height: 30px; border-radius: 8px; background: #F1F5F9;
+                                                    width: 26px; height: 26px; border-radius: 7px; background: #F1F5F9;
                                                     Image {
-                                                        x: 12px; y: 7px; width: 16px; height: 16px;
+                                                        x: 6px; y: 6px; width: 14px; height: 14px;
                                                         source: root.password-visible ? @image-url("icons/eye.svg") : @image-url("icons/eye-off.svg");
                                                     }
                                                     TouchArea { mouse-cursor: pointer; clicked => { root.password-visible = !root.password-visible; } }
                                                 }
                                                 Rectangle {
-                                                    width: 40px; height: 30px; border-radius: 8px; background: #F1F5F9;
-                                                    Image { x: 12px; y: 7px; width: 16px; height: 16px; source: @image-url("icons/refresh.svg"); }
+                                                    width: 26px; height: 26px; border-radius: 7px; background: #F1F5F9;
+                                                    Image { x: 6px; y: 6px; width: 14px; height: 14px; source: @image-url("icons/refresh.svg"); }
                                                     TouchArea {
                                                         mouse-cursor: pointer;
                                                         clicked => {
@@ -1171,10 +1187,10 @@ export component MainWindow inherits Window {
                                                     }
                                                 }
                                                 Rectangle {
-                                                    width: 40px; height: 30px; border-radius: 8px;
+                                                    width: 26px; height: 26px; border-radius: 7px;
                                                     background: root.password-kind == 0 ? #F1F5F9 : #F8FAFC;
                                                     Image {
-                                                        x: 12px; y: 7px; width: 16px; height: 16px;
+                                                        x: 6px; y: 6px; width: 14px; height: 14px;
                                                         source: @image-url("icons/edit.svg");
                                                         opacity: root.password-kind == 0 ? 1 : 0.35;
                                                     }
@@ -1216,7 +1232,7 @@ export component MainWindow inherits Window {
                                                 border-color: root.ip-dropdown-open ? Theme.accent : Theme.border;
                                                 Text {
                                                     x: 12px; width: parent.width - 40px; height: parent.height;
-                                                    text: root.lan-selected-ip == "" ? "请选择本机 IP" : root.lan-selected-ip;
+                                                    text: root.lan-selected-ip == "" ? "所有网卡（0.0.0.0）" : root.lan-selected-ip;
                                                     font-size: 13px; font-weight: 600; color: Theme.text;
                                                     vertical-alignment: TextVerticalAlignment.center; overflow: elide;
                                                 }
@@ -1230,6 +1246,23 @@ export component MainWindow inherits Window {
                                             }
                                             if root.ip-dropdown-open: VerticalLayout {
                                                 spacing: 4px;
+                                                // 所有网卡（0.0.0.0）：默认，监听全部网卡 → 跨网段也能连（选单个虚拟网卡 IP 会让局域网直连超时）。
+                                                Rectangle {
+                                                    height: 34px; border-radius: 9px;
+                                                    background: root.lan-selected-ip == "" ? Theme.accent-soft : white;
+                                                    border-width: 1px; border-color: root.lan-selected-ip == "" ? Theme.accent : Theme.border;
+                                                    HorizontalLayout {
+                                                        padding-left: 10px; padding-right: 10px; spacing: 8px;
+                                                        cross-axis-alignment: center;
+                                                        Text { text: "所有网卡（0.0.0.0）"; font-size: 12.5px; font-weight: 600; color: Theme.text; }
+                                                        Rectangle { horizontal-stretch: 1; }
+                                                        Text { text: root.lan-selected-ip == "" ? "已选" : ""; font-size: 10.5px; color: Theme.accent; }
+                                                    }
+                                                    TouchArea {
+                                                        mouse-cursor: pointer;
+                                                        clicked => { root.lan-select-ip("-"); root.ip-dropdown-open = false; }
+                                                    }
+                                                }
                                                 for iface in root.lan-interfaces: Rectangle {
                                                     height: 34px; border-radius: 9px;
                                                     background: root.lan-selected-ip == iface.ip ? Theme.accent-soft : white;
@@ -1278,70 +1311,50 @@ export component MainWindow inherits Window {
                                 }
                             }
 
-                            // ---- 公网连接：启动 / 停止（一眼判断本机 ID 连接是否可用；参考 mxpyrd 的启动/停止） ----
+                            // ---- 公网连接：紧凑两行（状态 + 服务器 + 按钮；参考 mxpyrd） ----
                             Rectangle {
                                 vertical-stretch: 1; border-radius: 18px; background: Theme.card;
                                 VerticalLayout {
-                                    padding: 18px; spacing: 8px;
-                                    HorizontalLayout {
-                                        cross-axis-alignment: center;
-                                        Text { text: "公网连接"; font-size: 17px; font-weight: 700; color: Theme.text; }
-                                        Rectangle { horizontal-stretch: 1; }
-                                        Rectangle {
-                                            width: 78px; height: 26px; border-radius: 13px;
-                                            background: !root.public-enabled ? #F1F5F9 : (root.public-online ? #ECFDF5 : #FEF9C3);
-                                            HorizontalLayout {
-                                                padding-left: 10px; padding-right: 10px; spacing: 6px;
-                                                alignment: center; cross-axis-alignment: center;
-                                                Rectangle {
-                                                    width: 7px; height: 7px; border-radius: 3.5px;
-                                                    background: !root.public-enabled ? #94A3B8 : (root.public-online ? Theme.success : #CA8A04);
-                                                }
-                                                Text {
-                                                    text: !root.public-enabled ? "未启动" : (root.public-online ? "已在线" : "连接中");
-                                                    font-size: 11.5px;
-                                                    color: !root.public-enabled ? #64748B : (root.public-online ? #15803D : #A16207);
-                                                }
-                                            }
-                                        }
-                                    }
-                                    Text {
-                                        text: !root.public-enabled ? "未启动：其他设备无法通过本机 ID 连接（局域网 / IP 直连仍可用）"
-                                            : root.public-online ? "已在线：其他设备可用本机 ID 连接这台电脑"
-                                            : "已启动：正在注册到信令服务器…";
-                                        font-size: 11.5px; color: Theme.muted; wrap: word-wrap;
-                                    }
+                                    padding-left: 18px; padding-right: 18px; padding-top: 12px; padding-bottom: 12px;
+                                    spacing: 6px;
                                     HorizontalLayout {
                                         spacing: 8px; cross-axis-alignment: center;
-                                        Text { width: 52px; text: "服务器"; font-size: 11.5px; color: Theme.faint; }
-                                        Text { horizontal-stretch: 1; text: root.relay-address; font-size: 12.5px; font-weight: 600; color: Theme.text; overflow: elide; }
-                                    }
-                                    Rectangle { vertical-stretch: 1; }
-                                    HorizontalLayout {
-                                        spacing: 8px;
+                                        Text { text: "公网连接"; font-size: 14px; font-weight: 700; color: Theme.text; }
                                         Rectangle {
-                                            horizontal-stretch: 1; height: 34px; border-radius: 10px; background: #EFF6FF;
-                                            Text { text: "网络设置"; font-size: 12px; color: Theme.accent;
+                                            width: 7px; height: 7px; border-radius: 3.5px;
+                                            background: !root.public-enabled ? #94A3B8 : (root.public-online ? Theme.success : #CA8A04);
+                                        }
+                                        Text {
+                                            text: !root.public-enabled ? "未启动" : (root.public-online ? "已在线" : "连接中…");
+                                            font-size: 11.5px;
+                                            color: !root.public-enabled ? #64748B : (root.public-online ? #15803D : #A16207);
+                                        }
+                                        Rectangle { horizontal-stretch: 1; }
+                                        Rectangle {
+                                            width: 72px; height: 28px; border-radius: 8px; background: #EFF6FF;
+                                            Text { text: "网络设置"; font-size: 11.5px; color: Theme.accent;
                                                    horizontal-alignment: center; vertical-alignment: center; }
                                             TouchArea { mouse-cursor: pointer; clicked => { root.page = 3; root.settings-tab = 0; } }
                                         }
                                         Rectangle {
-                                            width: 96px; height: 34px; border-radius: 10px;
+                                            width: 60px; height: 28px; border-radius: 8px;
                                             background: root.public-enabled ? #FEF2F2 : Theme.accent;
                                             border-width: 1px; border-color: root.public-enabled ? #FCA5A5 : Theme.accent;
-                                            Text { text: root.public-enabled ? "停止" : "启动"; font-size: 12px;
+                                            Text { text: root.public-enabled ? "停止" : "启动"; font-size: 11.5px;
                                                    color: root.public-enabled ? #B91C1C : white;
                                                    horizontal-alignment: center; vertical-alignment: center; }
                                             TouchArea { mouse-cursor: pointer; clicked => { root.toggle-public(); } }
                                         }
                                     }
+                                    Text { text: root.relay-address; font-size: 11px; color: Theme.faint; overflow: elide; }
                                 }
                             }
                         }
 
                         // ---- 连接设备（ID：对端 ID；IP：远端 IP / 域名；不再有二级 seg） ----
                         Rectangle {
-                            horizontal-stretch: 1; border-radius: 18px; background: Theme.card;
+                            horizontal-stretch: 1; vertical-stretch: 1;
+                            border-radius: 18px; background: Theme.card;
                             VerticalLayout {
                                 padding: 18px; spacing: 7px;
                                 HorizontalLayout {
@@ -1592,7 +1605,8 @@ export component MainWindow inherits Window {
                         }
                     }
 
-                    // ---------- 底部说明 ----------
+                    Rectangle { vertical-stretch: 1; }
+
                     Rectangle {
                         height: 22px; background: transparent;
                         HorizontalLayout {
@@ -1616,6 +1630,7 @@ export component MainWindow inherits Window {
                 // ============================================================ 屏幕墙 ============================================================
                 // WP7ab：真实设备档案驱动（空态 = 无档案；卡片 = 档案条目 + 占位画面，非实时会话）。
                 if root.remote-tab == 2: VerticalLayout {
+                    vertical-stretch: 1;
                     spacing: 10px;
 
                     // ---------- 顶部工具栏：标题 + 档案状态胶囊 + 指标 + 操作 ----------
@@ -1730,6 +1745,7 @@ export component MainWindow inherits Window {
 
                 // ============================================================ 我的设备 ============================================================
                 if root.remote-tab == 3: VerticalLayout {
+                    vertical-stretch: 1;
                     spacing: 10px;
 
                     // ---------- 工具栏：标题 + 数量 + 搜索 + 添加 ----------
@@ -1949,7 +1965,8 @@ export component MainWindow inherits Window {
                         }
                     }
 
-                    // ---------- 底部说明 ----------
+                    Rectangle { vertical-stretch: 1; }
+
                     HorizontalLayout {
                         spacing: 6px;
                         cross-axis-alignment: center;
@@ -1989,7 +2006,6 @@ export component MainWindow inherits Window {
                     }
                     Rectangle { vertical-stretch: 1; }
                 }
-            }
             }
             }
         

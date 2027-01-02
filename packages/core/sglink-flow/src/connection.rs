@@ -53,6 +53,8 @@ pub struct RtcConnection {
     /// 异步关闭任务（`RtcPeer` 不是 `Clone`）。
     peer: Option<RtcPeer>,
     level: Level,
+    /// 大消息分片重组（SCTP 单条消息上限 64 KiB；见 [`crate::rtc_frag`]）。
+    reassembly: std::sync::Mutex<crate::rtc_frag::RtcReassembler>,
 }
 
 impl RtcConnection {
@@ -60,6 +62,7 @@ impl RtcConnection {
         Self {
             peer: Some(peer),
             level,
+            reassembly: std::sync::Mutex::new(crate::rtc_frag::RtcReassembler::new()),
         }
     }
 
@@ -87,8 +90,14 @@ impl RtcConnection {
     }
 
     /// 经 DataChannel 发送二进制。
+    ///
+    /// 超过 [`crate::rtc_frag::RTC_CHUNK_SIZE`] 的消息按片发送（SCTP 单条消息上限 64 KiB，
+    /// 1080p 关键帧经常超过 → `outbound packet larger than maximum message size`）。
     pub async fn send_bytes(&self, data: &[u8]) -> Result<(), FlowError> {
-        Ok(self.peer().send_bytes(data).await?)
+        for frame in crate::rtc_frag::encode_rtc_binary(data) {
+            self.peer().send_bytes(&frame).await?;
+        }
+        Ok(())
     }
 
     /// 读取下一条应用消息；`Ok(None)` 表示通道/连接已关闭。
@@ -108,7 +117,15 @@ impl RtcConnection {
                     return Ok(Some(Message::Text(text)));
                 }
                 Some(PeerEvent::Data { binary: true, data }) => {
-                    return Ok(Some(Message::Bytes(data)));
+                    // 分片重组：收满一整条才交付（小消息整条到位直接返回）。
+                    let mut reassembler = self
+                        .reassembly
+                        .lock()
+                        .unwrap_or_else(std::sync::PoisonError::into_inner);
+                    if let Some(message) = reassembler.push(&data)? {
+                        return Ok(Some(Message::Bytes(message)));
+                    }
+                    continue;
                 }
                 Some(PeerEvent::ChannelClose { .. }) | Some(PeerEvent::Closed) | None => {
                     return Ok(None);

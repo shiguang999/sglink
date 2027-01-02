@@ -3,6 +3,8 @@
 
 // Slint 生成代码不实现 Debug；workspace 的 missing_debug_implementations 会让 -D warnings 失败
 #![allow(missing_debug_implementations)]
+// Windows release 构建隐藏控制台窗口（否则启动会多弹一个黑色终端窗口；debug 构建保留控制台方便看日志）。
+#![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
 
 slint::include_modules!();
 

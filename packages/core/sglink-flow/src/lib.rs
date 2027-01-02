@@ -181,6 +181,7 @@ mod flow;
 mod http;
 pub mod lan;
 pub mod mxpyrd;
+mod rtc_frag;
 
 pub use config::{
     DEFAULT_LAN_PORT, DEFAULT_STUN_PORT, DEFAULT_TURN_HTTP_TIMEOUT, DEFAULT_TURN_PORT, Endpoint,
